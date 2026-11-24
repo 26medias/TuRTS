@@ -25,3 +25,5 @@ debt ("is not good as that implies tech debt already").
 
 Source of record: `docs/superpowers/plans/2026-11-12-pre-mp1-slice.md` on branch `mp1-design`,
 Binding amendments, "CEO DECISION on touch point 1".
+
+**Amended 2026-11-23:** see [[2026-11-23 Group movement - flocking rules a player can see]]. An idle settled unit can now be pushed and can move a short distance to make room. The unit-id rule stays.

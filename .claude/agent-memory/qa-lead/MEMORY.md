@@ -44,3 +44,8 @@
 - [MC CI8](mc-ci8-2026-11-12.md) — ci7 branch: oracle ticks latency; spawn-window recipe 600 ms (12-tick hold cap)
 - [MC table 9d2ab86b](mc-table-9d2ab86b-2026-11-12.md) — 33/34 rows green; SEL4 double-tap 432 ms vs 400 window; accept green; 5 receipts, sound 0
 - [MP1 forward-MC review](mp1-forward-mc-review-2026-11-12.md) — 37c41e70 PASS: held-delta jobs unpinned (F2 green); scan blind forms; p1-probe run.sh; 30 headed runs green
+- [Fog audit replay review](fog-audit-replay-review-2026-11-18.md) — b53e8d36 FAIL (lobby start); repair 524c1f08 PASS; uncaught faults; probe scenes
+- [Arrival privacy review](arrival-privacy-review-2026-11-18.md) — 905ba1a3: tie winners with sight and off-axis; blocked hidden body parks our unit; one build for all probes
+- [Post-ring enclosed review](post-ring-enclosed-review-2026-11-19.md) — 98d16db4: enclosed 0 wrong of 1,177 proofs; start check and hard-on-exhausted unpinned; 3a/3a cycle
+- [Recovery GM7 unblock review](recovery-gm7-unblock-review-2026-11-19.md) — f740fe2e: privacy held on 82 seeds; slot clearance reads uncounted; 7 mutants green; contact margin 0.19
+- [GM7 churn refutation](gm7-churn-refutation-2026-11-20.md) — 34b4d7df: deterministic; base fails at 202,203,276,277; predoff 0/300; experiments.patch not appliable

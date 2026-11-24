@@ -35,6 +35,8 @@ Split work into independent capabilities with clear file or component ownership.
 Use parallel agents whenever independent work can shorten delivery.
 Give each agent a concrete result, a scope boundary, relevant paths, and required checks.
 Use separate worktrees for concurrent implementations that could conflict.
+Create new worktrees under `/home/julien/Data/work-dir/TuRTS/`.
+Keep `/home/julien/Projects/TuRTS` as the primary checkout.
 Share a checkout only for clearly separated file ownership or read-only checks.
 Keep shared API and protocol changes under one owner. Publish their contracts before dependent implementations diverge.
 Integrate completed work early on a non-main integration branch.
