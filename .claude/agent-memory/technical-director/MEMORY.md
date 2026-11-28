@@ -22,3 +22,4 @@
 - [L0-CORE review facts](project_l0_core_review.md) — ec88338: FocusAlert unit variant High, post-loop hook too late, shared-type edit points, proof blind spots
 - [A2b1 stop ruling facts](project_slice_a2b1_stop.md) — probe values unpinned, kernel_reference live-fed chain, coverage-count trap, plant (c) test
 - [A1d ruling facts](project_slice_a1d_ruling.md) — (ii) keep conservation.rs; C6 probe run; ledger reads logged catalog; ResMut scan gap; TDI :38
+- [M6 utilities review facts](project_m6_utilities_review.md) — split+own-end duplicate pair, delta_for path untested, scratch build env trap

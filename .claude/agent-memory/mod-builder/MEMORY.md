@@ -7,3 +7,4 @@
 - [MP1 L0-API2 review](mp1-l0-api2-review.md) — column verified; 5 stale l0-raw plants; K8 research arm untested; H15 ruling (2026-11-12)
 - [MP1 L0-API1 review](mp1-l0-api1-review.md) — 0.2.4 packer texts verified; gaps: task id in UNBUILT text, H11 shapes, H7 split (2026-11-12)
 - [MP1 design gate 1](mp1-design-gate1.md) — rev 4 re-gate: 9 of 12 closed; open: alert place/credits stat, RAW on variants (2026-11-12)
+- [Armour formula review](armour-formula-review.md) — no armour upgrade effect, one flat per unit, no combat example in mods/ (2026-11-14)
