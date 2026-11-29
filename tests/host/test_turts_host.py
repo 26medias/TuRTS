@@ -639,7 +639,10 @@ class MatchEnd(HttpCase):
         self.assertEqual(self.request(f"/api/match/{token}")[0], 200)
         self.finish(match)
         self.host.reap()
-        self.assertEqual(self.request(f"/api/match/{token[:-1]}A")[0], 404)
+        # The changed last character must differ from the real one (a token that ends in "A" made this line
+        # ask with the real token: 1 run in 64 failed with 200).
+        altered = token[:-1] + ("A" if token[-1] != "A" else "B")
+        self.assertEqual(self.request(f"/api/match/{altered}")[0], 404)
 
     def test_the_record_of_an_ended_match_is_kept_for_a_while_only(self):
         # Red if the records pile up for ever (memory), or vanish at once (the page could not show its buttons).
