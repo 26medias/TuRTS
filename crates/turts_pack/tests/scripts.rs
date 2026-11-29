@@ -241,7 +241,7 @@ fn an_old_engine_requirement_is_refused_by_the_version_table() {
         "old-api",
         &[(
             "manifest.ron",
-            "engine_api: \"^0.2.19\"",
+            "engine_api: \"^0.2.22\"",
             "engine_api: \"^0.2.18\"",
         )],
     );
@@ -289,7 +289,7 @@ fn the_scripted_victory_rule_parses_and_needs_a_script() {
             ("match.ron", from, scripted),
             (
                 "manifest.ron",
-                "engine_api: \"^0.2.19\"",
+                "engine_api: \"^0.2.22\"",
                 "engine_api: \"^0.2.18\"",
             ),
         ],

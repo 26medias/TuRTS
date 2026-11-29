@@ -860,6 +860,32 @@ class Games(HttpCase):
                            "--game", "one", "B", "b", "b.tar"])
         self.assertEqual([g.name for g in th.Config(self.tmp, self.tmp / "o").games], ["skirmish"])
 
+    def test_an_empty_title_takes_the_title_of_the_package_manifest(self):
+        # Red if the host ignores the manifest `title` (API 0.2.22: the card then shows the game name), if a
+        # title that the operator writes does not win, or if a commented-out title is read.
+        import io
+        import tarfile
+
+        def package(name, manifest):
+            path = self.tmp / f"{name}.tar"
+            data = manifest.encode()
+            with tarfile.open(path, "w") as archive:
+                info = tarfile.TarInfo("manifest.ron")
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+            return path
+
+        titled = package("titled", '(id: "holdfast", title: "Holdfast: the \\"siege\\"", version: "0.1.0")')
+        commented = package("commented", '(id: "x",\n // title: "Old name"\n version: "0.1.0")')
+        plain = package("plain", '(id: "plain", version: "0.1.0")')
+        self.assertEqual(th.Game("a", "", "D", titled).title, 'Holdfast: the "siege"')
+        self.assertEqual(th.Game("b", "", "D", commented).title, "b")
+        self.assertEqual(th.Game("c", "", "D", plain).title, "c")
+        self.assertEqual(th.Game("d", "My Title", "D", titled).title, "My Title")
+        self.assertEqual(th.Game("e", "", "D", self.tmp / "missing.tar").title, "e")
+        args = th.parse_args(["--prepared", str(self.tmp), "--game", "a", "", "First.", str(titled)])
+        self.assertEqual(args.games[0].title, 'Holdfast: the "siege"')
+
     def test_the_landing_page_builds_a_card_with_both_buttons_for_each_game(self):
         # Red if the page does not read the list of games, or does not send the game name with the request.
         text = (ROOT / "scripts/host/landing.html").read_text()

@@ -1396,3 +1396,65 @@ fn notice_and_alert_lifetimes_must_be_above_zero() {
         assert_eq!(stderr.trim_end(), message, "{name}");
     }
 }
+
+// ---- API 0.2.22: the manifest title ----
+
+/// The package `hud3` at `engine_api` with the manifest line `title: <title>,` after the id.
+fn hud3_title_dir(test: &str, engine_api: &str, title: &str) -> PathBuf {
+    let dir = hud3_edited_dir(test, &[]);
+    let path = dir.join("manifest.ron");
+    let text = fs::read_to_string(&path).expect("read the manifest");
+    let text = text
+        .replacen(
+            "engine_api: \"^0.2.3\"",
+            &format!("engine_api: \"{engine_api}\""),
+            1,
+        )
+        .replacen(
+            "id: \"zeta\",",
+            &format!("id: \"zeta\",\n    title: {title},"),
+            1,
+        );
+    fs::write(&path, text).expect("write the manifest");
+    dir
+}
+
+/// Red when `title` is not in the manifest schema (the packer says unknown field), or when it has
+/// no version-table row (a package that says ^0.2.21 packs with a title).
+#[test]
+fn a_manifest_title_packs_at_0_2_22_and_not_below() {
+    let dir = hud3_title_dir("title_new_api", "^0.2.22", "\"Zeta: the Game\"");
+    assert_eq!(pack_stderr(&dir), (Some(0), String::new()));
+    let dir = hud3_title_dir("title_old_api", "^0.2.21", "\"Zeta: the Game\"");
+    let (code, stderr) = pack_stderr(&dir);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(
+        stderr.trim_end(),
+        "zeta/manifest.ron: engine_api: `title` needs engine api 0.2.22; `^0.2.21` admits 0.2.21"
+    );
+}
+
+/// Red when the checks are missing: a title of only spaces, a title of 61 characters and a title
+/// with a control character would reach the menu and the host list. An empty title is no title.
+#[test]
+fn a_manifest_title_must_have_text_and_at_most_60_characters() {
+    let dir = hud3_title_dir("title_empty", "^0.2.22", "\"\"");
+    assert_eq!(pack_stderr(&dir), (Some(0), String::new()));
+    let long = format!("\"{}\"", "x".repeat(61));
+    for (name, title, found) in [
+        ("title_spaces", "\"   \"".to_owned(), 3),
+        ("title_long", long, 61),
+        ("title_control", "\"a\\nb\"".to_owned(), 3),
+    ] {
+        let dir = hud3_title_dir(name, "^0.2.22", &title);
+        let (code, stderr) = pack_stderr(&dir);
+        assert_eq!(code, Some(2), "{name}: {stderr}");
+        assert_eq!(
+            stderr.trim_end(),
+            format!(
+                "zeta/manifest.ron: title: must have some text, at most 60 characters and no control character, found {found} characters"
+            ),
+            "{name}"
+        );
+    }
+}

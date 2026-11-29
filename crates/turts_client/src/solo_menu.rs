@@ -31,6 +31,19 @@ pub struct GameEntry {
     pub path: PathBuf,
     pub id: String,
     pub version: String,
+    /// The `title` of the manifest (API 0.2.22).
+    pub title: Option<String>,
+}
+
+impl GameEntry {
+    /// The name that the menu shows: the manifest title, or the package id and version.
+    pub fn display_name(&self) -> String {
+        self.title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map_or_else(|| format!("{} {}", self.id, self.version), str::to_owned)
+    }
 }
 
 /// The `.tar` files of `dir` that are game packages, by package id. A file that is not a valid
@@ -56,6 +69,7 @@ pub fn scan_games(dir: &Path) -> (Vec<GameEntry>, Vec<String>) {
                 path,
                 id: archive.manifest.id.clone(),
                 version: archive.manifest.version.clone(),
+                title: Some(archive.manifest.title.clone()).filter(|title| !title.is_empty()),
             }),
             Ok(_) => skipped.push(format!(
                 "{}: a library cannot be the root of a match",
@@ -261,7 +275,7 @@ fn rebuild_list(
             }
             for (index, game) in menu.games.iter().enumerate() {
                 list.spawn(label(
-                    format!("{} {}", game.id, game.version),
+                    game.display_name(),
                     20.0,
                     Color::srgb(0.82, 0.86, 0.91),
                 ));
@@ -322,6 +336,7 @@ fn on_menu_button(
             let Some(game) = menu.games.get(index).cloned() else {
                 return;
             };
+            let name = game.display_name();
             let solo = SoloOptions {
                 package: game.path,
                 computer_slot: 1,
@@ -333,7 +348,7 @@ fn on_menu_button(
                 let _ = sender.send(SoloServer::start(&solo, server_bin.as_deref()));
             });
             menu.starting = Some(Mutex::new(receiver));
-            menu.state = MenuState::Starting(format!("{} {}", game.id, game.version));
+            menu.state = MenuState::Starting(name);
         }
     }
 }
@@ -450,6 +465,7 @@ mod tests {
         let ids: Vec<&str> = games.iter().map(|game| game.id.as_str()).collect();
         assert_eq!(ids, ["holdfast", "outpost"]);
         assert_eq!(games[0].version, "0.1.0");
+        assert_eq!(games[0].title.as_deref(), Some("Holdfast"));
         assert_eq!(skipped.len(), 1, "{skipped:?}");
         assert!(skipped[0].contains("broken.tar"), "{skipped:?}");
         let (none, _) = scan_games(&dir.join("absent"));
@@ -458,18 +474,24 @@ mod tests {
 
     #[test]
     fn the_menu_screen_lists_each_game_with_play_and_quit() {
-        let dir = games_folder("screen", &["holdfast", "outpost"]);
+        let dir = games_folder("screen", &["holdfast", "skirmish"]);
         let mut app = menu_app(dir, "/nonexistent/turts_server");
         for _ in 0..4 {
             app.update();
         }
         let content = texts(&mut app);
         assert!(content.contains(&"TuRTS".to_owned()), "{content:?}");
+        // A package with a manifest `title` shows it; a package with none shows its id and version.
+        // Red when the menu shows "holdfast 0.1.0" for the package that has a title.
+        assert!(content.contains(&"Holdfast".to_owned()), "{content:?}");
         assert!(
-            content.contains(&"holdfast 0.1.0".to_owned()),
+            !content.contains(&"holdfast 0.1.0".to_owned()),
             "{content:?}"
         );
-        assert!(content.contains(&"outpost 0.1.0".to_owned()), "{content:?}");
+        assert!(
+            content.contains(&"skirmish 0.2.0".to_owned()),
+            "{content:?}"
+        );
         assert_eq!(
             content
                 .iter()

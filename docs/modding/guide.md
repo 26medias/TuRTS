@@ -58,6 +58,7 @@ Every reference to a thing in your package starts with the package id and a colo
 
     cd mods/mygame
     sed -i 's/^    id: "template",/    id: "mygame",/' manifest.ron
+    sed -i 's/^    title: "Template Game",/    title: "My Game",/' manifest.ron
     grep -rl 'template:' . | xargs sed -i 's/template:/mygame:/g'
     grep -rn 'emplate' .
 
@@ -307,7 +308,7 @@ A long `(allowed: ...)` list in a message is shortened to `(allowed: ...)` in th
 
 What it is for: names the package and lists every file of the game. The packer reads only the files that you list.
 
-Fields: `id` (a-z, 0-9, _), `version`, `kind` (`Game` or `Library`), `engine_api` (a range), `dependencies`, `exports`,
+Fields: `id` (a-z, 0-9, _), `title` (optional, API 0.2.22: the name that the game menu, the lobby and the match host show; 1 to 60 characters; without it they show the id), `version`, `kind` (`Game` or `Library`), `engine_api` (a range), `dependencies`, `exports`,
 `context` (`Server`, `Client`, or `Shared`), `capabilities` (write `[]`; the one known capability is `scripts.server`, see "scripts/"), `license`.
 In `exports` these keys are required, even when empty: `units`, `maps`, `visuals`, `resources`, `nodes`, `production`.
 Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bots`, `scripts`, `visual_effects`, `recipes`,
@@ -316,9 +317,10 @@ Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bot
 ```ron
 (
     id: "template",
+    title: "Template Game",
     version: "0.1.0",
     kind: Game,
-    engine_api: "^0.2.19",
+    engine_api: "^0.2.22",
     dependencies: {},
     exports: (
         units: ["units/hq.ron", "units/worker.ron", "units/barracks.ron", "units/fighter.ron"],
@@ -342,14 +344,17 @@ Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bot
 )
 ```
 
-The template has a script, so it asks for API 0.2.19 and the capability `scripts.server`. A game without a script keeps
-`capabilities: []`, no `scripts` key, and the older `engine_api` that it had.
+The template has a script, so it asks for the capability `scripts.server`; it has a `title`, so it asks for API 0.2.22. A game without a script keeps
+`capabilities: []` and no `scripts` key. A game without a `title` keeps the older `engine_api` that it had.
+
+The match host (`scripts/host/turts_host.py`) takes the title of a game from `--game NAME TITLE DESCRIPTION PACKAGE.tar`; with an empty TITLE it reads
+the `title` of the package.
 
 Likely mistakes and the real messages:
 
     template/manifest.ron: exports.units: exported file `units/hqq.ron` is not in the archive
     manifest.ron: missing field `nodes` at line 20 column 5
-    manifest.ron: unknown field `licence` at line 24 column 5; did you mean `license`? (allowed: id, version, kind, engine_api, dependencies, exports, context, capabilities, license)
+    manifest.ron: unknown field `licence` at line 24 column 5; did you mean `license`? (allowed: id, title, version, kind, engine_api, dependencies, exports, context, capabilities, license)
 
 A `.ron` file that exists but is not listed in `exports` is not an error. The packer prints one warning for it and exits with 0:
 
@@ -1175,6 +1180,8 @@ to write a text for each way to win. Place your widgets where they do not cover 
     template/manifest.ron: capabilities: capability `scripts.server` is requested but `exports.scripts` lists no file
     template/manifest.ron: exports.scripts: script path `scripts/main.txt` must be relative, stay inside the archive, and end with .rn
     template/manifest.ron: engine_api: `exports.scripts` needs engine api 0.2.19; `^0.2.18` admits 0.2.18
+    template/manifest.ron: engine_api: `title` needs engine api 0.2.22; `^0.2.21` admits 0.2.21
+    template/manifest.ron: title: must have some text, at most 60 characters and no control character, found 3 characters
 
 The packer cannot find a misspelled method of `game` (`game.spwan_unit`): that call fails when the script runs, with the list of the methods. The server tells you the same
 error (file, line, tick) in its log and in the stats file, and counts it as a fault.

@@ -41,9 +41,11 @@ fn scratch_package(name: &str, engine_api: &str) -> PathBuf {
     );
     replace_in(
         &root.join("manifest.ron"),
-        "engine_api: \"^0.2.19\"",
+        "engine_api: \"^0.2.22\"",
         &format!("engine_api: \"{engine_api}\""),
     );
+    // The title needs API 0.2.22; these tests are about the weapon and the older requirements.
+    replace_in(&root.join("manifest.ron"), " title: \"Holdfast\",", "");
     // Damage 1 and a slow cooldown: the enemy villager (45 health) lives for the whole job.
     replace_in(
         &root.join("units/base.ron"),

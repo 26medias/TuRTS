@@ -6,6 +6,7 @@ use turts_mod_runtime::resolve::resolve;
 fn manifest(id: &str, kind: PackageKind, dependencies: &[(&str, &str)]) -> Manifest {
     Manifest {
         id: id.to_string(),
+        title: String::new(),
         version: "1.0.0".to_string(),
         kind,
         engine_api: "^0.2.2".to_string(),
