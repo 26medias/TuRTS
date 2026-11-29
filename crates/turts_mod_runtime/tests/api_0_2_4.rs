@@ -589,43 +589,56 @@ raw_case!(
 raw_case!(
     h2_cursor_place,
     "cursors.place",
-    "UI-PLACE",
+    "",
     HUD,
     "cursors.place",
-    &[(
-        HUD,
-        "    cursors: {},",
-        r#"    cursors: {"place": "icon_order_move"},"#
-    )]
+    &[
+        (HUD, "    cursors: {},", r#"    cursors: {"place": "cur"},"#),
+        (
+            ASSETS,
+            "cursors: [])",
+            r#"cursors: [(id: "cur", image: "icon_order_move", hotspot: (0, 0))])"#
+        )
+    ]
 );
 raw_case!(
     h2_cursor_repair,
     "cursors.repair",
-    "UI2-HUD",
+    "",
     HUD,
     "cursors.repair",
-    &[(
-        HUD,
-        "    cursors: {},",
-        r#"    cursors: {"repair": "icon_order_move"},"#
-    )]
+    &[
+        (
+            HUD,
+            "    cursors: {},",
+            r#"    cursors: {"repair": "cur"},"#
+        ),
+        (
+            ASSETS,
+            "cursors: [])",
+            r#"cursors: [(id: "cur", image: "icon_order_move", hotspot: (0, 0))])"#
+        )
+    ]
 );
 raw_case!(
     h2_cursor_rally,
     "cursors.rally",
-    "UI2-HUD",
+    "",
     HUD,
     "cursors.rally",
-    &[(
-        HUD,
-        "    cursors: {},",
-        r#"    cursors: {"rally": "icon_order_move"},"#
-    )]
+    &[
+        (HUD, "    cursors: {},", r#"    cursors: {"rally": "cur"},"#),
+        (
+            ASSETS,
+            "cursors: [])",
+            r#"cursors: [(id: "cur", image: "icon_order_move", hotspot: (0, 0))])"#
+        )
+    ]
 );
 raw_case!(
     h6_alert_kind,
     "alerts.kind",
-    "UI-ALERT",
+    "",
     HUD,
     "alerts.kind",
     &[(
@@ -634,6 +647,34 @@ raw_case!(
         r#"    alerts: [(id: "a", trigger: OwnUnitDamaged, kind: Event, sound: None, text: "t", minimap_ping: false, cooldown: 1.0, priority: 0, coalesce_radius: 0.0)],
 "#
     )]
+);
+raw_case!(
+    h11_world_rally,
+    "world.rally",
+    "",
+    HUD,
+    "world.rally",
+    &[(HUD, WORLD_END, r##"health: "#00ff00"), rally: None),"##)]
+);
+raw_case!(
+    h11_world_progress_bar,
+    "world.progress_bar",
+    "",
+    HUD,
+    "world.progress_bar",
+    &[(
+        HUD,
+        WORLD_END,
+        r##"health: "#00ff00"), progress_bar: None),"##
+    )]
+);
+raw_case!(
+    h11_world_cargo_bar,
+    "world.cargo_bar",
+    "",
+    HUD,
+    "world.cargo_bar",
+    &[(HUD, WORLD_END, r##"health: "#00ff00"), cargo_bar: None),"##)]
 );
 raw_case!(
     h11_world_placement,
@@ -658,7 +699,7 @@ raw_case!(
 raw_case!(
     h12_scale_to_footprint,
     "world.health_bar.scale_to_footprint",
-    "UI2-HUD",
+    "",
     HUD,
     "world.health_bar.scale_to_footprint",
     &[(
@@ -670,7 +711,7 @@ raw_case!(
 raw_case!(
     h24_unit_labels,
     "world.unit_labels",
-    "UI-LABEL",
+    "",
     HUD,
     "world.unit_labels",
     &[(
@@ -1023,7 +1064,7 @@ fn h13_button_font_and_size_are_a_use_but_a_text_font_is_not() {
         let edit: &'static [Edit] = Box::leak(Box::new([(HUD, old, leak(new))]));
         check(&Case {
             feature,
-            owner: "UI2-MC",
+            owner: "",
             file: HUD,
             path,
             edits: edit,
@@ -1044,7 +1085,7 @@ fn h17_placeholder_is_a_use_in_the_edition_0_2_4_only() {
     );
     let case = Case {
         feature: "placeholder {unit}",
-        owner: "UI-ALERT",
+        owner: "",
         file: HUD,
         path: "alerts[0].text",
         edits: Box::leak(Box::new([edit])),
@@ -1053,10 +1094,9 @@ fn h17_placeholder_is_a_use_in_the_edition_0_2_4_only() {
     archive("^0.2.3", &case)
         .content()
         .expect("edition 0.2.3: `{unit}` is text, not a placeholder");
-    assert_eq!(
-        refusal(&archive("^0.2.4", &case), "placeholder").to_string(),
-        "cedar/interface/hud.ron: alerts[0].text: `placeholder {unit}` is not built in this engine build; leave it out until an engine build supports it"
-    );
+    archive("^0.2.4", &case)
+        .content()
+        .expect("edition 0.2.4: `{unit}` is built");
 }
 
 // ---- The control and the bump ----

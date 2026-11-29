@@ -539,9 +539,8 @@ pub(super) fn spawn_widget(
             label,
             action: action_def,
             hotkey_label,
-            // `font` and `size` (API 0.2.4, row H13) are read by `UI2-MC`; until then a button
-            // keeps the tooltip font of 0.2.3.
-            ..
+            font: button_font,
+            size: button_size,
         } => {
             world
                 .entity_mut(id)
@@ -573,11 +572,24 @@ pub(super) fn spawn_widget(
                     item,
                 );
                 if !text.is_empty() {
-                    let font = tooltip::style_font(world, tooltip_style, interface_package);
+                    // `font` and `size` of the button (API 0.2.4, row H13). With none, the label
+                    // keeps the tooltip font at 14 pixels, as in 0.2.3.
+                    let font = button_font
+                        .value()
+                        .as_deref()
+                        .and_then(|font| {
+                            world
+                                .get_resource::<assets::WidgetAssets>()
+                                .and_then(|assets| assets.font(&qualify(interface_package, font)))
+                        })
+                        .unwrap_or_else(|| {
+                            tooltip::style_font(world, tooltip_style, interface_package)
+                        });
+                    let size = button_size.value().map_or(14.0, f32::from);
                     world.entity_mut(id).insert((
                         Text::new(text),
                         TextFont {
-                            font_size: FontSize::Px(14.0),
+                            font_size: FontSize::Px(size),
                             font: FontSource::Handle(font),
                             ..default()
                         },

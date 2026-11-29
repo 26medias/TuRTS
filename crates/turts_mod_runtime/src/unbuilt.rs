@@ -73,8 +73,8 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // (`turts_sim::orders::start`). `ground_rally: ApplyFirst` stays below, with L-RLY.
     // L-MATCH-SRV1: `exports.match` (A2) with `AllSeated(countdown_secs: 0)` and `KeyUnitsLost`.
     // L-LOBBY2-SRV: `AllSeated` above 0, `AllSeatedReady` (M2).
-    // L-MATCH-SIM2: `DisconnectedFor` (M1). `Surrender` (O9) is built: the order forfeits its slot.
-    use_line("DisconnectedFor", "L-MATCH-SIM2"),
+    // L-MATCH-SIM2 is built: `DisconnectedFor` (M1) sets the grace time of the host
+    // (`turts_server::disconnect::install`) and `Surrender` (O9) forfeits its slot.
     // L-CON3: `CancelConstruction` (O2).
     // L-RLY: `SetRally` (O3), `rally` (O7), `ground_rally: ApplyFirst` (U8), smart `Ground` with
     // `needs: Producer` (O6).
@@ -87,20 +87,17 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // UI-ALERT: `alerts[].kind`, `clear_after` (H6), `{unit}` (H17), `focus` (H22).
     // Built (lane audio): `alert_sound_gap_secs` (H20). Built (lane hud): `select_on_click`, `sound_when`, and the triggers
     // `ConstructionComplete`, `InsufficientFunds`, `GathererIdle`.
-    line("alerts.kind", "UI-ALERT"),
-    line("alerts.clear_after", "UI-ALERT"),
-    use_line("placeholder {unit}", "UI-ALERT"),
-    line("alerts.focus", "UI-ALERT"),
+    // `alerts.kind`, `alerts.clear_after`, `{unit}` and `alerts.focus` are built
+    // (`turts_client::feedback`).
     // UI2-CONN: the triggers `SlotDisconnected`, `SlotReconnected` (H4), `Value::Connection`.
     line("AlertTrigger::SlotDisconnected", "UI2-CONN"),
     line("AlertTrigger::SlotReconnected", "UI2-CONN"),
     line("Value::Connection", "UI2-CONN"),
     // UI-PLACE: `world.progress_bar` (H11) and the cursor context `place` (H2). Built (lane hud):
     // `world.placement`, `world.build_area_ring`, `world.gap_ring`, `Predicate::Placing`.
-    line("world.progress_bar", "UI-PLACE"),
-    line("cursors.place", "UI-PLACE"),
-    // UI-LABEL: `world.unit_labels` (H24, errata E10, E22).
-    line("world.unit_labels", "UI-LABEL"),
+    // `world.progress_bar` is built (`turts_client::visuals::bars`).
+    // `cursors.place` is built (`turts_client::widgets::cursor`).
+    // `world.unit_labels` (H24) is built (`turts_client::visuals::labels`).
     // UI-HUD: `role` (H19), `card` (O10), `Value::Supply`, the list sources `ConstructionQueue`,
     // `Sites`, `SelectionTypes`, `Predicate::SupplyShort`, `ItemHas`, the item fields `Role`,
     // `State`, `Paid`, `Refund`, `Badge`. Built (lane hud): `hotkey` (O8) and `Source::Notices`.
@@ -124,11 +121,10 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("ItemField::SupplyChange", "UI2-HUD"),
     line("ItemField::CausesShortage", "UI2-HUD"),
     line("PrimaryField::Cargo", "UI2-HUD"),
-    line("world.cargo_bar", "UI2-HUD"),
-    line("world.health_bar.scale_to_footprint", "UI2-HUD"),
-    line("world.rally", "UI2-HUD"),
-    line("cursors.repair", "UI2-HUD"),
-    line("cursors.rally", "UI2-HUD"),
+    // `world.cargo_bar` is built (`turts_client::visuals::bars`).
+    // `world.health_bar.scale_to_footprint` is built (`turts_client::visuals::health`).
+    // `world.rally` is built (`turts_client::visuals::queued`).
+    // `cursors.repair` and `cursors.rally` are built (`turts_client::widgets::cursor`).
     // L-FX-PRES: `exports.visual_effects` (A3), the visual `effects` with `fire` and `death`
     // (V3, V4), and `world.float_text` (H11). L3 of the review of `L0-API1`: no plan task reads the
     // `float_text` style. Plan 5.3 gives only its `sound` to `FX2`, and the block of `L-FX-PRES`
@@ -141,8 +137,7 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // are built (the audio lane).
     line("world.float_text.sound", "FX2"),
     // UI2-MC: `Button.font`, `Button.size` (H13).
-    line("Button.font", "UI2-MC"),
-    line("Button.size", "UI2-MC"),
+    // `Button.font` and `Button.size` are built (`turts_client::widgets::tree`).
     // PRES-MODELS: `models` (V1), `model` (V2).
 ];
 

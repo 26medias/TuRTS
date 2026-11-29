@@ -10,6 +10,15 @@ use turts_mod_api::ContentId;
 
 use crate::{MatchConfig, Tick, economy::views::WorldView};
 
+/// The `DisconnectedFor(secs: N)` clause of the match file (API 0.2.4, row M1): the seconds that a
+/// human may stay away before the host defeats the slot. It is a world resource only when the
+/// package writes the clause; the host policy reads it (`turts_server::disconnect::install`) and
+/// it then replaces the `disconnect_grace_secs` of `server.ron`. Industry: StarCraft II, Age of
+/// Empires and Warcraft III all let the match rules, not the engine, decide when a player who left
+/// is lost.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisconnectedForSecs(pub u32);
+
 /// Declarative victory data. A team survives while it retains a key unit in each group.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchRules {
