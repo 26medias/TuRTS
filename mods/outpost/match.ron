@@ -1,6 +1,7 @@
 (
-    // Two key groups. A team loses when ANY group has no living unit.
-    victory: Some(LastTeamStanding(defeat: [
+    // The script of the package decides the result (scripts/main.rn: hold the hill for 60 seconds).
+    // The list is the built-in defeat: two key groups. A team loses when ANY group has no living unit.
+    victory: Some(Scripted(defeat: [
         KeyUnitsLost(units: ["outpost:hq"]),
         KeyUnitsLost(units: ["outpost:beacon"]),
     ])),

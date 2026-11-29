@@ -265,6 +265,25 @@ and start it with `--bot 0,mygame:idle,1`. Its one controller finds no squad rul
 On `mods/holdfast` (a map with fog) the Holdfast bot against this side ended at tick 9264 with Defeat for the idle side. Each `--stats` file also makes a private file `<stats path>.sessions.jsonl` next to it. Do not use `--economy-log`
 here: it is about 1 GB for 86 seconds of a match.
 
+**A scripted match.** A package with a script runs it in this mode, with the same ticks. Pace and seed do not change the result: the same package, the same seed
+(`match_seed` in `server.ron`, or the one that the stats file reports) and the same orders end on the same tick with the same outcomes, with the
+clock or with `--max-speed`. Two more fields are in the stats file: `match_seed` and `script` (`calls`, `faults`, `disabled`, `pending_events`, and `errors`: the tick, the kind, the file,
+the line and the text of each fault). `reason` of an outcome that a script gave is `{"Scripted":"hill_held"}`; after three faults it is `"ScriptFault"`.
+`mods/outpost` has the rule "hold the hill for 60 seconds". A bot does not hold the hill by itself, so a hill match needs the side that you test to move a unit there. A command script does
+that (`--command-script`: a JSON list of orders at fixed ticks; unit 4 is the worker of slot 0 and unit 8 the worker of slot 1 on this map). With the idle profile above for both slots:
+
+    [{"tick": 5, "slot": 0, "envelope": {"order": "outpost:order_move", "units": [4], "target": {"Point": {"x": 28.0, "y": 18.0}}, "queue": "Replace", "group": 0}}]
+
+    turts_server "$S/server.ron" --bot 0,outpost:idle,1 --bot 1,outpost:idle,2 --command-script "$S/hill.json" \
+        --max-speed --exit-at-match-end --stats "$S/stats.json"
+    jq -c '{end: .match_end_tick, outcomes: [.match_outcomes[] | [.outcome, .reason]]}' "$S/stats.json"
+
+The result was `{"end":1262,"outcomes":[["Victory",{"Scripted":"hill_held"}],["Defeat",{"Scripted":"hill_held"}]]}`: 5 ticks to give the order, about 100 ticks to walk,
+1,200 ticks (60 seconds) to hold, and the tick of the event. Slot 1 against the same idle side gives the mirror result. The opponent bots of Outpost against each other ended on tick 4664
+for the three seeds that were tried, by a key building (`OpponentsDefeated` and `KeyUnitsLost`); the match with no script ends on tick 4626, and the bounty of the script explains the 38 ticks of difference.
+`docs/measurements/script-runtime.md` has the table. To see the same seed give the same match, give a script that uses `game.random` (for example `game.end_match_reason(game.random(2), "coin")` in a timer)
+and run it with `match_seed: Some(1)` and `Some(3)`: the winner differs between the seeds, and not between two runs of one seed.
+
 ---
 
 # Reference: one section for each file kind
@@ -721,8 +740,8 @@ A player who surrenders (see "orders/"), or who is away from a match of two huma
 units of that slot no longer keep the team alive. The last team standing wins. `DisconnectedFor(secs: N)` in the package is not built:
 the packer refuses it, and the host's grace time is the rule that runs.
 `victory: Some(Scripted(defeat: [...]))` (API 0.2.19) takes the same clauses and needs `exports.scripts`: a script
-decides the outcomes. An empty list has no built-in defeat and no built-in end. The server runs scripts from the next engine step
-(see "scripts/"); today the packer reads and checks the rule only. `mods/outpost/match.ron` has two groups: lose your Headquarters or your Signal beacon and you lose.
+decides the outcomes (see "scripts/", "How a script ends the match"). An empty list has no built-in defeat and no built-in end.
+`mods/outpost/match.ron` has two groups: lose your Headquarters or your Signal beacon and you lose.
 A unit that is still a building site does not count. A unit in a group needs `health`.
 
 ```ron
@@ -843,25 +862,38 @@ The first two messages say that the effect must be in a file that `exports.visua
 
 ## scripts/
 
-What it is for: rules that data cannot say: a timer, a bounty, a wave of units, a score that wins the match. A script is the last
-resort. Use the data files first (section 5.1 of the specification: definitions, then composition, then scripts).
+What it is for: rules that data cannot say: a timer, a bounty, a wave of units, a score that wins the match, a text that
+changes. A script is the last resort. Use the data files first (section 5.1 of the specification: definitions, then composition,
+then scripts).
 
-**The server runs scripts from the next engine step.** Today `turts-pack` compiles the script files and checks the entry points; nothing
-runs a script yet. What follows is the language surface and the limits that the packer and the script runtime already have.
+**The server runs the scripts of the Game package during the match** (API 0.2.19). The browser does not run them. A player sees what a
+script does through the game: units, balances, message lines, objective lines and the result.
 
-Files: `exports.scripts` lists files that end with `.rn` (API 0.2.19). A package has at most 16 script files and 256 KiB of script
+Files: `exports.scripts` lists files that end with `.rn`. A package has at most 16 script files and 256 KiB of script
 source. Only a Game package has scripts. The manifest needs the capability `"scripts.server"` when it lists scripts, and lists scripts when it
-asks for the capability. Scripts run on the server only: the browser downloads the files (they are in the archive hash) and does not run them.
-The scripts are public. Do not put a secret in one.
+asks for the capability. The browser downloads the files (they are in the archive hash) and does not run them.
+The scripts are public. Do not put a secret in one. A compile error in a script stops the server before the match starts:
+`turts_server` prints the file and the line, and exits with 1.
 
 The language is Rune. All files of a package share one namespace: a `pub fn` of one file is a function of the others. Write two entry points:
 
-    pub fn init(game)                       // runs once, before the first tick. It returns the state.
+    pub fn init(game)                       // runs once, in the first tick of the match. It returns the state.
     pub fn on_events(state, game, events)   // runs in each tick that has events. It returns the state.
 
 The state is plain data: integers, floats, bools, strings, lists and objects (`#{ wave: 0 }`). It is at most 64 levels deep, 100,000 nodes, and
 1 MiB. A value of another kind (the `game` value, `Some(1)`, a tuple, a character) in the state is an error. The engine keeps the state
-between calls. Do not rely on the order of the keys of an object.
+between calls. Do not rely on the order of the keys of an object. Keep a count in a list or in a named field.
+
+**When a call runs.** The match runs in ticks (20 in each second at the default rate). Tick 1 is the first tick.
+
+1. `init(game)` runs in tick 1, before anything else of that tick. Its queries see the start of the match.
+2. A tick ends, and the engine collects its events. In the next tick `on_events` gets them (the events of tick 4 reach the script in tick 5).
+   The script does not run in a tick that has no event.
+3. The operations of a call are applied in the same tick, before the orders of the players and of the computer. A refusal comes back as the
+   event `operation_refused` in the next batch.
+4. Queries read the state at the end of the tick before. A unit that a call spawns is not in the answer of a query of the same call.
+
+When the match is over, the script does not run again.
 
 ```rune
 pub fn init(game) {
@@ -887,60 +919,105 @@ pub fn on_events(state, game, events) {
 }
 ```
 
-This is `mods/template/scripts/main.rn`. The language has `let`, `if`, `match`, `for`, `while`, `loop`, functions, closures, template strings, `Option` (`Some`,
-`None`), `Result` (`Ok`, `Err`), lists, objects, tuples, characters and iterators. Write a macro with its full path: `std::panic!("text")`,
+This is the core of `mods/template/scripts/main.rn`. `mods/outpost/scripts/main.rn` is a longer one: a hill to hold, an objective line,
+a wave message and a bounty. The language has `let`, `if`, `match`, `for`, `while`, `loop`, functions, closures, template strings, `Option` (`Some`,
+`None`), `Result` (`Ok`, `Err`), lists, objects, tuples, characters and iterators. `+=` and `-=` work on a field (`state.wave += 1`) but not on a list item: write `state.inside[i] = state.inside[i] + 1`. Write a macro with its full path: `std::panic!("text")`,
 `std::fmt::format!("{}", x)`, `std::test::assert!(x)`. The language has no `HashMap` or `HashSet` (their order changes between runs), and no file,
 clock, network, environment, process or print function. The packer refuses a script that names one of them.
 
-**Events.** `events` is a list of objects. Each has `kind` and these fields. A missing id or slot is `-1`. The events of one tick happen at the same time:
-their order has no game meaning. Do not give a prize for "the first event in the list".
+**Events.** `events` is a list of objects. Each has `kind` and these fields. A missing id or slot is `-1` (for example `killer_slot` when no unit
+killed the unit). The events of one tick happen at the same time: their order has no game meaning. Do not give a prize for "the first event in the list".
+Ids of units, slots and nodes are integers. Content ids are texts (`"outpost:lancer"`).
 
-| `kind` | Fields |
+| `kind` | Fields | When |
+| --- | --- | --- |
+| `match_started` | `tick` | Tick 1 (it reaches the script in tick 2). |
+| `unit_spawned` | `unit`, `type`, `owner` | A unit appears: a map unit, a produced unit, a building site, `spawn_unit`. |
+| `unit_destroyed` | `unit`, `type`, `owner`, `cause`, `killer_unit`, `killer_slot` | `cause` is `"killed"`, `"removed"` or `"cancelled_construction"`. `killer_slot` is the owner of the unit that killed it. |
+| `production_completed` | `producer`, `recipe`, `output_unit`, `owner` | A produced unit is out. |
+| `construction_completed` | `unit`, `type`, `owner` | A building site is finished. |
+| `research_completed` | `research`, `owner` | A technology is finished. |
+| `node_depleted` | `node`, `type` | A resource node has nothing left. |
+| `outcome_changed` | `slot`, `outcome`, `reason` | `outcome` is `"victory"`, `"defeat"` or `"draw"`. `reason` is `"key_units_lost"`, `"opponents_defeated"`, `"surrendered"`, `"disconnected"`, `"script_fault"`, or the reason key that a script gave. |
+| `timer` | `id` | A timer is due. |
+| `area_entered`, `area_left` | `area`, `unit`, `type`, `owner` | A unit comes into an area, or leaves it (also when it dies). |
+| `operation_refused` | `index`, `tick`, `reason` | An operation of an earlier call was refused. `index` counts the operations of that call from 0. |
+
+One call gets at most 1,024 events. Events above that wait for the next tick, in order. Events are never dropped, except in one case: when more than
+65,536 events wait, the call is a fault (see "Limits") and the waiting events are dropped.
+
+**Queries** read the whole match (no fog). `over_budget` is one reason of an `Err`; the others name what was not found.
+`tick`, `seconds` and `random` return a plain value. Every other query returns `Ok(value)` or `Err("reason")`. An `Err` is not an error of the script: handle it (`match`, `unwrap_or`, `unwrap` when you know that the answer exists). A call can make 64 queries, look at 4,096 units and get 1,024 rows.
+
+| Query | Answer |
 | --- | --- |
-| `match_started` | `tick` |
-| `unit_spawned` | `unit`, `type`, `owner` |
-| `unit_destroyed` | `unit`, `type`, `owner`, `cause`, `killer_unit`, `killer_slot` |
-| `production_completed` | `producer`, `recipe`, `output_unit`, `owner` |
-| `construction_completed` | `unit`, `type`, `owner` |
-| `research_completed` | `research`, `owner` |
-| `node_depleted` | `node`, `type` |
-| `outcome_changed` | `slot`, `outcome` (`"victory"`, `"defeat"`, `"draw"`), `reason` |
-| `timer` | `id` |
-| `area_entered`, `area_left` | `area`, `unit`, `type`, `owner` |
-| `operation_refused` | `index`, `tick`, `reason` |
+| `game.tick()`, `game.seconds()` | The tick and the time in seconds. A script can count ticks with a timer instead. |
+| `game.random(n)` | A whole number from `0` to `n - 1`. It comes from the seed of the match. Use no other source. |
+| `game.slots()` | A list with `#{ slot, team, outcome, controller }` for each slot. `outcome` is `"undecided"`, `"victory"`, `"defeat"` or `"draw"`. `controller` is `"human"`, `"computer"` or `"empty"`. |
+| `game.balance(slot, resource)` | What the slot can spend: the amount on hand minus the amount that waiting work holds. Errors: `unknown_slot`, `unknown_resource`. |
+| `game.count_units(owner, type, area)` | A count. `-1`, `""` and `""` mean any. An area is a registered id or a shape (`#{ circle: [x, y, r] }`). |
+| `game.units(filter, page)` | One page of at most 64 rows `#{ id, type, owner, position: [x, y], health }`, in order of unit id. A filter is `#{ owner: 1, type: "pack:unit", area: "hill" }`; each key is optional. `page` counts from 0. |
+| `game.unit(id)` | One row, or `Err("unknown_unit")`. `health` is `-1` for a unit with no health. |
+| `game.node(id)` | `#{ id, type, position, remaining }`, or `Err("unknown_node")`. |
 
-One call gets at most 1,024 events.
-
-**Queries** read the whole match (no fog). Each returns `Ok(value)` or `Err("reason")`; `over_budget` is one reason; the others name what was not found (for example `unknown_unit`). An `Err` is not an error of the script: handle it (`match`, `unwrap_or`). A call can make 64 queries, look at 4,096 units and get 1,024 rows.
-
-- `game.tick()`, `game.seconds()`: the tick and the time. 20 ticks make 1 second at the default tick rate.
-- `game.random(n)`: a number from `0` to `n - 1`. It comes from the seed of the match. Use no other source.
-- `game.slots()`: a list of `#{ slot, team, outcome, controller }` (`"human"`, `"computer"`, `"empty"`).
-- `game.balance(slot, resource)`, `game.count_units(owner, type, area)` (`-1`, `""`, `""` mean any; an area is a registered id or a shape),
-  `game.units(filter, page)` (a filter is `#{ owner: 1, type: "pack:unit", area: "hill" }`; a page has at most 64 rows),
-  `game.unit(id)` (`#{ id, type, owner, position: [x, y], health }`), `game.node(id)` (`#{ id, type, position, remaining }`).
+A count or a page that looks at more units than the budget allows gives `Err("over_budget")`. A filter with an owner or a type looks only at
+the units of that owner or type. An area id that no call registered gives `Err("unknown_area")`. A filter with an unknown key stops the call with an error.
+Units include a building that is still a site.
 
 **Operations** change the game. The script gets no answer: the engine checks each operation, applies it or refuses it, and a refusal comes back as the event
 `operation_refused` in the next batch. A call can make 256 operations; the next ones are refused with the reason `over_cap`.
 
-| Call | Meaning |
-| --- | --- |
-| `spawn_unit(type, owner, [x, y])`, `remove_unit(unit)` | Add a unit. Remove a unit. |
-| `damage(unit, amount)`, `heal(unit, amount)` | Change health. |
-| `add_balance(slot, resource, amount)` | Change a balance. |
-| `set_outcome(slot, "victory" or "defeat", reason)` | Decide one slot. |
-| `end_match(winning_team)`, `end_match_draw()` | End the match. |
-| `order(units, order, target)` | A target is `-1` (none), a unit id, or `[x, y]`. |
-| `message(slots, text, seconds)`, `set_objective(slots, id, text, "active", "done" or "failed")` | Text for the screen of those slots. |
-| `set_timer(id, ticks, repeat)`, `cancel_timer(id)` | A timer gives the event `timer`. |
-| `register_area(id, #{ circle: [x, y, radius] })`, `register_area(id, #{ rect: [min_x, min_y, max_x, max_y] })`, `remove_area(id)` | The engine tests the areas and gives `area_entered` and `area_left`. Do not test each unit in the script. |
-| `change_owner(units, slot)`, `damage_area(area, amount)`, `remove_units(filter)`, `order_units(filter, order, target)` | The same for the units of a filter or an area. |
+| Call | Meaning | Reasons of a refusal |
+| --- | --- | --- |
+| `spawn_unit(type, owner, [x, y])` | A unit appears at the point, or at the nearest free place within 8 m. It costs nothing. | `unknown_type`, `bad_slot`, `bad_position`, `no_free_place` |
+| `remove_unit(unit)` | The unit leaves the match (`cause` `"removed"`). | `unknown_unit`, `spawned_this_tick` |
+| `damage(unit, amount)`, `heal(unit, amount)` | Change health. Damage can destroy (`cause` `"killed"`, `killer_slot` `-1`). Heal stops at the maximum. | `unknown_unit`, `no_health`, `amount_out_of_range` |
+| `add_balance(slot, resource, amount)` | Add to a balance. A negative amount takes away, never below 0 and never from what waiting work holds. | `unknown_resource`, `bad_slot`, `overflow` |
+| `set_outcome(slot, "victory" or "defeat", key)` | Decide one slot. `key` is 1 to 24 characters of `a-z`, `0-9` and `_`. The result screen shows it. The match ends when every slot that is played has an outcome. | `not_scripted`, `outcome_final`, `match_over`, `not_participant`, `bad_reason_key` |
+| `end_match(team)`, `end_match_reason(team, key)`, `end_match_draw()` | Victory for each slot of the team, Defeat for each other slot that is not decided. `end_match` gives the key `end_match`; `end_match_draw` gives a Draw with the key `draw`. | the same, and `unknown_team` |
+| `order(units, order, target)` | The units get the order as if their owner sent it: the same checks, and the fog of the owner. A target is `-1` (none), a unit id, or `[x, y]`. An order that needs another kind of target (a building site, a node) is not possible from a script. A list of units of two owners makes one command for each owner. | `unknown_unit`, `unknown_order`, `target_invalid`, `not_owner`, and the other reasons of an order (the refusal comes back only when every unit was refused) |
+| `message(slots, text, seconds)` | A line on the screen of those slots for that time (1 to 3600 seconds). `text` has 1 to 200 characters. A slot keeps its newest 8 messages. | `text_too_long`, `empty_text`, `amount_out_of_range`, `bad_slot` |
+| `set_objective(slots, id, text, state)` | An objective line. `state` is `"active"`, `"done"` or `"failed"`. The same `id` replaces the line. A slot has at most 8 objectives. | `too_many_objectives`, `text_too_long`, `empty_text`, `bad_id` |
+| `set_timer(id, ticks, repeat)`, `cancel_timer(id)` | A timer gives the event `timer` after `ticks` ticks (1 or more), once or every `ticks` ticks. The same `id` replaces the timer. At most 256 timers. | `too_many_timers`, `unknown_timer`, `amount_out_of_range`, `bad_id` |
+| `register_area(id, #{ circle: [x, y, radius] })`, `register_area(id, #{ rect: [min_x, min_y, max_x, max_y] })`, `remove_area(id)` | The engine tests the areas in each tick and gives `area_entered` and `area_left`. Do not test each unit in the script. At most 64 areas. A new area with an old id starts with no unit inside. | `too_many_areas`, `unknown_area`, `bad_shape`, `bad_id` |
+| `change_owner(units, slot)`, `damage_area(area, amount)`, `remove_units(filter)`, `order_units(filter, order, target)` | The same for the units of a list, an area or a filter. A form that matches more than 1,024 units changes nothing. | `too_many_units`, `unknown_area`, `unknown_type` |
 
 A wrong argument (a number where the call needs text, an unknown key in a filter, a text longer than 1,024 bytes) stops the call with an error that names the call and the line.
+The names of an order, a unit and a resource are content ids with the package name (`"template:order_move"`).
+
+**How a script ends the match.** The match ends by its own rule, or by a script. In `match.ron`, `victory: Some(Scripted(defeat: [...]))` gives the script the power
+to decide: with another rule, `set_outcome` and the end calls are refused with `not_scripted`. A `Scripted` rule with a list of
+`KeyUnitsLost` groups also keeps the built-in defeat of `LastTeamStanding`: a team that loses a whole group is defeated, and the match ends when one team is left.
+Use the list for rules such as "lose your Headquarters and you lose". With an empty list (`Scripted(defeat: [])`) only the script ends the match: write the end
+calls, or the match runs for ever (a fault also ends it, see below).
 
 **Limits of one call.** A call has 4,000 instructions and 40 more for each event in the batch (44,960 for 1,024 events), 16 MiB of memory growth, 256
-operations, and the query limits above. The template script used 19 instructions for each event in the measured batch (1,024 events, half of them kills). When a call passes a limit, or returns a state that is not plain data, it
-is a fault: the operations of the call are dropped and the state stays as it was before the call. The third fault switches the script off for the match.
+operations, and the query limits above. The template script used 19 instructions for each event in the measured batch (1,024 events, half of them kills). A text is at most 1,024 bytes.
+
+**Faults.** A call that passes a limit, stops with an error (a wrong type, an `unwrap` of an `Err`, a wrong argument), or returns a state that is not plain data is
+a fault. The operations of the call are dropped and the state stays as it was before the call. The server writes the fault to its log and to the `--stats` file
+(`script.errors`: the tick, the kind, the file, the line and the text). The third fault switches the script off for the match: each slot gets the message
+"The game rules stopped: script error". When the rule is `Scripted` with no built-in defeat, the match ends as a Draw for each slot that is not decided (reason `ScriptFault`);
+with another rule the match goes on by that rule. A match never runs with no way to end. A script that faults at the start of a call of `init` is called again in the next tick; three faults of `init` also switch it off.
+
+**The seed.** `game.random` takes its numbers from the seed of the match. `server.ron` can set `match_seed: Some(42)`; without it the server draws a seed and writes it to
+the `--stats` file as `match_seed`. The same package, the same seed and the same orders give the same match, paced or with `--max-speed`. The script has no other source of change: no clock, no file, no order of keys.
+`--script-log PATH` writes one line for each call of the script with the identity `Script` and the operations of the call, so that a test can replay a scripted match.
+
+**Messages and objectives on the screen.** The engine shows no text from a script by itself. Put two list widgets in the HUD (`interface/hud.ron`): `List(source: Messages, ...)`
+shows the message lines of the own slot, the newest first, and `List(source: Objectives, ...)` shows the objective lines, in the order of their first `set_objective`. Each row has
+`Item(Name)`, `Item(Title)` and `Item(Body)` (all three hold the text) and, for an objective, `Item(State)` (`Active`, `Done` or `Failed`). A slot sees only its own lines.
+A line is shown as text and nothing else.
+
+```ron
+(id: "script_messages", at: Some((anchor: TopRight, offset: (-16.0, 46.0), pivot: None)), size: (w: Px(420.0), h: Px(66.0)),
+    widget: List(source: Messages, direction: Vertical, gap: 2, max_items: 3, item: (id: "script_message_line", size: (w: Fill, h: Px(20.0)),
+        widget: Text(text: Item(Body), font: None, size: 14, colour: "#ffffff", align: Right, wrap: false)))),
+```
+
+The result screen shows the reason of a script result: `Bind(OutcomeReason)` reads the key with a capital and spaces (`hill_held` reads `Hill held`), and `ScriptFault`
+reads `Script error`. `Predicate OutcomeScriptKeyIs("hill_held")` is true for the own slot when a script ended the match with that key, and `OutcomeReasonIs(ScriptFault)` after three faults. Use them
+to write a text for each way to win. Place your widgets where they do not cover the ground that a player clicks: the top edge is a good place.
 
 **Packer errors.** `turts-pack` compiles the files and runs nothing. It exits with 2 and writes no archive.
 
@@ -952,7 +1029,8 @@ is a fault: the operations of the call are dropped and the state stays as it was
     template/manifest.ron: exports.scripts: script path `scripts/main.txt` must be relative, stay inside the archive, and end with .rn
     template/manifest.ron: engine_api: `exports.scripts` needs engine api 0.2.19; `^0.2.18` admits 0.2.18
 
-The packer cannot find a misspelled method of `game` (`game.spwan_unit`): that call fails when the script runs, with the list of the methods.
+The packer cannot find a misspelled method of `game` (`game.spwan_unit`): that call fails when the script runs, with the list of the methods. The server tells you the same
+error (file, line, tick) in its log and in the stats file, and counts it as a fault.
 
 ## 9. The mistakes a new modder makes
 
@@ -986,6 +1064,9 @@ The newest API is `ENGINE_API_VERSION`.
 - **Two resources.** Ore becomes credits. Crystal becomes gems. Archers and Riders cost gems. The crystal nodes are in the middle of the map.
 - **Three fighting units in a triangle.** Lancer beats Rider, Rider beats Archer, Archer beats Lancer (damage 2 times).
 - **A second key building.** You lose when you lose your Headquarters or your Signal beacon.
+- **A script** (`scripts/main.rn`). A team that has a unit in the circle in the middle of the map, with no enemy unit in it, for 60 seconds wins ("Hill held"). An objective line
+  shows the hold time, a message line comes every 75 seconds, and a kill pays a bounty. The two key buildings stay the built-in defeat of `match.ron` (`Scripted(defeat: [...])`).
+  The HUD has the two list widgets for the lines (`script_objectives`, `script_messages`).
 
 To add a second resource, change these files (the packer then finds a missing one, because each is a reference):
 

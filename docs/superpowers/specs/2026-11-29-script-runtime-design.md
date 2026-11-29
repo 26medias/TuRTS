@@ -450,3 +450,48 @@ ascending id) after `Collect`; call `gameops::script_fault(world)` (or queue `Ga
 third fault. `CommittedTick` is unchanged. `Notices` holds the messages and objectives of each slot; the
 wire is step 5. The wire maps `Scripted` and `ScriptFault` to an existing reason until 14.8 is built
 (`turts_server/src/export_match.rs`).
+
+### 14.13 Build record of steps 4 to 6 (host, wire and HUD, proof game)
+
+Built on branch `lane/script-host`. Each line is a point where the design was wrong against the code, or silent, and the
+smallest correct choice that stays inside the intent.
+
+- **A-6. The reason key of `end_match`.** 14.5 says `end_match(team)` gives Victory and Defeat, and the proof game needs the reason key
+  `hill_held` on the result screen. The simulation fixed the key `end_match`. Added: `end_match_reason(team, key)` in the
+  script surface, `Operation::EndMatch { reason }` (empty = the default key) and `GameOp::EndMatch { reason: Option<String> }`
+  (serde default). `end_match(team)` is unchanged.
+- **A-7. The refusal events come from two places.** The simulation already builds `operation_refused` from `GameOpResults`
+  (`gameops/events.rs`), with the index in the simulation batch. The host drops an operation that it cannot convert (an unknown unit
+  in `order`, a bad reason key) and the runtime drops an operation past 256 (`over_cap`); so the two indexes differ. The host keeps the map
+  from the simulation index to the index that the script counted (`script_host.rs: last_map`) and turns the refusals that it made
+  itself into events of the next batch. Industry: StarCraft 2 and Warcraft 3 report an action by the call, not by its place in a queue.
+- **A-8. The replay of a script has its own log, not a record of the economy log.** 14.7 asks for a log identity. The economy log
+  (`turts_audit::EconomyLogRecord`) has strict validators for every record kind; a record of a game operation there needs a new rule in
+  each of them. The script has `--script-log PATH`: one JSON record for each call, `identity: "Script"`, tick, call, event count and the
+  converted `GameOp` list. `ScriptExecutionMode` is `Live`, `RecordedOperations` (no script is compiled; the recorded operations of each tick are
+  queued) and `RegenerateAndCompare` (the script runs and its operations are compared; the first difference is `replay_error` in the status). The state
+  of every tick is compared with the audit state of the simulation (A9). The join time of a human is an input of `slots()`: a replay must
+  claim the slot at the same tick (the test does), and another join time is found by the comparison.
+- **A-9. Notices in the completed world.** The wire writers read one value, the completed `WorldView`. The notices are a field of it
+  (`notices: Option<Arc<Notices>>`, `serde(skip)`, outside the equality: a transport cache like `terrain`), so no audited state changes. `Notices`
+  keeps `changed_at` for each slot. A snapshot holds `Some` only when the slot has a line. A delta holds the whole state of the slot, only in the
+  tick in which it changed (also when the last message ran out, as an empty `Some`). A baseline diff of the visibility path sends an
+  empty `Some` when the new baseline has none. The slot filter is the index of the slot (A17).
+- **A-10. One API version.** The two HUD sources, the predicate and the new outcome reason belong to API 0.2.19 (the version of `scripts`): that
+  version is not released as a separate step. `ReasonKey` moved to `turts_mod_api`, so the simulation and the wire share one `Copy` type. The wire reason is
+  `Scripted(ReasonKey)` and `ScriptFault`, appended to the enum so that the old reasons keep their postcard index. Protocol 12.
+- **A-11. The predicate for a script key is a new predicate.** `OutcomeReasonKind` is `Copy` and cannot hold a key. Added
+  `Predicate::OutcomeScriptKeyIs(String)` and `OutcomeReasonKind::ScriptFault`. `Bind(OutcomeReason)` shows the key with a capital and spaces.
+- **A-12. Queries.** They read the completed world of the tick before. The candidate budget counts the units that the query looks at after it
+  has used the owner list or the type list (one index for each call). A query for an area id that no call registered is `unknown_area`.
+  In Rune, every query except `tick`, `seconds` and `random` returns a `Result` (`slots()` too). `health` is -1 for a unit with no health. `balance` is what the slot
+  can spend (on hand minus held).
+- **A-13. `order` targets.** Version 1 has the targets none, a point and a unit. An order that needs a content or a node target is not possible
+  from a script.
+- **A-14. Seed and stats.** `server.ron` has `match_seed: Option<u64>`. The stats file has `match_seed` and a `script` object (calls, faults, disabled,
+  pending events, the newest 16 errors with tick, kind, file, line and text, `replay_error`). A reader that parses JSON numbers as doubles loses the low
+  digits of a seed above 2^53: read it as an integer (`jq` 1.7 keeps it; the server log line has the exact text).
+- **A-15. When `init` runs and a fault of `init`.** `init` runs in tick 1 (the first script step), before any event. A fault of `init` leaves the
+  runtime with no state; the host calls `init` again in the next tick, and the third fault switches the script off. A queue past 65,536 events counts as
+  one fault and is cleared.
+- **Language limit found by the proof game.** Rune refuses `list[i] += 1` ("Unsupported binary expression"); the guide says so.

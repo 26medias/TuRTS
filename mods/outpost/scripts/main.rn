@@ -1,0 +1,140 @@
+// The rules of Outpost that data cannot say (docs/modding/guide.md, "scripts/").
+//
+// 1. Hold the hill: a circle in the middle of the map. A team that has a unit in it, with no enemy
+//    unit in it, for 60 seconds in a row wins. The result screen says "Hill held".
+// 2. An objective line shows the hold time.
+// 3. A wave message every 75 seconds.
+// 4. A bounty: the slot of a unit that kills an enemy unit gets credits.
+//
+// The two key buildings (Headquarters and Signal beacon) stay a rule of match.ron: a team that loses
+// one of them is defeated, and the match ends by that rule.
+
+// The hill. The map is 56 by 36, so its middle is (28, 18).
+fn hill_shape() {
+    #{ circle: [28.0, 18.0, 5.0] }
+}
+
+// 60 checks, one each second, in a row.
+fn hold_seconds() {
+    60
+}
+
+pub fn init(game) {
+    game.register_area("hill", hill_shape());
+    game.set_timer("hill_second", 20, true);
+    game.set_timer("wave", 20 * 75, true);
+    // The team of each slot, by slot number. inside[slot] counts the units of that slot in the hill.
+    let teams = [];
+    for slot in game.slots().unwrap() {
+        teams.push(slot.team);
+    }
+    #{ teams: teams, inside: [0, 0], holder: -1, held: 0, wave: 0 }
+}
+
+pub fn on_events(state, game, events) {
+    for e in events {
+        match e.kind {
+            "match_started" => {
+                game.message([0, 1], "Hold the hill in the middle of the map for 60 seconds to win.", 12);
+                show_hill(state, game);
+            }
+            "area_entered" if e.area == "hill" => {
+                state.inside[e.owner] = state.inside[e.owner] + 1;
+            }
+            "area_left" if e.area == "hill" => {
+                state.inside[e.owner] = state.inside[e.owner] - 1;
+            }
+            "timer" if e.id == "hill_second" => {
+                hill_second(state, game);
+            }
+            "timer" if e.id == "wave" => {
+                state.wave += 1;
+                game.message([0, 1], `Wave ${state.wave}: the hill is open. Hold it for 60 seconds to win.`, 8);
+            }
+            "unit_destroyed" if e.killer_slot >= 0 && e.killer_slot != e.owner => {
+                let bounty = bounty_for(e.type);
+                if bounty > 0 {
+                    game.add_balance(e.killer_slot, "outpost:credits", bounty);
+                }
+            }
+            _ => {}
+        }
+    }
+    state
+}
+
+// Credits for a kill: 10 for a fighting unit, 5 for a worker, nothing for a building.
+fn bounty_for(unit_type) {
+    if unit_type == "outpost:lancer" || unit_type == "outpost:archer" || unit_type == "outpost:rider" {
+        10
+    } else if unit_type == "outpost:worker" {
+        5
+    } else {
+        0
+    }
+}
+
+// The team that holds the hill: its number, -1 when no unit is in the hill, -2 when units of
+// two teams are in it.
+fn hill_holder(state) {
+    let holder = -1;
+    let slot = 0;
+    while slot < state.teams.len() {
+        if state.inside[slot] > 0 {
+            let team = state.teams[slot];
+            if holder == -1 {
+                holder = team;
+            } else if holder != team {
+                return -2;
+            }
+        }
+        slot += 1;
+    }
+    holder
+}
+
+// Once a second: count the seconds of a team that holds the hill, and end the match at 60.
+fn hill_second(state, game) {
+    let holder = hill_holder(state);
+    if holder >= 0 {
+        if holder == state.holder {
+            state.held += 1;
+        } else {
+            state.held = 1;
+        }
+    } else {
+        state.held = 0;
+    }
+    state.holder = holder;
+    if state.held >= hold_seconds() {
+        let slot = 0;
+        while slot < state.teams.len() {
+            if state.teams[slot] == holder {
+                game.set_objective([slot], "hill", "You held the hill for 60 seconds", "done");
+            } else {
+                game.set_objective([slot], "hill", "The enemy held the hill for 60 seconds", "failed");
+            }
+            slot += 1;
+        }
+        game.end_match_reason(holder, "hill_held");
+    } else {
+        show_hill(state, game);
+    }
+}
+
+// One objective line for each slot. The engine drops a line that does not change.
+fn show_hill(state, game) {
+    let slot = 0;
+    while slot < state.teams.len() {
+        let text = "Hold the hill for 60 seconds";
+        if state.holder == -2 {
+            text = "The hill is contested";
+        } else if state.holder >= 0 && state.holder == state.teams[slot] {
+            text = `You hold the hill: ${state.held} / 60 s`;
+        } else if state.holder >= 0 {
+            text = `The enemy holds the hill: ${state.held} / 60 s`;
+        }
+        game.set_objective([slot], "hill", text, "active");
+        slot += 1;
+    }
+}
