@@ -742,8 +742,11 @@ A package that writes one of them needs `engine_api: "^0.2.21"`. Messages:
     minimap_ping: false, cooldown: 4.0, priority: 8, coalesce_radius: 0.0),
 ```
 
-A `Format` text keeps its words as you write them. `Format("{0}: {1}", [Item(Name), Item(Reason)])` shows `Crossbowman:` when
-the reason is empty, so write a text that reads well with an empty value.
+A `Format` text keeps its words as you write them, with one rule for an empty value at an edge. When the first or the last value of
+the list is empty, the engine takes away the spaces and the separator characters (`: ; , - – — · | /` and a new line) that stand next to it at
+the end of the text. `Format("{0}: {1}", [Item(Name), Item(Reason)])` shows `Crossbowman`, not `Crossbowman:`, when the reason is
+empty, and `Crossbowman: Not enough credits` when it is not. A value in the middle of the text is never removed, so
+`Format("{0} [{1}] {2}", ...)` with an empty `{1}` still shows `[]`: put a value that can be empty at the start or at the end.
 
 **The packer does not check these. It exits with 0:** a missing result box, the colours of `slot_colours`, `light` and `world`,
 and a widget that is hidden for ever. Open the game and look.

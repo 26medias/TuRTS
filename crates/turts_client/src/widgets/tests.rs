@@ -845,7 +845,8 @@ fn grid_item_tooltips_inherit_context_and_template_tooltips_override_it() {
             .get::<primitives::WidgetTooltip>(move_button)
             .unwrap()
             .0,
-        "Move | M | Move description | "
+        // The reason is empty: the separator before it goes (the rule of `format_value`).
+        "Move | M | Move description"
     );
     assert_eq!(
         world
