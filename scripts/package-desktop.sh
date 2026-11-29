@@ -20,7 +20,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GAMES=(holdfast outpost)
+source "$ROOT/scripts/package_lib.sh"
 
 usage() {
     echo "usage: scripts/package-desktop.sh OUT_DIR [--no-build]" >&2
@@ -55,14 +55,7 @@ done
 mkdir -p "$OUT/games"
 install -m 0755 "$TARGET/release/turts_client" "$OUT/turts_client"
 install -m 0755 "$TARGET/release/turts_server" "$OUT/turts_server"
-
-SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/turts-package-desktop.XXXXXX")"
-trap 'rm -rf "$SCRATCH"' EXIT
-for game in "${GAMES[@]}"; do
-    cp -a "$ROOT/mods/$game" "$SCRATCH/$game"
-    "$TARGET/release/turts-pack" "$SCRATCH/$game" >/dev/null
-    install -m 0644 "$SCRATCH/$game.tar" "$OUT/games/$game.tar"
-done
+pack_release_games "$TARGET/release/turts-pack" "$OUT/games"
 
 cat >"$OUT/README.txt" <<'README'
 TuRTS: play alone against the computer

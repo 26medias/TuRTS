@@ -32,6 +32,9 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
+# Matches at the same time for each vCPU when --max-matches is not given. Measured number: see
+# docs/measurements/host-capacity.md.
+DEFAULT_MATCHES_PER_VCPU = 1.0
 MODES = ("computer", "friend")
 # The server of a match does not need the environment of the launcher. Pass only these names, so a
 # secret in the environment of the launcher never reaches a match process.
@@ -176,6 +179,50 @@ class Game:
 
 
 MAX_HANDLER_THREADS = 64
+VERSION_FIELDS = ("commit", "engine_api", "protocol", "built_utc")
+
+
+def read_version(prepared):
+    """The facts of the bundle from <prepared>/version.json (written by scripts/host/package-host.sh).
+
+    Only the known fields are kept, as short strings or numbers. A missing or bad file gives "unknown"."""
+    try:
+        data = json.loads((Path(prepared) / "version.json").read_text())
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    result = {}
+    for field in VERSION_FIELDS:
+        value = data.get(field)
+        result[field] = value if isinstance(value, (int, str)) and not isinstance(value, bool) \
+            and len(str(value)) <= 64 else "unknown"
+    return result
+
+
+def usable_cpus():
+    """The number of CPUs that this process may use (a container or a taskset can set fewer than the machine has)."""
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def capacity_from_cpus(per_vcpu, cpus=None):
+    """Matches at the same time for a number of matches for each vCPU: at least 1."""
+    return max(1, int(per_vcpu * (cpus if cpus is not None else usable_cpus())))
+
+
+def load_games_file(path):
+    """The games of a JSON file: {"games": [{"name", "title" (may be ""), "description", "package"}]}.
+
+    A package path that is not absolute is relative to the folder of the file."""
+    path = Path(path).resolve()
+    data = json.loads(path.read_text())
+    games = []
+    for entry in data["games"]:
+        games.append(Game(entry["name"], entry.get("title", ""), entry["description"], path.parent / entry["package"]))
+    return games
 
 
 class Config:
@@ -219,6 +266,7 @@ class Config:
         self.game_by_name = {game.name: game for game in self.games}
         self.dist = Path(kw.get("dist") or self.prepared / "dist")
         self.landing = Path(kw.get("landing") or HERE / "landing.html")
+        self.version = kw.get("version") or read_version(self.prepared)
 
 
 class RateLimiter:
@@ -695,7 +743,8 @@ class Host:
     def status(self):
         with self.lock:
             used = len(self.matches)
-        return {"tables": self.config.max_matches, "busy": used, "free": max(0, self.config.max_matches - used)}
+        return {"tables": self.config.max_matches, "busy": used, "free": max(0, self.config.max_matches - used),
+                "version": self.config.version}
 
 
 def accepted_encodings(header):
@@ -791,6 +840,13 @@ def make_handler(host):
                 return self.send_bytes(204, b"", "image/x-icon", {"Cache-Control": "public, max-age=86400"}, False)
             if path == "/api/status":
                 return self.send_json(200, host.status())
+            if path == "/api/version":
+                return self.send_json(200, cfg.version, {"Cache-Control": "no-store"})
+            if path == "/api/health":
+                problem = prepared_problem(cfg)
+                if problem:
+                    return self.send_json(503, {"ok": False, "problem": problem}, {"Cache-Control": "no-store"})
+                return self.send_json(200, {"ok": True}, {"Cache-Control": "no-store"})
             if path == "/api/games":
                 return self.send_json(200, {"games": [game.public() for game in cfg.games]})
             if path.startswith("/api/match/"):
@@ -972,15 +1028,23 @@ def reaper_loop(host, stop):
             host.log(f"reaper error: {error!r}")
 
 
-def check_prepared(config):
+def prepared_problem(config):
+    """The first missing or wrong file of the bundle as text, or None when all is there."""
     checks = [("server executable", config.server_bin), ("browser client", config.dist / "index.html"),
               ("landing page", config.landing)]
     checks += [(f"package of game {game.name}", game.package) for game in config.games]
     for label, path in checks:
         if not path.is_file():
-            raise SystemExit(f"turts_host: missing {label}: {path}")
+            return f"missing {label}"
     if not os.access(config.server_bin, os.X_OK):
-        raise SystemExit(f"turts_host: not executable: {config.server_bin}")
+        return "server executable is not executable"
+    return None
+
+
+def check_prepared(config):
+    problem = prepared_problem(config)
+    if problem:
+        raise SystemExit(f"turts_host: {problem}")
 
 
 def parse_args(argv):
@@ -1001,8 +1065,16 @@ def parse_args(argv):
                         "archive (.tar). An empty title (\"\") takes the title of the package manifest. "
                         "Repeat it for more games. Default: one game, skirmish, with "
                         "<prepared>/pack/skirmish.tar")
+    parser.add_argument("--games-file", type=Path, help="a JSON file {\"games\": [{\"name\", \"title\", \"description\", "
+                        "\"package\"}]} with more games (the package path is relative to the file; an empty title takes "
+                        "the title of the package manifest). The games of --game and of this file are added together")
     parser.add_argument("--match-host", default="127.0.0.1", help="direct routing: host name in the match addresses")
-    parser.add_argument("--max-matches", type=int, default=8, help="matches at the same time (default 8)")
+    parser.add_argument("--max-matches", type=int, default=None,
+                        help="matches at the same time (default: --matches-per-vcpu times the CPUs that this process "
+                        "may use, at least 1)")
+    parser.add_argument("--matches-per-vcpu", type=float, default=DEFAULT_MATCHES_PER_VCPU,
+                        help="matches at the same time for each vCPU when --max-matches is not given (default "
+                        f"{DEFAULT_MATCHES_PER_VCPU:g}; measured on one computer: docs/measurements/host-capacity.md)")
     parser.add_argument("--per-address-matches", type=int, default=3,
                         help="matches at the same time for one visitor address (default 3)")
     parser.add_argument("--idle-minutes", type=float, default=5.0,
@@ -1026,12 +1098,18 @@ def parse_args(argv):
     args = parser.parse_args(argv)
     try:
         args.games = [Game(*values) for values in args.game or []]
-    except ValueError as error:
+        if args.games_file:
+            args.games += load_games_file(args.games_file)
+    except (ValueError, KeyError, TypeError, OSError) as error:
         parser.error(str(error))
     if len({game.name for game in args.games}) != len(args.games):
         parser.error("two games have the same name")
     if args.port_base + args.port_count + 1000 > 65536 or args.port_count < 1:
         parser.error("the port range does not fit below 65536")
+    if args.matches_per_vcpu <= 0:
+        parser.error("--matches-per-vcpu must be above 0")
+    if args.max_matches is None:
+        args.max_matches = min(args.port_count, capacity_from_cpus(args.matches_per_vcpu))
     if args.max_matches > args.port_count:
         parser.error("--max-matches cannot be above --port-count")
     return args
@@ -1066,7 +1144,7 @@ def main(argv=None):
     signal.signal(signal.SIGINT, on_signal)
     threading.Thread(target=reaper_loop, args=(host, stop), daemon=True).start()
     print(f"LISTENING http://{args.bind}:{port} origin={config.public_origin} routing={config.routing} "
-          f"games={','.join(g.name for g in config.games)} out={out}", flush=True)
+          f"games={','.join(g.name for g in config.games)} max_matches={config.max_matches} out={out}", flush=True)
     try:
         server.serve_forever()
     finally:
