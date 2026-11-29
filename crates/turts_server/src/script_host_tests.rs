@@ -1046,3 +1046,107 @@ fn a13_bounty_messages_and_the_key_buildings() {
     );
     assert_eq!(outcomes.slots[0].unwrap().outcome, Outcome::Victory);
 }
+
+// ---- queries and init -----------------------------------------------------------------------------
+
+/// The queries of the real host answer with the error texts of the mock host of turts_script, for
+/// the same causes: unknown_slot, unknown_resource, unknown_unit, unknown_node, and over_budget
+/// after 64 queries (plus unknown_area, which the mock has no cause for).
+/// Red when the host uses another text (a script that matches on a text then fails in a match).
+#[test]
+fn the_queries_answer_with_the_error_texts_of_the_mock_host() {
+    let script = r#"
+pub fn init(game) {
+    let errors = [];
+    let answers = [
+        game.balance(9, "template:credits"),
+        game.balance(0, "template:nothing"),
+        game.unit(9999),
+        game.node(9999),
+        game.units(#{ area: "nowhere" }, 0),
+    ];
+    for a in answers {
+        match a {
+            Err(text) => errors.push(text),
+            Ok(_) => errors.push("ok"),
+        }
+    }
+    let over = 0;
+    let i = 0;
+    while i < 70 {
+        match game.unit(3) {
+            Err(text) => { if text == "over_budget" { over += 1; } }
+            Ok(_) => {}
+        }
+        i += 1;
+    }
+    #{ errors: errors, over: over }
+}
+pub fn on_events(state, game, events) { state }
+"#;
+    // The loop of 70 queries needs more than the 4,000 instructions of a call with no event.
+    let archive = package("queries", script, SCRIPTED_ALONE);
+    let mut app = app_for(
+        &archive,
+        Options {
+            limits: Limits {
+                instructions_base: 40_000,
+                ..Limits::default()
+            },
+            ..Options::default()
+        },
+    );
+    // init runs in the first step; run one tick.
+    run(&mut app, 1);
+    let status = app.world().resource::<ScriptStatus>().clone();
+    assert_eq!(status.faults, 0, "{status:?}");
+    let state = state(&app);
+    let errors: Vec<String> = list(&state, "errors")
+        .iter()
+        .map(|value| match value {
+            PlainValue::Str(text) => text.clone(),
+            PlainValue::Int(number) => format!("int {number}"),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            "unknown_slot",
+            "unknown_resource",
+            "unknown_unit",
+            "unknown_node",
+            "unknown_area",
+        ]
+        .map(String::from),
+        "{state:?}"
+    );
+    // 5 queries before the loop, then 70 in the loop: the budget is 64, so 59 of the 70 are
+    // answered and 11 are over budget.
+    assert_eq!(int(object(&state), "over"), 70 - 59);
+}
+
+/// A fault of init leaves the runtime with no state; init is called again in the next tick, and
+/// the third fault switches the script off and ends a Scripted match as a Draw (design 8, 14.13 A-15).
+/// Red when a failed init stops the script for good with no fault count, or the match has no end.
+#[test]
+fn a_fault_of_init_is_tried_again_and_three_of_them_end_the_match() {
+    let script = r#"
+pub fn init(game) { loop {} }
+pub fn on_events(state, game, events) { state }
+"#;
+    let mut app = scripted_app("init_fault", script);
+    run(&mut app, 6);
+    let status = app.world().resource::<ScriptStatus>().clone();
+    assert_eq!(status.faults, 3, "{status:?}");
+    assert!(status.disabled);
+    assert_eq!(status.errors[0].tick, 1);
+    assert_eq!(
+        status.errors[1].tick, 2,
+        "init is called again in the next tick"
+    );
+    assert!(
+        app.world().resource::<MatchOutcomes>().end_tick.is_some(),
+        "the Scripted match ended"
+    );
+}

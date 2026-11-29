@@ -452,7 +452,11 @@ impl ScriptRuntime {
 /// the text of a budget or memory stop.
 fn classify(text: &str) -> ScriptErrorKind {
     let lower = text.to_lowercase();
-    if lower.contains("limited") || lower.contains("budget") {
+    // A panic or an unwrap of an Err carries the text of the script (for example "over_budget"):
+    // it is a runtime error, whatever words it holds.
+    if lower.contains("panicked") || lower.contains("unwrap") {
+        ScriptErrorKind::Runtime
+    } else if lower.contains("limited") {
         ScriptErrorKind::Budget
     } else if lower.contains("alloc") || lower.contains("memory") {
         ScriptErrorKind::Memory
