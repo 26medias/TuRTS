@@ -204,6 +204,12 @@ test("a capture through the port of a real Chrome window returns the three recor
         await new Promise((resolve) => { if (chrome.exitCode !== null) resolve(); else chrome.once("exit", resolve); });
         page.close();
         // Chrome's helper processes can write into the profile for a moment after the main process ends.
-        fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+        // A slow CI runner needed more than the 10 tries (run 46261986811). The profile is a temporary folder: a cleanup that
+        // still fails after 40 tries must not turn the test red.
+        try {
+            fs.rmSync(profile, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
+        } catch (error) {
+            if (error.code !== "ENOTEMPTY" && error.code !== "EBUSY") throw error;
+        }
     }
 });

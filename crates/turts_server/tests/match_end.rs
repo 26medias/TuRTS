@@ -156,7 +156,7 @@ fn a_bot_match_at_max_speed_ends_the_process_with_the_result() {
 
 /// A server that has no `--exit-at-match-end` keeps running after the end, and its stats file
 /// (written every second) says "over" with the end tick: a poller reads it. The test kills the
-/// server after 3 s. Red when the state is not written, or when the server exits by itself.
+/// server after 15 s (3 s was too short for a slow CI runner: run 46255305367). Red when the state is not written, or when the server exits by itself.
 #[test]
 fn the_stats_file_of_a_running_server_says_over_after_the_end() {
     let dir = support::test_dir("match_end_poll");
@@ -165,7 +165,7 @@ fn the_stats_file_of_a_running_server_says_over_after_the_end() {
         "match_end_poll_run",
         &package,
         &bot_match_args(&["--max-speed"]),
-        Duration::from_secs(3),
+        Duration::from_secs(15),
     );
     assert_eq!(
         run.code, None,
