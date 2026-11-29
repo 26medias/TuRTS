@@ -1,10 +1,41 @@
 # Make your first game
 
 This guide shows how to make a new game as a data package. You write text files.
-You change no engine code. You use the public mod API only.
+You change no engine code. You use the public mod API only. A game can also have a script: a small
+program that the server runs during the match (see "scripts/" in the reference).
 
 You will copy `mods/template`, change it, pack it with `turts-pack`, and play it in the browser
 against the computer. `mods/outpost` is a finished example. The author made it by following this guide.
+
+## Contents
+
+Part 1, the first game:
+
+- [0. What you need](#0-what-you-need)
+- [1. Copy the template](#1-copy-the-template)
+- [2. Rename the package](#2-rename-the-package)
+- [3. Change a unit's numbers](#3-change-a-units-numbers)
+- [4. Add a second fighting unit](#4-add-a-second-fighting-unit)
+- [5. Change the map](#5-change-the-map)
+- [6. Change the bot](#6-change-the-bot) (and the computer on a map with fog of war)
+- [7. Pack it](#7-pack-it)
+- [8. Play it](#8-play-it) (in the browser, with no server, with two bots)
+- [9. Run many matches fast](#9-run-many-matches-fast)
+- [10. Going further: what `mods/outpost` adds](#10-going-further-what-modsoutpost-adds)
+
+Part 2, the reference (one section for each file kind):
+
+- [manifest.ron](#manifestron), [units/](#units), [production/](#production), [orders/](#orders),
+  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron)
+- [interface/](#interface) (with hints, the placement ghost, alerts and notices), [input/](#input),
+  [maps/](#maps), [match.ron](#matchron), [bots/](#bots), [visuals/](#visuals), [assets/](#assets),
+  [Sound and music](#sound-and-music), [effects/](#effects)
+- [scripts/](#scripts) (events, queries, operations, limits, faults, the seed, messages and objectives)
+
+Part 3, when something goes wrong:
+
+- [Common mistakes](#common-mistakes): the real messages of `turts-pack`
+- [Checks the packer does not make](#checks-the-packer-does-not-make)
 
 Read these pages for detail. This guide does not repeat them:
 
@@ -24,8 +55,9 @@ Build them as the README says in "Run a server yourself" (`cargo build --release
 in `crates/turts_client_web`). A prepared folder has `bin/turts-pack`, `bin/turts_server`, and `dist/`.
 
 The engine API version is the constant `ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`
-(0.2.19 when this guide was written). Your `manifest.ron` field `engine_api` is a range, for example
-`"^0.2.15"`. The packer refuses a range that admits an older API than a feature you use (see section 9).
+(0.2.20 when this guide was written). Your `manifest.ron` field `engine_api` is a range, for example
+`"^0.2.15"`. The packer refuses a range that admits an older API than a feature you use (see
+"Common mistakes").
 
 ## 1. Copy the template
 
@@ -52,7 +84,7 @@ one Barracks, one Fighter, a computer opponent, a HUD, key bindings, one map, an
 
 ## 2. Rename the package
 
-A package id uses only the characters a-z, 0-9 and _ (the packer says so; see section 9).
+A package id uses only the characters a-z, 0-9 and _ (the packer says so).
 Every reference to a thing in your package starts with the package id and a colon, for example
 `template:fighter`. Change the id and every prefix:
 
@@ -125,7 +157,7 @@ Slot 0 is the human. Slot 1 is the computer. Give each slot a Headquarters (the 
 The file `bots/opponent.ron` has four parts:
 
 - `controllers`: the four stock controllers `engine:opening`, `engine:economy`, `engine:production`, `engine:squads`.
-  Copy them as they are. No file in `docs/` lists these names (see section 9). The server refuses another name.
+  Copy them as they are. The packer refuses another name and lists the right ones (see "Common mistakes").
 - `knowledge.roles`, `orders`, `recipes`: names for your units, your orders, and your production recipes.
 - `knowledge.opening`, `recovery`, `production`: what the bot builds first, what it repairs, and how many of each unit it keeps.
 - `knowledge.squads`: when the army attacks (`min_units`).
@@ -193,23 +225,29 @@ Open this address in a Chrome with WebGPU (use a new profile, and mute it if you
 
     http://127.0.0.1:7000/?server=http%3A%2F%2F127.0.0.1%3A7000&ws=ws%3A%2F%2F127.0.0.1%3A7001
 
-Click the page ("Click to play"). You are slot 0. The first player takes slot 0. `--computer-slot` needs a package with exactly one bot profile.
-A player can also start your game with no server and no browser: `turts_client --solo mygame.tar` (or put
-`mygame.tar` in the `games/` folder of the desktop package, `scripts/package-desktop.sh`, and press "Play against the computer" in the menu).
-The client starts `turts_server --computer-slot 1` for the player. So the package needs exactly one bot profile (`exports.bots`). The client writes the start
-policy `Immediate` into its `server.ron`, so the `start` of `match.ron` does not matter. Without a `victory` rule the match never ends. The menu
-shows the `id` and `version` of your manifest. Nothing new is written in the package for this.
+Click the page ("Click to play"). You are slot 0. The first player takes slot 0. `--computer-slot` needs a package with exactly one bot profile (`exports.bots`).
 `turts_server --help` lists all options. `--bot SLOT,PROFILE,SEED` (for example `1,mygame:opponent,42`) picks a profile by name.
+
+### Play it with no server and no browser
+
+A player can start your game from the desktop client: `turts_client --solo mygame.tar` (the argument is the archive, or the package folder).
+Or put `mygame.tar` in the `games/` folder of the desktop folder that `scripts/package-desktop.sh` makes, start `turts_client` with no options,
+and press "Play against the computer" in the menu. The menu shows the `id` and `version` of your manifest. The client starts
+`turts_server --computer-slot 1` as a child process for the player, so the package needs exactly one bot profile. The client writes the start policy `Immediate` into
+its `server.ron`, so the `start` of `match.ron` does not matter. Without a `victory` rule the match never ends. Nothing new is written in the package for this.
+
+### Watch two bots
 
 To watch a match with no browser, start two bots (set `start_when: MatchRunning` in a scratch copy):
 
-    turts_server server.ron --bot 0,mygame:opponent,1 --bot 1,mygame:opponent,2 --tick-log ticks.log --run-ticks 20000
+    turts_server server.ron --bot 0,mygame:opponent,1 --bot 1,mygame:opponent,2 --tick-log ticks.log --max-speed --exit-at-match-end
 
 `--tick-log` writes `tick,wall_ns,unit_id,x,y` for each unit and tick. When a match ends, the host stops the tick
-(the last tick in the log is the end). A unit id that stops appearing is a unit that died.
-Do not use `--economy-log` for long runs: it wrote 1.1 GB for one 86 second match at 20 ticks each second.
+(the last tick in the log is the end). A unit id that stops appearing is a unit that died. Without `--max-speed` the match runs
+at the clock rate of `tick_hz`. Do not use `--economy-log` for long runs: it wrote 1.1 GB for one 86 second match at 20 ticks each second.
+Do not use `--run-ticks` to stop a match that has a result: the tick counter stops at the end of the match, so a `--run-ticks` above the end tick never ends the server.
 
-## Run many matches fast
+## 9. Run many matches fast
 
 To balance a game, run many bot-against-bot matches. Two options make this fast:
 
@@ -238,7 +276,7 @@ folder first, so that no `.tar` file comes into `mods/`:
         --max-speed --exit-at-match-end --stats "$S/stats.json"
     cat "$S/stats.json"
 
-In a real run on one machine this took 0.77 seconds of wall time for 4626 ticks (231 seconds at 20 ticks each
+In a real run on one machine (a release build, 2026-11-29) this took 1.6 seconds of wall time for 4,664 ticks (233 seconds at 20 ticks each
 second) and exited with 0. The result is in the stats file:
 
 - `match_state`: `"running"` or `"over"`.
@@ -246,8 +284,8 @@ second) and exited with 0. The result is in the stats file:
 - `match_outcomes`: one record for each slot with `outcome` (`Victory`, `Defeat` or `Draw`), `reason` and `tick`.
   The three fields are `null` until the slot is decided.
 
-For `mods/outpost` the file held `"match_end_tick":4626`, slot 0 `Victory` (`OpponentsDefeated`) and slot 1 `Defeat`
-(`KeyUnitsLost`). To read it for many seeds, run the server again for each seed (one match at a time; two
+For `mods/outpost` the file held `"match_end_tick":4664`, slot 0 `Victory` (`OpponentsDefeated`) and slot 1 `Defeat`
+(`KeyUnitsLost`). The package has a script (see "A scripted match" below). To read it for many seeds, run the server again for each seed (one match at a time; two
 servers at one time need two different port pairs in two `server.ron` files):
 
     for SEED in 1 2 3; do
@@ -256,7 +294,7 @@ servers at one time need two different port pairs in two `server.ron` files):
         jq -c '{end: .match_end_tick, outcomes: [.match_outcomes[].outcome]}' "$S/stats-$SEED.json"
     done
 
-Each run gave `{"end":4626,"outcomes":["Victory","Defeat"]}`: the outpost bot gave the same match for these three
+Each run gave `{"end":4664,"outcomes":["Victory","Defeat"]}`: the outpost bot gave the same match for these three
 seeds.
 
 To test one bot against a side that does nothing, add a second profile with no goals, list it in `exports.bots`,
@@ -267,8 +305,7 @@ and start it with `--bot 0,mygame:idle,1`. Its one controller finds no squad rul
                     quota: (queries: 1, candidates: 8, rows: 8, proposals: 1))],
      knowledge: ())
 
-On `mods/holdfast` (a map with fog) the Holdfast bot against this side ended at tick 9264 with Defeat for the idle side. Each `--stats` file also makes a private file `<stats path>.sessions.jsonl` next to it. Do not use `--economy-log`
-here: it is about 1 GB for 86 seconds of a match.
+On `mods/holdfast` (a map with fog) the Holdfast bot against this side ended at tick 9,219 with Victory for the Holdfast bot and Defeat for the idle side (4.9 seconds of wall time, `--max-speed`). Each `--stats` file also makes a private file `<stats path>.sessions.jsonl` next to it.
 
 **A scripted match.** A package with a script runs it in this mode, with the same ticks. Pace and seed do not change the result: the same package, the same seed
 (`match_seed` in `server.ron`, or the one that the stats file reports) and the same orders end on the same tick with the same outcomes, with the
@@ -284,10 +321,35 @@ that (`--command-script`: a JSON list of orders at fixed ticks; unit 4 is the wo
     jq -c '{end: .match_end_tick, outcomes: [.match_outcomes[] | [.outcome, .reason]]}' "$S/stats.json"
 
 The result was `{"end":1262,"outcomes":[["Victory",{"Scripted":"hill_held"}],["Defeat",{"Scripted":"hill_held"}]]}`: 5 ticks to give the order, about 100 ticks to walk,
-1,200 ticks (60 seconds) to hold, and the tick of the event. Slot 1 against the same idle side gives the mirror result. The opponent bots of Outpost against each other ended on tick 4664
-for the three seeds that were tried, by a key building (`OpponentsDefeated` and `KeyUnitsLost`); the match with no script ends on tick 4626, and the bounty of the script explains the 38 ticks of difference.
+1,200 ticks (60 seconds) to hold, and the tick of the event. Slot 1 against the same idle side gives the mirror result. The opponent bots of Outpost against each other end on tick 4,664
+by a key building (`OpponentsDefeated` and `KeyUnitsLost`); the bounty of the script explains the 38 ticks more than the 4,626 of the match with no script.
 `docs/measurements/script-runtime.md` has the table. To see the same seed give the same match, give a script that uses `game.random` (for example `game.end_match_reason(game.random(2), "coin")` in a timer)
 and run it with `match_seed: Some(1)` and `Some(3)`: the winner differs between the seeds, and not between two runs of one seed.
+
+## 10. Going further: what `mods/outpost` adds
+
+`mods/outpost` differs from the skirmish in rules that a player sees:
+
+- **Two resources.** Ore becomes credits. Crystal becomes gems. Archers and Riders cost gems. The crystal nodes are in the middle of the map.
+- **Three fighting units in a triangle.** Lancer beats Rider, Rider beats Archer, Archer beats Lancer (damage 2 times).
+- **A second key building.** You lose when you lose your Headquarters or your Signal beacon.
+- **A script** (`scripts/main.rn`). A team that has a unit in the circle in the middle of the map, with no enemy unit in it, for 60 seconds wins ("Hill held"). An objective line
+  shows the hold time, a message line comes every 75 seconds, and a kill pays a bounty. The two key buildings stay the built-in defeat of `match.ron` (`Scripted(defeat: [...])`).
+  The HUD has the two list widgets for the lines (`script_objectives`, `script_messages`).
+
+To add a second resource, change these files (the packer then finds a missing one, because each is a reference):
+
+1. `resources/crystal.ron` (an `Item`) and `resources/gems.ron` (a `Balance`). List both in `exports.resources`.
+2. `nodes/crystal_patch.ron` with `item: "outpost:crystal"`, and `visuals/crystal_patch.ron` with `target: Node(...)`. List both.
+3. `units/hq.ron`: a second `drop_off.rules` row `(item: "outpost:crystal", effect: Convert(balance: "outpost:gems", per_item: 1))`.
+4. `units/worker.ron`: add the item to `inventory.accepts` and to `gatherer.items`.
+5. The map: add `nodes` of the new type.
+6. The bot: add a `Gather` row to `knowledge.recovery` for the new resource.
+7. The HUD: show the new balance, for example `Format("Credits: {0}   Gems: {1}", [Balance("outpost:credits"), Balance("outpost:gems")])`.
+8. A recipe cost can name both: `costs: [(resource: "outpost:credits", amount: 40, source: SlotBalance), (resource: "outpost:gems", amount: 10, source: SlotBalance)]`.
+
+To change the win rule, edit `match.ron` (see the `match.ron` section). Add the new key unit to the map for both slots.
+Tell the player: the `objective` text of the HUD is plain text. The engine does not make it from the rule.
 
 ---
 
@@ -602,7 +664,7 @@ Likely mistakes and the real messages:
 What it is for: the screen. One file with the widget list `root` and the settings around it.
 
 Fields: `id`, `root` (widgets), `tooltip_style`, `cursors`, `camera`, `light`, `slot_colours`, `world`, `alerts`, `reasons`, `units`,
-`selection_priority`, `guide`. The fields of sound and music (`music`, `ui_sounds`, `effects_voices`, `audible_range`,
+`selection_priority`, `guide`, `hints` and `hint_fallback` (see "Hints" below). The fields of sound and music (`music`, `ui_sounds`, `effects_voices`, `audible_range`,
 `alert_sound_gap_secs`, and the `responses` of a unit) are in the section "Sound and music" below. A widget has `id`, `at` (anchor and offset), `size`, `visible` (conditions such as `PrimaryOwned`,
 `PrimaryHas(Weapon)`, `SelectionSingle`, `MatchOver`), and `widget`: `Box`, `Image`, `Text`, `Bar`, `Button`, `List`, `Grid`, `Tooltip`, `Cursor`, or `MinimapView`.
 The template HUD has three parts that the game needs for play. The packer warns about the first two (see below). It does not check the third:
@@ -610,7 +672,10 @@ The template HUD has three parts that the game needs for play. The packer warns 
 - A `Button` with `action: Order("pkg:order_x")` for each order that the player starts with a button.
 - A `List(source: BuildMenu, ...)` with `action: Item(Action)`. This is how the player trains a unit.
 - A box with `visible: [MatchOver]` and `Text(text: Bind(Outcome), ...)`. This shows Victory or Defeat.
-- A way to give up. A `Button(..., action: Input("leave_match"), ...)` asks the player "Surrender? Yes / No". A "Yes" sends the
+
+**Give up, and the result texts** (API 0.2.4; `mods/holdfast` has both):
+
+- A button to give up. A `Button(..., action: Input("leave_match"), ...)` asks the player "Surrender? Yes / No". A "Yes" sends the
   `Surrender` order of the package (see "orders/"); a "No" changes nothing. The question shows only while the match runs and only
   when the package has a `Surrender` order; after the result the action does nothing. The engine also adds a "Surrender..." row to the
   F10 menu of such a package, so a package that places no button still has the way out. Hide your own button with
@@ -619,7 +684,7 @@ The template HUD has three parts that the game needs for play. The packer warns 
   own slot; `Bind(OutcomeReason)` shows it. The winner's own reason is `OpponentsDefeated` in every case, so write the text of a
   victory so that it is true for a surrender and for a player who did not come back.
 
-One button and the credits text from `mods/template/interface/hud.ron`:
+One button from `mods/template/interface/hud.ron`:
 
 ```ron
         (id: "hud_order_gather_button", at: Some((anchor: TopLeft, offset: (16.0, 118.0), pivot: None)), size: (w: Px(128.0), h: Px(28.0)), visible: [PrimaryOwned, PrimaryHas(Gatherer)],
@@ -759,7 +824,8 @@ Likely mistakes and the real messages:
 What it is for: the one map of the game: size, the units that each slot starts with, the deposits, and the start money.
 
 Fields: `id`, `size`, `placements` (each: `unit`, `owner_slot`, `pos`, `contents`), `nodes` (each: `node`, `pos`, `remaining`),
-`slot_economy` (each: `slot`, `balances`). Optional: `environment`, `ground` (see [Map environment](../mod-api/environment.md)).
+`slot_economy` (each: `slot`, `balances`). Optional: `environment`, `ground` (see [Map environment](../mod-api/environment.md)), `visibility` (fog of war: `cell_size`,
+`sharing`, and `start_locations`; see "The computer on a map with fog of war" in section 6), and `start_order` in a placement (see "orders/").
 
 ```ron
 (
@@ -772,6 +838,17 @@ Fields: `id`, `size`, `placements` (each: `unit`, `owner_slot`, `pos`, `contents
         (unit: "template:hq", owner_slot: 1, pos: (x: 40.0, y: 16.0), contents: []),
         (unit: "template:barracks", owner_slot: 1, pos: (x: 35.0, y: 23.0), contents: []),
         (unit: "template:worker", owner_slot: 1, pos: (x: 36.0, y: 12.0), contents: []),
+    ],
+    nodes: [
+        (node: "template:ore_patch", pos: (x: 14.0, y: 24.0), remaining: 1500),
+        (node: "template:ore_patch", pos: (x: 34.0, y: 8.0), remaining: 1500),
+        (node: "template:ore_patch", pos: (x: 24.0, y: 16.0), remaining: 1500),
+    ],
+    slot_economy: [
+        (slot: 0, balances: [(balance: "template:credits", amount: 150)]),
+        (slot: 1, balances: [(balance: "template:credits", amount: 150)]),
+    ],
+)
 ```
 
 Likely mistakes and the real messages:
@@ -787,12 +864,12 @@ Likely mistakes and the real messages:
 What it is for: how the match ends. See also [Lobby start policies](../mod-api/lobby.md).
 
 Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`. Without `victory` the engine never ends the match.
-`victory: Some(LastTeamStanding(defeat: [...]))` takes clauses `KeyUnitsLost(units: [...])` and `DisconnectedFor(secs: N)`.
-Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
+`victory: Some(LastTeamStanding(defeat: [...]))` takes the clause `KeyUnitsLost(units: [...])`. (The schema has a second clause, `DisconnectedFor(secs: N)`;
+it is not built, see below.) Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
 A player who surrenders (see "orders/"), or who is away from a match of two humans for longer than the host's grace time
 (`disconnect_grace_secs` of `server.ron`, default 45 seconds), is Defeated for the reason `Surrendered` or `Disconnected`; the
 units of that slot no longer keep the team alive. The last team standing wins. `DisconnectedFor(secs: N)` in the package is not built:
-the packer refuses it, and the host's grace time is the rule that runs.
+the packer refuses it as unbuilt, and the grace time of the host is the rule that runs.
 `victory: Some(Scripted(defeat: [...]))` (API 0.2.19) takes the same clauses and needs `exports.scripts`: a script
 decides the outcomes (see "scripts/", "How a script ends the match"). An empty list has no built-in defeat and no built-in end.
 `mods/outpost/match.ron` has two groups: lose your Headquarters or your Signal beacon and you lose.
@@ -949,6 +1026,9 @@ audible_range: Some(50.0),    // map units from the centre of the view at which 
 An effect sound is full at the centre of the view and falls with the distance: the gain is `(1 - distance / audible_range)` squared, and 0 at the
 range. When all `effects_voices` are in use, a new sound replaces the quietest one if it is louder, and is dropped if it is not. A sound
 of a button click or of a voice line does not count.
+
+**Alert sounds.** One more field of `interface/hud.ron`:
+
 ```ron
 alert_sound_gap_secs: Some(3.0),   // least seconds between two alert sounds. Default: none.
 ```
@@ -991,8 +1071,6 @@ Likely mistakes and the real messages (the first one is from the template; the o
     skirmish/effects/combat.ron: effects.release.layers[0]: colours must use #RRGGBB or #RRGGBBAA
 
 The first two messages say that the effect must be in a file that `exports.visual_effects` lists.
-
----
 
 ## scripts/
 
@@ -1166,7 +1244,11 @@ to write a text for each way to win. Place your widgets where they do not cover 
 The packer cannot find a misspelled method of `game` (`game.spwan_unit`): that call fails when the script runs, with the list of the methods. The server tells you the same
 error (file, line, tick) in its log and in the stats file, and counts it as a fault.
 
-## 9. The mistakes a new modder makes
+---
+
+# Troubleshooting
+
+## Common mistakes
 
 Each message is the real output of `turts-pack` on the template with one change. Exit code 2 for each message, except the rows
 that say Exit 0. A warning does not stop the pack and the archive is written, so read the lines on stderr.
@@ -1178,45 +1260,20 @@ that say Exit 0. A warning does not stop the pack and the archive is written, so
 | An export key that is missing | `` manifest.ron: missing field `nodes` at line 20 column 5 `` |
 | A resource file that you wrote but did not list in `exports.resources` | `` outpost/units/hq.ron: drop_off.rules[1].item: unknown reference `outpost:crystal` (allowed: outpost:credits, outpost:ore) `` |
 | An unknown field | `` template/units/fighter.ron: unknown field `helth` at line 5 column 5; did you mean `health`? (allowed: ...) `` |
-| An `engine_api` range that is too old | `` template/manifest.ron: engine_api: `exports.bots` needs engine api 0.2.15; `^0.2.3` admits 0.2.14 `` |
+| An `engine_api` range that is too old | `` template/manifest.ron: engine_api: `exports.scripts` needs engine api 0.2.19; `^0.2.3` admits 0.2.18 `` |
 | A script with a syntax error | `` template/scripts/main.rn: exports.scripts: syntax error: Expected expression but got `;` at line 13 `` |
 | A script without `pub fn init(game)` | `` template/manifest.ron: exports.scripts: the script has no `pub fn init(game)` `` |
-| An `engine_api` range that does not accept this engine | `` template/manifest.ron: engine_api: engine api `^0.9.0` does not accept engine `0.2.19` `` |
+| An `engine_api` range that does not accept this engine | `` template/manifest.ron: engine_api: engine api `^0.9.0` does not accept engine `0.2.20` `` |
 | A unit file that you wrote but did not list in `exports.units` | Exit 0 and a warning: `` template: units/spare.ron is not listed in exports and is not part of the game ``. The unit is not in the game. |
 | A missing HUD button for an order, or a missing `BuildMenu` list | Exit 0 and a warning: `` template/interface/hud.ron: root: unit `template:hq` has production recipes, but no HUD widget can show them (no List or Grid with the BuildMenu source) `` |
 | A bad HUD colour | `` template/interface/hud.ron: root[0].widget.colour: `#10251` is not a colour; write # and 6 hex digits (#RRGGBB), or 8 with alpha (#RRGGBBAA) `` |
 | A `Format` text with a wrong placeholder number | `` template/interface/hud.ron: root[1].widget.text: placeholder {1} has no value: the Format has 1 value, {0} (numbers start at 0) `` |
 | A wrong controller name in a bot | `` template/bots/opponent.ron: controllers[3].factory: unknown controller factory `engine:squad`; did you mean `engine:squads`? (allowed: engine:economy, engine:opening, engine:production, engine:squads) `` |
 
-The `engine_api` message names the first API that has the feature you wrote. Use `"^0.2.15"` or later for a package with a bot.
+The `engine_api` message names the first API that has the feature you wrote. Use `"^0.2.15"` or later for a package with a bot, `"^0.2.19"` or later for a package with a script, and `"^0.2.20"` for `gather_per_second_milli` or a unit with a producer and a weapon.
 The newest API is `ENGINE_API_VERSION`.
 
-## 10. Going further: what `mods/outpost` adds
-
-`mods/outpost` differs from the skirmish in rules that a player sees:
-
-- **Two resources.** Ore becomes credits. Crystal becomes gems. Archers and Riders cost gems. The crystal nodes are in the middle of the map.
-- **Three fighting units in a triangle.** Lancer beats Rider, Rider beats Archer, Archer beats Lancer (damage 2 times).
-- **A second key building.** You lose when you lose your Headquarters or your Signal beacon.
-- **A script** (`scripts/main.rn`). A team that has a unit in the circle in the middle of the map, with no enemy unit in it, for 60 seconds wins ("Hill held"). An objective line
-  shows the hold time, a message line comes every 75 seconds, and a kill pays a bounty. The two key buildings stay the built-in defeat of `match.ron` (`Scripted(defeat: [...])`).
-  The HUD has the two list widgets for the lines (`script_objectives`, `script_messages`).
-
-To add a second resource, change these files (the packer then finds a missing one, because each is a reference):
-
-1. `resources/crystal.ron` (an `Item`) and `resources/gems.ron` (a `Balance`). List both in `exports.resources`.
-2. `nodes/crystal_patch.ron` with `item: "outpost:crystal"`, and `visuals/crystal_patch.ron` with `target: Node(...)`. List both.
-3. `units/hq.ron`: a second `drop_off.rules` row `(item: "outpost:crystal", effect: Convert(balance: "outpost:gems", per_item: 1))`.
-4. `units/worker.ron`: add the item to `inventory.accepts` and to `gatherer.items`.
-5. The map: add `nodes` of the new type.
-6. The bot: add a `Gather` row to `knowledge.recovery` for the new resource.
-7. The HUD: show the new balance, for example `Format("Credits: {0}   Gems: {1}", [Balance("outpost:credits"), Balance("outpost:gems")])`.
-8. A recipe cost can name both: `costs: [(resource: "outpost:credits", amount: 40, source: SlotBalance), (resource: "outpost:gems", amount: 10, source: SlotBalance)]`.
-
-To change the win rule, edit `match.ron` (see the `match.ron` section). Add the new key unit to the map for both slots.
-Tell the player: the `objective` text of the HUD is plain text. The engine does not make it from the rule.
-
-## 11. Checks the packer does not make
+## Checks the packer does not make
 
 Run the game after each change that touches this list.
 
@@ -1225,4 +1282,4 @@ Run the game after each change that touches this list.
 - The HUD warnings are off for a library, for a game with dependencies, and for an order that a smart or rally rule serves, an order that a `CommandCard`, `TerrainTools` or `UtilityRoutes` list shows, or an order of the kinds `Produce`, `Construct`, `CancelProduction`, `CancelConstruction`, `UtilityRoute`, `Surrender`.
 - `List(max_items: 0 ...)`, and a `BuildMenu` list that is shorter than the number of recipes of a producer.
 - The `config` of a bot controller. The host checks it when it starts (the packer checks only the factory name).
-- The balance of the game: cost, speed, damage. Run a bot-against-bot match (section 8) and read the tick log.
+- The balance of the game: cost, speed, damage. Run a bot-against-bot match (section 9, "Run many matches fast") and read the stats file or the tick log.
