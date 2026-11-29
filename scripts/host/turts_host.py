@@ -22,6 +22,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -126,18 +127,48 @@ TOKEN_BITS_BYTES = 24  # 192 bits; secrets.token_urlsafe gives 32 characters
 TOKEN_SHAPE = re.compile(r"^[A-Za-z0-9_-]{22,64}$")
 
 
+MANIFEST_TITLE = re.compile(r'(?<![A-Za-z0-9_])title\s*:\s*"((?:[^"\\]|\\.)*)"')
+
+
+def package_title(package):
+    """The `title` field of the manifest of a package archive (.tar), or None: no title, or the file cannot be read.
+
+    The text is the player-facing name of the game (API 0.2.22). The same field gives the title in the menu of
+    the native client and in the lobby."""
+    try:
+        with tarfile.open(package) as archive:
+            member = archive.extractfile("manifest.ron")
+            text = member.read().decode("utf-8") if member else ""
+    except (OSError, KeyError, tarfile.TarError, UnicodeDecodeError):
+        return None
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+    found = MANIFEST_TITLE.search(text)
+    if not found:
+        return None
+    try:
+        value = json.loads('"' + found.group(1) + '"')
+    except ValueError:
+        value = found.group(1)
+    return value.strip() or None
+
+
 class Game:
-    """One game that a visitor can start: a name for the API, texts for the landing page, a package archive."""
+    """One game that a visitor can start: a name for the API, texts for the landing page, a package archive.
+
+    An empty title ("") takes the `title` of the package manifest, and the name of the game when the
+    package has none. A title that you write is the title of this host: it wins over the package."""
 
     def __init__(self, name, title, description, package):
         if not GAME_NAME.match(name):
             raise ValueError(f"bad game name {name!r}: use 1 to 32 characters from a-z, 0-9, _ and -")
+        self.package = Path(package).resolve()
+        if title == "":
+            title = package_title(self.package) or name
         if not title.strip() or len(title) > 60 or len(description) > 200:
             raise ValueError(f"game {name}: the title must be 1 to 60 characters and the description at most 200")
         self.name = name
         self.title = title.strip()
         self.description = description.strip()
-        self.package = Path(package).resolve()
 
     def public(self):
         """What the landing page may see. The package path stays private."""
@@ -869,7 +900,8 @@ def parse_args(argv):
                         "proxy routes them by asking this launcher (see Caddyfile)")
     parser.add_argument("--game", action="append", nargs=4, metavar=("NAME", "TITLE", "DESCRIPTION", "PACKAGE"),
                         help="a game that visitors can start: API name, title, one-line description, package "
-                        "archive (.tar). Repeat it for more games. Default: one game, skirmish, with "
+                        "archive (.tar). An empty title (\"\") takes the title of the package manifest. "
+                        "Repeat it for more games. Default: one game, skirmish, with "
                         "<prepared>/pack/skirmish.tar")
     parser.add_argument("--match-host", default="127.0.0.1", help="direct routing: host name in the match addresses")
     parser.add_argument("--max-matches", type=int, default=8, help="matches at the same time (default 8)")

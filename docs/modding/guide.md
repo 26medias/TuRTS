@@ -90,6 +90,7 @@ Every reference to a thing in your package starts with the package id and a colo
 
     cd mods/mygame
     sed -i 's/^    id: "template",/    id: "mygame",/' manifest.ron
+    sed -i 's/^    title: "Template Game",/    title: "My Game",/' manifest.ron
     grep -rl 'template:' . | xargs sed -i 's/template:/mygame:/g'
     grep -rn 'emplate' .
 
@@ -369,7 +370,7 @@ A long `(allowed: ...)` list in a message is shortened to `(allowed: ...)` in th
 
 What it is for: names the package and lists every file of the game. The packer reads only the files that you list.
 
-Fields: `id` (a-z, 0-9, _), `version`, `kind` (`Game` or `Library`), `engine_api` (a range), `dependencies`, `exports`,
+Fields: `id` (a-z, 0-9, _), `title` (optional, API 0.2.22: the name that the game menu, the lobby and the match host show; 1 to 60 characters; without it they show the id), `version`, `kind` (`Game` or `Library`), `engine_api` (a range), `dependencies`, `exports`,
 `context` (`Server`, `Client`, or `Shared`), `capabilities` (write `[]`; the one known capability is `scripts.server`, see "scripts/"), `license`.
 In `exports` these keys are required, even when empty: `units`, `maps`, `visuals`, `resources`, `nodes`, `production`.
 Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bots`, `scripts`, `visual_effects`, `recipes`,
@@ -378,9 +379,10 @@ Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bot
 ```ron
 (
     id: "template",
+    title: "Template Game",
     version: "0.1.0",
     kind: Game,
-    engine_api: "^0.2.19",
+    engine_api: "^0.2.22",
     dependencies: {},
     exports: (
         units: ["units/hq.ron", "units/worker.ron", "units/barracks.ron", "units/fighter.ron"],
@@ -404,14 +406,17 @@ Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bot
 )
 ```
 
-The template has a script, so it asks for API 0.2.19 and the capability `scripts.server`. A game without a script keeps
-`capabilities: []`, no `scripts` key, and the older `engine_api` that it had.
+The template has a script, so it asks for the capability `scripts.server`; it has a `title`, so it asks for API 0.2.22. A game without a script keeps
+`capabilities: []` and no `scripts` key. A game without a `title` keeps the older `engine_api` that it had.
+
+The match host (`scripts/host/turts_host.py`) takes the title of a game from `--game NAME TITLE DESCRIPTION PACKAGE.tar`; with an empty TITLE it reads
+the `title` of the package.
 
 Likely mistakes and the real messages:
 
     template/manifest.ron: exports.units: exported file `units/hqq.ron` is not in the archive
     manifest.ron: missing field `nodes` at line 20 column 5
-    manifest.ron: unknown field `licence` at line 24 column 5; did you mean `license`? (allowed: id, version, kind, engine_api, dependencies, exports, context, capabilities, license)
+    manifest.ron: unknown field `licence` at line 24 column 5; did you mean `license`? (allowed: id, title, version, kind, engine_api, dependencies, exports, context, capabilities, license)
 
 A `.ron` file that exists but is not listed in `exports` is not an error. The packer prints one warning for it and exits with 0:
 
@@ -778,9 +783,22 @@ read the state of your slot are:
   job left. The default is `sound_when: Always`.
 
 A rule makes one line for each event unit, unless the units are closer than `coalesce_radius`: write a large radius (for example 400.0) when one line for all units is enough. A line leaves the alert list after 20 seconds.
-The list shows the oldest lines first, and only `max_items` of them, so give the list as many items as the HUD can carry (holdfast: 5). A notice (the red line for an order that a unit cannot do) leaves the screen
+The list shows the newest line first (the order of the chat and event lists of StarCraft II and Age of Empires II), and only `max_items` of them
+(the engine keeps the 5 newest), so a new alert is never hidden by an old one. A notice (the red line for an order that a unit cannot do) leaves the screen
 after 6 seconds, in `Bind(LastNotice)` and in the list `List(source: Notices, ...)`. The list shows the notices that are on the
 screen, the newest first. Each row has `Item(Name)`, `Item(Title)` and `Item(Body)`; all three hold the text.
+
+**The lifetimes (API 0.2.21).** Two optional fields of `interface/hud.ron` change the two times above. Both are numbers of seconds above 0.
+
+```ron
+notice_secs: Some(4.0),       // seconds that a notice line stays. Default 6.
+alert_row_secs: Some(30.0),   // seconds that a row stays in the alert list. Default 20.
+```
+
+A package that writes one of them needs `engine_api: "^0.2.21"`. Messages:
+
+    zeta/interface/hud.ron: notice_secs: must be finite and above 0, found 0.0
+    zeta/manifest.ron: engine_api: `notice_secs` needs engine api 0.2.21; `^0.2.20` admits 0.2.20 (written in interface/hud.ron: notice_secs)
 
 ```ron
 (id: "idle_villager", trigger: GathererIdle(8.0), select_on_click: true, sound: Some("voice_villager_select"),
@@ -789,8 +807,11 @@ screen, the newest first. Each row has `Item(Name)`, `Item(Title)` and `Item(Bod
     minimap_ping: false, cooldown: 4.0, priority: 8, coalesce_radius: 0.0),
 ```
 
-A `Format` text keeps its words as you write them. `Format("{0}: {1}", [Item(Name), Item(Reason)])` shows `Crossbowman:` when
-the reason is empty, so write a text that reads well with an empty value.
+A `Format` text keeps its words as you write them, with one rule for an empty value at an edge. When the first or the last value of
+the list is empty, the engine takes away the spaces and the separator characters (`: ; , - – — · | /` and a new line) that stand next to it at
+the end of the text. `Format("{0}: {1}", [Item(Name), Item(Reason)])` shows `Crossbowman`, not `Crossbowman:`, when the reason is
+empty, and `Crossbowman: Not enough credits` when it is not. A value in the middle of the text is never removed, so
+`Format("{0} [{1}] {2}", ...)` with an empty `{1}` still shows `[]`: put a value that can be empty at the start or at the end.
 
 **The packer does not check these. It exits with 0:** a missing result box, the colours of `slot_colours`, `light` and `world`,
 and a widget that is hidden for ever. Open the game and look.
@@ -1240,6 +1261,8 @@ to write a text for each way to win. Place your widgets where they do not cover 
     template/manifest.ron: capabilities: capability `scripts.server` is requested but `exports.scripts` lists no file
     template/manifest.ron: exports.scripts: script path `scripts/main.txt` must be relative, stay inside the archive, and end with .rn
     template/manifest.ron: engine_api: `exports.scripts` needs engine api 0.2.19; `^0.2.18` admits 0.2.18
+    template/manifest.ron: engine_api: `title` needs engine api 0.2.22; `^0.2.21` admits 0.2.21
+    template/manifest.ron: title: must have some text, at most 60 characters and no control character, found 3 characters
 
 The packer cannot find a misspelled method of `game` (`game.spwan_unit`): that call fails when the script runs, with the list of the methods. The server tells you the same
 error (file, line, tick) in its log and in the stats file, and counts it as a fault.

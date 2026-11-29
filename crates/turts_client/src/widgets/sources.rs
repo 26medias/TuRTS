@@ -1243,6 +1243,9 @@ fn format_value(
     let chars = pattern.char_indices().collect::<Vec<_>>();
     let mut cursor = 0;
     let mut i = 0;
+    // Whether the first and the last value of the pattern are empty (see `trim_empty_edges`).
+    let mut first_empty = None;
+    let mut last_empty = false;
     while i < chars.len() {
         let (start, ch) = chars[i];
         if ch == '{' {
@@ -1259,9 +1262,10 @@ fn format_value(
             if has_digit && j < chars.len() && chars[j].1 == '}' {
                 output.push_str(&pattern[cursor..start]);
                 if let Some(value) = values.get(index) {
-                    output.push_str(&display_text_value(&read_value_for_item(
-                        value, context, item,
-                    )));
+                    let text = display_text_value(&read_value_for_item(value, context, item));
+                    last_empty = text.trim().is_empty();
+                    first_empty.get_or_insert(last_empty);
+                    output.push_str(&text);
                 } else {
                     output.push_str(&pattern[start..chars[j].0 + 1]);
                 }
@@ -1273,7 +1277,26 @@ fn format_value(
         i += 1;
     }
     output.push_str(&pattern[cursor..]);
-    output
+    trim_empty_edges(output, first_empty.unwrap_or(false), last_empty)
+}
+
+/// The characters that a `Format` text may leave at an edge when the value next to them is empty.
+const EDGE_SEPARATORS: &[char] = &[':', ';', ',', '-', '–', '—', '·', '|', '/'];
+
+/// An empty value takes the separator next to it away. `Format("{0}: {1}", [Name, Reason])` with an
+/// empty reason reads "Crossbowman", not "Crossbowman:". Only the end of the text is trimmed, and
+/// only on the side of an empty first or last value: the spaces and the characters of
+/// `EDGE_SEPARATORS` go. A text with no empty value at its edges is never changed.
+fn trim_empty_edges(text: String, first_empty: bool, last_empty: bool) -> String {
+    let separator = |c: char| c.is_whitespace() || EDGE_SEPARATORS.contains(&c);
+    let mut text = text.as_str();
+    if first_empty {
+        text = text.trim_start_matches(separator);
+    }
+    if last_empty {
+        text = text.trim_end_matches(separator);
+    }
+    text.to_owned()
 }
 
 fn affordability_reason(
@@ -1366,6 +1389,8 @@ fn control_groups(context: SourceContext<'_>) -> SourceData {
     }
 }
 
+/// The alert rows, the newest first, at most 5. A list with fewer `max_items` drops the oldest rows,
+/// so a new alert is never hidden by an old one.
 fn alert_rows(alerts: &[serde_json::Value]) -> SourceData {
     SourceData {
         scalar: None,
@@ -1373,9 +1398,6 @@ fn alert_rows(alerts: &[serde_json::Value]) -> SourceData {
             .iter()
             .rev()
             .take(5)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
             .map(|alert| {
                 let mut item = ItemData::default();
                 let text = ["text", "message"]
@@ -1751,6 +1773,101 @@ mod tests {
             "the visible alert button carries its finite position through the typed camera action"
         );
     }
+
+    /// An empty value at an edge takes its separator with it; a text with no empty value at an
+    /// edge is not changed. Red when the engine leaves "Crossbowman:" for an empty reason.
+    #[test]
+    fn a_format_with_an_empty_edge_value_drops_the_dangling_separator() {
+        let replica = Replica::new(20);
+        let content = ClientContent::default();
+        let groups = BTreeMap::new();
+        let bindings = BTreeMap::new();
+        let input = InputMapDef {
+            actions: vec![],
+            engine_overrides: vec![],
+        };
+        let guide = [];
+        let ctx = context(
+            &replica,
+            &content,
+            &[],
+            &groups,
+            &[],
+            &bindings,
+            &input,
+            &guide,
+        );
+        let row = ItemData {
+            fields: vec![
+                (ItemField::Name, serde_json::json!("Crossbowman")),
+                (ItemField::Reason, serde_json::json!("")),
+                (ItemField::Cost, serde_json::json!("50")),
+            ],
+        };
+        let format = |pattern: &str, fields: [ItemField; 2]| {
+            read_value_for_item(
+                &Value::Format(
+                    pattern.into(),
+                    fields.into_iter().map(Value::Item).collect(),
+                ),
+                ctx,
+                Some(&row),
+            )
+        };
+        let name_reason = [ItemField::Name, ItemField::Reason];
+        let reason_name = [ItemField::Reason, ItemField::Name];
+        let name_cost = [ItemField::Name, ItemField::Cost];
+        assert_eq!(
+            format("{0}: {1}", name_reason),
+            serde_json::json!("Crossbowman")
+        );
+        assert_eq!(
+            format("{0} - {1}", name_reason),
+            serde_json::json!("Crossbowman")
+        );
+        assert_eq!(
+            format("{0}\n{1}", name_reason),
+            serde_json::json!("Crossbowman")
+        );
+        assert_eq!(
+            format("{0}: {1}", reason_name),
+            serde_json::json!("Crossbowman")
+        );
+        assert_eq!(
+            format("{0}: {1}", name_cost),
+            serde_json::json!("Crossbowman: 50")
+        );
+        // A value in the middle is the modder's own text: nothing changes.
+        assert_eq!(
+            format("[{0}] {1}s", name_reason),
+            serde_json::json!("[Crossbowman] s")
+        );
+    }
+
+    /// Red when `alert_rows` lists the oldest row first: a list with `max_items` 3 then shows the
+    /// three oldest rows and hides the new alert. Also keeps only the 5 newest rows.
+    #[test]
+    fn alert_rows_list_the_newest_first_and_keep_five() {
+        let alerts: Vec<_> = (0..7)
+            .map(|index| serde_json::json!({"id": "a", "text": format!("alert {index}")}))
+            .collect();
+        let rows = alert_rows(&alerts);
+        let names: Vec<_> = rows
+            .items
+            .iter()
+            .map(|row| {
+                row.get(ItemField::Name)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            ["alert 6", "alert 5", "alert 4", "alert 3", "alert 2"]
+        );
+    }
+
     use turts_net_protocol::{
         BalanceState, HealthRecord, JobId, JobStage, Pos, QueueState, UnitId,
     };
@@ -1956,6 +2073,8 @@ mod tests {
             alert_sound_gap_secs: None,
             music: None,
             ui_sounds: None,
+            notice_secs: None,
+            alert_row_secs: None,
         };
         let selection = [7, 8, 9];
         let groups = BTreeMap::new();

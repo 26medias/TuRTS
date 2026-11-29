@@ -196,6 +196,15 @@ target/release/turts_client --server http://127.0.0.1:7000 --ws ws://127.0.0.1:7
 
 All 17 packages pack with the current `turts-pack`.
 
+In the menu client the result screen, the failure screen and the lost-connection screen have a "Back to menu" button. It
+stops the local server and shows the menu again in the same window and process, so you can start another game.
+(`--solo` has no menu: those screens keep the "Reload" button, which starts the program again.)
+
+The folder holds `turts_client`, `turts_server`, `games/holdfast.tar`, `games/outpost.tar` and a `README.txt` that lists
+the system libraries. Copy it to another Linux computer and run it. Put more game packages (`.tar` from `turts-pack`) in
+`games/` and the menu lists them. Sound is off at the start. Windows and macOS are not tested. This is the D41 solo form
+(child process, Baseline, 2026-11-29); local saves are not built.
+
 ## Make your own game
 
 [docs/modding/guide.md](docs/modding/guide.md) takes a modder from a copy of `mods/template` to a packed game that

@@ -1,8 +1,9 @@
 (
     id: "template",
+    title: "Template Game",
     version: "0.1.0",
     kind: Game,
-    engine_api: "^0.2.19",
+    engine_api: "^0.2.22",
     dependencies: {},
     exports: (
         units: ["units/hq.ron", "units/worker.ron", "units/barracks.ron", "units/fighter.ron"],

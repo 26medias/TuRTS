@@ -26,7 +26,9 @@ Caddy can reach only the ports that the launcher names. The Caddyfile answers 40
 - `turts_host.py` listens on 127.0.0.1. `POST /api/match {"mode":"computer"|"friend","game":"<name>"}` takes a free
   port pair from a fixed range, writes `server.ron` in a new match folder, starts
   `turts_server`, waits until `/advertisement.json` answers, and returns the play address.
-- Games: `--game NAME TITLE DESCRIPTION PACKAGE.tar` adds a game to the list; repeat it for more. Without
+- Games: `--game NAME TITLE DESCRIPTION PACKAGE.tar` adds a game to the list; repeat it for more. An empty
+  TITLE (`""`) takes the `title` of the package manifest (API 0.2.22; the name of the game if the package has none).
+  A TITLE that you write is the title of this host and wins over the package. Without
   `--game` the list has one game, `skirmish`, with `<prepared>/pack/skirmish.tar`. `GET /api/games` gives name,
   title and description (never the path). The landing page shows one card for each game with the two buttons.
   An unknown game is a 400. All games use the same browser client (`dist/`) and the same `turts_server`. The

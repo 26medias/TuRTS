@@ -1,8 +1,8 @@
 //! Manifest validation.
 
 use turts_mod_api::{
-    ENGINE_API_VERSION, KNOWN_CAPABILITIES, MAX_SCRIPT_FILES, Manifest, ModError, PackageId,
-    PackageKind, SCRIPTS_SERVER_CAPABILITY,
+    ENGINE_API_VERSION, KNOWN_CAPABILITIES, MAX_SCRIPT_FILES, MAX_TITLE_CHARS, Manifest, ModError,
+    PackageId, PackageKind, SCRIPTS_SERVER_CAPABILITY,
 };
 
 use crate::archive::{MANIFEST_PATH, is_safe_path};
@@ -15,6 +15,23 @@ pub fn validate_manifest(m: &Manifest) -> Result<(), ModError> {
     };
 
     PackageId::parse(&m.id).map_err(|message| fail("id", message))?;
+
+    // An empty title is no title. A title that is only spaces, too long, or with a control
+    // character would reach the menu, the lobby and the host list.
+    let title = &m.title;
+    let count = title.chars().count();
+    if !title.is_empty()
+        && (title.trim().is_empty()
+            || count > MAX_TITLE_CHARS
+            || title.chars().any(char::is_control))
+    {
+        return Err(fail(
+            "title",
+            format!(
+                "must have some text, at most {MAX_TITLE_CHARS} characters and no control character, found {count} characters"
+            ),
+        ));
+    }
 
     semver::Version::parse(&m.version).map_err(|error| {
         fail(

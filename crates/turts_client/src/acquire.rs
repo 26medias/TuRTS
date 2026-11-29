@@ -55,6 +55,8 @@ pub struct PresentationContent {
     pub environment: Option<turts_mod_api::EnvironmentDef>,
     pub interface: Option<InterfaceDef>,
     pub interface_package: Option<String>,
+    /// The `title` of the manifest of the root package (API 0.2.22), for the lobby title.
+    pub root_title: Option<String>,
     pub images: BTreeMap<String, PresentationImage>,
     pub fonts: BTreeMap<String, std::sync::Arc<[u8]>>,
     pub sounds: BTreeMap<String, std::sync::Arc<[u8]>>,
@@ -209,6 +211,12 @@ fn presentation_from_archives(
     let mut presentation = PresentationContent::default();
     let mut selected_map = false;
     for archive in archives {
+        if presentation.root_title.is_none()
+            && root.is_some_and(|root| archive.manifest.id == root.id)
+        {
+            presentation.root_title =
+                Some(archive.manifest.title.clone()).filter(|title| !title.is_empty());
+        }
         for (_, visual) in archive.visuals().map_err(|e| e.to_string())? {
             let target = match visual.target {
                 turts_mod_api::VisualTarget::Unit(id) | turts_mod_api::VisualTarget::Node(id) => id,

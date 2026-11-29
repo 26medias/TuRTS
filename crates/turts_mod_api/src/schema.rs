@@ -138,6 +138,11 @@ where
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub id: String,
+    /// API 0.2.22: the name of the game that a player reads (the game menu, the lobby, the host
+    /// list). Up to `MAX_TITLE_CHARS` characters. Empty (also when it is not written): the menu
+    /// shows the package id and version. It is a plain string in RON (`title: "Holdfast"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     pub version: String,
     pub kind: PackageKind,
     pub engine_api: String,

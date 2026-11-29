@@ -253,6 +253,19 @@ const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
 /// detection kind that its design row names, and nowhere else. The order is the order of the
 /// first refusal when one package has several problems.
 pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
+    // API 0.2.21: the lifetimes of a notice line and of an alert row.
+    raw(
+        "notice_secs",
+        "0.2.21",
+        RawGroup::Interface,
+        &["notice_secs"],
+    ),
+    raw(
+        "alert_row_secs",
+        "0.2.21",
+        RawGroup::Interface,
+        &["alert_row_secs"],
+    ),
     // API 0.2.19: music, its Ogg assets, and the sounds of the interface.
     raw_0_2_19("music", RawGroup::Interface, &["music"]),
     raw_0_2_19("ui_sounds", RawGroup::Interface, &["ui_sounds"]),
@@ -1023,6 +1036,10 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Maps,
         &["placements", "facing"],
     ),
+    // API 0.2.22: the title of a package, in the manifest. It is the last row on purpose: the
+    // order is the order of the first refusal, and a package that writes a `title` below 0.2.22
+    // and also uses an older feature is refused for the older feature first, as before.
+    raw("title", "0.2.22", RawGroup::Manifest, &["title"]),
 ];
 
 impl Detect {
@@ -1194,6 +1211,11 @@ mod tests {
             else {
                 continue;
             };
+            // The `title` row is a plain field, not an export list: it has its own test in
+            // `crates/turts_pack/tests/bad_packages.rs` (a_manifest_title_packs_at_0_2_22_and_not_below).
+            if path == ["title"] {
+                continue;
+            }
             raw_rows += 1;
             let [exports, field] = path else {
                 panic!("row {}: the test knows the exports paths only", row.name);

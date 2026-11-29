@@ -216,9 +216,17 @@ fn label(parent: &mut ChildSpawnerCommands, id: &str, value: String, size: f32) 
     ));
 }
 
-/// The title of the lobby comes from the package of the match: "Holdfast lobby" for `holdfast`. With no
+/// The title of the lobby comes from the package of the match: "Holdfast Siege lobby" for a manifest
+/// `title` "Holdfast Siege" (API 0.2.22), else "Holdfast lobby" from the id `holdfast`. With no
 /// accepted package the title is "Game lobby".
 pub(crate) fn lobby_title(acquired: Option<&AcquiredPackages>) -> String {
+    if let Some(title) = acquired
+        .and_then(|acquired| acquired.0.presentation.root_title.as_deref())
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+    {
+        return format!("{title} lobby");
+    }
     let id = acquired.and_then(|acquired| {
         acquired
             .0
@@ -276,6 +284,16 @@ mod title_tests {
             "Old keep lobby"
         );
         assert_eq!(lobby_title(None), "Game lobby");
+    }
+
+    /// Red when the lobby ignores the manifest `title` and derives the words from the package id.
+    #[test]
+    fn the_lobby_title_prefers_the_manifest_title() {
+        let mut packages = acquired(Some("holdfast"), None);
+        packages.0.presentation.root_title = Some("Holdfast Siege".into());
+        assert_eq!(lobby_title(Some(&packages)), "Holdfast Siege lobby");
+        packages.0.presentation.root_title = Some("  ".into());
+        assert_eq!(lobby_title(Some(&packages)), "Holdfast lobby");
     }
 }
 

@@ -47,6 +47,15 @@ pub(crate) struct ReloadStatus(pub(crate) Option<String>);
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ReloadRequested;
 
+/// True in the native client that started from its game menu (`solo_menu.rs`): the failure screen
+/// and the lost screen then offer "Back to menu" in place of "Reload" (the program starting again).
+#[derive(Resource, Default, Debug, Clone, Copy)]
+pub(crate) struct BackToMenuAvailable(pub(crate) bool);
+
+/// The player pressed "Back to menu". `solo_menu.rs` stops the local server and shows the menu.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BackToMenuRequested;
+
 pub(crate) struct ClientScreensPlugin;
 
 impl Plugin for ClientScreensPlugin {
@@ -55,8 +64,10 @@ impl Plugin for ClientScreensPlugin {
             app.add_plugins(bevy::ui_widgets::ButtonPlugin);
         }
         app.init_resource::<ReloadStatus>()
+            .init_resource::<BackToMenuAvailable>()
             .init_resource::<ProductScreenCamera>()
             .add_message::<ReloadRequested>()
+            .add_message::<BackToMenuRequested>()
             .add_systems(PreStartup, spawn_product_screen_camera)
             .add_systems(
                 Update,
@@ -98,6 +109,7 @@ struct ProductScreenSources<'w> {
     send_status: Option<Res<'w, CommandSendStatus>>,
     rejoin: Option<Res<'w, RejoinController>>,
     reload_status: Res<'w, ReloadStatus>,
+    back_to_menu: Res<'w, BackToMenuAvailable>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -133,6 +145,7 @@ fn sync_product_screen(
         send_status,
         rejoin,
         reload_status,
+        back_to_menu,
     } = sources;
     let ProductScreenViews {
         mut product_camera,
@@ -230,7 +243,22 @@ fn sync_product_screen(
             acquisition.as_deref(),
             acquired.as_deref(),
         ),
-        ProductScreenKind::Rejection => rejection_copy(phase.as_deref()),
+        ProductScreenKind::Rejection => {
+            let mut copy = rejection_copy(phase.as_deref());
+            if back_to_menu.0 {
+                copy.detail = BACK_TO_MENU_DETAIL.to_owned();
+                copy.action = Some(BACK_TO_MENU_ACTION);
+            }
+            copy
+        }
+        ProductScreenKind::ConnectionLost if back_to_menu.0 => ScreenCopy {
+            heading: "Connection lost".to_owned(),
+            detail: "The game server stopped. Go back to the menu to start a game again."
+                .to_owned(),
+            package: None,
+            progress: None,
+            action: Some(BACK_TO_MENU_ACTION),
+        },
         ProductScreenKind::ConnectionLost => ScreenCopy {
             heading: "Connection lost".to_owned(),
             detail: "Reload the client to reconnect to the game.".to_owned(),
@@ -612,13 +640,23 @@ fn screen_id(kind: ProductScreenKind) -> &'static str {
     }
 }
 
+/// The action text and the help line of a screen in the client that has a game menu.
+pub(crate) const BACK_TO_MENU_ACTION: &str = "Back to menu";
+const BACK_TO_MENU_DETAIL: &str = "Go back to the menu and start the game again.";
+
 fn request_reload(
     trigger: On<Activate>,
     buttons: Query<(), With<ReloadButton>>,
+    back_to_menu: Res<BackToMenuAvailable>,
     mut requested: MessageWriter<ReloadRequested>,
+    mut back_requested: MessageWriter<BackToMenuRequested>,
 ) {
     if buttons.get(trigger.entity).is_ok() {
-        requested.write(ReloadRequested);
+        if back_to_menu.0 {
+            back_requested.write(BackToMenuRequested);
+        } else {
+            requested.write(ReloadRequested);
+        }
     }
 }
 
@@ -974,6 +1012,71 @@ mod tests {
                 .iter(world)
                 .count(),
             1
+        );
+    }
+
+    /// Red when `join::on_disconnected` sets `reconnect_required` after the result of the own slot
+    /// is known (the server exits at the end of a match: no connection error over the result).
+    /// The same disconnect with no result still shows the lost screen (the test above).
+    #[test]
+    fn disconnect_after_the_match_result_keeps_the_result_and_shows_no_error() {
+        use crate::{
+            content::ClientContent,
+            replica::{Replica, ReplicaContext},
+        };
+        use lightyear::prelude::Disconnected;
+        let mut app = app_with_phase(Phase::Joined { slot: 0 });
+        let mut replica = Replica::new(20);
+        replica.set_context(ReplicaContext::new(ClientContent::default(), 0));
+        replica.apply_snapshot(
+            &turts_net_protocol::Snapshot {
+                tick: 5,
+                records: turts_net_protocol::SnapshotRecords {
+                    match_state: Some(turts_net_protocol::MatchState {
+                        outcomes: vec![Some(turts_net_protocol::SlotOutcome {
+                            outcome: turts_net_protocol::Outcome::Victory,
+                            reason: turts_net_protocol::OutcomeReason::Surrendered,
+                            tick: 5,
+                        })],
+                        ..default()
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+            bevy::platform::time::Instant::now(),
+        );
+        app.insert_resource(crate::ingest::ReplicaState {
+            replica: Some(replica),
+            ..default()
+        });
+        let current = app.world_mut().spawn_empty().id();
+        let mut rejoin = RejoinController::default();
+        assert!(rejoin.start_attempt(current.to_bits()));
+        assert!(rejoin.on_connected(current.to_bits()));
+        rejoin.advance(0.0, true);
+        let mut join = crate::join::JoinState::default();
+        join.on_connected();
+        app.insert_resource(rejoin)
+            .insert_resource(join)
+            .add_observer(crate::join::on_disconnected);
+        app.world_mut()
+            .entity_mut(current)
+            .insert(Disconnected::default());
+        app.world_mut().flush();
+        app.update();
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<CommandSendStatus>()
+                .reconnect_required
+        );
+        let world = app.world_mut();
+        assert!(
+            !world
+                .query::<&Text>()
+                .iter(world)
+                .any(|text| text.0 == "Connection lost")
         );
     }
 

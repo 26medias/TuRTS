@@ -304,5 +304,5 @@ fn t2c_unknown_names_print_the_allowed_names_and_the_file_once() {
         error.starts_with("manifest.ron: unknown field `hash`"),
         "{error}"
     );
-    assert!(error.contains("(allowed: id, version, "), "{error}");
+    assert!(error.contains("(allowed: id, title, version, "), "{error}");
 }
