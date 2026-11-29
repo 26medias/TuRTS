@@ -786,7 +786,60 @@ pub(crate) fn remove_unit(
     tx.mark_m3();
     tx.writes.removed.push(RemoveWrite { unit, entity });
     tx.stage_event(owner, EconomyEventKind::Destroyed { unit, cause, items })?;
+    stage_destroyed_fact(tx, entity, unit, owner, cause);
     Ok(())
+}
+
+/// Capture, while the unit still exists, what a script event `unit_destroyed` needs: its type
+/// and owner, the killer unit, and the owner of the killer (design 14.3).
+fn stage_destroyed_fact(
+    tx: &mut Transaction<'_>,
+    entity: Entity,
+    unit: u32,
+    owner: u8,
+    cause: RemoveCause,
+) {
+    let unit_type = tx
+        .world
+        .get::<crate::world::UnitType>(entity)
+        .and_then(|kind| {
+            tx.world
+                .resource::<crate::registry::UnitTypes>()
+                .get(kind.0)
+        })
+        .map(|entry| entry.content_id.clone())
+        .unwrap_or_default();
+    let killer_unit = match cause {
+        RemoveCause::Killed { by } => Some(by),
+        _ => None,
+    };
+    // The killer can have died earlier in this tick: then its fact holds its owner.
+    let killer_slot =
+        killer_unit.and_then(|by| {
+            find_unit_entity(tx.world, by)
+                .and_then(|killer| tx.world.get::<Owner>(killer))
+                .map(|owner| owner.0.0)
+                .or_else(|| {
+                    tx.world
+                        .get_resource::<crate::gameops::events::PendingGameFacts>()
+                        .and_then(|facts| {
+                            facts.0.iter().find_map(|fact| match fact {
+                                crate::gameops::events::GameFact::Destroyed {
+                                    unit, owner, ..
+                                } if *unit == by => Some(*owner),
+                                _ => None,
+                            })
+                        })
+                })
+        });
+    tx.stage_fact(crate::gameops::events::GameFact::Destroyed {
+        unit,
+        unit_type,
+        owner,
+        cause,
+        killer_unit,
+        killer_slot,
+    });
 }
 
 fn append_inventory_contents(

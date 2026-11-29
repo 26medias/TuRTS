@@ -394,6 +394,7 @@ fn live_audit_reader_ignores_only_unterminated_tail_and_waits_for_tick() {
         },
     };
     let open_boundary = EconomyLogRecord::CommandBoundary(turts_sim::CommandAudit {
+        origin: Default::default(),
         operation_id: 900,
         operation_end_id: None,
         result: turts_sim::CommandResult {

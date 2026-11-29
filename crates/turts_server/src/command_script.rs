@@ -48,14 +48,14 @@ pub fn install(app: &mut App, path: Option<&Path>) -> Result<(), String> {
         // and the order of the two writes is fixed. If the admission system is not installed
         // (a test with a script only), the `after` has no effect.
         apply_script
-            .after(SimSet::Construction)
+            .after(SimSet::GameOps)
             .after(crate::session::admit_player_commands)
             .before(SimSet::Commands),
     );
     Ok(())
 }
 
-fn apply_script(world: &mut World) {
+pub(crate) fn apply_script(world: &mut World) {
     let tick = world.resource::<Tick>().0;
     let Some(entries) = world.resource_mut::<Script>().0.remove(&tick) else {
         return;

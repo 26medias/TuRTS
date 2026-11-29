@@ -212,7 +212,7 @@ fn install_meter(app: &mut App, baseline: bool) {
     app.add_systems(
         FixedPreUpdate,
         start_pre
-            .after(SimSet::Construction)
+            .after(SimSet::GameOps)
             .before(super::drive)
             .before(SimSet::Commands)
             .before(session::admit_player_commands),

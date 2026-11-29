@@ -124,6 +124,42 @@ pub enum EconomyEventKind {
         unit: u32,
         enabled: bool,
     },
+    /// A game operation (`gameops`) credited a slot balance. The audit replays it
+    /// (`turts_audit/src/script.rs`). The owner slot of the event is the slot.
+    ScriptCredited {
+        resource: ContentId,
+        amount: u64,
+    },
+    /// A game operation debited a slot balance. `amount` is what it took: never more than the
+    /// balance that no reservation holds.
+    ScriptDebited {
+        resource: ContentId,
+        amount: u64,
+    },
+    ScriptSpawned {
+        unit: u32,
+        unit_type: ContentId,
+    },
+    /// A game operation removed the unit. The same transaction holds a `Destroyed` event.
+    ScriptRemoved {
+        unit: u32,
+    },
+    /// A game operation took `applied` health. A unit with no health left is also destroyed.
+    ScriptDamaged {
+        unit: u32,
+        applied: u64,
+        remaining: u64,
+    },
+    ScriptHealed {
+        unit: u32,
+        applied: u64,
+        health: u64,
+    },
+    ScriptOwnerChanged {
+        unit: u32,
+        from: u8,
+        to: u8,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +170,8 @@ pub enum RemoveCause {
     Killed {
         by: u32,
     },
+    /// Damage of a game operation took the last health. There is no killer unit.
+    KilledNoKiller,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

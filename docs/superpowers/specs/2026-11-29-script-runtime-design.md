@@ -400,3 +400,53 @@ The simulation reviewer checked section 14 one time (PASS_WITH_FINDINGS). These 
 - **A8** also varies the join time of a human slot in a recorded run, because `slots()` reads the claim state.
 - **`Command` origin.** `Command` has no origin field today; every constructor changes. This is expected work
   of step 3.
+
+### 14.12 Build record of step 3 (the simulation side, no script)
+
+Built on branch `lane/script-sim`. It holds the design amendments that the code made necessary, and
+what the next steps must use.
+
+**Amendments (the design was wrong against the code):**
+
+- **A-1. The origin is on `CommandAudit`, not on `Command`.** Trace: `Command {` is built about 300
+  times in about 70 files (tests of other lanes included). A new required field breaks each of them, and
+  each lane that adds a test breaks again at the merge. The intent of 14.5 is that a script result never
+  merges with a player result and that the audit names the identity. Both hold without the field:
+  `GameOp::Order` and `GameOp::OrderUnits` run the command through `apply_command` (the same validation
+  and the same fog as a player command) and keep the result in `GameOpResult::orders`, never in
+  `CommandResults`; `CommandAudit::origin` (`Player` or `Script`, default `Player`) records the identity,
+  and the actor-witness index of `turts_audit` skips a `Script` command. A defect "script command goes
+  through `CommandQueue`" is red in test A16. The origin `Bot` is not needed: a bot is an actor
+  identity of the host, not a sim input.
+- **A-2. A result that `GameOps` writes to `CommandResults` would be lost.** `drain_commands` clears
+  `CommandResults` at the start of the `Commands` set (`command.rs`, `drain_commands`), after `GameOps`.
+  So the separate list is the only correct place.
+- **A-3. The bound of 4,096 candidates is not enforced for the filter forms.** The filter scans the world
+  in Rust; its cost is the unit count. The bound of 1,024 matching rows is enforced
+  (`too_many_units`). The 4,096 bound belongs to the script queries of the host (step 4).
+- **A-4. The replay `prepare` runs before the script step.** 14.6 puts `prepare` before the script step.
+  `turts_server/src/script_hook.rs` defines the set `ScriptStep` between `Construction` and `GameOps`;
+  `prepare` is before it; `drive`, `admit_player_commands`, `dispatch_staged` and `apply_script` are
+  after `GameOps`. The edge `dispatch_staged` before `apply_script` is explicit. Test A15 (in
+  `script_hook.rs`) installs all of them through their own install code.
+- **A-5. `set_outcome` and the end operations are refused when the match has no `Scripted` rule**
+  (`not_scripted`). A script cannot end a match whose package did not ask for it.
+
+**What the loader must set** for `victory: Scripted(defeat: [...])` (the schema is lane `script-rt`):
+
+```
+turts_sim::outcome::install_scripted_rule(world, key_groups);   // before initialize_completed_world
+```
+
+`key_groups` has one group of content ids for each `KeyUnitsLost` clause, and is empty for an empty list.
+The call inserts `MatchRules` (all slots), an empty `MatchOutcomes` and the marker `ScriptedRule`. Today
+`turts_pack/src/lib.rs` still matches the one variant `LastTeamStanding` with an irrefutable pattern;
+the loader step replaces it. A computer or human slot must be claimed in `Slots` (participants are the
+claimed slots).
+
+**For the host (step 4):** queue `GameOp` values in `GameOpQueue` before `SimSet::GameOps`; read
+`GameOpResults` and `TickGameEvents` (one ordered batch for each tick, category order of section 5, then
+ascending id) after `Collect`; call `gameops::script_fault(world)` (or queue `GameOp::ScriptFault`) at the
+third fault. `CommittedTick` is unchanged. `Notices` holds the messages and objectives of each slot; the
+wire is step 5. The wire maps `Scripted` and `ScriptFault` to an existing reason until 14.8 is built
+(`turts_server/src/export_match.rs`).

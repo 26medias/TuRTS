@@ -1,6 +1,7 @@
 mod format;
 mod paid;
 mod replay;
+mod script;
 mod sight;
 mod terrain;
 

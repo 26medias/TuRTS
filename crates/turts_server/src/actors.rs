@@ -136,6 +136,9 @@ pub(crate) fn install(app: &mut App) {
         FixedPreUpdate,
         dispatch_staged
             .after(crate::session::admit_player_commands)
+            // `apply_script` writes `CommandQueue` too. Nothing ordered it against the dispatch
+            // of the staged commands, so their order in the queue was open (design 14.11).
+            .before(crate::command_script::apply_script)
             .before(turts_sim::SimSet::Commands),
     );
     app.add_systems(

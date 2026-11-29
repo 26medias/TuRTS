@@ -1,0 +1,121 @@
+//! The hook point of the script step in the tick (design 14.6 and 14.11).
+//!
+//! The order of `FixedPreUpdate` between `Construction` and `Commands` is:
+//!
+//! 1. `SimSet::Construction` (the sim).
+//! 2. The replay `prepare` (`bots/replay.rs`): it injects the recorded inputs of the tick.
+//! 3. `ScriptStep`: the script step of the next build step. One exclusive system runs here. It
+//!    reads the committed events of the tick before and queues game operations in
+//!    `turts_sim::gameops::GameOpQueue`. No system is in this set yet.
+//! 4. `SimSet::GameOps` (the sim): it applies the queued game operations.
+//! 5. The bots `drive`, then `session::admit_player_commands`, then `actors::dispatch_staged`,
+//!    then `command_script::apply_script` (the file test hook). Each of them is after
+//!    `SimSet::GameOps` and before `SimSet::Commands`.
+//!
+//! Bots read the completed world of the tick before, so they do not see a game operation of
+//! the same tick in their observation; only the live validation of their commands sees it
+//! (design 14.11). The edge `dispatch_staged` before `apply_script` is explicit: both write
+//! `CommandQueue`, and nothing ordered them before.
+
+use bevy::{
+    app::{App, FixedPreUpdate},
+    ecs::schedule::{IntoScheduleConfigs, SystemSet},
+};
+use turts_sim::SimSet;
+
+/// The set of the script step. A system of the script host goes `.in_set(ScriptStep)`.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ScriptStep;
+
+/// Place `ScriptStep` between `Construction` and `GameOps`. Calling it twice is harmless.
+pub(crate) fn install(app: &mut App) {
+    app.configure_sets(
+        FixedPreUpdate,
+        ScriptStep
+            .after(SimSet::Construction)
+            .before(SimSet::GameOps),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::schedule::{LogLevel, ScheduleBuildSettings, Schedules};
+    use bevy::ecs::world::World;
+    use std::fs;
+
+    /// Initialize `FixedPreUpdate` with the ambiguity check set to an error. Nothing runs.
+    fn build(mut app: App) -> Result<(), String> {
+        let mut schedule = app
+            .world_mut()
+            .resource_mut::<Schedules>()
+            .remove(FixedPreUpdate)
+            .expect("FixedPreUpdate exists");
+        schedule.set_build_settings(ScheduleBuildSettings {
+            ambiguity_detection: LogLevel::Error,
+            ..Default::default()
+        });
+        schedule
+            .initialize(app.world_mut())
+            .map(|_| ())
+            .map_err(|error| format!("{error:?}"))
+    }
+
+    fn script_step_system(_world: &mut World) {}
+
+    /// An app with every system of the gap installed through its own install code: the script
+    /// step, `GameOps`, the bots `drive`, the replay `prepare`, `admit_player_commands`,
+    /// `dispatch_staged` and `apply_script`. A test on a subset does not count (design 14.11).
+    fn full_app(script_step: bool) -> (App, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!(
+            "turts_script_hook_{}_{}_{script_step}.json",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        fs::write(&path, b"[]").unwrap();
+        let mut app = App::new();
+        app.add_plugins(bevy::time::TimePlugin)
+            .add_plugins(turts_sim::SimPlugin { tick_hz: 20 })
+            .insert_resource(turts_sim::MatchConfig::immediate(20));
+        crate::session::install(
+            &mut app,
+            crate::session::Advertised {
+                lockfile_hash: String::new(),
+                tick_hz: 20,
+            },
+        );
+        crate::actors::install(&mut app);
+        crate::command_script::install(&mut app, Some(&path)).unwrap();
+        crate::bots::add_drive_system(&mut app);
+        crate::bots::replay::add_prepare_system(&mut app);
+        if script_step {
+            app.add_systems(FixedPreUpdate, script_step_system.in_set(ScriptStep));
+        }
+        (app, path)
+    }
+
+    /// A15. Red when the script step has no order against one of the systems of the gap: the
+    /// systems are exclusive, so an edge that is missing is an ambiguity, and the check makes
+    /// it an error. Red on the build before this change (no `ScriptStep`, no edge between
+    /// `dispatch_staged` and `apply_script`).
+    #[test]
+    fn a15_the_systems_of_the_gap_between_construction_and_commands_have_one_total_order() {
+        let (app, path) = full_app(true);
+        build(app).unwrap();
+        fs::remove_file(path).unwrap();
+    }
+
+    /// The probe of the check itself: a script step that is not in `ScriptStep` and has no other
+    /// order is ambiguous with the others. Red when the check cannot go red.
+    #[test]
+    fn a15_the_check_goes_red_for_a_system_with_no_order() {
+        let (mut app, path) = full_app(false);
+        app.add_systems(FixedPreUpdate, script_step_system);
+        let error = build(app).unwrap_err();
+        assert!(
+            error.contains("Ambig") || error.contains("ambig"),
+            "{error}"
+        );
+        fs::remove_file(path).unwrap();
+    }
+}

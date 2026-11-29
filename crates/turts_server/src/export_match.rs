@@ -29,6 +29,17 @@ pub(super) fn state(outcomes: &turts_sim::outcome::MatchOutcomes) -> wire::Match
                     reason: match result.reason {
                         OutcomeReason::KeyUnitsLost => wire::OutcomeReason::KeyUnitsLost,
                         OutcomeReason::OpponentsDefeated => wire::OutcomeReason::OpponentsDefeated,
+                        // TEMPORARY, design 14.8: the wire has no reason for a script outcome
+                        // yet. Another step adds `Scripted(key)` and `ScriptFault` to the wire
+                        // (protocol version bump). Until then a script Victory shows as
+                        // `OpponentsDefeated` and any other script outcome as `KeyUnitsLost`.
+                        OutcomeReason::Scripted(_) | OutcomeReason::ScriptFault => {
+                            if result.outcome == Outcome::Victory {
+                                wire::OutcomeReason::OpponentsDefeated
+                            } else {
+                                wire::OutcomeReason::KeyUnitsLost
+                            }
+                        }
                     },
                     tick: result.tick,
                 })

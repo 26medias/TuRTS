@@ -35,6 +35,9 @@ use crate::{
 pub struct AuditTrail {
     pub enabled: bool,
     pub valid: bool,
+    /// Who makes the commands that the audit records now. A game operation sets it to Script
+    /// while it applies an order (`with_command_origin`).
+    pub(crate) origin: crate::gameops::CommandOrigin,
     pub commands: Vec<CommandAudit>,
     pub operations: Vec<OperationAudit>,
     pub ticks: Vec<TickAudit>,
@@ -45,6 +48,13 @@ pub struct AuditTrail {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CommandAudit {
+    /// Who made the command. A command that a script made is applied in `SimSet::GameOps`; its
+    /// result is not a player result (design 14.5). A log from before this field is Player.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::gameops::CommandOrigin::is_player"
+    )]
+    pub origin: crate::gameops::CommandOrigin,
     pub operation_id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_end_id: Option<u64>,
@@ -71,6 +81,8 @@ pub enum AuditPhase {
     Command,
     Orders,
     PostMovementOrders,
+    /// A game operation of `SimSet::GameOps` (not an order).
+    GameOps,
     #[default]
     Other,
 }
@@ -127,6 +139,24 @@ pub(crate) fn capture_orders_operation<R>(
     run: impl FnOnce(&mut World) -> R,
 ) -> R {
     capture_operation_phase(world, AuditPhase::Orders, None, run)
+}
+
+/// One game operation (`gameops`) is one captured operation of the phase `GameOps`. The audit
+/// checks its state change against its `Script*` events.
+pub(crate) fn capture_game_op<R>(world: &mut World, run: impl FnOnce(&mut World) -> R) -> R {
+    capture_operation_phase(world, AuditPhase::GameOps, None, run)
+}
+
+/// Run `run` with the origin `origin` for the commands that the audit records.
+pub(crate) fn with_command_origin<R>(
+    world: &mut World,
+    origin: crate::gameops::CommandOrigin,
+    run: impl FnOnce(&mut World) -> R,
+) -> R {
+    let previous = std::mem::replace(&mut world.resource_mut::<AuditTrail>().origin, origin);
+    let result = run(world);
+    world.resource_mut::<AuditTrail>().origin = previous;
+    result
 }
 
 fn capture_operation_phase<R>(
@@ -186,6 +216,7 @@ pub(crate) fn capture_command(
     let enabled = world
         .get_resource::<AuditTrail>()
         .is_some_and(|trail| trail.enabled);
+    let origin = world.resource::<AuditTrail>().origin;
     if !enabled || world.resource::<AuditTrail>().capture_depth != 0 {
         return run(world);
     }
@@ -216,6 +247,7 @@ pub(crate) fn capture_command(
     let mut trail = world.resource_mut::<AuditTrail>();
     trail.capture_depth = 0;
     trail.commands.push(CommandAudit {
+        origin,
         operation_id: id,
         operation_end_id: None,
         input: input.clone(),
@@ -242,6 +274,7 @@ pub(crate) fn capture_order_command(
     let enabled = world
         .get_resource::<AuditTrail>()
         .is_some_and(|trail| trail.enabled);
+    let origin = world.resource::<AuditTrail>().origin;
     if !enabled || world.resource::<AuditTrail>().capture_depth != 0 {
         return run(world);
     }
@@ -265,6 +298,7 @@ pub(crate) fn capture_order_command(
             .resource_mut::<AuditTrail>()
             .commands
             .push(CommandAudit {
+                origin,
                 operation_id: operation.operation_id,
                 operation_end_id: (last_operation != operation.operation_id)
                     .then_some(last_operation),
@@ -285,6 +319,7 @@ pub(crate) fn capture_order_command(
         let mut trail = world.resource_mut::<AuditTrail>();
         trail.next_operation_id = id;
         trail.commands.push(CommandAudit {
+            origin,
             operation_id: id,
             operation_end_id: None,
             input: input.clone(),
@@ -367,6 +402,8 @@ struct WriteSet {
     spawned: Vec<SpawnWrite>,
     removed: Vec<RemoveWrite>,
     events: Vec<(u8, EconomyEventKind)>,
+    /// Facts for the script events (`gameops::events`). The commit appends them.
+    facts: Vec<crate::gameops::events::GameFact>,
     next_event_ordinal: Option<u64>,
     strict_m3: bool,
 }
@@ -841,6 +878,10 @@ impl Transaction<'_> {
         });
         self.writes.next_job_id = Some(next.checked_add(1).ok_or(RejectReason::IdExhausted)?);
         Ok(JobId(next))
+    }
+
+    pub(crate) fn stage_fact(&mut self, fact: crate::gameops::events::GameFact) {
+        self.writes.facts.push(fact);
     }
 
     pub(crate) fn stage_event(
@@ -1408,6 +1449,13 @@ impl Transaction<'_> {
             for work in writes.terminal_work {
                 receipts.finish(work);
             }
+        }
+        if !writes.facts.is_empty() {
+            world.init_resource::<crate::gameops::events::PendingGameFacts>();
+            world
+                .resource_mut::<crate::gameops::events::PendingGameFacts>()
+                .0
+                .extend(writes.facts);
         }
         for (fact, removed) in witnesses {
             crate::visibility::commit_event_unit(world, fact, removed);
