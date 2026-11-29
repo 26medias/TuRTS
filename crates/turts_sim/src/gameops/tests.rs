@@ -1960,12 +1960,93 @@ fn h2_the_living_units_of_a_script_have_a_limit_and_a_removed_unit_makes_room() 
 #[test]
 fn h2_the_limits_of_the_host_can_only_be_lowered() {
     let top = super::ScriptSpawnLimits::default();
-    assert_eq!((top.per_tick, top.living), (16, 1_000));
+    assert_eq!((top.per_tick, top.living), (16, 600));
     assert_eq!(super::ScriptSpawnLimits::lowered(None, None), top);
+    assert_eq!(
+        super::ScriptSpawnLimits::lowered(None, Some(1_000)),
+        top,
+        "the old limit of 1,000 is above the limit now"
+    );
     assert_eq!(
         super::ScriptSpawnLimits::lowered(Some(99), Some(5_000)),
         top
     );
     let low = super::ScriptSpawnLimits::lowered(Some(2), Some(10));
     assert_eq!((low.per_tick, low.living), (2, 10));
+}
+
+/// M4. The host forfeits the only slot of team 1 (a player who did not come back), and a script
+/// in the same tick calls `end_match(1)`. Every slot of the team has a result, so the call is
+/// refused with `OutcomeFinal`, as `set_outcome` is for the same slot. It used to give Defeat to
+/// every other undecided slot, and the match ended with no winner ([Defeat/Scripted,
+/// Defeat/Disconnected]). Red when `end_match` decides the other slots anyway: the refusal is
+/// missing and slot 0 is Defeated by the script instead of winning by the forfeit rule.
+#[test]
+fn m4_end_match_for_a_team_that_has_no_undecided_slot_is_refused_and_the_other_team_wins() {
+    let mut app = open_scene();
+    app.update();
+    assert!(crate::outcome::forfeit(
+        app.world_mut(),
+        1,
+        OutcomeReason::Disconnected
+    ));
+    let refusals = run_ops(
+        &mut app,
+        vec![
+            GameOp::SetOutcome {
+                slot: 1,
+                outcome: Outcome::Victory,
+                reason: "won".into(),
+            },
+            GameOp::EndMatch {
+                team: 1,
+                reason: None,
+            },
+        ],
+    );
+    assert_eq!(
+        refusals,
+        vec![
+            Some(GameOpRefusal::OutcomeFinal),
+            Some(GameOpRefusal::OutcomeFinal)
+        ],
+        "set_outcome and end_match give the same refusal"
+    );
+    let state = outcomes(&app);
+    let winner = state.slots[0].expect("the forfeit rule decides slot 0");
+    assert_eq!(
+        (winner.outcome, winner.reason),
+        (Outcome::Victory, OutcomeReason::OpponentsDefeated)
+    );
+    assert_eq!(state.slots[1].unwrap().reason, OutcomeReason::Disconnected);
+    assert!(state.end_tick.is_some());
+}
+
+/// A team with one decided slot and one undecided slot is still ended by `end_match`: the
+/// decided slot keeps its result and the undecided one gets the Victory. Red when the refusal
+/// is too wide (it refuses a team that has any decided slot).
+#[test]
+fn m4_end_match_for_a_team_with_one_undecided_slot_still_decides_it() {
+    let mut app = open_scene();
+    // Both slots are one team. Slot 1 is decided, slot 0 is not.
+    app.world_mut().resource_mut::<crate::MatchConfig>().teams = vec![1; 8];
+    let refusals = run_ops(
+        &mut app,
+        vec![
+            GameOp::SetOutcome {
+                slot: 1,
+                outcome: Outcome::Defeat,
+                reason: "lost".into(),
+            },
+            GameOp::EndMatch {
+                team: 1,
+                reason: None,
+            },
+        ],
+    );
+    assert_eq!(refusals, vec![None, None]);
+    let state = outcomes(&app);
+    assert_eq!(state.slots[1].unwrap().outcome, Outcome::Defeat);
+    assert_eq!(state.slots[0].unwrap().outcome, Outcome::Victory);
+    assert!(state.end_tick.is_some());
 }

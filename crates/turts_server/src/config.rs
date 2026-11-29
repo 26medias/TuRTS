@@ -45,7 +45,7 @@ server.ron is one RON record. The listener, package, URL and tick fields are req
                 \"too_many_spawns_this_tick\".
   script_units_max
                 Optional. The most living units that the package script spawned in the match.
-                Default and maximum 1000. A lower value lowers the limit; a package cannot raise
+                Default and maximum 600. A lower value lowers the limit; a package cannot raise
                 it. A spawn over the limit is refused with \"too_many_script_units\".
   terrain_seed_file Optional private file with one unsigned decimal 64-bit terrain seed.
                 Absent: generate a private seed from operating-system entropy.

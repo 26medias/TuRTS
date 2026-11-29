@@ -1059,11 +1059,16 @@ fn apply_unit_order(
                         true
                     }
                 } else {
-                    orders.current = Some(order);
-                    orders.queue.clear();
+                    // A Replace order drops the failure of the replaced order and the acquired
+                    // target, as the Move, Hold and Gather orders do (rally and the repair latch
+                    // stay: `set_unit_orders`).
+                    orders = UnitOrders {
+                        current: Some(order),
+                        ..Default::default()
+                    };
                     true
                 };
-                world.entity_mut(entity).insert(orders);
+                set_unit_orders(world, entity, orders);
                 if starts_now {
                     if let Some(mut weapons) =
                         world.get_resource_mut::<crate::economy::combat::Weapons>()

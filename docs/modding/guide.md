@@ -1263,12 +1263,12 @@ Units include a building that is still a site.
 
 | Call | Meaning | Reasons of a refusal |
 | --- | --- | --- |
-| `spawn_unit(type, owner, [x, y])` | A unit appears at the point, or at the nearest free place within 8 m. It costs nothing. The engine accepts at most 16 spawns in one tick and at most 1,000 living units that the script spawned (see "Limits of a script over time"). | `unknown_type`, `bad_slot`, `bad_position`, `no_free_place`, `too_many_spawns_this_tick`, `too_many_script_units` |
+| `spawn_unit(type, owner, [x, y])` | A unit appears at the point, or at the nearest free place within 8 m. It costs nothing. The engine accepts at most 16 spawns in one tick and at most 600 living units that the script spawned (see "Limits of a script over time"). | `unknown_type`, `bad_slot`, `bad_position`, `no_free_place`, `too_many_spawns_this_tick`, `too_many_script_units` |
 | `remove_unit(unit)` | The unit leaves the match (`cause` `"removed"`). | `unknown_unit`, `spawned_this_tick` |
 | `damage(unit, amount)`, `heal(unit, amount)` | Change health. Damage can destroy (`cause` `"killed"`, `killer_slot` `-1`). Heal stops at the maximum. | `unknown_unit`, `no_health`, `amount_out_of_range` |
 | `add_balance(slot, resource, amount)` | Add to a balance. A negative amount takes away, never below 0 and never from what waiting work holds. | `unknown_resource`, `bad_slot`, `overflow` |
 | `set_outcome(slot, "victory" or "defeat", key)` | Decide one slot. `key` is 1 to 24 characters of `a-z`, `0-9` and `_`. The result screen shows it. The match ends when every slot that is played has an outcome. | `not_scripted`, `outcome_final`, `match_over`, `not_participant`, `bad_reason_key` |
-| `end_match(team)`, `end_match_reason(team, key)`, `end_match_draw()` | Victory for each slot of the team, Defeat for each other slot that is not decided. `end_match` gives the key `end_match`; `end_match_draw` gives a Draw with the key `draw`. | the same, and `unknown_team` |
+| `end_match(team)`, `end_match_reason(team, key)`, `end_match_draw()` | Victory for each slot of the team, Defeat for each other slot that is not decided. `end_match` gives the key `end_match`; `end_match_draw` gives a Draw with the key `draw`. When every slot of the team has an outcome already (for example the host forfeited its last slot in this tick), `end_match` changes nothing and is refused. | the same, `unknown_team`, and `outcome_final` when every slot of the team is decided |
 | `order(units, order, target)` | The units get the order as if their owner sent it: the same checks, and the fog of the owner. A target is `-1` (none), a unit id, or `[x, y]`. An order that needs another kind of target (a building site, a node) is not possible from a script. A list of units of two owners makes one command for each owner. | `unknown_unit`, `unknown_order`, `target_invalid`, `not_owner`, and the other reasons of an order (the refusal comes back only when every unit was refused) |
 | `message(slots, text, seconds)` | A line on the screen of those slots for that time (1 to 3600 seconds). `text` has 1 to 200 characters. A slot keeps its newest 8 messages. | `text_too_long`, `empty_text`, `amount_out_of_range`, `bad_slot` |
 | `set_objective(slots, id, text, state)` | An objective line. `state` is `"active"`, `"done"` or `"failed"`. The same `id` replaces the line. A slot has at most 8 objectives. | `too_many_objectives`, `text_too_long`, `empty_text`, `bad_id` |
@@ -1286,23 +1286,25 @@ Use the list for rules such as "lose your Headquarters and you lose". With an em
 calls, or the match runs for ever (a fault also ends it, see below). One exception holds under every victory rule: a forfeit. When a player surrenders, or the host
 forfeits a player who did not come back, and only one team has slots that are not Defeated, each undecided slot of that team gets Victory with the reason
 `OpponentsDefeated` and the match ends. A match with one team is not ended by this rule. The script still gets the event `outcome_changed` for each slot. A
-script that sets a Defeat itself keeps the decision: the rule runs only after a Surrender or a Disconnected forfeit.
+script that sets a Defeat itself keeps the decision: the rule runs only after a Surrender or a Disconnected forfeit. A forfeit of the host comes first in a tick: before the script
+runs and before its operations. The script gets the event `outcome_changed` for it in the next tick.
 
 **Limits of one call.** A call has 4,000 instructions and 40 more for each event in the batch (44,960 for 1,024 events), 16 MiB of memory growth, 256
 operations, and the query limits above. The template script used 19 instructions for each event in the measured batch (1,024 events, half of them kills). A text is at most 1,024 bytes.
 
 **Limits of a script over time.** The limits of one call do not stop a script that makes the same operations in every tick. The engine
 counts these limits in the simulation, and a refusal comes back as the event `operation_refused`: at most 16 accepted `spawn_unit` operations in one tick
-(`too_many_spawns_this_tick`), and at most 1,000 living units that the script spawned in the match (`too_many_script_units`; a unit that dies or is removed
+(`too_many_spawns_this_tick`), and at most 600 living units that the script spawned in the match (`too_many_script_units`; a unit that dies or is removed
 makes room). The host can lower both with `script_spawns_per_tick` and `script_units_max` in `server.ron`; a package cannot raise them. Plan for it: spawn a
-wave in a few ticks, not in one tick. Each unit costs time in every tick after it appears, so a script that keeps 1,000 units alive on a small map makes the
-ticks long; the limit is a ceiling, not a target. The check of the state (64 levels, 100,000 nodes, 1 MiB) counts the bytes of the keys too, and its time is in
+wave in a few ticks, not in one tick. Each unit costs time in every tick after it appears, so a script that keeps 600 units alive on a small map makes the
+ticks long (measured: p99 22 ms at 600 living script units on a 54 by 34 field, about 75 ms at 1,000; the tick budget is 50 ms); the limit is a ceiling, not a target. The check of the state (64 levels, 100,000 nodes, 1 MiB) counts the bytes of the keys too, and its time is in
 proportion to the nodes and the bytes: a state that holds one list many times counts each time. A stop of the budget in a function that has no line of its own
 (an empty `loop { }`, an endless recursion) names the file, the function and the line of its `fn`.
 
 **Faults.** A call that passes a limit, stops with an error (a wrong type, an `unwrap` of an `Err`, a wrong argument), or returns a state that is not plain data is
 a fault. The operations of the call are dropped and the state stays as it was before the call. The server writes the fault to its log and to the `--stats` file
-(`script.errors`: the tick, the kind, the file, the line and the text). The third fault switches the script off for the match: each slot gets the message
+(`script.errors`: the tick, the kind, the file, the line and the text). The text is cut to 2 KiB, and a path in a state error to 1 KiB: the start and the end stay, and
+a marker says how many bytes went. The third fault switches the script off for the match: each slot gets the message
 "The game rules stopped: script error". When the rule is `Scripted` with no built-in defeat, the match ends as a Draw for each slot that is not decided (reason `ScriptFault`);
 with another rule the match goes on by that rule. A match never runs with no way to end. A script that faults at the start of a call of `init` is called again in the next tick; three faults of `init` also switch it off.
 

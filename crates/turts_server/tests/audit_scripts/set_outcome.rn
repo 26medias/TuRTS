@@ -1,0 +1,13 @@
+// Audit net: set_outcome for each slot (the second one ends the match).
+pub fn init(game) {
+    game.set_timer("a", 30, false);
+    game.set_timer("b", 60, false);
+    #{}
+}
+pub fn on_events(state, game, events) {
+    for e in events {
+        if e.kind == "timer" && e.id == "a" { game.set_outcome(0, "victory", "won_it"); }
+        if e.kind == "timer" && e.id == "b" { game.set_outcome(1, "defeat", "lost_it"); }
+    }
+    state
+}

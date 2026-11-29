@@ -233,7 +233,8 @@ fn decide_undecided(world: &mut World, reason: OutcomeReason, pick: impl Fn(u8) 
 }
 
 /// `end_match(team)`: Victory for each participant of the team, Defeat for each other undecided
-/// participant. Refused when no participant belongs to the team.
+/// participant. Refused when no participant belongs to the team (`UnknownTeam`), and when every
+/// participant of the team has an outcome already (`OutcomeFinal`, as `set_outcome` does).
 pub(crate) fn end_match(
     world: &mut World,
     team_id: u8,
@@ -251,6 +252,13 @@ pub(crate) fn end_match(
         .collect();
     if members.is_empty() {
         return Err(GameOpRefusal::UnknownTeam);
+    }
+    // The team has no slot that is undecided: a forfeit (a surrender, a player who did not come
+    // back) gave each of its slots a result. Deciding the rest as Defeat would leave nobody as
+    // the winner. `set_outcome` refuses a decided slot with `OutcomeFinal`; so does this.
+    let decided = |slot: &u8| world.resource::<MatchOutcomes>().slots[usize::from(*slot)].is_some();
+    if members.iter().all(decided) {
+        return Err(GameOpRefusal::OutcomeFinal);
     }
     decide_undecided(world, OutcomeReason::Scripted(key), |slot| {
         if members.contains(&slot) {

@@ -900,7 +900,7 @@ class SlowClients(HttpCase):
 
     CAP = 16
     config_args = {"rate_per_minute": 100, "max_matches": 8, "per_address_matches": 20,
-                   "request_timeout": 2.0, "max_handler_threads": CAP}
+                   "header_timeout": 2.0, "request_timeout": 2.0, "max_handler_threads": CAP}
 
     def start_http(self):
         self.httpd = th.QuietServer(("127.0.0.1", 0), th.make_handler(self.host), self.CAP)
@@ -941,14 +941,17 @@ class SlowClients(HttpCase):
         status, _, _ = self.request("/api/games")
         self.assertEqual(status, 200, "a normal request works after the idle ones are gone")
 
-    def test_a_connection_over_the_cap_gets_503_at_once(self):
-        # Red when the cap is missing: the extra connection waits with no answer.
+    def test_a_connection_over_the_cap_gets_503_at_once_when_every_thread_is_in_a_request(self):
+        # Red when the cap is missing: the extra connection waits with no answer. The holders have sent
+        # complete headers and wait for a body (a request in progress): the server does not close
+        # them for the new connection (only a connection that sent no complete request is closed).
         cap = self.CAP
         port = self.httpd.server_address[1]
         holders = []
         for _ in range(cap):
             sock = socket.create_connection(("127.0.0.1", port))
-            sock.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n")
+            sock.sendall(b"POST /api/match HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                         b"Content-Length: 10\r\n\r\n")
             holders.append(sock)
         self.addCleanup(lambda: [sock.close() for sock in holders])
         time.sleep(0.2)
@@ -960,6 +963,72 @@ class SlowClients(HttpCase):
         self.addCleanup(extra.close)
         extra.settimeout(0.5)
         self.assertTrue(extra.recv(1024).startswith(b"HTTP/1.1 503"))
+
+
+class IdleFlood(HttpCase):
+    """C: idle connections must not lock every visitor out, and the header time is not the body time."""
+
+    CAP = 16
+    HEADER = 1.0
+    BODY = 6.0
+    config_args = {"rate_per_minute": 1000, "max_matches": 8, "per_address_matches": 100,
+                   "header_timeout": HEADER, "request_timeout": BODY, "max_handler_threads": CAP}
+
+    def start_http(self):
+        self.httpd = th.QuietServer(("127.0.0.1", 0), th.make_handler(self.host), self.CAP)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def test_a_flood_of_idle_sockets_does_not_lock_out_status_and_match_requests(self):
+        # Red on the launcher with the hard cap of 16 threads: the first 16 idle sockets hold every
+        # thread for the whole header time, and each new connection (the visitor too) gets 503. 300
+        # idle sockets are open, and an attacker renews them all the time.
+        port = self.httpd.server_address[1]
+        held = []
+        self.addCleanup(lambda: [sock.close() for sock in held])
+        for _ in range(300):
+            held.append(socket.create_connection(("127.0.0.1", port)))
+        stop = threading.Event()
+
+        def renew():
+            while not stop.is_set():
+                try:
+                    held.append(socket.create_connection(("127.0.0.1", port)))
+                except OSError:
+                    pass
+                time.sleep(0.01)
+
+        flooder = threading.Thread(target=renew, daemon=True)
+        flooder.start()
+        self.addCleanup(flooder.join)
+        self.addCleanup(stop.set)
+        time.sleep(0.3)
+        answers = [self.request("/api/status")[0] for _ in range(5)]
+        self.assertEqual(answers, [200] * 5, "/api/status answers during the flood")
+        status, _, body = self.post({"mode": "computer"})
+        self.assertEqual(status, 201, body)
+
+    def test_the_header_time_is_short_and_the_body_time_is_not(self):
+        # Red when one time serves both: an idle socket would live for BODY seconds (6), or the
+        # slow body below (sent after 2 s) would be cut at HEADER seconds (1).
+        port = self.httpd.server_address[1]
+        idle = socket.create_connection(("127.0.0.1", port))
+        self.addCleanup(idle.close)
+        idle.settimeout(3.0)
+        started = time.monotonic()
+        self.assertEqual(idle.recv(1024), b"", "the server closes a connection that sent nothing")
+        self.assertLess(time.monotonic() - started, 2.5, "it closed after the header time, not the body time")
+        body = b'{"mode": "nope"}'
+        slow = socket.create_connection(("127.0.0.1", port))
+        self.addCleanup(slow.close)
+        slow.sendall(b"POST /api/match HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                     b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n")
+        time.sleep(self.HEADER + 1.0)  # longer than the header time, shorter than the body time
+        slow.sendall(body)
+        slow.settimeout(3.0)
+        self.assertTrue(slow.recv(1024).startswith(b"HTTP/1.1 400"), "the slow body is read and answered")
 
 
 if __name__ == "__main__":

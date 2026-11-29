@@ -1,0 +1,47 @@
+// Audit net: order and order_units with move, attack, stop and gather (a refusal), and an unknown order.
+pub fn init(game) {
+    game.set_timer("a", 5, false);
+    game.set_timer("b", 30, false);
+    game.set_timer("c", 60, false);
+    game.set_timer("d", 90, false);
+    game.set_timer("e", 220, false);
+    #{}
+}
+
+fn first(game, owner, kind) {
+    let rows = game.units(#{ owner: owner, type: kind }, 0).unwrap();
+    rows[0]
+}
+
+pub fn on_events(state, game, events) {
+    for e in events {
+        if e.kind != "timer" { continue; }
+        if e.id == "a" {
+            game.spawn_unit("outpost:lancer", 0, [20.0, 18.0]);
+            game.spawn_unit("outpost:lancer", 0, [20.0, 20.0]);
+            game.spawn_unit("outpost:archer", 0, [20.0, 22.0]);
+            game.spawn_unit("outpost:lancer", 1, [36.0, 18.0]);
+            game.spawn_unit("outpost:archer", 1, [36.0, 20.0]);
+        }
+        if e.id == "b" {
+            let l = first(game, 0, "outpost:lancer");
+            let enemy = first(game, 1, "outpost:lancer");
+            game.order([l.id], "outpost:order_move", [30.0, 18.0]);
+            game.order_units(#{ owner: 0, type: "outpost:archer" }, "outpost:order_move", [28.0, 20.0]);
+            game.order_units(#{ owner: 1, type: "outpost:lancer" }, "outpost:order_attack", first(game, 0, "outpost:archer").id);
+            game.order([enemy.id], "outpost:no_such_order", -1);
+            game.order_units(#{ owner: 0, type: "outpost:worker" }, "outpost:order_gather", enemy.id);
+        }
+        if e.id == "c" {
+            let enemy = first(game, 1, "outpost:archer");
+            game.order_units(#{ owner: 0, type: "outpost:lancer" }, "outpost:order_attack", enemy.id);
+            game.order_units(#{ owner: 0, type: "outpost:worker" }, "outpost:order_move", [28.0, 18.0]);
+        }
+        if e.id == "d" {
+            game.order_units(#{ owner: 0 }, "outpost:order_stop", -1);
+            game.order_units(#{ owner: 0, type: "outpost:lancer" }, "outpost:order_move", [10.0, 18.0]);
+        }
+        if e.id == "e" { game.end_match_draw(); }
+    }
+    state
+}

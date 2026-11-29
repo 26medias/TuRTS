@@ -1176,3 +1176,39 @@ pub fn on_events(state, game, events) { state }
     assert_eq!(after.errors, before.errors);
     assert_eq!(after.calls, before.calls);
 }
+
+/// B. A script that faults with a long message (a `panic` with 256 KiB of text) and a state with a
+/// bad node under long keys: the error that goes to the stats file is cut to a fixed size, so the
+/// file that the server rewrites each second stays small. Red when the message is copied whole
+/// (the stats file is over 256 KiB), or when the cut text lost the start of the message.
+#[test]
+fn b_the_text_of_a_script_error_is_cut_to_a_fixed_size_in_the_status_and_the_stats() {
+    let script = r#"
+pub fn init(game) { #{} }
+pub fn on_events(state, game, events) {
+    let text = "x";
+    let i = 0;
+    while i < 18 { text = text + text; i += 1; }
+    std::panic!("start-of-message {}", text);
+}
+"#;
+    let mut app = scripted_app("b_long_error", script);
+    run(&mut app, 4);
+    let status = app.world().resource::<ScriptStatus>().clone();
+    assert!(status.faults >= 1, "{status:?}");
+    for error in &status.errors {
+        assert!(
+            error.message.len() <= turts_script::MAX_ERROR_MESSAGE_BYTES,
+            "{} bytes",
+            error.message.len()
+        );
+        assert!(error.message.contains("start-of-message"), "{error:?}");
+        assert!(error.message.contains("bytes cut"), "{error:?}");
+    }
+    let stats = serde_json::to_string(&status).unwrap();
+    assert!(
+        stats.len() < 16 * 1024,
+        "the stats text is {} bytes",
+        stats.len()
+    );
+}

@@ -46,8 +46,8 @@ Limits (open):
 - A package with terrain needs the same `terrain_seed_file` for the record and for the replay.
 - A watched command (the bots watch theirs) keeps `watched` in the record because the origin of a construction site is in the state.
 - A claim that the host made in the middle of a tick (not between two ticks) would replay one stage later. The check finds it (exit 1).
-- The forfeit of the host and an operation of the script have no fixed order inside one tick in the live server
-  (`watch_connections` and `run_game_ops` have no edge). The replay puts the forfeit first. A match with both in one tick may differ.
+- The forfeit of the host and an operation of the script now have one order inside a tick: the forfeit comes first (`watch_connections` is before
+  `ScriptStep`, `GameOps` and the replay `prepare`; script-runtime design 14.6). The replay puts the forfeit first too.
 - The replay compares the state, so it finds a nondeterministic engine as well: it is the test of invariant 15 on one build.
 
 ## 4. Engine orders in the audit
