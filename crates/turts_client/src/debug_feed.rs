@@ -73,6 +73,13 @@ pub struct AudioFeed {
     /// The sound switch of the player (`VolumeSettings::sound_on`). No sink starts while it is off.
     pub sound_on: bool,
     pub started: Vec<StartedSound>,
+    /// The state of the music director: `idle`, `playing` or `finished`. `None` when the
+    /// package declares no music.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub music_phase: Option<String>,
+    /// The id of the track that the playlist plays now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub music_track: Option<String>,
     pub categories: BTreeMap<String, f32>,
     /// Count measured from real Bevy audio-player entities by the audio owner.
     pub player_entities: usize,

@@ -1913,6 +1913,8 @@ mod tests {
             effects_voices: None,
             audible_range: None,
             alert_sound_gap_secs: None,
+            music: None,
+            ui_sounds: None,
         };
         let selection = [7, 8, 9];
         let groups = BTreeMap::new();

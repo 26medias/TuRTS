@@ -22,15 +22,16 @@ function image(bands) {
     return { width, height, rgba };
 }
 
-test("the volume tracks are the last four slider tracks, found by pixels (RUN130)", () => {
+test("the volume tracks are the last five slider tracks, found by pixels (RUN130)", () => {
     const bands = [40, 90, 200, 250, 300, 350].map((top) => ({ top, left: 100, width: 390 }));
     const found = findVolumeTracks(image(bands));
-    assert.deepEqual(Object.keys(found), ["master", "voice", "alerts", "effects"]);
-    assert.deepEqual(found.master, { y: 206, left: 100, width: 390 });
-    assert.deepEqual(found.effects, { y: 356, left: 100, width: 390 });
+    assert.deepEqual(Object.keys(found), ["master", "voice", "alerts", "effects", "music"]);
+    assert.deepEqual(found.master, { y: 96, left: 100, width: 390 });
+    assert.deepEqual(found.effects, { y: 306, left: 100, width: 390 });
+    assert.deepEqual(found.music, { y: 356, left: 100, width: 390 });
     // bevy slider.rs:347-350: value = (x - left - 10) / (width - 20).
-    assert.deepEqual(volumeClickPoint(found.master, 0.9), { x: 100 + 10 + Math.round(0.9 * 370), y: 206 });
-    assert.equal(findVolumeTracks(image(bands.slice(0, 3))), null, "fewer than four tracks is no menu");
+    assert.deepEqual(volumeClickPoint(found.master, 0.9), { x: 100 + 10 + Math.round(0.9 * 370), y: 96 });
+    assert.equal(findVolumeTracks(image(bands.slice(0, 4))), null, "fewer than five tracks is no menu");
     assert.equal(findSliderTracks(image([{ top: 100, left: 100, width: 390, height: 30 }])).length, 0, "a tall block is not a track");
     assert.equal(findSliderTracks(image([{ top: 100, left: 100, width: 100 }])).length, 0, "a short bar is not a track");
 });

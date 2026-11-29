@@ -39,6 +39,67 @@ pub struct InterfaceDef {
     /// API 0.2.4, row H20: the least time between two alert sounds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alert_sound_gap_secs: Option<f32>,
+    /// API 0.2.19: the music of the match (a playlist and the result stingers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<MusicDef>,
+    /// API 0.2.19: sounds of the interface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_sounds: Option<UiSoundsDef>,
+}
+
+/// API 0.2.19: the music of a match. Every id is an id of `assets.music`. The client plays the
+/// playlist while the player is in a match and the sound switch is on, and it starts the list
+/// again when it ends. The player has a Music volume of their own in the settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicDef {
+    /// The tracks, at most `MAX_PLAYLIST_TRACKS`. An empty list plays no music (the stingers
+    /// can still play).
+    #[serde(default)]
+    pub playlist: Vec<String>,
+    #[serde(default)]
+    pub order: PlaylistOrder,
+    /// Seconds of the fade between two tracks, and of the fade at the end of the music. From 0
+    /// (a cut) to `MAX_MUSIC_FADE_SECS`. A track that is shorter than twice this value uses
+    /// half of its own length.
+    #[serde(default = "default_music_fade_secs")]
+    pub fade_secs: f32,
+    /// Plays when the player wins. The playlist fades out first.
+    #[serde(default)]
+    pub victory: Option<String>,
+    /// Plays when the player loses. The playlist fades out first.
+    #[serde(default)]
+    pub defeat: Option<String>,
+}
+
+/// Most tracks of one playlist.
+pub const MAX_PLAYLIST_TRACKS: usize = 64;
+/// Most seconds of a music fade.
+pub const MAX_MUSIC_FADE_SECS: f32 = 10.0;
+
+fn default_music_fade_secs() -> f32 {
+    2.0
+}
+
+/// API 0.2.19: how the client picks the next track of a playlist.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum PlaylistOrder {
+    /// The order of the list. The list starts again at its end.
+    #[default]
+    InOrder,
+    /// A new random order for each round of the list. The first track of a round is never the
+    /// last track of the round before.
+    Shuffle,
+}
+
+/// API 0.2.19: sounds that the engine plays for the interface. Each is an id of `assets.sounds`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiSoundsDef {
+    /// Plays when the player activates a button of the interface of the mod.
+    #[serde(default)]
+    pub button_click: Option<String>,
 }
 impl InterfaceDef {
     /// True when the interface places a widget (at any depth) that is a button with the action

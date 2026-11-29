@@ -7,6 +7,10 @@ pub struct AssetsDef {
     pub fonts: Vec<FileAsset>,
     pub sounds: Vec<FileAsset>,
     pub cursors: Vec<CursorAsset>,
+    /// API 0.2.19: Ogg Vorbis music tracks and result stingers. They have their own, longer
+    /// limits than `sounds`. An id of `music` and an id of `sounds` share one name space.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub music: Vec<FileAsset>,
     /// API 0.2.4, row V1: glTF binary models (`id`, `path`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<FileAsset>,

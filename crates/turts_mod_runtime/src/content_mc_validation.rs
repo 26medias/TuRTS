@@ -21,6 +21,14 @@ const MAX_FONT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SOUND_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SOUND_SECONDS: f64 = 30.0;
 const MAX_TOTAL_SOUND_SECONDS: f64 = 300.0;
+// Music (API 0.2.19). A track is a long Ogg Vorbis file. At 128 kbit/s a minute is 0.96 MB, so
+// 12 MiB for one file holds ten minutes (the longest track) at up to 160 kbit/s. The whole music
+// of a package is at most 30 minutes and 40 MiB, because every client downloads the whole
+// package before it can play (D35). The limits of effect sounds above do not change.
+const MAX_MUSIC_BYTES: usize = 12 * 1024 * 1024;
+const MAX_MUSIC_SECONDS: f64 = 600.0;
+const MAX_TOTAL_MUSIC_BYTES: usize = 40 * 1024 * 1024;
+const MAX_TOTAL_MUSIC_SECONDS: f64 = 1800.0;
 
 #[derive(Debug, Default)]
 pub(crate) struct ParsedMcContent {
@@ -103,6 +111,9 @@ pub(crate) fn validate_mc(archive: &PackageArchive) -> Result<ParsedMcContent, M
     let mut cursors = BTreeMap::<String, String>::new();
     let mut fonts = BTreeSet::new();
     let mut sounds = BTreeSet::new();
+    let mut music_ids = BTreeSet::new();
+    let mut total_music_seconds = 0.0f64;
+    let mut total_music_bytes = 0usize;
     let mut decoded_image_bytes = 0u64;
     let mut total_sound_seconds = 0.0f64;
     let mut total_font_bytes = 0usize;
@@ -206,7 +217,7 @@ pub(crate) fn validate_mc(archive: &PackageArchive) -> Result<ParsedMcContent, M
             }
         }
         for (index, sound) in assets.sounds.iter().enumerate() {
-            if !sounds.insert(sound.id.as_str()) {
+            if music_ids.contains(sound.id.as_str()) || !sounds.insert(sound.id.as_str()) {
                 return Err(error(
                     &package,
                     file,
@@ -246,6 +257,49 @@ pub(crate) fn validate_mc(archive: &PackageArchive) -> Result<ParsedMcContent, M
                 ));
             }
             total_sound_seconds += duration;
+        }
+        for (index, track) in assets.music.iter().enumerate() {
+            // A music id and a sound id share one name space (the client keeps one catalog).
+            if sounds.contains(track.id.as_str()) || !music_ids.insert(track.id.as_str()) {
+                return Err(error(
+                    &package,
+                    file,
+                    &format!("music[{index}].id"),
+                    format!("duplicate sound id `{}`", track.id),
+                ));
+            }
+            let bytes = asset_file(
+                archive,
+                &package,
+                file,
+                &format!("music[{index}].path"),
+                &track.path,
+            )?;
+            if bytes.len() > MAX_MUSIC_BYTES {
+                return Err(error(
+                    &package,
+                    file,
+                    &format!("music[{index}].path"),
+                    format!(
+                        "music file is {} bytes; maximum is {MAX_MUSIC_BYTES} bytes",
+                        bytes.len()
+                    ),
+                ));
+            }
+            total_music_bytes = total_music_bytes.saturating_add(bytes.len());
+            let duration = ogg_duration_seconds(bytes).ok_or_else(|| error(&package, file, &format!("music[{index}].path"), "music file must contain a valid OGG Vorbis identification header and final granule"))?;
+            if duration > MAX_MUSIC_SECONDS {
+                return Err(error(
+                    &package,
+                    file,
+                    &format!("music[{index}].path"),
+                    format!(
+                        "music track is {} seconds; maximum is 600 seconds",
+                        whole_or_fraction(duration)
+                    ),
+                ));
+            }
+            total_music_seconds += duration;
         }
         for (index, cursor) in assets.cursors.iter().enumerate() {
             if cursors
@@ -313,6 +367,35 @@ pub(crate) fn validate_mc(archive: &PackageArchive) -> Result<ParsedMcContent, M
             format!(
                 "total duration {} seconds exceeds the 300 second package limit",
                 whole_or_fraction(total_sound_seconds)
+            ),
+        ));
+    }
+    if total_music_seconds > MAX_TOTAL_MUSIC_SECONDS {
+        let file = parsed
+            .assets
+            .first()
+            .map_or("manifest.ron", |(file, _)| file);
+        return Err(error(
+            &package,
+            file,
+            "music",
+            format!(
+                "total duration {} seconds exceeds the 1800 second package limit",
+                whole_or_fraction(total_music_seconds)
+            ),
+        ));
+    }
+    if total_music_bytes > MAX_TOTAL_MUSIC_BYTES {
+        let file = parsed
+            .assets
+            .first()
+            .map_or("manifest.ron", |(file, _)| file);
+        return Err(error(
+            &package,
+            file,
+            "music",
+            format!(
+                "total music bytes {total_music_bytes} exceed the {MAX_TOTAL_MUSIC_BYTES} byte package limit"
             ),
         ));
     }
@@ -542,6 +625,7 @@ pub(crate) fn validate_mc(archive: &PackageArchive) -> Result<ParsedMcContent, M
                 format!("duplicate interface id `{}`", interface.id),
             ));
         }
+        validate_music(&package, file, interface, &music_ids, &sound_ids)?;
         for (context, cursor) in &interface.cursors {
             if !cursors.contains_key(cursor) {
                 return Err(error(
@@ -714,12 +798,90 @@ pub(crate) fn validate_mc(archive: &PackageArchive) -> Result<ParsedMcContent, M
     Ok(parsed)
 }
 
+/// API 0.2.19: the playlist, the fade, the stingers and the interface sounds of one interface file.
+/// A playlist or stinger id is an id of `assets.music`; a button sound is an id of `assets.sounds`.
+fn validate_music(
+    package: &PackageId,
+    file: &str,
+    interface: &InterfaceDef,
+    music_ids: &BTreeSet<&str>,
+    sound_ids: &BTreeSet<&str>,
+) -> Result<(), ModError> {
+    if let Some(music) = &interface.music {
+        if music.playlist.len() > turts_mod_api::MAX_PLAYLIST_TRACKS {
+            return Err(error(
+                package,
+                file,
+                "music.playlist",
+                format!(
+                    "{} tracks; the most is {}",
+                    music.playlist.len(),
+                    turts_mod_api::MAX_PLAYLIST_TRACKS
+                ),
+            ));
+        }
+        if !music.fade_secs.is_finite()
+            || !(0.0..=turts_mod_api::MAX_MUSIC_FADE_SECS).contains(&music.fade_secs)
+        {
+            return Err(error(
+                package,
+                file,
+                "music.fade_secs",
+                format!(
+                    "must be finite and between 0 and {}, found {}",
+                    turts_mod_api::MAX_MUSIC_FADE_SECS,
+                    music.fade_secs
+                ),
+            ));
+        }
+        let ids = music
+            .playlist
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (format!("music.playlist[{index}]"), id))
+            .chain(
+                [
+                    ("music.victory", &music.victory),
+                    ("music.defeat", &music.defeat),
+                ]
+                .into_iter()
+                .filter_map(|(path, id)| id.as_ref().map(|id| (path.to_string(), id))),
+            );
+        for (path, id) in ids {
+            if !music_ids.contains(id.as_str()) {
+                return Err(error(
+                    package,
+                    file,
+                    &path,
+                    format!("unknown music asset `{id}`"),
+                ));
+            }
+        }
+    }
+    if let Some(sound) = interface
+        .ui_sounds
+        .as_ref()
+        .and_then(|sounds| sounds.button_click.as_ref())
+        && !sound_ids.contains(sound.as_str())
+    {
+        return Err(error(
+            package,
+            file,
+            "ui_sounds.button_click",
+            format!("unknown sound asset `{sound}`"),
+        ));
+    }
+    Ok(())
+}
+
 /// Enforce aggregate decoded-image, font, and sound limits for the complete locked set.
 pub fn check_locked_set_caps(archives: &[&PackageArchive]) -> Result<(), ModError> {
     let mut decoded_total = 0u64;
     let mut font_total = 0usize;
     let mut sound_bytes_total = 0usize;
     let mut sound_seconds_total = 0.0f64;
+    let mut music_bytes_total = 0usize;
+    let mut music_seconds_total = 0.0f64;
     let mut first = None;
     for archive in archives {
         let package = PackageId(archive.manifest.id.clone());
@@ -789,6 +951,18 @@ pub fn check_locked_set_caps(archives: &[&PackageArchive]) -> Result<(), ModErro
                 sound_seconds_total += ogg_duration_seconds(bytes).unwrap_or(0.0);
                 first.get_or_insert((package.clone(), file.clone()));
             }
+            for (index, track) in assets.music.iter().enumerate() {
+                let bytes = asset_file(
+                    archive,
+                    &package,
+                    &file,
+                    &format!("music[{index}].path"),
+                    &track.path,
+                )?;
+                music_bytes_total = music_bytes_total.saturating_add(bytes.len());
+                music_seconds_total += ogg_duration_seconds(bytes).unwrap_or(0.0);
+                first.get_or_insert((package.clone(), file.clone()));
+            }
         }
     }
     let (package, file) =
@@ -831,6 +1005,27 @@ pub fn check_locked_set_caps(archives: &[&PackageArchive]) -> Result<(), ModErro
             format!(
                 "total duration {} seconds exceeds the 300 second locked-set limit",
                 whole_or_fraction(sound_seconds_total)
+            ),
+        ));
+    }
+    if music_bytes_total > MAX_TOTAL_MUSIC_BYTES {
+        return Err(error(
+            &package,
+            &file,
+            "music",
+            format!(
+                "total music bytes {music_bytes_total} exceed the {MAX_TOTAL_MUSIC_BYTES} byte locked-set limit"
+            ),
+        ));
+    }
+    if music_seconds_total > MAX_TOTAL_MUSIC_SECONDS {
+        return Err(error(
+            &package,
+            &file,
+            "music",
+            format!(
+                "total duration {} seconds exceeds the 1800 second locked-set limit",
+                whole_or_fraction(music_seconds_total)
             ),
         ));
     }

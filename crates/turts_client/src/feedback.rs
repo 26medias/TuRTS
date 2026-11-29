@@ -37,6 +37,8 @@ struct FeedbackRuntime {
     next_ping_id: u64,
     previous_selection: Vec<u32>,
     joined_match: Option<u64>,
+    /// The random choice among the voice lines of a response (no immediate repeat).
+    picker: crate::audio_policy::ResponsePicker,
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -152,6 +154,8 @@ fn update_feedback(
     frame.notices.clear();
     frame.alerts.clear();
     frame.audio_started.clear();
+    // One plain borrow, so that the picker and the other fields can be borrowed together.
+    let runtime = &mut *runtime;
     let now = time.elapsed_secs_f64();
     if let (Some(state), Some(acquired)) = (state.as_deref(), acquired.as_deref()) {
         if let Some(welcome) = state.welcome
@@ -200,13 +204,13 @@ fn update_feedback(
                                     .and_then(|replica| replica.units.get(&refusal.unit.0))
                                     .and_then(|unit| interface.units.get(&unit.content_id))
                                     .and_then(|unit| unit.responses.get("error"))
-                                    .and_then(|sounds| sounds.first())
+                                    .and_then(|sounds| runtime.picker.pick(sounds))
                             })
                             .or_else(|| {
                                 interface.units.values().find_map(|unit| {
                                     unit.responses
                                         .get("error")
-                                        .and_then(|sounds| sounds.first())
+                                        .and_then(|sounds| runtime.picker.pick(sounds))
                                 })
                             })
                     {
@@ -261,7 +265,7 @@ fn update_feedback(
                                 interface.units.values().find_map(|unit| {
                                     unit.responses
                                         .get("error")
-                                        .and_then(|sounds| sounds.first())
+                                        .and_then(|sounds| runtime.picker.pick(sounds))
                                 })
                             })
                     {
@@ -309,7 +313,7 @@ fn update_feedback(
                         .units
                         .get(&unit.content_id)
                         .and_then(|presentation| presentation.responses.get("error"))
-                        .and_then(|sounds| sounds.first())
+                        .and_then(|sounds| runtime.picker.pick(sounds))
                 {
                     frame.audio_started.push(StartedSound {
                         id: qualify_sound(&acquired.0.presentation.interface_package, sound),
@@ -353,7 +357,7 @@ fn update_feedback(
                     .units
                     .get(&unit.content_id)
                     .and_then(|presentation| presentation.responses.get("select"))
-                    .and_then(|sounds| sounds.first())
+                    .and_then(|sounds| runtime.picker.pick(sounds))
                 {
                     frame.audio_started.push(StartedSound {
                         id: qualify_sound(&acquired.0.presentation.interface_package, sound),
@@ -420,7 +424,7 @@ fn update_feedback(
                 &acquired.0.content,
                 interface.alerts.as_slice(),
                 now,
-                &mut runtime,
+                &mut *runtime,
                 visible.as_ref(),
             );
             for event in events {
@@ -497,7 +501,7 @@ fn update_feedback(
                             .units
                             .get(&unit.content_id)
                             .and_then(|presentation| presentation.responses.get("order"))
-                            .and_then(|sounds| sounds.first())
+                            .and_then(|sounds| runtime.picker.pick(sounds))
                         {
                             frame.audio_started.push(StartedSound {
                                 id: qualify_sound(
@@ -606,12 +610,12 @@ fn update_feedback(
                             })
                             .and_then(|unit| interface.units.get(&unit.content_id))
                             .and_then(|unit| unit.responses.get("error"))
-                            .and_then(|sounds| sounds.first())
+                            .and_then(|sounds| runtime.picker.pick(sounds))
                             .or_else(|| {
                                 interface.units.values().find_map(|unit| {
                                     unit.responses
                                         .get("error")
-                                        .and_then(|sounds| sounds.first())
+                                        .and_then(|sounds| runtime.picker.pick(sounds))
                                 })
                             });
                         if let Some(sound) = sound {
@@ -644,6 +648,7 @@ fn update_feedback(
         audio_feed
             .categories
             .insert("effects".into(), settings.effects);
+        audio_feed.categories.insert("music".into(), settings.music);
     }
 }
 
@@ -662,7 +667,7 @@ fn display_content_name(id: &str) -> String {
         .join(" ")
 }
 
-fn qualify_sound(package: &Option<String>, sound: &str) -> String {
+pub(crate) fn qualify_sound(package: &Option<String>, sound: &str) -> String {
     if sound.contains(':') {
         sound.to_string()
     } else {

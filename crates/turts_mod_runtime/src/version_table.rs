@@ -209,6 +209,15 @@ const fn variant_0_2_14(name: &'static str) -> VersionTableRow {
     }
 }
 
+/// A RAW row of API 0.2.19 (music and the sounds of the interface).
+const fn raw_0_2_19(
+    name: &'static str,
+    group: RawGroup,
+    path: &'static [&'static str],
+) -> VersionTableRow {
+    raw(name, "0.2.19", group, path)
+}
+
 const fn variant_0_2_18(name: &'static str) -> VersionTableRow {
     VersionTableRow {
         name,
@@ -221,6 +230,10 @@ const fn variant_0_2_18(name: &'static str) -> VersionTableRow {
 /// detection kind that its design row names, and nowhere else. The order is the order of the
 /// first refusal when one package has several problems.
 pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
+    // API 0.2.19: music, its Ogg assets, and the sounds of the interface.
+    raw_0_2_19("music", RawGroup::Interface, &["music"]),
+    raw_0_2_19("ui_sounds", RawGroup::Interface, &["ui_sounds"]),
+    raw_0_2_19("assets.music", RawGroup::Assets, &["music"]),
     raw(
         "exports.utilities",
         "0.2.18",

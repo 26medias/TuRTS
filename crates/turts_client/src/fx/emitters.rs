@@ -65,8 +65,15 @@ pub struct FlashLight {
     pub radius: f32,
     pub colour: Color,
 }
+/// A sound of a visual effect that waits to play, and how far its source is from the camera focus
+/// on the ground, in world units. The audio owner turns the distance into a loudness
+/// (`audible_range`) and applies the cap of voices (`effects_voices`).
+pub struct EffectSoundRequest {
+    pub sound: crate::debug_feed::StartedSound,
+    pub distance: f32,
+}
 #[derive(Resource, Default)]
-pub struct EffectSounds(pub Vec<crate::debug_feed::StartedSound>);
+pub struct EffectSounds(pub Vec<EffectSoundRequest>);
 #[derive(Resource, Default)]
 pub struct Emitters {
     pub lines: VecDeque<Line>,
@@ -184,10 +191,14 @@ pub fn emit_effects(
             && let Some(sound) = &effect.sound
             && sounds.0.len() < 64
         {
-            sounds.0.push(crate::debug_feed::StartedSound {
-                id: sound.clone(),
-                category: "effects".into(),
-                priority: 0,
+            sounds.0.push(EffectSoundRequest {
+                sound: crate::debug_feed::StartedSound {
+                    id: sound.clone(),
+                    category: "effects".into(),
+                    priority: 0,
+                },
+                distance: Vec2::new(centre.x - emission.source.x, centre.z - emission.source.z)
+                    .length(),
             });
         }
         let quality_scale = match settings.quality {

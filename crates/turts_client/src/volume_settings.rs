@@ -23,19 +23,31 @@ pub enum VolumeCategory {
     Voice,
     Alerts,
     Effects,
+    /// API 0.2.19: the music of the match (the playlist and the result stingers).
+    Music,
 }
 
-/// Marker attached to the four volume sliders so the shared menu can host them directly.
+/// Marker attached to the volume sliders so the shared menu can host them directly.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct VolumeControl(pub VolumeCategory);
 
 impl VolumeCategory {
+    /// Every category, in the order of the menu.
+    pub const ALL: [VolumeCategory; 5] = [
+        Self::Master,
+        Self::Voice,
+        Self::Alerts,
+        Self::Effects,
+        Self::Music,
+    ];
+
     fn key(self) -> &'static str {
         match self {
             Self::Master => "master",
             Self::Voice => "voice",
             Self::Alerts => "alerts",
             Self::Effects => "effects",
+            Self::Music => "music",
         }
     }
 }
@@ -49,7 +61,13 @@ pub struct VolumeSettings {
     pub voice: f32,
     pub alerts: f32,
     pub effects: f32,
+    /// The music. It starts lower than the other levels: music under the voices is the practice
+    /// of shipped RTS games.
+    pub music: f32,
 }
+
+/// The first level of the music slider.
+pub const DEFAULT_MUSIC_VOLUME: f32 = 0.5;
 
 impl Default for VolumeSettings {
     fn default() -> Self {
@@ -59,6 +77,7 @@ impl Default for VolumeSettings {
             voice: 1.0,
             alerts: 1.0,
             effects: 1.0,
+            music: DEFAULT_MUSIC_VOLUME,
         }
     }
 }
@@ -70,6 +89,7 @@ impl VolumeSettings {
             VolumeCategory::Voice => self.voice,
             VolumeCategory::Alerts => self.alerts,
             VolumeCategory::Effects => self.effects,
+            VolumeCategory::Music => self.music,
         }
     }
     /// Effective category gain after the master control.
@@ -86,6 +106,7 @@ impl VolumeSettings {
             VolumeCategory::Voice => self.voice = value,
             VolumeCategory::Alerts => self.alerts = value,
             VolumeCategory::Effects => self.effects = value,
+            VolumeCategory::Music => self.music = value,
         }
     }
 }
@@ -199,6 +220,7 @@ pub fn spawn_volume_controls(
             ("Voice", VolumeCategory::Voice),
             ("Alerts", VolumeCategory::Alerts),
             ("Effects", VolumeCategory::Effects),
+            ("Music", VolumeCategory::Music),
         ] {
             let value = settings.value(category);
             parent
@@ -417,6 +439,7 @@ pub fn decode_settings_json(json: &str) -> LoadedSettings {
                 voice: parse_volume(audio.get("voice"), defaults.voice)?,
                 alerts: parse_volume(audio.get("alerts"), defaults.alerts)?,
                 effects: parse_volume(audio.get("effects"), defaults.effects)?,
+                music: parse_volume(audio.get("music"), defaults.music)?,
             },
             Some(_) => return Err(()),
         };
@@ -666,6 +689,28 @@ mod tests {
                 ..Default::default()
             },
             "editing voice must preserve master, alerts, and effects"
+        );
+    }
+
+    #[test]
+    fn the_music_level_has_a_default_a_key_a_slider_row_and_is_read_from_the_document() {
+        assert_eq!(VolumeSettings::default().music, DEFAULT_MUSIC_VOLUME);
+        assert_eq!(VolumeCategory::ALL.len(), 5);
+        let loaded = decode_settings_json(r#"{"audio":{"music":0.25,"master":0.5}}"#);
+        assert_eq!(loaded.notice, None);
+        assert_eq!(loaded.volumes.music, 0.25);
+        assert_eq!(loaded.volumes.master, 0.5);
+        // An older document with no music level keeps the default.
+        let old = decode_settings_json(r#"{"audio":{"master":0.5,"effects":0.5}}"#);
+        assert_eq!(old.volumes.music, DEFAULT_MUSIC_VOLUME);
+        // A music level out of range makes the document corrupt, as a bad level does.
+        let bad = decode_settings_json(r#"{"audio":{"music":1.5}}"#);
+        assert!(bad.notice.is_some());
+        let written = set_volume_in_json(None, VolumeCategory::Music, 0.3).unwrap();
+        assert_eq!(decode_settings_json(&written).volumes.music, 0.3);
+        assert_eq!(
+            VolumeSettings::default().gain(VolumeCategory::Music),
+            DEFAULT_MUSIC_VOLUME
         );
     }
 

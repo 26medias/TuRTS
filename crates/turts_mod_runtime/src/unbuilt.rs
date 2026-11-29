@@ -91,7 +91,7 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("Value::Hint", "UI-HINT"),
     line("Predicate::HintShown", "UI-HINT"),
     // UI-ALERT: `alerts[].kind`, `clear_after` (H6), `units` (H5), `select_on_click`, `{unit}`
-    // (H17), `focus` (H22), `sound_when` (H21), `alert_sound_gap_secs` (H20), the triggers
+    // (H17), `focus` (H22), `sound_when` (H21), the triggers
     // `ConstructionComplete`, `SupplyShort`, `SupplyRestored`, `InsufficientFunds`,
     // `GathererIdle` (H4).
     line("alerts.kind", "UI-ALERT"),
@@ -100,7 +100,6 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     use_line("placeholder {unit}", "UI-ALERT"),
     line("alerts.focus", "UI-ALERT"),
     line("alerts.sound_when", "UI-ALERT"),
-    line("alert_sound_gap_secs", "UI-ALERT"),
     line("AlertTrigger::ConstructionComplete", "UI-ALERT"),
     line("AlertTrigger::InsufficientFunds", "UI-ALERT"),
     line("AlertTrigger::GathererIdle", "UI-ALERT"),
@@ -157,10 +156,9 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // another task; the task that reads the style deletes the line.
     line("world.float_text", "L-FX-PRES"),
     // FX2: `hit`, `hit_reduced`, `damaged` (V4), the effect `sound` (V3), the `world.float_text`
-    // sound (H11), `effects_voices`, `audible_range` (H16).
+    // sound (H11). `effects_voices` and `audible_range` (H16) and `alert_sound_gap_secs` (H20)
+    // are built (the audio lane).
     line("world.float_text.sound", "FX2"),
-    line("effects_voices", "FX2"),
-    line("audible_range", "FX2"),
     // UI2-MC: `Button.font`, `Button.size` (H13).
     line("Button.font", "UI2-MC"),
     line("Button.size", "UI2-MC"),

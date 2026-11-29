@@ -3,15 +3,15 @@
 
 // The volume sliders of the settings menu, found by pixels (RUN130). Product facts:
 // crates/turts_client/src/volume_settings.rs: track colour srgb(0.20, 0.24, 0.30), 12 px high,
-// thumb srgb(0.40, 0.75, 0.95), 20 px; the four volume controls are the last controls of the
-// panel (client_shell.rs spawn_volume_controls after the bindings and settings).
+// thumb srgb(0.40, 0.75, 0.95), 20 px; the five volume controls (Master, Voice, Alerts,
+// Effects, Music) are the last controls of the panel (client_shell.rs spawn_volume_controls after the bindings and settings).
 // bevy_ui_widgets-0.20.0/src/slider.rs:347-350: a track click at x gives the value
 // (x - left - thumb/2) / (width - thumb).
 const TRACK_RGB = [51, 61, 77];
 const THUMB_RGB = [102, 191, 242];
 const COLOUR_TOLERANCE = 12;
 const THUMB_SIZE = 20;
-const VOLUME_CATEGORIES = ["master", "voice", "alerts", "effects"];
+const VOLUME_CATEGORIES = ["master", "voice", "alerts", "effects", "music"];
 
 function near(image, x, y, rgb) {
     const offset = (y * image.width + x) * 4;
@@ -54,7 +54,7 @@ function findSliderTracks(image, minWidth = 150) {
     return tracks;
 }
 
-// The four volume tracks: the last four slider tracks of the panel, or null.
+// The five volume tracks: the last five slider tracks of the panel, or null.
 function findVolumeTracks(image) {
     const tracks = findSliderTracks(image);
     if (tracks.length < VOLUME_CATEGORIES.length) return null;
