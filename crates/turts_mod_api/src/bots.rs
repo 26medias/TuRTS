@@ -320,7 +320,7 @@ pub enum BotGoalAction {
         /// with targets, or one goal with a target and one without, balance a unit role between
         /// two resources. A goal with a target needs a higher `priority` than the goal without one.
         /// Default: none (every idle unit of the role goes to this resource).
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         workers: Option<u32>,
     },
     EnsureSupply {
@@ -332,7 +332,7 @@ pub enum BotGoalAction {
         /// production, buildings under construction), so that the next provider is ordered
         /// before the limit stops production, and more than one provider may be in progress.
         /// Default: false (the supply of finished units, one provider at a time).
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_false")]
         include_pending: bool,
     },
     /// API 0.2.29. Research the technology of a recipe binding of the kind `Research` when it is
@@ -380,10 +380,10 @@ pub struct BotSquadRule {
     /// army below `min_units` waits for ever: two computer players with no stock left both wait,
     /// and the match has no result. Shipped computer players do the same (StarCraft and Age of
     /// Empires 2 attack on a timer). Default: 0 (the squad waits for `min_units`).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub patience_secs: u32,
     /// API 0.2.29. The fewest units that a patient attack needs. Default: 1.
-    #[serde(default = "one_unit")]
+    #[serde(default = "one_unit", skip_serializing_if = "is_one")]
     pub patience_min_units: u32,
     /// API 0.2.29. The retreat rule. Default: none (the squad fights on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -392,6 +392,16 @@ pub struct BotSquadRule {
 
 fn one_unit() -> u32 {
     1
+}
+// Defaults are not written, so a profile of an older API keeps the same encoding and the same hash.
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+fn is_one(value: &u32) -> bool {
+    *value == 1
+}
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// API 0.2.29. A squad that loses a fight turns back to its anchor. The strength of a side is the
