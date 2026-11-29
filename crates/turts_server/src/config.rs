@@ -35,6 +35,9 @@ server.ron is one RON record. The listener, package, URL and tick fields are req
                 \"Disconnected\", and the victory rule decides the match. A page reload inside the
                 time takes the slot back. A match with one human and bots has no such rule.
                 It must be above 0.
+  match_seed    Optional unsigned 64-bit seed of the match. The \"random\" function of a package
+                script is the only user. Absent: a random seed from the operating system. The
+                \"match_seed\" field of the --stats file holds the seed of the run.
   terrain_seed_file Optional private file with one unsigned decimal 64-bit terrain seed.
                 Absent: generate a private seed from operating-system entropy.
   terrain_provenance Optional new private provenance file. Default: .turts-private/terrain-*.json.
@@ -68,6 +71,10 @@ Options:
                   Repeat this option for different bot slots.
   --computer-slot SLOT
                   Select the sole exported public bot profile. Ambiguous profiles are refused.
+  --script-log PATH
+                  Write one JSON line for each call of the package script (init or on_events):
+                  identity \"Script\", tick, call, events and the operations that the call
+                  queued. A test hook for the replay of a scripted match.
   --economy-log PATH
                   Write trusted economy audit JSONL to PATH. The file contains private data
                   for all players and is intended only for local test evidence. The file is
@@ -134,6 +141,11 @@ pub struct HostConfig {
     /// Defeated with the reason Disconnected (seconds).
     #[serde(default = "default_disconnect_grace_secs")]
     pub disconnect_grace_secs: u32,
+    /// The seed of the match. The script's `random` and nothing else takes its numbers from it
+    /// (design 6, S6). Absent: the server draws a seed from the operating system, and writes it to
+    /// the `--stats` file as `match_seed`, so a run can be repeated.
+    #[serde(default)]
+    pub match_seed: Option<u64>,
 }
 
 /// The grace time of `server.ron` when it names none, in seconds. A page reload takes about
@@ -258,6 +270,9 @@ pub struct Cli {
     pub exit_at_match_end: bool,
     /// `--max-speed`: no wall-clock pacing. Allowed only when a bot plays every slot.
     pub max_speed: bool,
+    /// `--script-log PATH`: one JSON record for each call of the script, with the identity
+    /// `Script` and the operations that it queued (design 14.7).
+    pub script_log: Option<PathBuf>,
 }
 
 /// Parse the arguments after the program name.
@@ -277,6 +292,7 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
         send_trace: None,
         exit_at_match_end: false,
         max_speed: false,
+        script_log: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -305,6 +321,7 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
             "--send-trace" => cli.send_trace = Some(PathBuf::from(value(arg)?)),
             "--exit-at-match-end" => cli.exit_at_match_end = true,
             "--max-speed" => cli.max_speed = true,
+            "--script-log" => cli.script_log = Some(PathBuf::from(value(arg)?)),
             option if option.starts_with("--") => {
                 return Err(format!("unknown option `{option}`\n{USAGE}"));
             }

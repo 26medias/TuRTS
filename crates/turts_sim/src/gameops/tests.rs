@@ -123,6 +123,7 @@ fn scene(options: Options) -> App {
                 cell_size: 1.0,
                 sharing: VisionSharing::OwnSlot,
                 memory_limit: Some(10),
+                start_locations: Vec::new(),
             },
             VisibilityGrid {
                 size: WorldPos { x: 64.0, y: 64.0 },
@@ -1350,10 +1351,25 @@ fn a4_end_match_gives_the_team_victory_and_the_others_defeat() {
         ..options()
     });
     assert_eq!(
-        one(&mut app, GameOp::EndMatch { team: 7 }),
+        one(
+            &mut app,
+            GameOp::EndMatch {
+                team: 7,
+                reason: None
+            }
+        ),
         Some(GameOpRefusal::UnknownTeam)
     );
-    assert_eq!(one(&mut app, GameOp::EndMatch { team: 1 }), None);
+    assert_eq!(
+        one(
+            &mut app,
+            GameOp::EndMatch {
+                team: 1,
+                reason: None
+            }
+        ),
+        None
+    );
     let state = outcomes(&app);
     assert_eq!(state.slots[1].unwrap().outcome, Outcome::Victory);
     assert_eq!(state.slots[0].unwrap().outcome, Outcome::Defeat);

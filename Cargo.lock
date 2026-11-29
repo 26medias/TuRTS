@@ -9015,6 +9015,7 @@ dependencies = [
  "turts_net_protocol",
  "turts_pack",
  "turts_rules",
+ "turts_script",
  "turts_sim",
  "ureq",
 ]

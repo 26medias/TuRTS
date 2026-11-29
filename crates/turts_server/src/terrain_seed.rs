@@ -233,6 +233,7 @@ mod tests {
                 start_policy: None,
                 bots: Vec::new(),
                 bot_limits: Default::default(),
+                match_seed: None,
                 terrain_seed_file: Some(self.0.join("seed.txt").to_string_lossy().into_owned()),
                 terrain_provenance: Some(
                     self.0

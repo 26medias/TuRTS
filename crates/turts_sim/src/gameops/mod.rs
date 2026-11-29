@@ -114,8 +114,12 @@ pub enum GameOp {
         outcome: Outcome,
         reason: String,
     },
+    /// Victory for each participant of the team, Defeat for each other undecided participant.
+    /// `reason` is the reason key of the outcomes; `None` gives the key `end_match`.
     EndMatch {
         team: u8,
+        #[serde(default)]
+        reason: Option<String>,
     },
     EndMatchDraw,
     /// The script stopped for good (three faults). See `outcome::script_fault`.

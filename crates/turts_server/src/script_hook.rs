@@ -29,11 +29,14 @@ pub(crate) struct ScriptStep;
 
 /// Place `ScriptStep` between `Construction` and `GameOps`. Calling it twice is harmless.
 pub(crate) fn install(app: &mut App) {
+    // The same run conditions as the sets of the simulation: the match has started and is not over.
     app.configure_sets(
         FixedPreUpdate,
         ScriptStep
             .after(SimSet::Construction)
-            .before(SimSet::GameOps),
+            .before(SimSet::GameOps)
+            .run_if(turts_sim::match_started)
+            .run_if(turts_sim::outcome::match_running),
     );
 }
 
@@ -89,15 +92,32 @@ mod tests {
         crate::bots::add_drive_system(&mut app);
         crate::bots::replay::add_prepare_system(&mut app);
         if script_step {
-            app.add_systems(FixedPreUpdate, script_step_system.in_set(ScriptStep));
+            // The real script step, installed through its own install code (design 14.11).
+            crate::script_host::install(
+                &mut app,
+                crate::script_host::ScriptSetup {
+                    files: vec![turts_script::SourceFile {
+                        path: "scripts/main.rn".into(),
+                        text: "pub fn init(game) { #{} }\npub fn on_events(state, game, events) { state }".into(),
+                    }],
+                    seed: 1,
+                    limits: turts_script::Limits::default(),
+                    mode: crate::script_host::ScriptExecutionMode::Live,
+                    tape: None,
+                    log_path: None,
+                },
+            )
+            .unwrap();
         }
         (app, path)
     }
 
     /// A15. Red when the script step has no order against one of the systems of the gap: the
     /// systems are exclusive, so an edge that is missing is an ambiguity, and the check makes
-    /// it an error. Red on the build before this change (no `ScriptStep`, no edge between
-    /// `dispatch_staged` and `apply_script`).
+    /// it an error. The app holds the real systems: the script step of the host (`script_host`),
+    /// `GameOps`, the bots `drive`, the replay `prepare`, `admit_player_commands`,
+    /// `dispatch_staged` and `apply_script`. Red on the build before this change (no `ScriptStep`,
+    /// no edge between `dispatch_staged` and `apply_script`).
     #[test]
     fn a15_the_systems_of_the_gap_between_construction_and_commands_have_one_total_order() {
         let (app, path) = full_app(true);

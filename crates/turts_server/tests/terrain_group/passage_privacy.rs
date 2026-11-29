@@ -111,6 +111,7 @@ fn fog_world(with_enemy: bool) -> (bevy::app::App, PathBuf) {
         static_dir: None,
         start_policy: None,
         bot_limits: Default::default(),
+        match_seed: None,
         bots: vec![],
     };
     let mut app = headless_app(20);

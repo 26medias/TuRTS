@@ -464,6 +464,8 @@ pub enum Operation {
     },
     EndMatch {
         winning_team: i64,
+        /// The reason key of the outcomes. Empty: the default key `end_match`.
+        reason: String,
     },
     EndMatchDraw,
 }
@@ -567,7 +569,12 @@ impl Operation {
                 .filter("filter", filter)?
                 .text("order", order)?
                 .target("target", *target)?,
-            Operation::EndMatch { winning_team } => o.int("winning_team", *winning_team)?,
+            Operation::EndMatch {
+                winning_team,
+                reason,
+            } => o
+                .int("winning_team", *winning_team)?
+                .text("reason", reason)?,
             Operation::EndMatchDraw => &mut o,
         };
         o.finish()
@@ -653,6 +660,11 @@ impl Operation {
             },
             "end_match" => Operation::EndMatch {
                 winning_team: get_int(&object, "winning_team")?,
+                reason: if object.get("reason").is_some() {
+                    get_text(&object, "reason")?
+                } else {
+                    String::new()
+                },
             },
             "end_match_draw" => Operation::EndMatchDraw,
             other => return Err(format!("unknown operation kind `{other}`")),

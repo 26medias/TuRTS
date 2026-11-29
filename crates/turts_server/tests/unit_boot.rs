@@ -56,6 +56,7 @@ fn config(package: &Path) -> HostConfig {
         static_dir: None,
         start_policy: None,
         bot_limits: Default::default(),
+        match_seed: None,
         bots: vec![],
     }
 }
@@ -212,6 +213,7 @@ fn synthetic_cli(count: u32) -> config::Cli {
         run_ticks: None,
         exit_at_match_end: false,
         max_speed: false,
+        script_log: None,
     }
 }
 

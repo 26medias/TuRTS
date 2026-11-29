@@ -445,7 +445,20 @@ impl Game {
     }
 
     fn end_match(&self, winning_team: i64) {
-        self.push(Operation::EndMatch { winning_team });
+        self.push(Operation::EndMatch {
+            winning_team,
+            reason: String::new(),
+        });
+    }
+
+    /// `end_match_reason(team, key)`: as `end_match`, with the reason key of the result screen.
+    fn end_match_reason(&self, winning_team: i64, reason: String) -> VmResult<()> {
+        let reason = arg!("end_match_reason", "reason", bounded(reason));
+        self.push(Operation::EndMatch {
+            winning_team,
+            reason,
+        });
+        VmResult::Ok(())
     }
 
     fn end_match_draw(&self) {
@@ -494,6 +507,7 @@ pub(crate) const METHODS: &[&str] = &[
     "remove_units",
     "order_units",
     "end_match",
+    "end_match_reason",
     "end_match_draw",
 ];
 
@@ -528,6 +542,7 @@ pub(crate) fn module() -> Result<Module, rune::ContextError> {
     m.associated_function("remove_units", Game::remove_units)?;
     m.associated_function("order_units", Game::order_units)?;
     m.associated_function("end_match", Game::end_match)?;
+    m.associated_function("end_match_reason", Game::end_match_reason)?;
     m.associated_function("end_match_draw", Game::end_match_draw)?;
     Ok(m)
 }

@@ -21,7 +21,12 @@ mod orders;
 mod outbound;
 mod permissions;
 mod room;
+mod script_convert;
 mod script_hook;
+mod script_host;
+#[cfg(test)]
+mod script_host_tests;
+mod script_view;
 mod session;
 mod session_diagnostics;
 mod stats;
@@ -65,6 +70,44 @@ fn base_app(tick_hz: u16, frame_wait: Duration) -> App {
     app.add_plugins(ProtocolPlugin);
     app.add_plugins(SimPlugin { tick_hz });
     app
+}
+
+/// Compile the scripts of the package and install the script step (design 4, 8). A compile error
+/// refuses the start of the match with the file and the line. A package with no script gets no
+/// script host. The seed of the match is the one in `server.ron`, or one from the operating system.
+fn install_script(
+    app: &mut App,
+    booted: &boot::Booted,
+    cfg: &config::HostConfig,
+    cli: &config::Cli,
+) -> Result<(), String> {
+    let scripts = booted
+        .archive
+        .scripts()
+        .map_err(|error| error.to_string())?;
+    if scripts.is_empty() {
+        return Ok(());
+    }
+    let seed = match cfg.match_seed {
+        Some(seed) => seed,
+        None => getrandom::u64().map_err(|e| format!("cannot obtain a match seed: {e}"))?,
+    };
+    script_host::install(
+        app,
+        script_host::ScriptSetup {
+            files: scripts
+                .into_iter()
+                .map(|(path, text)| turts_script::SourceFile { path, text })
+                .collect(),
+            seed,
+            limits: turts_script::Limits::default(),
+            mode: script_host::ScriptExecutionMode::Live,
+            tape: None,
+            log_path: cli.script_log.clone(),
+        },
+    )?;
+    eprintln!("turts_server: script runs with match seed {seed}");
+    Ok(())
 }
 
 /// Stop the app with exit code 0 after this many ticks (`--run-ticks`).
@@ -135,6 +178,7 @@ fn run() -> Result<(), String> {
     }
     app.insert_resource(orders::ServerCatalog(server_catalog));
     app.insert_resource(stats::generate_match_id());
+    install_script(&mut app, &booted, &cfg, &cli)?;
     let policy = cfg.start_policy.unwrap_or_else(|| {
         booted
             .archive

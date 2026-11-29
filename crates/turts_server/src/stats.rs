@@ -176,6 +176,7 @@ fn tick_end(mut timer: ResMut<TickTimer>) {
 /// Last: write the file when the interval is over, and in the frame in which the app exits.
 /// `--run-ticks` writes `AppExit` in `FixedLast`, and `--exit-at-match-end` writes it in `Last`
 /// before this system, so this system sees it in the same frame.
+#[allow(clippy::too_many_arguments)] // a system takes one parameter for each resource it reads
 fn write_when_due(
     mut timer: ResMut<TickTimer>,
     mut exit: MessageReader<AppExit>,
@@ -184,23 +185,31 @@ fn write_when_due(
     tick: Res<Tick>,
     units: Query<(), With<UnitId>>,
     outcomes: Option<Res<MatchOutcomes>>,
+    script: Option<Res<crate::script_host::ScriptStatus>>,
 ) {
     let exiting = exit.read().count() > 0;
     if !exiting && timer.last_write.elapsed() < timer.every {
         return;
     }
     timer.last_write = Instant::now();
-    let text = format!(
-        "{}\n",
-        render(
-            &timer,
-            &stats,
-            match_id.0,
-            tick.0,
-            units.iter().count(),
-            outcomes.as_deref()
-        )
+    let mut json = render(
+        &timer,
+        &stats,
+        match_id.0,
+        tick.0,
+        units.iter().count(),
+        outcomes.as_deref(),
     );
+    // A package with a script: the seed of the match and the state of the script, with the errors
+    // (file, line and tick of each).
+    if let (Some(script), Some(object)) = (script, json.as_object_mut()) {
+        object.insert("match_seed".into(), serde_json::json!(script.match_seed));
+        object.insert(
+            "script".into(),
+            serde_json::to_value(&*script).unwrap_or(serde_json::Value::Null),
+        );
+    }
+    let text = format!("{json}\n");
     if let Err(error) = replace_file(&timer.path, &text) {
         eprintln!(
             "turts_server: cannot write --stats `{}`: {error}",
@@ -344,6 +353,7 @@ mod tests {
             run_ticks: None,
             exit_at_match_end: false,
             max_speed: false,
+            script_log: None,
         }
     }
 
