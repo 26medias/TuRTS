@@ -453,6 +453,34 @@ mod tests {
                 .gathered
                 .insert("test:credits".to_owned(), 4321);
         }
+        // The per-slot export of a tick before the end does not depend on the statistics: two
+        // different counters give byte-equal snapshots (row RES1; a leak of any field into the
+        // export makes the two differ).
+        let export_bytes = |app: &App| {
+            serde_json::to_vec(&crate::export::snapshot_for(
+                turts_sim::completed_world(app.world()),
+                turts_sim::SlotId(0),
+            ))
+            .unwrap()
+        };
+        let before_change = export_bytes(&app);
+        {
+            let mut stats = app.world_mut().resource_mut::<turts_sim::MatchStatistics>();
+            stats.slots[1].units_trained = 1234;
+            stats.slots[1].units_destroyed = 99;
+            stats.slots[0].spent.insert("test:credits".to_owned(), 55);
+        }
+        assert_eq!(
+            before_change,
+            export_bytes(&app),
+            "the per-slot export carries a statistic before the end tick"
+        );
+        {
+            let mut stats = app.world_mut().resource_mut::<turts_sim::MatchStatistics>();
+            stats.slots[0].spent.clear();
+            stats.slots[1].units_trained = 9;
+            stats.slots[1].units_destroyed = 0;
+        }
         // Before the end the package has its outcome table (a victory rule), and no slot has a result.
         app.insert_resource(MatchOutcomes::default());
         // The whole chain runs and sends nothing of the statistics.

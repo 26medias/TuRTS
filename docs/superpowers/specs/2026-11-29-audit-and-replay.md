@@ -73,6 +73,14 @@ function, in `turts_sim`, for the catalog definition that each order command car
   Before this change the end of every match failed the audit with "movement transition changed nonmovement state: end_tick, slots/N" (run, 2026-11-29).
   The audit does not recompute the victory predicate. The replay of the match does (hash).
 
+## 5a. The match statistics are hashed state
+
+The server counts the match statistics in the sim (`turts_sim::MatchStatistics`: units trained, lost and destroyed, structures completed, lost and destroyed,
+gathered and spent for each Balance resource). They are not part of `audit_state` (no audit rule reads them, and the audit compares `audit_state` between
+operations). Decision (lane stats, 2026-11-29): `matchrecord::check_at` hashes the JSON of the counters after the JSON of the audited state, so a replay that
+reproduces the hash reproduces every counter. Run on this build: a Holdfast bot match (16096 ticks) and an Outpost bot match (4664 ticks) record and replay with
+exit 0, and the `--stats` file of the record holds the same numbers that the replay reproduced. A record from an older build does not replay (the hash differs).
+
 ## 6. Bot seed
 
 Before: `ControllerInit::seed` was derived for each controller and never read (`turts_bot/src/registry.rs`). After: `BotDef::variation` (optional, default none,
