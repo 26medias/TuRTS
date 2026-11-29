@@ -1,0 +1,16 @@
+(
+ id: "hvm_rules", title: "Humans against Machines (rules)", version: "0.1.0", kind: Game, engine_api: "^0.2.24", dependencies: {},
+ exports: (
+  bots: ["bots/humans.ron", "bots/machines.ron"],
+  units: ["units/field_hq.ron", "units/supply_truck.ron", "units/farm.ron", "units/barracks.ron", "units/vehicle_workshop.ron", "units/gun_turret.ron", "units/rifle_infantry.ron", "units/emp_sapper.ron", "units/battle_tank.ron", "units/compute_core.ron", "units/hauler.ron", "units/pylon.ron", "units/power_plant.ron", "units/assembler.ron", "units/beam_turret.ron", "units/humanoid_robot.ron", "units/robot_dog.ron", "units/sentient_tank.ron"],
+  maps: ["maps/front.ron"],
+  combat: ["combat.ron"],
+  visuals: ["visuals/field_hq.ron", "visuals/supply_truck.ron", "visuals/farm.ron", "visuals/barracks.ron", "visuals/vehicle_workshop.ron", "visuals/gun_turret.ron", "visuals/rifle_infantry.ron", "visuals/emp_sapper.ron", "visuals/battle_tank.ron", "visuals/compute_core.ron", "visuals/hauler.ron", "visuals/pylon.ron", "visuals/power_plant.ron", "visuals/assembler.ron", "visuals/beam_turret.ron", "visuals/humanoid_robot.ron", "visuals/robot_dog.ron", "visuals/sentient_tank.ron", "visuals/metal_ore_node.ron"],
+  resources: ["resources/metals.ron", "resources/metal_ore.ron", "resources/food.ron", "resources/compute.ron", "resources/energy.ron"],
+  nodes: ["nodes/metal_ore_node.ron"],
+  production: ["production/train_supply_truck.ron", "production/build_farm.ron", "production/build_barracks.ron", "production/build_vehicle_workshop.ron", "production/build_gun_turret.ron", "production/train_rifle_infantry.ron", "production/train_emp_sapper.ron", "production/train_battle_tank.ron", "production/train_hauler.ron", "production/build_pylon.ron", "production/build_power_plant.ron", "production/build_assembler.ron", "production/build_beam_turret.ron", "production/train_humanoid_robot.ron", "production/train_robot_dog.ron", "production/train_sentient_tank.ron"],
+  orders: ["orders/rally.ron", "orders/rally_node.ron", "orders/move.ron", "orders/stop.ron", "orders/attack.ron", "orders/gather.ron", "orders/produce.ron", "orders/construct.ron", "orders/cancel.ron", "orders/surrender.ron", "orders/rules.ron"],
+  interface: ["interface/hud.ron"], input: ["input/bindings.ron"], assets: ["assets/assets.ron"], match: ["match.ron"],
+  scripts: ["scripts/main.rn"],
+ ), context: Shared, capabilities: ["scripts.server"], license: "LicenseRef-TBD",
+)

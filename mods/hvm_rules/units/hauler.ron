@@ -1,0 +1,12 @@
+(id: "hauler", name: "Hauler", vision: Some((radius: 16)), footprint: Circle(radius: 2),
+ movement: Some((speed: 5.7)),
+ inventory: Some((capacity: 12, accepts: ["hvm_rules:metal_ore"])),
+ gatherer: Some((items: ["hvm_rules:metal_ore"], gather_per_second: 2, unload_per_second: 20, interaction_range: 0.8)),
+ drop_off: None,
+ producer: None,
+ health: Some((max: 170)),
+ armour: Some((class: "hvm_rules:light", flat: 0)),
+ removal: Some((by_command: true, contents: Destroy)),
+ consumes: [(resource: "hvm_rules:compute", amount: 1)],
+ spawn_order: Some((order: "hvm_rules:order_gather", target: NearestNode)),
+)

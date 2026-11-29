@@ -1,0 +1,1 @@
+(id: "order_gather", name: "Gather ore", behaviour: Gather, target: Node, fire: None, engage: None, icon: "icon_order_gather", hotkey: "key_gather", cursor: None, card: Some((row: 1, column: 0)), units: ["hvm_rules:supply_truck", "hvm_rules:hauler"], description: "Gather metal ore at an ore field. Right-click a field does the same.")

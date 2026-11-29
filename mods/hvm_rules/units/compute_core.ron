@@ -1,0 +1,13 @@
+(id: "compute_core", name: "Compute core", vision: Some((radius: 52)), footprint: Circle(radius: 6),
+ movement: None,
+ inventory: None,
+ gatherer: None,
+ drop_off: Some((rules: [(item: "hvm_rules:metal_ore", effect: Convert(balance: "hvm_rules:metals", per_item: 1))])),
+ producer: Some((recipes: ["hvm_rules:train_hauler"], queue_capacity: 5, spawn_offsets: [(x: 8.5, y: 0.0), (x: 0.0, y: 8.5), (x: 0.0, y: -8.5), (x: -8.5, y: 0.0)], when_short: [(resource: "hvm_rules:compute", effect: Rate((numerator: 1, denominator: 10)))])),
+ constructor: Some((buildings: ["hvm_rules:build_pylon", "hvm_rules:build_power_plant", "hvm_rules:build_assembler", "hvm_rules:build_beam_turret"], concurrent_sites: 2, queue_capacity: 4)),
+ build_area: Some(28),
+ health: Some((max: 5000)),
+ armour: Some((class: "hvm_rules:structure", flat: 3)),
+ removal: Some((by_command: true, contents: Destroy)),
+ provides: [(resource: "hvm_rules:compute", amount: 8), (resource: "hvm_rules:energy", amount: 4)],
+)

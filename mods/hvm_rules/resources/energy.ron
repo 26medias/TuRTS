@@ -1,0 +1,1 @@
+(id: "energy", name: "Energy", unit_name: "energy", kind: Supply(scope: Slot, counts: Completed))

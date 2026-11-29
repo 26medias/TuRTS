@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:battle_tank"), shape: Cuboid(x: 4.18, y: 5.72, z: 2.42))

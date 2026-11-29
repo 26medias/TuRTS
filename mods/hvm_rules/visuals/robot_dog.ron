@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:robot_dog"), shape: Cuboid(x: 1.13, y: 2.48, z: 1.35))

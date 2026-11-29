@@ -1,0 +1,1 @@
+(id: "build_farm", name: "Farm", output_unit: "hvm_rules:farm", duration_ms: 20000, costs: [(resource: "hvm_rules:metals", amount: 75, source: SlotBalance)], payment: ChargeOnQueue, hotkey: Some("key_build_farm"), cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)))

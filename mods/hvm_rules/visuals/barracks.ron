@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:barracks"), shape: Cuboid(x: 9.00, y: 9.00, z: 6.00))

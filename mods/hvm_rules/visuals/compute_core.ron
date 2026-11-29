@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:compute_core"), shape: Cuboid(x: 10.80, y: 10.80, z: 10.80))

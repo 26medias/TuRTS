@@ -1,0 +1,1 @@
+(id: "train_hauler", name: "Hauler", output_unit: "hvm_rules:hauler", duration_ms: 12000, costs: [(resource: "hvm_rules:metals", amount: 55, source: SlotBalance)], payment: ChargeOnQueue, hotkey: Some("key_train_hauler"), cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)))

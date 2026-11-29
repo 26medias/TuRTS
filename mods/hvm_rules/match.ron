@@ -1,0 +1,1 @@
+(open_sites_per_slot: Some(4), victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["hvm_rules:field_hq", "hvm_rules:compute_core"]), DisconnectedFor(secs: 60)])))

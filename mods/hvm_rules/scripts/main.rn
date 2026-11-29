@@ -1,0 +1,138 @@
+// Grid repair: the one script of hvm_rules (Stage A).
+// Rule: a Machine unit that is inside the grid heals 2 health each second. The grid is the circle of
+// 28 m around an own Compute core and the circle of 18 m around each own finished Pylon (the build radii).
+// Outside the grid a unit does not heal. Units of the other slot never heal here.
+//
+// How it works (no script per unit per frame): the engine tests the areas and gives area_entered
+// and area_left. The script keeps, for each unit, the number of own grid areas it is in. Once in each
+// 20 ticks a unit with a count above 0 gets heal(unit, 2). The list of such units is visited in slices
+// (each tick visits the entries i, i+20, i+40, ... with i = tick mod 20), so one call stays small.
+// remove_area gives no area_left event (probe, 2026-11-29): when a Pylon dies the script takes its units out itself.
+
+fn heal_amount() { 2 }
+fn core_radius() { 28.0 }
+fn pylon_radius() { 18.0 }
+
+fn is_grid_unit(t) {
+    t == "hvm_rules:hauler" || t == "hvm_rules:humanoid_robot" || t == "hvm_rules:robot_dog" || t == "hvm_rules:sentient_tank"
+}
+
+fn count_of(state, key) {
+    match state.counts.get(key.clone()) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+fn is_listed(state, key) {
+    match state.listed.get(key.clone()) {
+        Some(v) => v,
+        None => false,
+    }
+}
+
+// The owner that an area belongs to: area ids are g<owner>_<unit>.
+fn area_ok(e) {
+    e.area.starts_with(`g${e.owner}_`) && is_grid_unit(e.type)
+}
+
+fn enter(state, id) {
+    let key = `${id}`;
+    state.counts.insert(key.clone(), count_of(state, key) + 1);
+    if !is_listed(state, key) {
+        state.listed.insert(key.clone(), true);
+        state.members.push(id);
+    }
+}
+
+fn leave(state, id) {
+    let key = `${id}`;
+    let c = count_of(state, key);
+    if c > 0 {
+        state.counts.insert(key.clone(), c - 1);
+    }
+}
+
+fn register_grid(state, game, owner, unit, x, y, radius) {
+    let area = `g${owner}_${unit}`;
+    game.register_area(area.clone(), #{ circle: [x, y, radius] });
+    state.areas.insert(area.clone(), owner);
+}
+
+// A Pylon died: take the units that were in its area out of the counts, then free the area.
+fn drop_grid(state, game, owner, unit) {
+    let area = `g${owner}_${unit}`;
+    if state.areas.get(area.clone()).is_none() {
+        return;
+    }
+    let page = 0;
+    loop {
+        let rows = game.units(#{ area: area.clone() }, page).unwrap_or([]);
+        for row in rows {
+            if row.owner == owner && is_grid_unit(row.type) {
+                leave(state, row.id);
+            }
+        }
+        if rows.len() < 64 {
+            break;
+        }
+        page += 1;
+    }
+    game.remove_area(area.clone());
+    state.areas.insert(area.clone(), -1);
+}
+
+// Visit the slice of this tick: the entries i, i + 20, i + 40, ...
+fn heal_slice(state, game) {
+    let i = game.tick() % 20;
+    while i < state.members.len() {
+        let id = state.members[i];
+        let key = `${id}`;
+        if count_of(state, key) <= 0 {
+            state.listed.insert(key.clone(), false);
+            let last = state.members.pop().unwrap();
+            if i < state.members.len() {
+                state.members[i] = last;
+            }
+        } else {
+            game.heal(id, heal_amount());
+            i += 20;
+        }
+    }
+}
+
+pub fn init(game) {
+    let state = #{ members: [], counts: #{}, listed: #{}, areas: #{} };
+    for row in game.units(#{ type: "hvm_rules:compute_core" }, 0).unwrap_or([]) {
+        register_grid(state, game, row.owner, row.id, row.position[0], row.position[1], core_radius());
+    }
+    game.set_timer("grid_heal", 1, true);
+    state
+}
+
+pub fn on_events(state, game, events) {
+    for e in events {
+        match e.kind {
+            "timer" if e.id == "grid_heal" => {
+                heal_slice(state, game);
+            }
+            "area_entered" if area_ok(e) => {
+                enter(state, e.unit);
+            }
+            "area_left" if area_ok(e) => {
+                leave(state, e.unit);
+            }
+            "construction_completed" if e.type == "hvm_rules:pylon" => {
+                match game.unit(e.unit) {
+                    Ok(row) => { register_grid(state, game, e.owner, e.unit, row.position[0], row.position[1], pylon_radius()); }
+                    Err(_) => {}
+                }
+            }
+            "unit_destroyed" if e.type == "hvm_rules:pylon" && e.cause != "cancelled_construction" => {
+                drop_grid(state, game, e.owner, e.unit);
+            }
+            _ => {}
+        }
+    }
+    state
+}
