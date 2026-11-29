@@ -4,7 +4,7 @@
   deploy_proof.py BUNDLE_DIR TURTS_CLIENT_BINARY [--image ubuntu:24.04] [--keep]
 
 What it does (the container has no systemd, so install.sh runs with --no-systemd; the container is not privileged):
-  1. builds a proof image: the base image plus the native client turts_client and its two libraries. The client is in the
+  1. builds a proof image: the base image plus the native client turts_client and its libraries. The client is in the
      proof image only. It is not in the bundle.
   2. starts a container. Its one published port is 127.0.0.1:<free port>:80 (this computer only).
   3. copies the bundle in and runs install.sh --no-tls --no-systemd turts.test (plain HTTP).
@@ -98,7 +98,7 @@ def main():
         shutil.copy(args.client, context / "turts_client")
         (context / "Dockerfile").write_text(
             f"FROM {args.image}\n"
-            "RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libasound2t64 libudev1 >/dev/null "
+            "RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libasound2t64 libudev1 libwayland-client0 >/dev/null "
             "&& rm -rf /var/lib/apt/lists/*\n"
             "COPY turts_client /usr/local/bin/turts_client\n"
             'CMD ["sleep", "infinity"]\n')
@@ -106,18 +106,19 @@ def main():
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        run(["docker", "run", "-d", "--name", tag, "--add-host", "turts.test:127.0.0.1",
+        run(["docker", "run", "-d", "--init", "--name", tag, "--add-host", "turts.test:127.0.0.1",
              "--add-host", "turts.localhost:127.0.0.1", "-p", f"127.0.0.1:{port}:80", tag])
         started = True
         box = Box(tag)
         print(f"container {tag}, published 127.0.0.1:{port}->80 only", flush=True)
         run(["docker", "cp", str(args.bundle), f"{tag}:/root/turts-host"])
-        print(box.sh("cat /etc/os-release | head -2; ldd /usr/local/bin/turts_client | grep -c 'not found' || true").stdout)
+        print(box.sh("head -2 /etc/os-release; ldd /usr/local/bin/turts_client | grep 'not found'; true").stdout)
 
         # --- 3. install over plain HTTP -------------------------------------------------------------------
         done = box.sh("bash /root/turts-host/install.sh --no-tls --no-systemd turts.test", False)
         print(done.stdout[-1500:])
-        check("install.sh exit 0 (fresh image)", done.returncode == 0)
+        if not check("install.sh exit 0 (fresh image)", done.returncode == 0):
+            return 1
         base = "http://turts.test"
         code, body = box.get(base + "/")
         check("landing page answers through Caddy", code == "200" and "TuRTS" in body, code)
@@ -157,6 +158,9 @@ def main():
 
         # --- 5. update while a match runs -----------------------------------------------------------------
         code, body = box.post_match(base, "holdfast")
+        if code != "201":
+            check("POST /api/match before the update", False, body[:200])
+            return 1
         old = json.loads(body)
         old_token = parse_qs(urlsplit(old["url"]).query)["match"][0]
         holder = box.popen(f"turts_client --server '{parse_qs(urlsplit(old['url']).query)['server'][0]}' "
@@ -195,28 +199,30 @@ def main():
         https = "https://turts.localhost"
         code, body = box.get(https + "/api/health", f"--cacert {ca}")
         check("HTTPS: /api/health through Caddy with the local CA", code == "200", code)
-        code, _ = box.get(https + "/", "")
-        check("HTTPS without the CA is refused by curl (the certificate is not public)", code == "000", code)
-        code, _ = box.get("http://turts.localhost/api/health", "-L --max-redirs 0")
+        done = box.sh(f"curl -sv --max-time 10 -o /dev/null --cacert {ca} {https}/ 2>&1 | grep -i 'issuer:'", False)
+        check("the certificate comes from the local certificate authority of Caddy", "Caddy Local Authority" in done.stdout, done.stdout.strip())
+        code, _ = box.get("http://turts.localhost/api/health", "")
         check("HTTP redirects to HTTPS", code in ("308", "301", "302", "307"), code)
-        info, joined = play("outpost", https, extra=f"--cacert {ca}", env=f"SSL_CERT_FILE={ca}")
-        if info:
-            report, server = joined
-            check("WSS: native client joined an Outpost match over https and wss",
-                  server.startswith("https://") and report.get("welcomed") is True,
-                  json.dumps({k: report.get(k) for k in ("welcomed", "slot", "rejected_reason", "error")})[:240])
-        # the WebSocket upgrade through TLS, by hand
+        # The native client uses ureq with the built-in web roots: it does not trust a local certificate authority, so
+        # it cannot join over https here (NOT RUN). curl proves the routes with the CA instead.
+        code, body = box.post_match(https, "outpost", extra=f"--cacert {ca}")
+        info = json.loads(body) if code == "201" else None
+        check("HTTPS: POST /api/match gives a https and wss play address", info is not None
+              and parse_qs(urlsplit(info["url"]).query)["server"][0].startswith("https://")
+              and parse_qs(urlsplit(info["url"]).query)["ws"][0].startswith("wss://"), code)
         if info:
             query = parse_qs(urlsplit(info["url"]).query)
+            code, _ = box.get(query["server"][0] + "/advertisement.json", f"--cacert {ca}")
+            check("HTTPS: the advertisement of the match through the token path", code == "200", code)
             wsurl = query["ws"][0].replace("wss://", "https://")
-            done = box.sh(f"curl -sS --max-time 5 -o /dev/null -D - --cacert {ca} -H 'Connection: Upgrade' -H 'Upgrade: websocket' "
+            done = box.sh(f"curl -sS --http1.1 --max-time 5 -o /dev/null -D - --cacert {ca} -H 'Connection: Upgrade' -H 'Upgrade: websocket' "
                           f"-H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' '{wsurl}' | head -1", False)
-            check("WSS: the upgrade request through TLS gets 101 or a WebSocket answer", "101" in done.stdout or "400" in done.stdout, done.stdout.strip()[:80])
+            check("WSS: the WebSocket upgrade through TLS and the token path gets 101", " 101" in done.stdout, done.stdout.strip()[:80])
 
         # --- 7. uninstall -----------------------------------------------------------------------------------
         done = box.sh("bash /root/turts-host/uninstall.sh --no-systemd", False)
         print(done.stdout[-400:])
-        gone = box.sh("test ! -e /opt/turts && test ! -e /etc/turts && ! pgrep -f turts_host.py && echo gone", False)
+        gone = box.sh("test ! -e /opt/turts && test ! -e /etc/turts && ! pgrep -f '[t]urts_host.py' && echo gone", False)
         check("uninstall.sh removes the files and stops the processes", done.returncode == 0 and "gone" in gone.stdout)
     finally:
         if started and not args.keep:

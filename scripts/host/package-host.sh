@@ -18,7 +18,7 @@
 # game packing (scripts/package_lib.sh). OUT must not exist or must be empty. CARGO_TARGET_DIR names the
 # target folder (default: target in the repository). The prepare step needs a clean, committed tree.
 # --no-build takes the release binaries from the target folder and the browser client from
-# crates/turts_client_web/dist, builds nothing, and does not check that they match the source.
+# crates/turts_client_web/dist (or TURTS_CLIENT_DIST), builds nothing, and does not check that they match the source.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -59,8 +59,9 @@ else
         [[ -x "$TARGET/release/$binary" ]] || { echo "package-host: $TARGET/release/$binary is missing (build it, or run without --no-build)" >&2; exit 1; }
         cp "$TARGET/release/$binary" "$OUT/bin/"
     done
-    [[ -f "$ROOT/crates/turts_client_web/dist/index.html" ]] || { echo "package-host: crates/turts_client_web/dist is missing (run trunk build --release there)" >&2; exit 1; }
-    cp -a "$ROOT/crates/turts_client_web/dist" "$OUT/dist"
+    CLIENT_DIST="${TURTS_CLIENT_DIST:-$ROOT/crates/turts_client_web/dist}"
+    [[ -f "$CLIENT_DIST/index.html" ]] || { echo "package-host: $CLIENT_DIST is missing (run trunk build --release in crates/turts_client_web)" >&2; exit 1; }
+    cp -a "$CLIENT_DIST" "$OUT/dist"
     python3 -B "$ROOT/scripts/compress_web.py" "$OUT/dist" >/dev/null
 fi
 chmod 0755 "$OUT/bin/turts_server" "$OUT/bin/turts-pack"

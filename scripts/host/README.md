@@ -88,7 +88,65 @@ Direct routing is the default: the page talks to the match ports on 127.0.0.1 (2
 22000 to 22099). This works on this computer only. For a friend match on the same computer, open the link
 in a second browser tab (each tab is one player).
 
-## Run it on a server with a domain
+## Deploy on a server in three commands
+
+How shipped web games do it: build one release folder on a build machine, copy it to the server, and run one install
+script. The folder is the server bundle: `scripts/host/package-host.sh` makes it from the source tree (it runs the
+prepare step of the browser runs, so there is one build path), and `install.sh` in the bundle sets up the server.
+
+1. On the build machine, in a clean, committed source tree (the first build takes 10 to 20 minutes):
+
+   ```bash
+   bash scripts/host/package-host.sh /tmp/turts-host
+   ```
+
+   This writes the folder `/tmp/turts-host` and the archive `/tmp/turts-host.tar.gz`: `bin/turts_server`, `bin/turts-pack`,
+   `dist/` (the browser client with .gz sidecars), `games/*.tar` (Holdfast and Outpost, packed by the `turts-pack` of
+   the folder), the launcher, the landing page, the Caddyfile, the systemd unit, `install.sh`, `uninstall.sh`, a README
+   and `version.json`. `--no-build` uses the binaries that are already built.
+2. Copy the archive to the server (a fresh Debian or Ubuntu with a domain name that points to it; TCP 80 and 443 open):
+
+   ```bash
+   scp /tmp/turts-host.tar.gz root@SERVER:
+   ```
+
+3. On the server, as root, with the domain as the one argument:
+
+   ```bash
+   tar xzf turts-host.tar.gz && cd turts-host && ./install.sh play.example.org
+   ```
+
+   `install.sh` installs python3, curl and caddy from the distribution packages, makes the user `turts`, installs the
+   bundle in `/opt/turts`, writes `/etc/caddy/Caddyfile` and `/etc/turts/host.env`, starts `turts-host` and `caddy`, waits for
+   `GET /api/health`, and prints the address. To update, run steps 1 to 3 again (a new bundle, the same command): the
+   script stops the launcher, every running match ends, the files are replaced, and the launcher starts again. If the new
+   launcher does not answer, the old files come back. `./uninstall.sh` removes it.
+
+Caddy: the Caddyfile was tested with Caddy 2.11.9 (a binary of the Caddy project) and with Caddy 2.6.2, the package of
+Ubuntu 24.04 (the proof, below). The Caddyfile needs 2.5.2 (`forward_auth`); `stream_close_delay` needs 2.7, and
+`install.sh` leaves that one line out for an older Caddy (a package of Debian 12 or Ubuntu 24.04 is 2.6.2). `install.sh`
+runs `caddy validate` before it changes anything. If the package is older than 2.5.2, install a newer Caddy from
+https://caddyserver.com/docs/install and run `install.sh` again. Details: `BUNDLE-README.md` (README.md in the bundle).
+
+Endpoints of the launcher for the operator: `GET /api/health` (200 `{"ok": true}`, or 503 with the reason when a file of the
+bundle is missing), `GET /api/version` (`commit`, `engine_api`, `protocol`, `built_utc` from `version.json`), and
+`GET /api/status` (`tables`, `busy`, `free` and `version`).
+
+Capacity: without `--max-matches` the launcher allows `--matches-per-vcpu` (default in `DEFAULT_MATCHES_PER_VCPU`) times the CPUs
+that it may use. The number and the method are in `docs/measurements/host-capacity.md`. A `--max-matches` number wins.
+Games: `--games-file FILE` adds the games of a JSON file (`games/games.json` of the bundle); the title of a game comes
+from its package manifest, the description from `scripts/host/games.tsv`.
+
+## Proof of the bundle
+
+`python3 scripts/host/deploy_proof.py BUNDLE_DIR TURTS_CLIENT` runs `install.sh --no-systemd` in a container of a fresh
+Ubuntu image (not privileged; one published port, on 127.0.0.1 only), starts a Holdfast and an Outpost match through
+Caddy, joins each with the headless native client (it is in the proof image only), runs the update with a match
+running, and runs the HTTPS and WSS path with the internal certificate authority of Caddy. The results are in
+`docs/measurements/host-deploy-proof.md`. Real TLS for a real domain (ACME) is
+NOT RUN: it needs a public name and the internet.
+
+## Run it on a server with a domain (by hand)
 
 1. DNS: an A (and AAAA) record for the domain that points to the server. Open TCP 80 and 443 on the
    firewall. Do not open 8080, 21000-21099 or 22000-22099 (or your own range): everything else listens on 127.0.0.1.

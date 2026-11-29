@@ -47,12 +47,15 @@ number of `docs/measurements/host-capacity.md`). After a change: `sudo systemctl
 
 ## Caddy version
 
-The Caddyfile was tested with Caddy 2.11.9 (the version of the host README) and with the package version that
-the proof used (see `scripts/host/README.md`, "Deploy on a server in three commands"). The Caddyfile uses
-`forward_auth` (Caddy 2.5.2 and newer) and `stream_close_delay` (Caddy 2.7 and newer). `install.sh` runs
-`caddy validate` before it changes anything and stops with a message when the installed Caddy refuses the file.
-If your distribution package is older than 2.7: install a newer Caddy from the Caddy project package repository
-(https://caddyserver.com/docs/install), then run `install.sh` again. `install.sh` does not add a repository.
+The Caddyfile was tested with Caddy 2.11.9 (a binary of the Caddy project, host README) and with Caddy 2.6.2, the
+package of Ubuntu 24.04 (the proof of the bundle, `docs/measurements/host-deploy-proof.md`). It uses `forward_auth`
+(Caddy 2.5.2 and newer) and `stream_close_delay` (Caddy 2.7 and newer; it keeps open games when Caddy reloads its
+configuration). `install.sh` reads `caddy version`. For a Caddy older than 2.7 (Debian 12 and Ubuntu 24.04 have 2.6.2) it
+leaves out the `stream_close_delay` line and says so; then a reload of Caddy ends open games, so use `restart` only when
+no match runs (an update of the bundle ends all matches anyway). `install.sh` runs `caddy validate` before it changes
+anything and stops with a message when the installed Caddy refuses the file. For Caddy older than 2.5.2: install a
+newer Caddy from the Caddy project package repository (https://caddyserver.com/docs/install), then run `install.sh`
+again. `install.sh` does not add a repository.
 
 ## Remove
 

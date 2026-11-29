@@ -1098,5 +1098,72 @@ class Deploy(HttpCase):
         self.assertEqual(args.games[0].package, (self.tmp / "games/one.tar").resolve())
 
 
+class Bundle(unittest.TestCase):
+    """scripts/host/package-host.sh --no-build with fake binaries: the layout of the bundle and its facts."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="turts-bundle-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        release = self.tmp / "target/release"
+        release.mkdir(parents=True)
+        for name, body in (("turts_server", "#!/bin/sh\nexit 0\n"), ("turts-pack", '#!/bin/sh\necho fake-package > "$1.tar"\n')):
+            (release / name).write_text(body)
+            (release / name).chmod(0o755)
+        (self.tmp / "dist").mkdir()
+        (self.tmp / "dist/index.html").write_text("<html></html>")
+        (self.tmp / "dist/app.wasm").write_bytes(b"wasm" * 5000)
+        self.out = self.tmp / "bundle"
+        self.env = {**os.environ, "CARGO_TARGET_DIR": str(self.tmp / "target"), "TURTS_CLIENT_DIST": str(self.tmp / "dist")}
+
+    def package(self, out=None):
+        return subprocess.run(["bash", str(ROOT / "scripts/host/package-host.sh"), str(out or self.out), "--no-build"],
+                              env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+
+    def test_the_bundle_has_every_file_and_the_facts_of_the_source(self):
+        # Red if a file of the bundle is missing, the games file lacks a release game or a description, version.json
+        # does not carry the engine API and protocol versions of the source, or SHA256SUMS does not match the files.
+        done = self.package()
+        self.assertEqual(done.returncode, 0, done.stdout)
+        for name in ("bin/turts_server", "bin/turts-pack", "dist/index.html", "dist/app.wasm.gz", "games/holdfast.tar",
+                     "games/outpost.tar", "games/games.json", "host/turts_host.py", "host/landing.html", "Caddyfile",
+                     "turts-host.service", "install.sh", "uninstall.sh", "README.md", "version.json", "SHA256SUMS"):
+            self.assertTrue((self.out / name).exists(), name)
+        for name in ("install.sh", "uninstall.sh", "bin/turts_server", "bin/turts-pack"):
+            self.assertTrue(os.access(self.out / name, os.X_OK), name)
+        games = json.loads((self.out / "games/games.json").read_text())["games"]
+        self.assertEqual([g["name"] for g in games], ["holdfast", "outpost"])
+        self.assertTrue(all(g["title"] == "" and 0 < len(g["description"]) <= 200 and g["package"] == g["name"] + ".tar"
+                            for g in games))
+        version = json.loads((self.out / "version.json").read_text())
+        api = re.search(r'ENGINE_API_VERSION: &str = "([^"]+)"', (ROOT / "crates/turts_mod_api/src/lib.rs").read_text()).group(1)
+        protocol = int(re.search(r"NET_PROTOCOL_VERSION: u32 = (\d+)", (ROOT / "crates/turts_net_protocol/src/lib.rs").read_text()).group(1))
+        self.assertEqual((version["engine_api"], version["protocol"]), (api, protocol))
+        self.assertTrue(re.match(r"^[0-9a-f]{12}(-dirty)?$", version["commit"]) or version["commit"] == "unknown", version["commit"])
+        check = subprocess.run(["sha256sum", "--check", "--quiet", "SHA256SUMS"], cwd=self.out, capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertTrue(Path(str(self.out) + ".tar.gz").is_file())
+        listing = subprocess.run(["tar", "tzf", str(self.out) + ".tar.gz"], capture_output=True, text=True).stdout
+        self.assertIn("bundle/install.sh", listing)
+        self.assertEqual([p for g in ("holdfast", "outpost") for p in (ROOT / "mods" / g).glob("*.tar")], [], "no .tar is left in mods/")
+        self.assertEqual(list((ROOT / "mods").glob("*.tar")), [], "no .tar is left in mods/")
+
+    def test_the_games_file_is_read_by_the_launcher_and_a_non_empty_folder_is_refused(self):
+        # Red if games.json is a shape that --games-file cannot read, or an existing non-empty OUT is overwritten.
+        self.assertEqual(self.package().returncode, 0)
+        args = th.parse_args(["--prepared", str(self.out), "--games-file", str(self.out / "games/games.json")])
+        self.assertEqual([g.name for g in args.games], ["holdfast", "outpost"])
+        self.assertEqual(args.games[0].package, (self.out / "games/holdfast.tar").resolve())
+        again = self.package()
+        self.assertEqual(again.returncode, 2, again.stdout)
+        self.assertIn("not empty", again.stdout)
+
+    def test_a_missing_binary_stops_the_script_with_a_message(self):
+        # Red if the script goes on with no server binary (a bundle that cannot start a match).
+        (self.tmp / "target/release/turts_server").unlink()
+        done = self.package()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("turts_server is missing", done.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

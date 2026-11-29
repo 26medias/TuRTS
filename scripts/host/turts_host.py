@@ -34,7 +34,7 @@ from urllib.request import urlopen
 HERE = Path(__file__).resolve().parent
 # Matches at the same time for each vCPU when --max-matches is not given. Measured number: see
 # docs/measurements/host-capacity.md.
-DEFAULT_MATCHES_PER_VCPU = 1.0
+DEFAULT_MATCHES_PER_VCPU = 2.0
 MODES = ("computer", "friend")
 # The server of a match does not need the environment of the launcher. Pass only these names, so a
 # secret in the environment of the launcher never reaches a match process.

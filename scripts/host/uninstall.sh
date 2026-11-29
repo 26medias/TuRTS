@@ -17,14 +17,19 @@ while (($#)); do
 done
 ((EUID == 0)) || { echo "uninstall: run it as root" >&2; exit 1; }
 say() { echo "uninstall: $*"; }
+alive() { # a zombie that nobody reaped (a container with no init) counts as stopped
+    local state
+    state="$(sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' "/proc/$1/status" 2>/dev/null)"
+    [[ -n "$state" && "$state" != Z ]]
+}
 stop_plain() { # a pid file, a word that the command line must contain
     local pid
     pid="$(cat "$1" 2>/dev/null || true)"
     [[ "$pid" =~ ^[0-9]+$ ]] || return 0
     tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q -- "$2" || return 0
     kill -TERM "$pid" || true
-    for _ in $(seq 1 300); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" || true
+    for _ in $(seq 1 300); do alive "$pid" || break; sleep 0.1; done
+    ! alive "$pid" || kill -KILL "$pid" || true
 }
 if ((SYSTEMD)); then
     systemctl disable --now turts-host 2>/dev/null || true

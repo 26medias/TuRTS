@@ -70,6 +70,11 @@ install -d -o turts -g turts -m 0700 "$STATE"
 install -d -m 0755 "$CONF"
 
 # --- stop and start helpers ----------------------------------------------------------------------------------
+alive() { # true for a running process; a zombie that nobody reaped (a container with no init) counts as stopped
+    local state
+    state="$(sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' "/proc/$1/status" 2>/dev/null)"
+    [[ -n "$state" && "$state" != Z ]]
+}
 pid_of() { # a pid file that names a live process whose command line contains the word, or nothing
     local file="$1" word="$2" pid
     [[ -f "$file" ]] || return 0
@@ -85,8 +90,8 @@ stop_launcher() {
         pid="$(pid_of "$RUN/host.pid" turts_host.py)"
         if [[ -n "$pid" ]]; then
             kill -TERM "$pid" || true
-            for _ in $(seq 1 300); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-            kill -0 "$pid" 2>/dev/null && { say "the launcher did not stop in 30 s: killing it"; kill -KILL "$pid" || true; }
+            for _ in $(seq 1 300); do alive "$pid" || break; sleep 0.1; done
+            alive "$pid" && { say "the launcher did not stop in 30 s: killing it"; kill -KILL "$pid" || true; }
         fi
     fi
     # After a clean stop no match server is left. The launcher also stops leftovers by itself at its next start.
@@ -136,8 +141,15 @@ if [[ -f "$CADDYFILE" ]] && ! grep -q "^$MARK" "$CADDYFILE" && [[ ! -f "$CADDYFI
 fi
 { echo "$MARK. Domain: $DOMAIN. Do not edit: install.sh rewrites this file."; sed "s|{\$TURTS_SITE:localhost}|$SITE|" "$HERE/Caddyfile"; } >"$CADDYFILE.new"
 grep -q "^$SITE {" "$CADDYFILE.new" || die "could not put the domain in the Caddyfile"
+# stream_close_delay (keep open games when Caddy reloads its config) needs Caddy 2.7. An older package (Debian 12 and
+# Ubuntu 24.04 have 2.6.2) refuses it, so the line is left out for an older Caddy. forward_auth needs 2.5.2.
+CADDY_NUMBER="${CADDY_VERSION#v}"
+if [[ "$(printf '%s\n' 2.7.0 "$CADDY_NUMBER" | sort -V | head -n1)" != 2.7.0 ]]; then
+    sed -i '/stream_close_delay/d' "$CADDYFILE.new"
+    say "caddy $CADDY_VERSION is older than 2.7: the Caddyfile has no stream_close_delay (a reload of Caddy then ends open games; install.sh restarts Caddy only when it updates, and the update ends all matches)"
+fi
 caddy validate --config "$CADDYFILE.new" --adapter caddyfile >/dev/null 2>"$CADDYFILE.check" \
-    || { cat "$CADDYFILE.check" >&2; rm -f "$CADDYFILE.new" "$CADDYFILE.check"; die "caddy $CADDY_VERSION refuses the Caddyfile of the bundle (the bundle needs Caddy 2.7 or newer; see README.md)"; }
+    || { cat "$CADDYFILE.check" >&2; rm -f "$CADDYFILE.new" "$CADDYFILE.check"; die "caddy $CADDY_VERSION refuses the Caddyfile of the bundle (the bundle needs Caddy 2.5.2 or newer; see README.md)"; }
 rm -f "$CADDYFILE.check"
 
 # --- swap and start -----------------------------------------------------------------------------------------
@@ -177,7 +189,7 @@ if ((SYSTEMD)); then
 else
     mkdir -p "$RUN" "$LOGS"
     old="$(pid_of "$RUN/caddy.pid" caddy)"
-    if [[ -n "$old" ]]; then kill -TERM "$old" || true; for _ in $(seq 1 100); do kill -0 "$old" 2>/dev/null || break; sleep 0.1; done; fi
+    if [[ -n "$old" ]]; then kill -TERM "$old" || true; for _ in $(seq 1 100); do alive "$old" || break; sleep 0.1; done; fi
     setsid bash -c "echo \$\$ >$RUN/caddy.pid; exec caddy run --config $CADDYFILE --adapter caddyfile" >>"$LOGS/caddy.log" 2>&1 </dev/null &
     for _ in $(seq 1 100); do curl -sS --max-time 1 -o /dev/null "http://127.0.0.1:2019/config/" 2>/dev/null && break; sleep 0.1; done
 fi

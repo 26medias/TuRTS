@@ -7,9 +7,14 @@ max), the resident memory, and the CPU time that the process used. The servers a
 a machine with many CPUs can stand in for a small server (for example --cpus 0-3 is 4 vCPU; note that two
 threads of one core count as two CPUs). A step passes when the worst tick p99 of all servers is below --p99-ms.
 
-Two shapes of match:
+Four shapes of match:
   bots     both slots are computer players (--bot 0,... and --bot 1,...). The package is copied to a scratch folder and
            its bot profile gets start_when: MatchRunning, because a bot waits for a human by default.
+  whole    one bot-against-bot match runs to its end at --max-speed (no wall-clock pacing), once for each seed of --seeds.
+           It gives the CPU time of a whole match, the peak entity count, and the tick times over the whole match. A match that
+           a public host runs in real time uses (CPU seconds) / (match ticks / 20) cores on average.
+  synthetic  N servers, each with --synthetic-units K (K units that get a new move target every 40 ticks), no bot, no
+           client: a load of a late match at a chosen unit count, for N matches at the same time in real time.
   client   slot 1 is a computer player and a headless native client (--client PATH, pinned to --client-cpus) plays slot 0
            and sends no order. This is the shape of a public match (the server sends snapshots to a client).
 
@@ -89,7 +94,7 @@ def prepare_package(root, package, mode, pack_binary, scratch):
         if "start_when: HumanPresent" not in text:
             sys.exit("measure_capacity: the bot profile has no start_when: HumanPresent to change")
         profile.write_text(text.replace("start_when: HumanPresent", "start_when: MatchRunning"))
-    subprocess.run([pack_binary, str(work)], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([pack_binary, str(work)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return scratch / f"{name}.tar", name
 
 
@@ -114,6 +119,8 @@ def run_step(args, tar, game, count, scratch):
             profile = f"{game}:opponent"
             if args.mode == "bots":
                 argv += ["--bot", f"0,{profile},{seed}", "--bot", f"1,{profile},{seed + 500}"]
+            elif args.mode == "synthetic":
+                argv += ["--synthetic-units", str(args.synthetic_units)]
             else:
                 argv += ["--bot", f"1,{profile},{seed}"]
             procs.append(subprocess.Popen(argv, cwd=folder, stdout=(folder / "server.log").open("wb"),
@@ -182,18 +189,64 @@ def run_step(args, tar, game, count, scratch):
             shutil.rmtree(folder, ignore_errors=True)
 
 
+def run_whole(args, tar, game, seed, scratch):
+    """One bot-against-bot match to its end at --max-speed, pinned to one CPU. Returns the record."""
+    folder = scratch / f"whole-{seed}"
+    folder.mkdir()
+    http_port, ws_port = free_ports(2)
+    (folder / "server.ron").write_text(
+        "(\n" + f'    game_package: "{tar}",\n    http_listen: "127.0.0.1:{http_port}",\n'
+        f'    ws_listen: "127.0.0.1:{ws_port}",\n    public_url: "http://127.0.0.1:{http_port}",\n'
+        f'    static_dir: "{args.dist}",\n    tick_hz: 20,\n    start_policy: Immediate,\n)\n')
+    profile = f"{game}:opponent"
+    argv = ["taskset", "-c", args.cpus.split(",")[0].split("-")[0], str(args.server_bin), str(folder / "server.ron"),
+            "--stats", str(folder / "stats.json"), "--bot", f"0,{profile},{seed}", "--bot", f"1,{profile},{seed + 500}",
+            "--max-speed", "--exit-at-match-end"]
+    started = time.time()
+    process = subprocess.Popen(argv, cwd=folder, stdout=(folder / "server.log").open("wb"), stderr=subprocess.STDOUT,
+                               stdin=subprocess.DEVNULL)
+    peak = 0
+    while process.poll() is None and time.time() - started < args.seconds:
+        try:
+            peak = max(peak, json.loads((folder / "stats.json").read_text().splitlines()[-1])["gameplay_entity_count"])
+        except (OSError, ValueError, IndexError, KeyError):
+            pass
+        time.sleep(0.2)
+    finished = process.poll() is not None
+    if not finished:
+        process.send_signal(signal.SIGTERM)
+    _, status, usage = os.wait4(process.pid, 0)
+    wall = time.time() - started
+    try:
+        last = json.loads((folder / "stats.json").read_text().splitlines()[-1])
+    except (OSError, ValueError, IndexError):
+        last = {}
+    shutil.rmtree(folder, ignore_errors=True)
+    ticks = last.get("match_end_tick") or last.get("ticks") or 0
+    cpu = usage.ru_utime + usage.ru_stime
+    return {"mode": "whole", "game": game, "seed": seed, "ended": finished and os.WEXITSTATUS(status) == 0,
+            "match_end_tick": last.get("match_end_tick"), "match_seconds_at_20hz": round(ticks / 20, 1),
+            "wall_seconds": round(wall, 1), "cpu_seconds": round(cpu, 2),
+            "avg_cores_if_real_time": round(cpu / (ticks / 20), 4) if ticks else None,
+            "tick_p50_ms": round(last.get("tick_p50_us", 0) / 1000, 3), "tick_p99_ms": round(last.get("tick_p99_us", 0) / 1000, 3),
+            "tick_max_ms": round(last.get("tick_max_us", 0) / 1000, 3), "peak_entities": peak,
+            "peak_rss_mb": round(usage.ru_maxrss / 1024, 1), "outcomes": last.get("match_outcomes")}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--server-bin", required=True, type=Path)
     parser.add_argument("--pack", required=True, help="the turts-pack binary")
     parser.add_argument("--package", required=True, type=Path, help="the package folder, for example mods/holdfast")
     parser.add_argument("--dist", required=True, type=Path, help="the browser client folder (static_dir)")
-    parser.add_argument("--mode", choices=("bots", "client"), default="bots")
+    parser.add_argument("--mode", choices=("bots", "client", "whole", "synthetic"), default="bots")
+    parser.add_argument("--synthetic-units", type=int, default=300, help="mode synthetic: units for each match")
+    parser.add_argument("--seeds", default="1,2,3", help="mode whole: bot seeds, one match for each")
     parser.add_argument("--client", type=Path, help="turts_client binary (mode client)")
     parser.add_argument("--n", default="1,2,4,8", help="match counts, for example 1,2,4,8")
     parser.add_argument("--cpus", default="0-3", help="CPUs of the servers (taskset list)")
     parser.add_argument("--client-cpus", default="8-11", help="CPUs of the clients (mode client)")
-    parser.add_argument("--seconds", type=int, default=150)
+    parser.add_argument("--seconds", type=int, default=150, help="seconds of each step (mode whole: the longest wall time of a match)")
     parser.add_argument("--p99-ms", type=float, default=50.0)
     args = parser.parse_args()
     if args.mode == "client" and not args.client:
@@ -204,6 +257,10 @@ def main():
         print(json.dumps({"cpu_model": cpu_model(), "machine_cpus": os.cpu_count(), "cpus": args.cpus,
                           "p99_limit_ms": args.p99_ms, "loadavg_start": Path("/proc/loadavg").read_text().split()[:3]}),
               flush=True)
+        if args.mode == "whole":
+            for seed in [int(x) for x in args.seeds.split(",")]:
+                print(json.dumps(run_whole(args, tar, game, seed, scratch)), flush=True)
+            return
         for count in [int(x) for x in args.n.split(",")]:
             record = run_step(args, tar, game, count, scratch)
             print(json.dumps(record), flush=True)
