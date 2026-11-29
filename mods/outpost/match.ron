@@ -1,0 +1,7 @@
+(
+    // Two key groups. A team loses when ANY group has no living unit.
+    victory: Some(LastTeamStanding(defeat: [
+        KeyUnitsLost(units: ["outpost:hq"]),
+        KeyUnitsLost(units: ["outpost:beacon"]),
+    ])),
+)

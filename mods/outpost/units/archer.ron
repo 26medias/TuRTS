@@ -1,0 +1,11 @@
+(
+    id: "archer", name: "Archer", footprint: Circle(radius: 0.5),
+    movement: Some((speed: 3.8)),
+    inventory: None, gatherer: None, drop_off: None, producer: None,
+    health: Some((max: 80)),
+    weapon: Some((range: 8, range_mode: TargetSurface, cooldown_ms: 1000, damage: 12,
+        damage_type: Some("outpost:arrow"), ammo: None, targets: (slots: Enemy))),
+    armour: Some((class: "outpost:ranged", flat: 0)),
+    acquire: Some((range: 14, leash: 18)),
+    removal: Some((by_command: true, contents: Destroy)),
+)

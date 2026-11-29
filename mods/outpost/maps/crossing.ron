@@ -1,0 +1,24 @@
+(
+    id: "crossing",
+    size: (x: 56.0, y: 36.0),
+    placements: [
+        (unit: "outpost:hq", owner_slot: 0, pos: (x: 7.0, y: 18.0), contents: []),
+        (unit: "outpost:barracks", owner_slot: 0, pos: (x: 13.0, y: 10.0), contents: []),
+        (unit: "outpost:beacon", owner_slot: 0, pos: (x: 17.0, y: 22.0), contents: []),
+        (unit: "outpost:worker", owner_slot: 0, pos: (x: 11.0, y: 21.0), contents: []),
+        (unit: "outpost:hq", owner_slot: 1, pos: (x: 49.0, y: 18.0), contents: []),
+        (unit: "outpost:barracks", owner_slot: 1, pos: (x: 43.0, y: 26.0), contents: []),
+        (unit: "outpost:beacon", owner_slot: 1, pos: (x: 39.0, y: 14.0), contents: []),
+        (unit: "outpost:worker", owner_slot: 1, pos: (x: 45.0, y: 15.0), contents: []),
+    ],
+    nodes: [
+        (node: "outpost:ore_patch", pos: (x: 10.0, y: 29.0), remaining: 1200),
+        (node: "outpost:ore_patch", pos: (x: 46.0, y: 7.0), remaining: 1200),
+        (node: "outpost:crystal_patch", pos: (x: 28.0, y: 8.0), remaining: 600),
+        (node: "outpost:crystal_patch", pos: (x: 28.0, y: 28.0), remaining: 600),
+    ],
+    slot_economy: [
+        (slot: 0, balances: [(balance: "outpost:credits", amount: 150)]),
+        (slot: 1, balances: [(balance: "outpost:credits", amount: 150)]),
+    ],
+)

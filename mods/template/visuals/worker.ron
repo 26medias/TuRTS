@@ -1,0 +1,1 @@
+(target: Unit("template:worker"), shape: Capsule(radius: 0.4, height: 1.4))

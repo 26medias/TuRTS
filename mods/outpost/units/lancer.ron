@@ -1,0 +1,11 @@
+(
+    id: "lancer", name: "Lancer", footprint: Circle(radius: 0.6),
+    movement: Some((speed: 3.6)),
+    inventory: None, gatherer: None, drop_off: None, producer: None,
+    health: Some((max: 140)),
+    weapon: Some((range: 1.5, range_mode: TargetSurface, cooldown_ms: 900, damage: 14,
+        damage_type: Some("outpost:pierce"), ammo: None, targets: (slots: Enemy))),
+    armour: Some((class: "outpost:pike", flat: 0)),
+    acquire: Some((range: 12, leash: 16)),
+    removal: Some((by_command: true, contents: Destroy)),
+)

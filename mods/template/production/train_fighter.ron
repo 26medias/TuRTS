@@ -1,0 +1,6 @@
+(
+    id: "train_fighter", name: "Train Fighter", output_unit: "template:fighter", duration_ms: 4000,
+    costs: [(resource: "template:credits", amount: 50, source: SlotBalance)],
+    payment: ChargeOnQueue,
+    cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)),
+)

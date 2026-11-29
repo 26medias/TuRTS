@@ -1,0 +1,50 @@
+(
+    id: "opponent", name: "Outpost opponent", decision_ms: 1000, start_when: HumanPresent,
+    controllers: [
+        (key: "opening", factory: "engine:opening", config: Null, quota: (queries: 4, candidates: 512, rows: 128, proposals: 4)),
+        (key: "economy", factory: "engine:economy", config: Null, quota: (queries: 12, candidates: 1536, rows: 384, proposals: 12)),
+        (key: "production", factory: "engine:production", config: Null, quota: (queries: 8, candidates: 1024, rows: 256, proposals: 1)),
+        (key: "squads", factory: "engine:squads", config: Null, quota: (queries: 8, candidates: 1024, rows: 256, proposals: 8)),
+    ],
+    knowledge: (
+        roles: [
+            (key: "home", units: ["outpost:hq"]),
+            (key: "workers", units: ["outpost:worker"], requires: [Gatherer]),
+            (key: "worker_trainers", units: ["outpost:hq"], requires: [Producer]),
+            (key: "trainers", units: ["outpost:barracks"], requires: [Producer]),
+            (key: "army", units: ["outpost:lancer", "outpost:archer", "outpost:rider"], requires: [Movement, Weapon]),
+            (key: "lancers", units: ["outpost:lancer"]),
+            (key: "archers", units: ["outpost:archer"]),
+            (key: "riders", units: ["outpost:rider"]),
+        ],
+        orders: [
+            (key: "produce_workers", order: "outpost:order_produce", actor_role: "worker_trainers"),
+            (key: "produce_army", order: "outpost:order_produce", actor_role: "trainers"),
+            (key: "gather", order: "outpost:order_gather", actor_role: "workers"),
+            (key: "attack", order: "outpost:order_attack", actor_role: "army"),
+            (key: "move", order: "outpost:order_move", actor_role: "army"),
+        ],
+        recipes: [
+            (key: "worker", recipe: "outpost:train_worker", actor_role: "worker_trainers", order: "produce_workers", kind: Produce),
+            (key: "lancer", recipe: "outpost:train_lancer", actor_role: "trainers", order: "produce_army", kind: Produce),
+            (key: "archer", recipe: "outpost:train_archer", actor_role: "trainers", order: "produce_army", kind: Produce),
+            (key: "rider", recipe: "outpost:train_rider", actor_role: "trainers", order: "produce_army", kind: Produce),
+        ],
+        opening: [
+            (key: "expand_workers", priority: 30, action: EnsureUnits(role: "workers", count: 5, recipe: "worker")),
+        ],
+        recovery: [
+            (key: "recover_worker", priority: 100, action: EnsureUnits(role: "workers", count: 1, recipe: "worker")),
+            (key: "harvest", priority: 90, action: Gather(role: "workers", resource: "outpost:ore", order: "gather")),
+            (key: "harvest_crystal", priority: 80, action: Gather(role: "workers", resource: "outpost:crystal", order: "gather")),
+        ],
+        production: [
+            (key: "lancer_target", role: "lancers", count: 3, recipe: "lancer", priority: 40),
+            (key: "archer_target", role: "archers", count: 3, recipe: "archer", priority: 35),
+            (key: "rider_target", role: "riders", count: 2, recipe: "rider", priority: 30),
+        ],
+        squads: [
+            (key: "main_army", role: "army", min_units: 4, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 8.0, priority: 50),
+        ],
+    ),
+)

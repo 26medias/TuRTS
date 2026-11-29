@@ -1,0 +1,720 @@
+# Make your first game
+
+This guide shows how to make a new game as a data package. You write text files.
+You change no engine code. You use the public mod API only.
+
+You will copy `mods/template`, change it, pack it with `turts-pack`, and play it in the browser
+against the computer. `mods/outpost` is a finished example. The author made it by following this guide.
+
+Read these pages for detail. This guide does not repeat them:
+
+- [Damage and armour](damage.md): the combat table, armour curves, upgrades.
+- [Weapon range](../mod-api/weapon-range.md): `Centre`, `Surface`, and `TargetSurface`.
+- [Map environment](../mod-api/environment.md): `environment` and `ground.overlay` of a map.
+- [Lobby start policies](../mod-api/lobby.md): the `start` field of `match.ron`.
+
+## 0. What you need
+
+- The `turts-pack` program (the packer). It checks a package and writes the archive.
+- The `turts_server` program (the host) and the browser page (a `dist` folder).
+- A Chrome with WebGPU for the browser game.
+
+Build them as the README says in "Run a server yourself" (`cargo build --release -p turts_server --locked`,
+`cargo run --release -p turts_pack --bin turts-pack --locked -- DIR`, and `trunk build --release`
+in `crates/turts_client_web`). A prepared folder has `bin/turts-pack`, `bin/turts_server`, and `dist/`.
+
+The engine API version is the constant `ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`
+(0.2.18 when this guide was written). Your `manifest.ron` field `engine_api` is a range, for example
+`"^0.2.15"`. The packer refuses a range that admits an older API than a feature you use (see section 9).
+
+## 1. Copy the template
+
+    cp -r mods/template mods/mygame
+
+The template is the smallest complete game. It has one Headquarters, one Worker, one ore node,
+one Barracks, one Fighter, a computer opponent, a HUD, key bindings, one map, and a win rule.
+
+| File or folder | What it holds |
+| --- | --- |
+| `manifest.ron` | The package id, the API range, and the list of every file in the game. |
+| `units/` | Units and buildings. One file for each. |
+| `production/` | What a producer can make: cost, time, output. |
+| `orders/` | What the player can tell a unit to do, and what a right-click means (`rules.ron`). |
+| `resources/`, `nodes/` | Money, items, and the deposits on the map. |
+| `combat.ron` | The damage table. |
+| `interface/hud.ron` | The screen: buttons, text, bars, the result box. |
+| `input/bindings.ron` | The keys. |
+| `maps/` | The one map: size, start units, deposits, start money. |
+| `match.ron` | The rule that ends the match. |
+| `bots/` | The computer opponent. |
+| `visuals/` | The shape (and optional model) of each unit and node. |
+| `assets/` | The image, model, and sound files, and their ids. |
+
+## 2. Rename the package
+
+A package id uses only the characters a-z, 0-9 and _ (the packer says so; see section 9).
+Every reference to a thing in your package starts with the package id and a colon, for example
+`template:fighter`. Change the id and every prefix:
+
+    cd mods/mygame
+    sed -i 's/^    id: "template",/    id: "mygame",/' manifest.ron
+    grep -rl 'template:' . | xargs sed -i 's/template:/mygame:/g'
+    grep -rn 'emplate' .
+
+The last command must show only text that a player sees. The template shows the bot name `"Template opponent"`
+in `bots/opponent.ron` and its own `README.md`. Change them by hand.
+Also change the text of `objective` in `interface/hud.ron` when your rules change.
+
+Pack at once to check the rename (section 7).
+
+## 3. Change a unit's numbers
+
+Open `units/fighter.ron`. Change `health: Some((max: 100))` to `max: 160`, and `damage: 12` to `damage: 20`.
+Pack and play. The other numbers in this file:
+
+- `weapon.range`: reach in world units. `range_mode: TargetSurface` adds the target's radius.
+- `weapon.cooldown_ms`: time between shots.
+- `movement.speed`: world units each second.
+- `acquire.range` and `acquire.leash`: how far an idle unit looks for an enemy, and how far it chases.
+
+Production numbers are in `production/train_fighter.ron` (`duration_ms`, `costs`).
+Start money is in the map (`slot_economy`).
+
+## 4. Add a second fighting unit
+
+A new unit appears in many places. Use this list. The packer finds some mistakes and not others.
+
+1. Copy `units/fighter.ron`, `visuals/fighter.ron`, and `production/train_fighter.ron` to new names.
+   Change `id` and `name` in each file, and the names inside the production and visual files.
+2. List all three files in `manifest.ron` (`units`, `visuals`, `production`).
+   **A file that is not listed is not part of the game.** The packer prints a warning for it and still succeeds. Read the warnings.
+3. Add the recipe to the producer: `recipes` in `units/barracks.ron`.
+4. Add the unit to the `units` list of each order it can take (`orders/move.ron`, `stop.ron`, `attack.ron`).
+5. If the unit uses a new armour class or damage type, add it to `combat.ron`.
+6. For the computer: add the unit to a role, add a recipe binding, and add a production target in `bots/opponent.ron`.
+7. Pack. Fix the first problem that the packer prints. Pack again.
+
+To rename a unit (for example `fighter` to `lancer`), rename its three files, then change every use:
+
+    mv units/fighter.ron units/lancer.ron
+    mv visuals/fighter.ron visuals/lancer.ron
+    mv production/train_fighter.ron production/train_lancer.ron
+    grep -rl -i fighter . | xargs sed -i 's/fighter/lancer/g; s/Fighter/Lancer/g'
+
+Also change the manifest file names (the `sed` above does it). A producer with more than two recipes needs a larger
+`max_items` and a taller box in the `BuildMenu` list of `interface/hud.ron` (`mods/outpost` uses 3).
+
+The `outpost` package has three fighting units; open `mods/outpost/units/` to see them.
+
+## 5. Change the map
+
+The map file is `maps/duel.ron`. A game package exports exactly one map.
+Change `size`, move the `placements`, and add `nodes`. Rules the packer checks:
+
+- Every placed circle fits inside the map.
+- `owner_slot` must be a real slot. The message for slot 7 was `owner slot must be below 2, got 7`.
+- A deposit may not overlap a placed unit.
+- A balance in `slot_economy` must be a `Balance` resource.
+
+If you rename `maps/duel.ron`, change `exports.maps` in the manifest. The file name and the map `id` can differ.
+
+Slot 0 is the human. Slot 1 is the computer. Give each slot a Headquarters (the unit named in `match.ron`).
+
+## 6. Change the bot
+
+The file `bots/opponent.ron` has four parts:
+
+- `controllers`: the four stock controllers `engine:opening`, `engine:economy`, `engine:production`, `engine:squads`.
+  Copy them as they are. No file in `docs/` lists these names (see section 9). The server refuses another name.
+- `knowledge.roles`, `orders`, `recipes`: names for your units, your orders, and your production recipes.
+- `knowledge.opening`, `recovery`, `production`: what the bot builds first, what it repairs, and how many of each unit it keeps.
+- `knowledge.squads`: when the army attacks (`min_units`).
+
+`start_when: HumanPresent` makes the bot wait until a person joins. Use `MatchRunning` for a bot-against-bot match.
+Change the numbers in `production` and run a match to see the result.
+
+## 7. Pack it
+
+Copy the package to a scratch folder first. The packer writes `DIR.tar` next to `DIR`.
+
+    S=$(mktemp -d)
+    cp -a mods/mygame "$S/mygame"
+    turts-pack "$S/mygame"
+
+On success it prints the archive path and the hash and exits with 0:
+
+    /tmp/tmp.XXXX/mygame.tar sha256:<64 hexadecimal digits>
+
+On the first problem it prints `package/file: field: message` on stderr, writes no archive, and exits with 2.
+The same files always give the same bytes and the same hash.
+
+## 8. Play it
+
+Write a `server.ron` next to the archive:
+
+    (
+        game_package: "/path/to/mygame.tar",
+        http_listen: "127.0.0.1:7000",
+        ws_listen: "127.0.0.1:7001",
+        public_url: "http://127.0.0.1:7000",
+        tick_hz: 20,
+        static_dir: "/path/to/dist",
+    )
+
+Start the host with the computer in slot 1:
+
+    turts_server server.ron --computer-slot 1
+
+Open this address in a Chrome with WebGPU (use a new profile, and mute it if you test):
+
+    http://127.0.0.1:7000/?server=http%3A%2F%2F127.0.0.1%3A7000&ws=ws%3A%2F%2F127.0.0.1%3A7001
+
+Click the page ("Click to play"). You are slot 0. The first player takes slot 0. `--computer-slot` needs a package with exactly one bot profile.
+`turts_server --help` lists all options. `--bot SLOT,PROFILE,SEED` (for example `1,mygame:opponent,42`) picks a profile by name.
+
+To watch a match with no browser, start two bots (set `start_when: MatchRunning` in a scratch copy):
+
+    turts_server server.ron --bot 0,mygame:opponent,1 --bot 1,mygame:opponent,2 --tick-log ticks.log --run-ticks 20000
+
+`--tick-log` writes `tick,wall_ns,unit_id,x,y` for each unit and tick. When a match ends, the host stops the tick
+(the last tick in the log is the end). A unit id that stops appearing is a unit that died.
+Do not use `--economy-log` for long runs: it wrote 1.1 GB for one 86 second match at 20 ticks each second.
+
+## Run many matches fast
+
+To balance a game, run many bot-against-bot matches. Two options make this fast:
+
+- `--max-speed` runs the ticks with no wait for the clock. The tick logic is the same: a paced and an unpaced
+  match with the same bots and seeds end on the same tick with the same outcomes. The host refuses this option
+  when a slot has no bot, because a player could join that slot.
+- `--exit-at-match-end` writes the final `--stats` file and exits with 0 when the match is over.
+
+Both are off by default. Both bots need `start_when: MatchRunning` (see section 6). Copy the package to a scratch
+folder first, so that no `.tar` file comes into `mods/`:
+
+    S=$(mktemp -d)
+    cp -a mods/outpost "$S/outpost"
+    sed -i 's/start_when: HumanPresent/start_when: MatchRunning/' "$S/outpost/bots/opponent.ron"
+    turts-pack "$S/outpost"
+    cat > "$S/server.ron" <<EOF
+    (
+        game_package: "$S/outpost.tar",
+        http_listen: "127.0.0.1:7000",
+        ws_listen: "127.0.0.1:7001",
+        public_url: "http://127.0.0.1:7000",
+        tick_hz: 20,
+    )
+    EOF
+    time turts_server "$S/server.ron" --bot 0,outpost:opponent,1 --bot 1,outpost:opponent,2 \
+        --max-speed --exit-at-match-end --stats "$S/stats.json"
+    cat "$S/stats.json"
+
+In a real run on one machine this took 0.77 seconds of wall time for 4626 ticks (231 seconds at 20 ticks each
+second) and exited with 0. The result is in the stats file:
+
+- `match_state`: `"running"` or `"over"`.
+- `match_end_tick`: the tick of the end (`null` while the match runs). The tick counter stops there.
+- `match_outcomes`: one record for each slot with `outcome` (`Victory`, `Defeat` or `Draw`), `reason` and `tick`.
+  The three fields are `null` until the slot is decided.
+
+For `mods/outpost` the file held `"match_end_tick":4626`, slot 0 `Victory` (`OpponentsDefeated`) and slot 1 `Defeat`
+(`KeyUnitsLost`). To read it for many seeds, run the server again for each seed (one match at a time; two
+servers at one time need two different port pairs in two `server.ron` files):
+
+    for SEED in 1 2 3; do
+        turts_server "$S/server.ron" --bot 0,outpost:opponent,$SEED --bot 1,outpost:opponent,$((SEED + 100)) \
+            --max-speed --exit-at-match-end --stats "$S/stats-$SEED.json" 2>/dev/null
+        jq -c '{end: .match_end_tick, outcomes: [.match_outcomes[].outcome]}' "$S/stats-$SEED.json"
+    done
+
+Each run gave `{"end":4626,"outcomes":["Victory","Defeat"]}`: the outpost bot gave the same match for these three
+seeds. Each `--stats` file also makes a private file `<stats path>.sessions.jsonl` next to it. Do not use `--economy-log`
+here: it is about 1 GB for 86 seconds of a match.
+
+---
+
+# Reference: one section for each file kind
+
+In each section: what the file is for, the fields that matter, an example copied from a real package,
+and the error text that the packer gives for the likely mistake. Error texts are the real output of `turts-pack`.
+Where the packer gives no error for a mistake, the section says so.
+
+Every file is RON text. An unknown field is an error, and the message offers the right name when it is close.
+A reference to another thing is `package:name`. A `Some(...)` value that is optional in the engine is often required
+in the file: write `None` (see `units`).
+
+A long `(allowed: ...)` list in a message is shortened to `(allowed: ...)` in this guide. The packer prints the whole list.
+
+## manifest.ron
+
+What it is for: names the package and lists every file of the game. The packer reads only the files that you list.
+
+Fields: `id` (a-z, 0-9, _), `version`, `kind` (`Game` or `Library`), `engine_api` (a range), `dependencies`, `exports`,
+`context` (`Server`, `Client`, or `Shared`), `capabilities` (the packer knows none: write `[]`), `license`.
+In `exports` these keys are required, even when empty: `units`, `maps`, `visuals`, `resources`, `nodes`, `production`.
+Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bots`, `visual_effects`, `recipes`,
+`technologies`, and the terrain and utility keys. A game exports exactly one map.
+
+```ron
+(
+    id: "template",
+    version: "0.1.0",
+    kind: Game,
+    engine_api: "^0.2.15",
+    dependencies: {},
+    exports: (
+        units: ["units/hq.ron", "units/worker.ron", "units/barracks.ron", "units/fighter.ron"],
+        maps: ["maps/duel.ron"],
+        visuals: ["visuals/hq.ron", "visuals/worker.ron", "visuals/barracks.ron", "visuals/fighter.ron", "visuals/ore_patch.ron"],
+        resources: ["resources/credits.ron", "resources/ore.ron"],
+        nodes: ["nodes/ore_patch.ron"],
+        production: ["production/train_worker.ron", "production/train_fighter.ron"],
+        orders: ["orders/move.ron", "orders/stop.ron", "orders/attack.ron", "orders/gather.ron", "orders/produce.ron", "orders/rules.ron"],
+        interface: ["interface/hud.ron"],
+        input: ["input/bindings.ron"],
+        assets: ["assets/assets.ron"],
+        combat: ["combat.ron"],
+        match: ["match.ron"],
+        bots: ["bots/opponent.ron"],
+    ),
+    context: Shared,
+    capabilities: [],
+    license: "LicenseRef-TBD",
+)
+```
+
+Likely mistakes and the real messages:
+
+    template/manifest.ron: exports.units: exported file `units/hqq.ron` is not in the archive
+    manifest.ron: missing field `nodes` at line 20 column 5
+    manifest.ron: unknown field `licence` at line 24 column 5; did you mean `license`? (allowed: id, version, kind, engine_api, dependencies, exports, context, capabilities, license)
+
+A `.ron` file that exists but is not listed in `exports` is not an error. The packer prints one warning for it and exits with 0:
+
+    template: units/spare.ron is not listed in exports and is not part of the game
+
+The game ignores the file. A file that is not a `.ron` file (README, images, sounds, fonts, models) gets no warning.
+
+## units/
+
+What it is for: one file for each unit or building. A capability exists when its field is present.
+
+Fields: `id`, `name`, `footprint: Circle(radius: R)`. These five must be written, with `None` when unused:
+`movement`, `inventory`, `gatherer`, `drop_off`, `producer`.
+Optional: `health`, `weapon` (`range`, `range_mode`, `cooldown_ms`, `damage`, `damage_type`, `ammo`, `targets`),
+`armour` (`class`, `flat`), `acquire` (`range`, `leash`), `removal`, `constructor`, `placement`, `build_area`, `repairer`, and more.
+A unit with no `health` cannot be killed. A key unit of the win rule needs `health`.
+
+```ron
+(
+    id: "fighter", name: "Fighter", footprint: Circle(radius: 0.55),
+    movement: Some((speed: 4.0)),
+    inventory: None, gatherer: None, drop_off: None, producer: None,
+    health: Some((max: 100)),
+    weapon: Some((range: 6.0, range_mode: TargetSurface, cooldown_ms: 800, damage: 12,
+        damage_type: Some("template:bullet"), ammo: None, targets: (slots: Enemy))),
+    armour: Some((class: "template:body", flat: 0)),
+    acquire: Some((range: 12.0, leash: 16.0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)
+```
+
+Likely mistakes and the real messages:
+
+    template/units/fighter.ron: unknown field `helth` at line 5 column 5; did you mean `health`? (allowed: ...)
+    template/units/hq.ron: missing field `movement` at line 10 column 1
+    template/units/hq.ron: producer.recipes[0]: unknown reference `template:train_wrker` (allowed: template:train_fighter, template:train_worker)
+    template/units/hq.ron: producer.recipes[0]: content id `train_worker` must have exactly one `:`
+    template/manifest.ron: exports.visuals: unit `template:fighter` has no visual; add a file under visuals/ for it and list the file in exports.visuals
+
+## production/
+
+What it is for: one recipe. A producer makes a unit for a cost in a time. A building that a unit places uses the same file kind.
+
+Fields: `id`, `name`, `output_unit`, `duration_ms`, `costs` (each: `resource`, `amount`, `source: SlotBalance`),
+`payment` (`ChargeOnQueue`, `ReserveThenCharge`, `ChargeOverTime`), `cancel_refunds` (`queued`, `running`, `output_blocked`).
+The producer lists the recipe in its `producer.recipes`. A cost can name more than one resource (see `mods/outpost/production/train_archer.ron`).
+
+```ron
+(
+    id: "train_fighter", name: "Train Fighter", output_unit: "template:fighter", duration_ms: 4000,
+    costs: [(resource: "template:credits", amount: 50, source: SlotBalance)],
+    payment: ChargeOnQueue,
+    cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)),
+)
+```
+
+Likely mistakes and the real messages:
+
+    template/production/train_fighter.ron: output_unit: unknown reference `template:figther` (allowed: template:barracks, template:fighter, template:hq, template:worker)
+    template/production/train_fighter.ron: costs[0].resource: unknown reference `template:credit` (allowed: template:credits, template:ore)
+    template/production/train_fighter.ron: missing field `costs` at line 5 column 1
+
+## orders/
+
+What it is for: what the player can tell a unit to do. `rules.ron` says what a right-click means.
+
+Fields of an order: `id`, `name`, `behaviour` (`Move`, `Stop`, `Hold`, `Attack`, `Gather`, `Produce`, `CancelProduction`,
+`Construct`, `SetRally`, `Repair`, and more), `target` (`None`, `Point`, `Unit`, `PointOrUnit`, `Node`, `Job`, `Content`, `ContentAtPoint`),
+`icon` (an image id from `assets.ron`), `hotkey` (an action name from `bindings.ron`), `units` (who gets the order), `description`.
+Write `fire: None, engage: None, cursor: None, card: None` when unused.
+Fields of `rules.ron`: `queue_depth` and `smart`: rows of `(target, needs, order)`. A row says: a right-click on `target`
+gives `order` to a selected unit that has the capability `needs`. 
+
+```ron
+(id: "order_attack", name: "Attack", behaviour: Attack, target: Unit, fire: None, engage: None, icon: "icon_order_move", hotkey: "key_attack", cursor: None, card: None, units: ["template:fighter"], description: "Attack.")
+```
+
+```ron
+(queue_depth: 16, smart: [
+    (target: Ground, needs: Movement, order: "template:order_move"),
+    (target: ForeignUnitWeaponTarget, needs: Weapon, order: "template:order_attack"),
+    (target: ResourceNodeAccepted, needs: Gatherer, order: "template:order_gather"),
+    (target: Node, needs: Movement, order: "template:order_move"),
+    (target: Content, needs: Producer, order: "template:order_produce"),
+])
+```
+
+Likely mistakes and the real messages:
+
+    template/orders/attack.ron: units: unknown unit `template:fighters`
+    template/orders/attack.ron: hotkey: unknown input action `key_attack`
+    template/orders/move.ron: icon: unknown image asset `icon_order_mvoe`
+    skirmish/orders/rules.ron: smart[0].order: unknown order `skirmish:order_rallyy`
+
+## resources/
+
+What it is for: the kinds of money and items. `Balance` is money in the slot account (credits). `Item` is a thing that a unit
+carries (ore). `Supply` counts units that exist (for example a unit cap; see the `provides` and `consumes` fields of a unit).
+A drop-off building converts an Item to a Balance (`drop_off` rule `Convert` in `units/hq.ron`).
+
+Fields: `id`, `name`, `unit_name`, `kind`.
+
+```ron
+(id: "ore", name: "Ore", unit_name: "ore", kind: Item)
+```
+
+The likely mistake and the real message:
+
+    template/resources/ore.ron: unknown variant `Itm` at line 1 column 50 (allowed: Balance, Item, Supply)
+
+## nodes/
+
+What it is for: a deposit that workers mine. The map places it (`nodes` in the map, with `remaining`).
+
+Fields: `id`, `name`, `item` (must be an `Item` resource), `radius`.
+
+```ron
+(id: "ore_patch", name: "Ore patch", item: "template:ore", radius: 1.5)
+```
+
+Likely mistakes and the real messages:
+
+    template/nodes/ore_patch.ron: item: unknown reference `template:orr` (allowed: template:credits, template:ore)
+    template/nodes/ore_patch.ron: item: reference must name a Item resource
+
+## combat.ron
+
+What it is for: the damage table. Read [Damage and armour](damage.md) for the full rules.
+
+Fields: `damage_types`, `armour_classes`, `minimum`, `cells` (each: `damage`, `armour`, `ratio`), and optional `tags` and `curve`.
+A unit weapon names a `damage_type`. A unit `armour` names a `class`. A missing cell counts as 1/1.
+`mods/outpost/combat.ron` is a damage-type triangle.
+
+```ron
+(
+    damage_types: ["bullet"],
+    armour_classes: ["body", "structure"],
+    minimum: 1,
+    cells: [
+        (damage: "template:bullet", armour: "template:body", ratio: (numerator: 1, denominator: 1)),
+        (damage: "template:bullet", armour: "template:structure", ratio: (numerator: 1, denominator: 2)),
+    ],
+)
+```
+
+Likely mistakes and the real messages:
+
+    template/units/fighter.ron: weapon.damage_type: unknown damage type `template:bulet`; did you mean `template:bullet`? (allowed: template:bullet)
+    template/units/fighter.ron: armour.class: unknown armour class `template:bodyy`; did you mean `template:body`? (allowed: template:body, template:structure)
+    template/combat.ron: cells[1].armour: unknown armour class `template:structur`; did you mean `template:structure`? (allowed: template:body, template:structure)
+    skirmish/combat.ron: curve.k: must be a positive ratio with a denominator above 0; use curve: Ratio(k: (numerator: 50, denominator: 3))
+
+## interface/
+
+What it is for: the screen. One file with the widget list `root` and the settings around it.
+
+Fields: `id`, `root` (widgets), `tooltip_style`, `cursors`, `camera`, `light`, `slot_colours`, `world`, `alerts`, `reasons`, `units`,
+`selection_priority`, `guide`. A widget has `id`, `at` (anchor and offset), `size`, `visible` (conditions such as `PrimaryOwned`,
+`PrimaryHas(Weapon)`, `SelectionSingle`, `MatchOver`), and `widget`: `Box`, `Image`, `Text`, `Bar`, `Button`, `List`, `Grid`, `Tooltip`, `Cursor`, or `MinimapView`.
+The template HUD has three parts that the game needs for play. The packer warns about the first two (see below). It does not check the third:
+
+- A `Button` with `action: Order("pkg:order_x")` for each order that the player starts with a button.
+- A `List(source: BuildMenu, ...)` with `action: Item(Action)`. This is how the player trains a unit.
+- A box with `visible: [MatchOver]` and `Text(text: Bind(Outcome), ...)`. This shows Victory or Defeat.
+
+One button and the credits text from `mods/template/interface/hud.ron`:
+
+```ron
+        (id: "hud_order_gather_button", at: Some((anchor: TopLeft, offset: (16.0, 118.0), pivot: None)), size: (w: Px(128.0), h: Px(28.0)), visible: [PrimaryOwned, PrimaryHas(Gatherer)],
+            widget: Button(icon: None, label: Some(Literal("Gather")), action: Order("template:order_gather"), hotkey_label: true)),
+```
+
+Likely mistakes and the real messages:
+
+    template/interface/hud.ron: root[5].widget.action: unknown order `template:order_gathr`
+    skirmish/interface/hud.ron: unknown variant `MinimapViw` at line 4 column 255 (allowed: Box, Image, Text, Bar, Button, List, Grid, Tooltip, Cursor, MinimapView)
+    template/interface/hud.ron: cannot parse: this value does not have the expected shape at line 6 column 89
+    template/interface/hud.ron: root[0].widget.colour: `#10251` is not a colour; write # and 6 hex digits (#RRGGBB), or 8 with alpha (#RRGGBBAA)
+    template/interface/hud.ron: root[1].widget.text: placeholder {1} has no value: the Format has 1 value, {0} (numbers start at 0)
+
+The third-last message is a wrong number of brackets. It names the line and the column and nothing else.
+The packer refuses (exit 2) a colour that the client cannot read. The client reads `#RGB`, `#RGBA`, `#RRGGBB` and `#RRGGBBAA`;
+write `#RRGGBB`, or `#RRGGBBAA` for a see-through colour. It also refuses a `Format` text with a placeholder that has no value, and a
+value that no placeholder shows. Values count from 0: `Format("Credits: {0}", [Balance(...)])`.
+
+**The packer warns (exit 0) about these two HUD gaps.** Each warning names the interface file and one unit:
+
+    template/interface/hud.ron: root: unit `template:hq` has production recipes, but no HUD widget can show them (no List or Grid with the BuildMenu source)
+    template/interface/hud.ron: root: unit `template:fighter` can receive order `template:order_stop`, but no HUD widget can show it (no Button with Order("template:order_stop") and no List or Grid with the CommandCard source)
+
+The order warning has these limits, so that it never warns by mistake: it checks the first interface file of a game with no
+dependencies; a placed widget counts as shown, even when its `visible` list never holds; it gives no warning for an order that a
+smart or rally rule in `orders/rules.ron` names (a mouse click gives it), for an order that a `CommandCard`, `TerrainTools` or
+`UtilityRoutes` list shows, or for the `Produce`, `Construct`, `CancelProduction`, `CancelConstruction`, `UtilityRoute` and `Surrender` orders.
+An order with a hotkey but no button still gets the warning: the player has no sign of the key.
+
+**The packer does not check these. It exits with 0:** a missing result box, the colours of `slot_colours`, `light` and `world`,
+and a widget that is hidden for ever. Open the game and look.
+
+## input/
+
+What it is for: the keys. Each order `hotkey` names an action here.
+
+Fields: `actions` (each: `name`, `default`: a list of `Key(code, mods)`, `Pointer(button, mods)`, or `Wheel(Up|Down)`)
+and `engine_overrides`. An action can have an empty `default`. Default keys must be unique. `F10` is reserved for the settings menu.
+Key codes are physical codes such as `KeyM`.
+
+```ron
+(actions: [
+    (name: "key_move", default: [Key(code: "KeyM", mods: [])]),
+    (name: "key_stop", default: [Key(code: "KeyS", mods: [])]),
+    (name: "key_attack", default: [Key(code: "KeyA", mods: [])]),
+    (name: "key_gather", default: [Key(code: "KeyG", mods: [])]),
+    (name: "key_produce", default: []),
+], engine_overrides: [])
+```
+
+Likely mistakes and the real messages:
+
+    template/input/bindings.ron: actions[0].default[0].code: unknown physical key code `KeyMM`
+    template/input/bindings.ron: actions[1].default[0]: `KeyM` is also the default key of `key_move`; each default key must be unique
+    template/orders/attack.ron: hotkey: unknown input action `key_attack`
+
+## maps/
+
+What it is for: the one map of the game: size, the units that each slot starts with, the deposits, and the start money.
+
+Fields: `id`, `size`, `placements` (each: `unit`, `owner_slot`, `pos`, `contents`), `nodes` (each: `node`, `pos`, `remaining`),
+`slot_economy` (each: `slot`, `balances`). Optional: `environment`, `ground` (see [Map environment](../mod-api/environment.md)).
+
+```ron
+(
+    id: "duel",
+    size: (x: 48.0, y: 32.0),
+    placements: [
+        (unit: "template:hq", owner_slot: 0, pos: (x: 8.0, y: 16.0), contents: []),
+        (unit: "template:barracks", owner_slot: 0, pos: (x: 13.0, y: 9.0), contents: []),
+        (unit: "template:worker", owner_slot: 0, pos: (x: 12.0, y: 20.0), contents: []),
+        (unit: "template:hq", owner_slot: 1, pos: (x: 40.0, y: 16.0), contents: []),
+        (unit: "template:barracks", owner_slot: 1, pos: (x: 35.0, y: 23.0), contents: []),
+        (unit: "template:worker", owner_slot: 1, pos: (x: 36.0, y: 12.0), contents: []),
+```
+
+Likely mistakes and the real messages:
+
+    template/maps/duel.ron: placements[3].pos: circle of radius 2 must fit inside the map
+    template/maps/duel.ron: placements[5].owner_slot: owner slot must be below 2, got 7
+    template/maps/duel.ron: nodes[0].node: unknown node `template:ore_pach`
+    skirmish/maps/field.ron: nodes[0].pos: placement circle overlaps `skirmish:base`
+    template/maps/duel.ron: slot_economy[0].balances[0].balance: `template:ore` is not a balance resource
+
+## match.ron
+
+What it is for: how the match ends. See also [Lobby start policies](../mod-api/lobby.md).
+
+Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`. Without `victory` the engine never ends the match.
+`victory: Some(LastTeamStanding(defeat: [...]))` takes clauses `KeyUnitsLost(units: [...])` and `DisconnectedFor(secs: N)`.
+Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
+The last team standing wins. `mods/outpost/match.ron` has two groups: lose your Headquarters or your Signal beacon and you lose.
+A unit that is still a building site does not count. A unit in a group needs `health`.
+
+```ron
+(
+    victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["template:hq"])])),
+)
+```
+
+The likely mistake and the real message:
+
+    template/match.ron: victory.defeat[0].units[0]: unknown unit `template:hqq`; did you mean `template:hq`? (allowed: template:barracks, template:fighter, template:hq, template:worker)
+
+## bots/
+
+What it is for: the computer opponent. The package exports a profile. The host runs it for a slot that you choose
+(`--computer-slot 1`, or `--bot 1,mygame:opponent,42`).
+
+Fields: `id`, `name`, `decision_ms`, `start_when` (`HumanPresent` or `MatchRunning`), `controllers`, `knowledge`.
+`knowledge` has `roles` (a name for a set of units, with optional `requires` capabilities), `orders`, `recipes`, `opening`,
+`recovery`, `production`, `squads`. Copy the four `controllers` rows from the template.
+Lines from `mods/template/bots/opponent.ron`:
+
+```ron
+        recipes: [
+            (key: "worker", recipe: "template:train_worker", actor_role: "worker_trainers", order: "produce_workers", kind: Produce),
+            (key: "fighter", recipe: "template:train_fighter", actor_role: "trainers", order: "produce_army", kind: Produce),
+        ],
+        ...
+        production: [
+            (key: "fighter_target", role: "army", count: 8, recipe: "fighter", priority: 30),
+        ],
+```
+
+Likely mistakes and the real messages:
+
+    template/bots/opponent.ron: knowledge.orders[1].actor_role: unknown role `trainer`; declare it in knowledge.roles (allowed: army, home, trainers, worker_trainers, workers)
+    template/bots/opponent.ron: knowledge.roles[3].units[0]: unknown unit
+    template/bots/opponent.ron: unknown variant `Always` at line 2 column 79 (allowed: MatchRunning, HumanPresent)
+
+**The packer checks the controller names.** With `engine:squad` (no final s) it exits with 2 and lists the names that the host has:
+
+    template/bots/opponent.ron: controllers[3].factory: unknown controller factory `engine:squad`; did you mean `engine:squads`? (allowed: engine:economy, engine:opening, engine:production, engine:squads)
+
+The packer knows only the stock factories of the engine host. It refuses the name of a factory that only another host has.
+
+## visuals/
+
+What it is for: how a unit or a node looks. Each unit has exactly one visual file.
+
+Fields: `target` (`Unit("pkg:id")` or `Node("pkg:id")`), `shape` (`Capsule(radius, height)` or `Cuboid(x, y, z)`),
+and optional `model` and `effects`. A shape alone is a complete visual: the game draws the solid shape in the team colour.
+No art file is needed. `mods/skirmish/visuals/soldier.ron` shows a model with animations.
+
+```ron
+(target: Unit("template:fighter"), shape: Capsule(radius: 0.4, height: 1.8))
+```
+
+Likely mistakes and the real messages:
+
+    template/manifest.ron: exports.visuals: unit `template:fighter` has no visual; add a file under visuals/ for it and list the file in exports.visuals
+    template/visuals/fighter.ron: target: visual target `template:fighterr` is not defined as a unit by the archives (allowed: template:barracks, template:fighter, template:hq, template:worker)
+    skirmish/visuals/soldier.ron: model.asset: unknown model asset `skirmish:soldier_gl`
+    skirmish/visuals/soldier.ron: model.animations.idle.clip: unknown name `Idl`; did you mean `Idle`?; names: 1H_Melee_Attack_Chop, 2H_Ranged_Aiming, 2H_Ranged_Reload, 2H_Ranged_Shoot, Death_A, Hit_A, Idle, Interact, PickUp, Running_A, Walking_A
+
+## assets/
+
+What it is for: the ids of your image, font, sound, cursor, and model files.
+
+Fields: `images` (each: `id`, `path`, `nine_slice`), `fonts` and `sounds` (each: `id`, `path`), `cursors` (each: `id`, `image`, `hotspot`),
+`models` (each: `id`, `path`). Write an empty list for a kind that you do not use. The paths are relative to the package folder.
+The four icons of the template are 1 by 1 pixel placeholder images (the same bytes as `mods/base/assets`).
+
+```ron
+(images: [
+    (id: "icon_order_move", path: "assets/icon_order_move.png", nine_slice: None),
+    (id: "icon_order_stop", path: "assets/icon_order_stop.png", nine_slice: None),
+    (id: "icon_order_gather", path: "assets/icon_order_gather.png", nine_slice: None),
+    (id: "icon_order_produce", path: "assets/icon_order_produce.png", nine_slice: None),
+], fonts: [], sounds: [], cursors: [], models: [])
+```
+
+Likely mistakes and the real messages:
+
+    template/orders/move.ron: icon: unknown image asset `icon_order_mvoe`
+    template/assets/assets.ron: images[1].path: asset file `assets/icon_order_stop.png` is missing
+    skirmish/assets/assets.ron: models.path: missing model `assets/models/soldier_anim.glb`
+
+## effects/
+
+What it is for: spark, smoke, and flash layers for hits, deaths, and shots. Optional. The template has none.
+
+To add one: write the file, list it in `exports.visual_effects`, and name the effect in a visual's `effects`
+(keys such as `hit`, `fire`, `projectile`, `death`, `hit_reduced`, `site`, `damaged`; see `mods/skirmish/visuals/soldier.ron`).
+Fields of an effect: `id`, `layers`, `cost` (`Small`, `Medium`, `Large`), `sound`. Fields of a layer: `kind` (`Flash`, `Sparks`,
+`Burst`, `Smoke`, `Fire`, `Debris`, `Tracer`, `Projectile`, ...), `colour`, `size`, `ms`.
+This example was packed with the template (the author added it in a scratch copy and the packer exited with 0):
+
+```ron
+(effects: [
+    (id: "hit", layers: [(kind: Sparks(count: 8, speed: 3.0, spread_deg: 150.0, gravity: 9.0), colour: "#ffd27a", size: 0.24, ms: 250)], cost: Small),
+])
+```
+
+and, in `visuals/fighter.ron`: `effects: Some((hit: Some("template:hit")))`.
+
+Likely mistakes and the real messages (the first one is from the template; the others are from `mods/skirmish`):
+
+    template/visuals/fighter.ron: effects.hit: unknown effect `template:hit`; effects come from the files listed in exports.visual_effects
+    skirmish/visuals/soldier.ron: effects.projectile: unknown effect `skirmish:bolt2`; effects come from the files listed in exports.visual_effects; did you mean `skirmish:bolt`? (allowed: ...)
+    skirmish/effects/combat.ron: unknown field `layerz` at line 5 column 16; did you mean `layers`? (allowed: id, kind, colour, size, ms, layers, cost, sound)
+    skirmish/effects/combat.ron: effects.release.layers[0]: colours must use #RRGGBB or #RRGGBBAA
+
+The first two messages say that the effect must be in a file that `exports.visual_effects` lists.
+
+---
+
+## 9. The mistakes a new modder makes
+
+Each message is the real output of `turts-pack` on the template with one change. Exit code 2 for each message, except the rows
+that say Exit 0. A warning does not stop the pack and the archive is written, so read the lines on stderr.
+
+| Mistake | What the packer prints |
+| --- | --- |
+| A wrong id in a reference | `` template/units/hq.ron: producer.recipes[0]: unknown reference `template:train_wrker` (allowed: template:train_fighter, template:train_worker) `` |
+| A file that is listed but missing | `` template/manifest.ron: exports.units: exported file `units/hqq.ron` is not in the archive `` |
+| An export key that is missing | `` manifest.ron: missing field `nodes` at line 20 column 5 `` |
+| A resource file that you wrote but did not list in `exports.resources` | `` outpost/units/hq.ron: drop_off.rules[1].item: unknown reference `outpost:crystal` (allowed: outpost:credits, outpost:ore) `` |
+| An unknown field | `` template/units/fighter.ron: unknown field `helth` at line 5 column 5; did you mean `health`? (allowed: ...) `` |
+| An `engine_api` range that is too old | `` template/manifest.ron: engine_api: `exports.bots` needs engine api 0.2.15; `^0.2.3` admits 0.2.14 `` |
+| An `engine_api` range that does not accept this engine | `` template/manifest.ron: engine_api: engine api `^0.9.0` does not accept engine `0.2.18` `` |
+| A unit file that you wrote but did not list in `exports.units` | Exit 0 and a warning: `` template: units/spare.ron is not listed in exports and is not part of the game ``. The unit is not in the game. |
+| A missing HUD button for an order, or a missing `BuildMenu` list | Exit 0 and a warning: `` template/interface/hud.ron: root: unit `template:hq` has production recipes, but no HUD widget can show them (no List or Grid with the BuildMenu source) `` |
+| A bad HUD colour | `` template/interface/hud.ron: root[0].widget.colour: `#10251` is not a colour; write # and 6 hex digits (#RRGGBB), or 8 with alpha (#RRGGBBAA) `` |
+| A `Format` text with a wrong placeholder number | `` template/interface/hud.ron: root[1].widget.text: placeholder {1} has no value: the Format has 1 value, {0} (numbers start at 0) `` |
+| A wrong controller name in a bot | `` template/bots/opponent.ron: controllers[3].factory: unknown controller factory `engine:squad`; did you mean `engine:squads`? (allowed: engine:economy, engine:opening, engine:production, engine:squads) `` |
+
+The `engine_api` message names the first API that has the feature you wrote. Use `"^0.2.15"` or later for a package with a bot.
+The newest API is `ENGINE_API_VERSION`.
+
+## 10. Going further: what `mods/outpost` adds
+
+`mods/outpost` differs from the skirmish in rules that a player sees:
+
+- **Two resources.** Ore becomes credits. Crystal becomes gems. Archers and Riders cost gems. The crystal nodes are in the middle of the map.
+- **Three fighting units in a triangle.** Lancer beats Rider, Rider beats Archer, Archer beats Lancer (damage 2 times).
+- **A second key building.** You lose when you lose your Headquarters or your Signal beacon.
+
+To add a second resource, change these files (the packer then finds a missing one, because each is a reference):
+
+1. `resources/crystal.ron` (an `Item`) and `resources/gems.ron` (a `Balance`). List both in `exports.resources`.
+2. `nodes/crystal_patch.ron` with `item: "outpost:crystal"`, and `visuals/crystal_patch.ron` with `target: Node(...)`. List both.
+3. `units/hq.ron`: a second `drop_off.rules` row `(item: "outpost:crystal", effect: Convert(balance: "outpost:gems", per_item: 1))`.
+4. `units/worker.ron`: add the item to `inventory.accepts` and to `gatherer.items`.
+5. The map: add `nodes` of the new type.
+6. The bot: add a `Gather` row to `knowledge.recovery` for the new resource.
+7. The HUD: show the new balance, for example `Format("Credits: {0}   Gems: {1}", [Balance("outpost:credits"), Balance("outpost:gems")])`.
+8. A recipe cost can name both: `costs: [(resource: "outpost:credits", amount: 40, source: SlotBalance), (resource: "outpost:gems", amount: 10, source: SlotBalance)]`.
+
+To change the win rule, edit `match.ron` (see the `match.ron` section). Add the new key unit to the map for both slots.
+Tell the player: the `objective` text of the HUD is plain text. The engine does not make it from the rule.
+
+## 11. Checks the packer does not make
+
+Run the game after each change that touches this list.
+
+- A file in the package folder that is not a `.ron` file and that nothing uses (an image that no asset names). Only a `.ron` file that `manifest.ron` does not list gets a warning.
+- A HUD with no result box, a widget that is hidden for ever (`visible` never holds), a colour in `slot_colours`, `light` or `world` that the client cannot read, and a second interface file (the client reads only the first one).
+- The HUD warnings are off for a library, for a game with dependencies, and for an order that a smart or rally rule serves, an order that a `CommandCard`, `TerrainTools` or `UtilityRoutes` list shows, or an order of the kinds `Produce`, `Construct`, `CancelProduction`, `CancelConstruction`, `UtilityRoute`, `Surrender`.
+- `List(max_items: 0 ...)`, and a `BuildMenu` list that is shorter than the number of recipes of a producer.
+- The `config` of a bot controller. The host checks it when it starts (the packer checks only the factory name).
+- The balance of the game: cost, speed, damage. Run a bot-against-bot match (section 8) and read the tick log.

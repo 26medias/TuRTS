@@ -1,0 +1,9 @@
+(
+    damage_types: ["bullet"],
+    armour_classes: ["body", "structure"],
+    minimum: 1,
+    cells: [
+        (damage: "template:bullet", armour: "template:body", ratio: (numerator: 1, denominator: 1)),
+        (damage: "template:bullet", armour: "template:structure", ratio: (numerator: 1, denominator: 2)),
+    ],
+)

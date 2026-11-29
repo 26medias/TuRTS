@@ -1,0 +1,6 @@
+(
+    id: "train_rider", name: "Train Rider", output_unit: "outpost:rider", duration_ms: 5000,
+    costs: [(resource: "outpost:credits", amount: 60, source: SlotBalance), (resource: "outpost:gems", amount: 20, source: SlotBalance)],
+    payment: ChargeOnQueue,
+    cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)),
+)

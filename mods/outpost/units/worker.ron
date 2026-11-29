@@ -1,0 +1,10 @@
+(
+    id: "worker", name: "Worker", footprint: Circle(radius: 0.5),
+    movement: Some((speed: 3.5)),
+    inventory: Some((capacity: 20, accepts: ["outpost:ore", "outpost:crystal"])),
+    gatherer: Some((items: ["outpost:ore", "outpost:crystal"], gather_per_second: 5, unload_per_second: 20, interaction_range: 0.8)),
+    drop_off: None, producer: None,
+    health: Some((max: 50)),
+    armour: Some((class: "outpost:civil", flat: 0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)

@@ -1,0 +1,1 @@
+(target: Unit("outpost:archer"), shape: Capsule(radius: 0.35, height: 1.7))
