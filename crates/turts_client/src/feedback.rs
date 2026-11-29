@@ -45,11 +45,25 @@ struct FeedbackRuntime {
     /// The own units whose order the server refused for lack of funds in this frame
     /// (`InsufficientFunds`). The refusal names no resource, so the rule decides.
     funds_refused: Vec<u32>,
+    /// The units for which each `State` alert rule held in the last replica (API 0.2.4, row H6).
+    state_active: BTreeMap<String, BTreeSet<u32>>,
+    /// What the `State` rules found in this frame, for the rows of the alert list.
+    state_updates: Vec<StateUpdate>,
     next_ping_id: u64,
     previous_selection: Vec<u32>,
     joined_match: Option<u64>,
     /// The random choice among the voice lines of a response (no immediate repeat).
     picker: crate::audio_policy::ResponsePicker,
+}
+
+/// One unit of a `State` alert rule in one frame: its trigger still holds (`held`), or it ended.
+#[derive(Debug, Clone, PartialEq)]
+struct StateUpdate {
+    rule_id: String,
+    unit: u32,
+    held: bool,
+    /// The seconds that the row stays after the trigger ended (`clear_after`, 0 when absent).
+    clear_after: f64,
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -269,6 +283,7 @@ fn update_feedback(
     frame.notices.clear();
     frame.alerts.clear();
     runtime.funds_refused.clear();
+    runtime.state_updates.clear();
     frame.audio_started.clear();
     // One plain borrow, so that the picker and the other fields can be borrowed together.
     let runtime = &mut *runtime;
@@ -283,6 +298,7 @@ fn update_feedback(
             runtime.cooldowns.clear();
             runtime.wait_started.clear();
             runtime.idle_started.clear();
+            runtime.state_active.clear();
             runtime.funds_refused.clear();
             runtime.previous_selection.clear();
             runtime.result_cursor = results.as_deref().map_or(0, |results| results.0.len());
@@ -585,6 +601,14 @@ fn update_feedback(
                     });
                 }
             }
+            // The rows of the `State` rules: kept while the trigger holds, gone `clear_after`
+            // seconds after it ended.
+            apply_state_updates(
+                &mut alert_feed.0,
+                &std::mem::take(&mut runtime.state_updates),
+                now,
+                alert_row_lifetime_secs(interface),
+            );
             while alert_feed.0.len() > 5 {
                 alert_feed.0.remove(0);
             }
@@ -1110,6 +1134,24 @@ fn collect_alert_events(
             matches_type
                 && (!rule.offscreen_only || visible.is_some_and(|visible| !visible.contains(id)))
         });
+        // `kind: State` (API 0.2.4, row H6): only a start raises an event. A unit for which the
+        // trigger still holds keeps its row (`state_updates`), and the row leaves `clear_after`
+        // seconds after the trigger ended.
+        if rule.kind == turts_mod_api::AlertKind::State {
+            let held: BTreeSet<u32> = units.iter().copied().collect();
+            let active = runtime.state_active.entry(rule.id.clone()).or_default();
+            let clear_after = f64::from(rule.clear_after.unwrap_or(0.0));
+            for unit in active.iter() {
+                runtime.state_updates.push(StateUpdate {
+                    rule_id: rule.id.clone(),
+                    unit: *unit,
+                    held: held.contains(unit),
+                    clear_after,
+                });
+            }
+            units.retain(|unit| !active.contains(unit));
+            *active = held;
+        }
         if units.is_empty() {
             continue;
         }
@@ -1128,7 +1170,7 @@ fn collect_alert_events(
             if unit != 0 && !seen.insert(unit) {
                 continue;
             }
-            let position = if slot_supply && unit == 0 {
+            let own_position = if slot_supply && unit == 0 {
                 None
             } else {
                 current
@@ -1137,6 +1179,12 @@ fn collect_alert_events(
                     .or_else(|| previous.and_then(|old| old.units.get(&unit)))
                     .and_then(|record| record.samples.back().map(|(_, pos)| *pos))
             };
+            // `focus` (API 0.2.4, row H22): the camera goes to an own unit of the listed types.
+            let position = rule
+                .focus
+                .as_deref()
+                .and_then(|focus| focus_position(current, slot, focus, own_position))
+                .or(own_position);
             if position.is_some_and(|position| {
                 events.iter().any(|event: &AlertEvent| {
                     event.rule_id == rule.id
@@ -1158,7 +1206,7 @@ fn collect_alert_events(
                     .any(|queue| queue.producer.0 == unit && !queue.jobs.is_empty());
             events.push(AlertEvent {
                 rule_id: rule.id.clone(),
-                text: rule.text.clone(),
+                text: alert_text(&rule.text, unit, current, previous, content),
                 sound: if queue_busy { None } else { rule.sound.clone() },
                 minimap_ping: rule.minimap_ping,
                 unit,
@@ -1175,6 +1223,82 @@ fn collect_alert_events(
             .then_with(|| left.rule_id.cmp(&right.rule_id))
     });
     events
+}
+
+/// Keep the rows of the `State` rules: a row stays while its trigger holds (its time `at` is the
+/// present time), and it leaves `clear_after` seconds after the trigger ended (`at` is set so that
+/// `fresh_entries` drops it then, and `ended` marks it).
+fn apply_state_updates(
+    rows: &mut [serde_json::Value],
+    updates: &[StateUpdate],
+    now: f64,
+    row_secs: f64,
+) {
+    for update in updates {
+        for row in rows.iter_mut().filter(|row| {
+            row.get("id").and_then(serde_json::Value::as_str) == Some(&update.rule_id)
+                && row.get("unit").and_then(serde_json::Value::as_u64) == Some(u64::from(update.unit))
+                && row.get("ended").is_none()
+        }) {
+            if update.held {
+                row["at"] = serde_json::json!(now);
+            } else {
+                row["at"] = serde_json::json!(now - row_secs + update.clear_after);
+                row["ended"] = serde_json::json!(true);
+            }
+        }
+    }
+}
+
+/// The text of an alert. `{unit}` (API 0.2.4, row H17) is the name of the unit of the event; an event
+/// of the whole slot (unit 0) has no unit, and `{unit}` gives the empty text.
+fn alert_text(
+    text: &str,
+    unit: u32,
+    current: &Replica,
+    previous: Option<&Replica>,
+    content: &crate::content::ClientContent,
+) -> String {
+    if !text.contains("{unit}") {
+        return text.to_string();
+    }
+    let name = current
+        .units
+        .get(&unit)
+        .or_else(|| previous.and_then(|old| old.units.get(&unit)))
+        .and_then(|record| turts_mod_api::ContentId::parse(&record.content_id).ok())
+        .and_then(|id| content.catalog.units.get(&id))
+        .map_or("", |definition| definition.name.as_str());
+    text.replace("{unit}", name)
+}
+
+/// The place that `focus` names: the first listed unit type of which the slot has a finished unit,
+/// and of those the unit nearest to `near` (the unit id breaks a tie only).
+fn focus_position(
+    current: &Replica,
+    slot: u8,
+    focus: &[String],
+    near: Option<turts_net_protocol::Pos>,
+) -> Option<turts_net_protocol::Pos> {
+    for kind in focus {
+        let mut best: Option<(f32, u32, turts_net_protocol::Pos)> = None;
+        for (&id, unit) in &current.units {
+            if unit.owner_slot != slot || unit.content_id != *kind || current.is_site(id) {
+                continue;
+            }
+            let Some(&(_, pos)) = unit.samples.back() else {
+                continue;
+            };
+            let distance = near.map_or(0.0, |near| distance_squared(near, pos));
+            if best.is_none_or(|(d, other, _)| distance < d || (distance == d && id < other)) {
+                best = Some((distance, id, pos));
+            }
+        }
+        if let Some((_, _, pos)) = best {
+            return Some(pos);
+        }
+    }
+    None
 }
 
 fn research_can_start(
@@ -1405,6 +1529,247 @@ fn output_evidence(
 
 fn distance_squared(a: turts_net_protocol::Pos, b: turts_net_protocol::Pos) -> f32 {
     (a.x - b.x).powi(2) + (a.y - b.y).powi(2)
+}
+
+/// `kind: State`, `clear_after`, `{unit}` and `focus` of an alert rule (API 0.2.4, rows H6, H17, H22).
+#[cfg(test)]
+mod alert_kind_tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use turts_mod_api::{AlertDef, AlertKind, SoundWhen};
+
+    fn rule(trigger: AlertTrigger, kind: AlertKind) -> AlertDef {
+        AlertDef {
+            offscreen_only: false,
+            id: "rule".into(),
+            trigger,
+            sound: None,
+            text: "text".into(),
+            minimap_ping: false,
+            cooldown: 0.0,
+            priority: 0,
+            coalesce_radius: 0.0,
+            units: Vec::new(),
+            kind,
+            clear_after: None,
+            select_on_click: false,
+            focus: None,
+            sound_when: SoundWhen::Always,
+        }
+    }
+
+    fn unit(content: &str, slot: u8, x: f32, y: f32) -> crate::replica::UnitReplica {
+        crate::replica::UnitReplica {
+            content_id: content.into(),
+            owner_slot: slot,
+            facing: None,
+            samples: VecDeque::from([(1, turts_net_protocol::Pos { x, y })]),
+        }
+    }
+
+    fn catalog_with_names() -> crate::content::ClientContent {
+        let mut content = crate::content::ClientContent::default();
+        let mut worker = turts_mod_api::ResolvedUnit {
+            terrain_class: None,
+            terrain_cargo: None,
+            terrain_foundation: None,
+            terrain_tools: vec![],
+            vision: None,
+            consumes: Vec::new(),
+            income: None,
+            provides: Vec::new(),
+            acquire: None,
+            armour: None,
+            constructor: None,
+            repairer: None,
+            placement: None,
+            build_area: None,
+            id: turts_mod_api::ContentId::parse("test:worker").unwrap(),
+            name: "Villager".into(),
+            footprint: turts_mod_api::Footprint::Circle { radius: 1.0 },
+            movement: None,
+            inventory: None,
+            gatherer: Some(turts_mod_api::ResolvedGatherer {
+                items: vec![turts_mod_api::ContentId::parse("test:wood").unwrap()],
+                gather_per_second: 1,
+                gather_per_second_milli: None,
+                unload_per_second: 1,
+                interaction_range: 1.0,
+            }),
+            drop_off: None,
+            producer: None,
+            output_inventory: None,
+            extractor: None,
+            conveyor: None,
+            inserter: None,
+            machine: None,
+            research: None,
+            health: None,
+            weapon: None,
+            removal: None,
+        };
+        worker.id = turts_mod_api::ContentId::parse("test:worker").unwrap();
+        content.catalog.units.insert(worker.id.clone(), worker);
+        content
+    }
+
+    /// An own gatherer with no order: `GathererIdle(0.0)` holds from the first frame.
+    fn idle_replica(with_worker: bool) -> Replica {
+        let mut replica = Replica::new(20);
+        if with_worker {
+            replica.units.insert(1, unit("test:worker", 0, 3.0, 4.0));
+        }
+        replica
+    }
+
+    fn run(
+        replica: &Replica,
+        rule: &AlertDef,
+        runtime: &mut FeedbackRuntime,
+        now: f64,
+    ) -> Vec<AlertEvent> {
+        let content = catalog_with_names();
+        collect_alert_events(
+            replica,
+            None,
+            0,
+            &content,
+            std::slice::from_ref(rule),
+            now,
+            runtime,
+            None,
+        )
+    }
+
+    /// Red when a `State` rule raises a new event each time its cooldown ends while the trigger
+    /// still holds (the `Event` behaviour), or never reports the unit as held and then ended.
+    #[test]
+    fn a_state_alert_comes_once_while_its_trigger_holds_and_reports_the_end() {
+        let state = rule(AlertTrigger::GathererIdle(0.0), AlertKind::State);
+        let mut runtime = FeedbackRuntime::default();
+        let idle = idle_replica(true);
+        assert_eq!(run(&idle, &state, &mut runtime, 10.0).len(), 1, "the start");
+        assert!(runtime.state_updates.is_empty());
+        assert!(
+            run(&idle, &state, &mut runtime, 30.0).is_empty(),
+            "the trigger still holds after the cooldown: no second event"
+        );
+        assert_eq!(
+            runtime.state_updates,
+            vec![StateUpdate {
+                rule_id: "rule".into(),
+                unit: 1,
+                held: true,
+                clear_after: 0.0
+            }]
+        );
+        runtime.state_updates.clear();
+        let mut with_clear = state.clone();
+        with_clear.clear_after = Some(2.5);
+        assert!(run(&idle_replica(false), &with_clear, &mut runtime, 31.0).is_empty());
+        assert_eq!(
+            runtime.state_updates,
+            vec![StateUpdate {
+                rule_id: "rule".into(),
+                unit: 1,
+                held: false,
+                clear_after: 2.5
+            }],
+            "the end, with the clear_after of the rule"
+        );
+        // The same unit idle again later is a new start.
+        runtime.state_updates.clear();
+        assert_eq!(run(&idle, &state, &mut runtime, 60.0).len(), 1);
+    }
+
+    /// Red when a row of a held state leaves after `alert_row_secs` anyway, when an ended row leaves
+    /// at once or never (the time of `clear_after`), or when an ended row comes back to life.
+    #[test]
+    fn the_row_of_a_state_alert_stays_while_it_holds_and_leaves_clear_after_the_end() {
+        let update = |held, clear_after| StateUpdate {
+            rule_id: "rule".into(),
+            unit: 1,
+            held,
+            clear_after,
+        };
+        let mut rows = vec![
+            serde_json::json!({"id": "rule", "unit": 1, "at": 10.0}),
+            serde_json::json!({"id": "rule", "unit": 2, "at": 10.0}),
+            serde_json::json!({"id": "other", "unit": 1, "at": 10.0}),
+        ];
+        // 50 s later, the trigger still holds for the unit 1: its row is fresh again.
+        apply_state_updates(&mut rows, &[update(true, 3.0)], 60.0, 20.0);
+        assert_eq!(fresh_entries(&rows, 61.0, 20.0).len(), 1);
+        assert_eq!(rows[0]["at"], serde_json::json!(60.0));
+        // The trigger ends at 70 s with clear_after 3 s: the row leaves at 73 s.
+        apply_state_updates(&mut rows, &[update(false, 3.0)], 70.0, 20.0);
+        assert_eq!(fresh_entries(&rows, 72.9, 20.0).len(), 1);
+        assert!(fresh_entries(&rows, 73.1, 20.0).is_empty());
+        // A later update does not bring an ended row back.
+        apply_state_updates(&mut rows, &[update(true, 3.0)], 80.0, 20.0);
+        assert!(fresh_entries(&rows, 81.0, 20.0).is_empty());
+        // The rows of other units and rules are not touched.
+        assert_eq!(rows[1]["at"], serde_json::json!(10.0));
+        assert_eq!(rows[2]["at"], serde_json::json!(10.0));
+    }
+
+    /// The same sequence with `kind: Event`: the rule raises an event each time the cooldown ends.
+    #[test]
+    fn an_event_alert_repeats_after_its_cooldown() {
+        let event = rule(AlertTrigger::GathererIdle(0.0), AlertKind::Event);
+        let mut runtime = FeedbackRuntime::default();
+        let idle = idle_replica(true);
+        assert_eq!(run(&idle, &event, &mut runtime, 10.0).len(), 1);
+        assert_eq!(run(&idle, &event, &mut runtime, 30.0).len(), 1);
+        assert!(runtime.state_updates.is_empty());
+    }
+
+    /// Red when `{unit}` stays in the text or shows the content id instead of the name.
+    #[test]
+    fn the_unit_placeholder_is_the_name_of_the_unit() {
+        let mut event = rule(AlertTrigger::GathererIdle(0.0), AlertKind::Event);
+        event.text = "{unit} is idle".into();
+        let events = run(&idle_replica(true), &event, &mut FeedbackRuntime::default(), 10.0);
+        assert_eq!(events[0].text, "Villager is idle");
+        event.text = "no placeholder".into();
+        let events = run(&idle_replica(true), &event, &mut FeedbackRuntime::default(), 10.0);
+        assert_eq!(events[0].text, "no placeholder");
+    }
+
+    /// Red when `focus` is ignored, when the camera goes to a unit of another slot or to a site,
+    /// or when the nearest unit of the first listed type is not the one that wins.
+    #[test]
+    fn focus_names_the_own_unit_that_the_camera_goes_to() {
+        let mut replica = idle_replica(true);
+        replica.units.insert(5, unit("test:hq", 0, 50.0, 50.0));
+        replica.units.insert(6, unit("test:hq", 0, 10.0, 10.0));
+        replica.units.insert(7, unit("test:hq", 1, 3.0, 4.0));
+        let mut focused = rule(AlertTrigger::GathererIdle(0.0), AlertKind::Event);
+        focused.focus = Some(vec!["test:hq".into()]);
+        let events = run(&replica, &focused, &mut FeedbackRuntime::default(), 10.0);
+        assert_eq!(
+            events[0].position,
+            Some(turts_net_protocol::Pos { x: 10.0, y: 10.0 }),
+            "the own hq nearest to the event, not the hq of slot 1 at the event"
+        );
+        assert_eq!(events[0].unit, 1, "the event unit stays");
+        let mut missing = focused.clone();
+        missing.focus = Some(vec!["test:nothing".into(), "test:hq".into()]);
+        let events = run(&replica, &missing, &mut FeedbackRuntime::default(), 10.0);
+        assert_eq!(
+            events[0].position,
+            Some(turts_net_protocol::Pos { x: 10.0, y: 10.0 }),
+            "a listed type with no unit is skipped"
+        );
+        let mut none = focused;
+        none.focus = Some(vec!["test:nothing".into()]);
+        let events = run(&replica, &none, &mut FeedbackRuntime::default(), 10.0);
+        assert_eq!(
+            events[0].position,
+            Some(turts_net_protocol::Pos { x: 3.0, y: 4.0 }),
+            "no unit of any listed type: the place of the event"
+        );
+    }
 }
 
 /// The contract of the alert trigger stubs of L0-CORE: a rule with a 0.2.4 trigger raises no alert

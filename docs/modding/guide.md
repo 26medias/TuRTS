@@ -755,6 +755,10 @@ One button from `mods/template/interface/hud.ron`:
             widget: Button(icon: None, label: Some(Literal("Gather")), action: Order("template:order_gather"), hotkey_label: true)),
 ```
 
+A `Button` label has the size 14 and the font of `tooltip_style`. API 0.2.4 adds two optional fields at the end of the `Button(...)`:
+`font: Some("my_font")` (an id of `assets.fonts`) and `size: Some(16)` (pixels). `mods/holdfast` writes `font: None, size: Some(15)` on the order buttons. The packer
+refuses a `font` that is not an asset (the message starts with `unknown font asset`).
+
 Likely mistakes and the real messages:
 
     template/interface/hud.ron: root[5].widget.action: unknown order `template:order_gathr`
@@ -880,6 +884,19 @@ read the state of your slot are:
   The line shows the text of the rule. The notice line also shows `reasons["insufficient_balance"]`.
 - `ProductionComplete` with `sound_when: QueueEmpty`: the line shows for each unit; the sound plays only when the producer has no
   job left. The default is `sound_when: Always`.
+
+**Text and kind of an alert (API 0.2.4).**
+
+- `{unit}` in `text` is the `name` of the unit of the event, for example `text: "{unit} is idle."` shows `Villager is idle.` An event of the whole slot (a short supply) has
+  no unit, and `{unit}` is empty there. (`{slot}` is not built.)
+- `kind: Event` (the default) is one line each time the trigger fires, with the `cooldown`. `kind: State` is for a trigger that holds for a time
+  (`SupplyShort`, `InsufficientFunds`, `GathererWaiting`, `GathererIdle`, `SlotDisconnected`, `InserterWaiting`, `OutOfAmmo`, `OutputBlocked`, `ExtractorFull`; the packer refuses `State` for another trigger):
+  the line and its sound come once, when the trigger starts for a unit; the line stays while the trigger holds for that unit and does not repeat; the line leaves
+  `clear_after` seconds after the trigger ended (`clear_after: Some(3.0)`; it needs `kind: State`; with none, the line leaves with the end of the trigger).
+  A state that already holds in the first replica of a player (a reload) is a start.
+- `focus: Some(["pkg:castle", "pkg:worker"])` sends the camera of a click on the line to an own, finished unit of the first listed type that the slot has
+  (the unit nearest to the place of the event). With no unit of any listed type, the camera goes to the place of the event, as with no `focus`.
+  Every event of the rule then has the place of that unit, so the units of one rule collapse to one line. Each name must be a unit of the package.
 
 A rule makes one line for each event unit, unless the units are closer than `coalesce_radius`: write a large radius (for example 400.0) when one line for all units is enough. A line leaves the alert list after 20 seconds.
 The list shows the newest line first (the order of the chat and event lists of StarCraft II and Age of Empires II), and only `max_items` of them

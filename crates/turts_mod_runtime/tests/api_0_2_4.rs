@@ -646,7 +646,7 @@ raw_case!(
 raw_case!(
     h6_alert_kind,
     "alerts.kind",
-    "UI-ALERT",
+    "",
     HUD,
     "alerts.kind",
     &[(
@@ -1068,7 +1068,7 @@ fn h13_button_font_and_size_are_a_use_but_a_text_font_is_not() {
         let edit: &'static [Edit] = Box::leak(Box::new([(HUD, old, leak(new))]));
         check(&Case {
             feature,
-            owner: "UI2-MC",
+            owner: "",
             file: HUD,
             path,
             edits: edit,
@@ -1089,7 +1089,7 @@ fn h17_placeholder_is_a_use_in_the_edition_0_2_4_only() {
     );
     let case = Case {
         feature: "placeholder {unit}",
-        owner: "UI-ALERT",
+        owner: "",
         file: HUD,
         path: "alerts[0].text",
         edits: Box::leak(Box::new([edit])),
@@ -1098,10 +1098,9 @@ fn h17_placeholder_is_a_use_in_the_edition_0_2_4_only() {
     archive("^0.2.3", &case)
         .content()
         .expect("edition 0.2.3: `{unit}` is text, not a placeholder");
-    assert_eq!(
-        refusal(&archive("^0.2.4", &case), "placeholder").to_string(),
-        "cedar/interface/hud.ron: alerts[0].text: `placeholder {unit}` is not built in this engine build; leave it out until an engine build supports it"
-    );
+    archive("^0.2.4", &case)
+        .content()
+        .expect("edition 0.2.4: `{unit}` is built");
 }
 
 // ---- The control and the bump ----

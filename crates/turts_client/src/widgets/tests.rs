@@ -10,6 +10,74 @@ fn test_tooltip_style() -> turts_mod_api::TooltipStyle {
     }
 }
 
+/// API 0.2.4, row H13: the `size` of a button sets the pixel size of its label, and with no `size`
+/// the label keeps 14 pixels (the tooltip font of 0.2.3). Red when the size is ignored.
+#[test]
+fn a_button_label_takes_the_size_of_the_button_and_keeps_14_without_one() {
+    let mut world = World::new();
+    let replica = crate::replica::Replica::new(20);
+    let content = crate::content::ClientContent::default();
+    let (selection, groups, alerts, bindings) =
+        (Vec::new(), BTreeMap::new(), Vec::new(), BTreeMap::new());
+    let input_map = turts_mod_api::InputMapDef {
+        actions: Vec::new(),
+        engine_overrides: Vec::new(),
+    };
+    let guide = Vec::new();
+    let context = sources::SourceContext {
+        binding_labels: None,
+        replica: &replica,
+        content: &content,
+        selection: &selection,
+        owner_slot: 0,
+        interface: None,
+        interface_package: Some("test"),
+        control_groups: &groups,
+        alerts: &alerts,
+        bindings: &bindings,
+        input_map: &input_map,
+        guide: &guide,
+        guide_open: false,
+        sound_on: false,
+        last_notice: None,
+        core: sources::CoreFeed::empty(),
+    };
+    let button = |size: Option<u16>| Widget {
+        id: "b".into(),
+        at: None,
+        size: Size {
+            w: turts_mod_api::Dimension::Px(80.0),
+            h: turts_mod_api::Dimension::Px(24.0),
+        },
+        layer: 1,
+        visible: Vec::new(),
+        tooltip: None,
+        widget: Primitive::Button {
+            icon: None,
+            label: Some(TextValue::Literal("Go".into())),
+            action: ButtonAction::Input("toggle_guide".into()),
+            hotkey_label: false,
+            font: turts_mod_api::Written::from_source(None),
+            size: turts_mod_api::Written::from_source(size),
+        },
+    };
+    let mut size_of = |size: Option<u16>| {
+        let id = spawn_widget(
+            &mut world,
+            None,
+            &button(size),
+            Vec2::splat(400.0),
+            &context,
+            "test",
+            &test_tooltip_style(),
+            None,
+        );
+        world.get::<TextFont>(id).expect("the label").font_size
+    };
+    assert_eq!(size_of(Some(21)), FontSize::Px(21.0));
+    assert_eq!(size_of(None), FontSize::Px(14.0));
+}
+
 #[test]
 fn authored_minimap_root_clips_marker_extents_to_its_widget_rect() {
     let mut world = World::new();

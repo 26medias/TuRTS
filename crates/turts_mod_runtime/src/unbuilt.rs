@@ -87,10 +87,8 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // UI-ALERT: `alerts[].kind`, `clear_after` (H6), `{unit}` (H17), `focus` (H22).
     // Built (lane audio): `alert_sound_gap_secs` (H20). Built (lane hud): `select_on_click`, `sound_when`, and the triggers
     // `ConstructionComplete`, `InsufficientFunds`, `GathererIdle`.
-    line("alerts.kind", "UI-ALERT"),
-    line("alerts.clear_after", "UI-ALERT"),
-    use_line("placeholder {unit}", "UI-ALERT"),
-    line("alerts.focus", "UI-ALERT"),
+    // `alerts.kind`, `alerts.clear_after`, `{unit}` and `alerts.focus` are built
+    // (`turts_client::feedback`).
     // UI2-CONN: the triggers `SlotDisconnected`, `SlotReconnected` (H4), `Value::Connection`.
     line("AlertTrigger::SlotDisconnected", "UI2-CONN"),
     line("AlertTrigger::SlotReconnected", "UI2-CONN"),
@@ -139,8 +137,7 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // are built (the audio lane).
     line("world.float_text.sound", "FX2"),
     // UI2-MC: `Button.font`, `Button.size` (H13).
-    line("Button.font", "UI2-MC"),
-    line("Button.size", "UI2-MC"),
+    // `Button.font` and `Button.size` are built (`turts_client::widgets::tree`).
     // PRES-MODELS: `models` (V1), `model` (V2).
 ];
 
