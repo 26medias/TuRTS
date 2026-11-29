@@ -39,28 +39,73 @@ MAX_BODY = 1024
 SESSIONS_TAIL_BYTES = 64 * 1024
 MIME = {".wasm": "application/wasm", ".js": "text/javascript", ".css": "text/css",
         ".html": "text/html; charset=utf-8", ".json": "application/json", ".ron": "text/plain"}
-# Shown on the play page after a match ended (Victory, Defeat or Draw). Same method as
-# scripts/skirmish_host.py. The page only reads the widget list of the game.
+# Shown on the play page after a match ended: a result (Victory, Defeat, Draw), a surrender, or a
+# player who did not come back. Two buttons: "Play again" (a new match of the same game and mode) and
+# "Back to games" (the landing page). The page asks the host (GET /api/match/<token>, the token is the
+# `match` value of the play address) whether the match is over, and it also reads the widget list of
+# the game for a result text, so the buttons show even when the host cannot be reached.
 AFTER_JS = r'''
 (() => {
-  const link = document.createElement('a');
-  link.id = 'play-again';
-  link.href = '/';
-  link.textContent = 'Play again';
-  link.hidden = true;
-  link.style.cssText = 'position:fixed;left:50%;top:calc(50% + 94px);transform:translateX(-50%);z-index:1000;padding:12px 24px;font:18px monospace;color:white;background:#215537;border:2px solid white;text-decoration:none';
-  document.body.append(link);
-  const timer = setInterval(() => {
+  const TOKEN = /^[A-Za-z0-9_-]{22,64}$/;
+  const token = new URLSearchParams(location.search).get('match');
+  const known = token && TOKEN.test(token) ? token : null;
+  const box = document.createElement('div');
+  box.id = 'after-match';
+  box.hidden = true;
+  box.style.cssText = 'position:fixed;left:50%;top:calc(50% + 94px);transform:translateX(-50%);z-index:1000;display:flex;gap:12px';
+  const style = 'padding:12px 24px;font:18px monospace;color:white;background:#215537;border:2px solid white;text-decoration:none;cursor:pointer';
+  const again = document.createElement('a');
+  again.id = 'play-again';
+  again.href = '/';
+  again.textContent = 'Play again';
+  again.style.cssText = style;
+  const back = document.createElement('a');
+  back.id = 'back-to-games';
+  back.href = '/';
+  back.textContent = 'Back to games';
+  back.style.cssText = style;
+  box.append(again, back);
+  document.body.append(box);
+  let info = null;
+  let busy = false;
+  again.onclick = async event => {
+    // Without the facts of the match the link goes to the landing page (the default href).
+    if (!known || busy) return;
+    event.preventDefault();
+    busy = true;
+    again.textContent = 'Starting...';
+    try {
+      const response = await fetch('/api/match', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({mode: info && info.mode, game: info && info.game, again: known}),
+      });
+      const data = await response.json();
+      if (response.ok && data.url) { location.href = data.url; return; }
+      again.textContent = (data.error && data.error.message) || 'Could not start. Try again.';
+    } catch (_) { again.textContent = 'Could not start. Try again.'; }
+    busy = false;
+  };
+  let shown = false;
+  const show = () => { shown = true; box.hidden = false; };
+  const timer = setInterval(async () => {
+    if (shown) { clearInterval(timer); return; }
+    try {
+      if (known) {
+        const response = await fetch('/api/match/' + known, {cache: 'no-store'});
+        if (response.ok) {
+          const data = await response.json();
+          info = {mode: data.mode, game: data.game};
+          if (data.state !== 'running') return show();
+        }
+      }
+    } catch (_) { /* The host can be busy. Ask again. */ }
     try {
       if (typeof window.turts_ui !== 'function') return;
       const raw = window.turts_ui();
       const widgets = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (widgets.some(row => row.visible && ['Victory', 'Defeat', 'Draw'].includes(row.text))) {
-        link.hidden = false;
-        clearInterval(timer);
-      }
+      if (widgets.some(row => row.visible && ['Victory', 'Defeat', 'Draw'].includes(row.text))) show();
     } catch (_) { /* The game can still be loading. */ }
-  }, 500);
+  }, 1000);
 })();
 '''
 
@@ -118,6 +163,9 @@ class Config:
         self.public_origin = kw.get("public_origin", "http://127.0.0.1:8080").rstrip("/")
         self.match_host = kw.get("match_host", "127.0.0.1")
         self.tick_hz = kw.get("tick_hz", 20)
+        # server.ron disconnect_grace_secs. None: the default of turts_server.
+        self.disconnect_grace_secs = kw.get("disconnect_grace_secs")
+        self.finished_keep_seconds = kw.get("finished_keep_seconds", 3600.0)
         self.start_timeout = kw.get("start_timeout", 30.0)
         self.reap_interval = kw.get("reap_interval", 5.0)
         self.trust_forwarded = kw.get("trust_forwarded", False)
@@ -157,6 +205,18 @@ class RateLimiter:
             return True, 0
 
 
+class Ended:
+    """What the host keeps of a match that is gone, so a play page can still ask about it (never for routing)."""
+
+    def __init__(self, match, state, now):
+        self.token = match.token
+        self.game = match.game
+        self.mode = match.mode
+        self.successor = match.successor
+        self.state = state
+        self.ended = now
+
+
 class Match:
     def __init__(self, match_id, mode, owner, directory, http_port, ws_port, now, game=None, token=None):
         self.id = match_id
@@ -174,6 +234,9 @@ class Match:
         self.ever_connected = False
         self.process = None
         self.ready = False
+        # The id of the match that "Play again" made from this one. A second player who asks for
+        # "Play again" gets the same new match, so two friends meet again.
+        self.successor = None
 
     @property
     def sessions_path(self):
@@ -232,6 +295,9 @@ class Host:
         self.matches = {}
         self.closed = False
         self.limiter = RateLimiter(config.rate_per_minute, 60.0, clock)
+        # Matches that ended: token -> what the play page may ask. Never used for routing.
+        self.finished = collections.OrderedDict()
+        self.again_lock = threading.Lock()
         self.log = lambda text: print(text, file=sys.stderr, flush=True)
 
     # ---- the addresses that a client uses -----------------------------------------------
@@ -267,8 +333,10 @@ class Host:
             return None
         return found.http_port if kind == "m" else found.ws_port
 
-    def play_url(self, server, ws):
-        return f"{self.config.public_origin}/play.html?" + urlencode({"server": server, "ws": ws}, quote_via=quote)
+    def play_url(self, server, ws, token):
+        """The play address. `match` is the secret token again: the page uses it to ask whether the match is over."""
+        query = {"server": server, "ws": ws, "match": token}
+        return f"{self.config.public_origin}/play.html?" + urlencode(query, quote_via=quote)
 
     # ---- ports ---------------------------------------------------------------------------
 
@@ -306,19 +374,46 @@ class Host:
                   ("http_listen", f"127.0.0.1:{http_port}"), ("ws_listen", f"127.0.0.1:{ws_port}"),
                   ("public_url", public_url), ("static_dir", str(self.config.dist))]
         text = "(\n" + "".join(f"    {key}: {json.dumps(value)},\n" for key, value in fields)
-        return text + f"    tick_hz: {self.config.tick_hz},\n    start_policy: {policy},\n)\n"
+        text += f"    tick_hz: {self.config.tick_hz},\n    start_policy: {policy},\n"
+        if self.config.disconnect_grace_secs is not None:
+            text += f"    disconnect_grace_secs: {int(self.config.disconnect_grace_secs)},\n"
+        return text + ")\n"
 
     def server_argv(self, mode, directory):
-        argv = [str(self.config.server_bin), str(directory / "server.ron"), "--stats", str(directory / "stats.json")]
+        # --exit-at-match-end: the server ends itself soon after the result, so the table is freed.
+        argv = [str(self.config.server_bin), str(directory / "server.ron"), "--stats", str(directory / "stats.json"),
+                "--exit-at-match-end"]
         if mode == "computer":
             argv += ["--computer-slot", "1"]
         return argv
 
-    def create_match(self, mode, owner, game=None):
+    def create_match(self, mode, owner, game=None, again=None):
         """Start one match server and return what the visitor needs. Raises HostError.
 
         game is the name of a game of the list. It may be left out only when the list has one game.
+        again is the token of a match that is over: "Play again". The new match has the game and the mode
+        of that match, and every player who asks with the same token gets the same new match.
         """
+        if again is None:
+            return self._create_match(mode, owner, game)
+        if not isinstance(again, str) or not TOKEN_SHAPE.match(again):
+            raise HostError(HTTPStatus.BAD_REQUEST, "bad_token", "This match is not known.")
+        with self.again_lock:  # two friends press the button at the same time: one new match
+            found = self._find_by_token(again)
+            if found is None:
+                raise HostError(HTTPStatus.NOT_FOUND, "no_such_match", "This match is too old. Start a new one.")
+            kind, record = found
+            if self._state(record) == "running":
+                raise HostError(HTTPStatus.CONFLICT, "match_running", "This match is still running.")
+            with self.lock:
+                successor = self.matches.get(record.successor) if record.successor else None
+            if successor is not None and successor.ready and successor.process.poll() is None:
+                return self._describe(successor)
+            result = self._create_match(record.mode, owner, record.game.name)
+            record.successor = result["match_id"]
+            return result
+
+    def _create_match(self, mode, owner, game=None):
         if mode not in MODES:
             raise HostError(HTTPStatus.BAD_REQUEST, "bad_mode", 'The mode must be "computer" or "friend".')
         cfg = self.config
@@ -401,9 +496,61 @@ class Host:
 
     def _describe(self, match):
         server, ws = self.match_urls(match)
-        url = self.play_url(server, ws)
+        url = self.play_url(server, ws, match.token)
         return {"match_id": match.id, "game": match.game.name, "mode": match.mode, "url": url,
                 "share_url": url if match.mode == "friend" else None}
+
+    # ---- state of a match ----------------------------------------------------------------
+
+    @staticmethod
+    def _result_over(match):
+        """True when the match server wrote a result in its statistics file (match_state "over")."""
+        try:
+            data = json.loads((match.dir / "stats.json").read_text())
+        except (OSError, ValueError):
+            return False
+        return isinstance(data, dict) and data.get("match_state") == "over"
+
+    def _state(self, record):
+        """"running", "over" (the match has a result) or "stopped" (it ended with no result: a crash, idle, time)."""
+        if isinstance(record, Ended):
+            return record.state
+        if self._result_over(record):
+            return "over"
+        if record.process is not None and record.process.poll() is not None:
+            return "over" if record.process.returncode == 0 else "stopped"
+        return "running"
+
+    def _find_by_token(self, token):
+        """(live match or Ended record) for a secret token, or None. Compares against every record."""
+        with self.lock:
+            records = list(self.matches.values()) + list(self.finished.values())
+        found = None
+        for record in records:  # no early exit that depends on the token
+            if secrets.compare_digest(record.token.encode(), token.encode()):
+                found = record
+        return None if found is None else ("ended" if isinstance(found, Ended) else "live", found)
+
+    def match_info(self, token):
+        """The answer of GET /api/match/<token>, or None. Only the holder of the secret token can ask."""
+        if not isinstance(token, str) or not TOKEN_SHAPE.match(token):
+            return None
+        found = self._find_by_token(token)
+        if found is None:
+            return None
+        record = found[1]
+        return {"state": self._state(record), "game": record.game.name, "mode": record.mode}
+
+    def _remember(self, match):
+        """Keep a small record of a match that ends, for a while: the play page asks about it."""
+        now = self.clock()
+        with self.lock:
+            self.finished[match.token] = Ended(match, self._state(match), now)
+            keep = self.config.finished_keep_seconds
+            for token in [t for t, e in self.finished.items() if now - e.ended > keep]:
+                del self.finished[token]
+            while len(self.finished) > 256:
+                self.finished.popitem(last=False)
 
     # ---- stop ----------------------------------------------------------------------------
 
@@ -422,6 +569,8 @@ class Host:
                     process.wait()
             else:
                 process.wait()
+        if match.ready:
+            self._remember(match)
         self.log(f"match {match.id} stopped: {reason}")
         if not self.config.keep_ended:
             shutil.rmtree(match.dir, ignore_errors=True)
@@ -578,6 +727,11 @@ def make_handler(host):
                 return self.send_json(200, host.status())
             if path == "/api/games":
                 return self.send_json(200, {"games": [game.public() for game in cfg.games]})
+            if path.startswith("/api/match/"):
+                info = host.match_info(path[len("/api/match/"):])
+                if info is None:
+                    return self.send_json(HTTPStatus.NOT_FOUND, {"error": {"code": "no_such_match"}})
+                return self.send_json(200, info)
             if path.startswith("/__auth/"):
                 return self.serve_auth(path)
             if path == "/__host/after.js":
@@ -649,16 +803,21 @@ def make_handler(host):
             if length < 0 or length > MAX_BODY:
                 return self.send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": {"code": "too_large"}})
             raw = self.rfile.read(length)
+            body = None
             try:
                 body = json.loads(raw)
                 mode = body["mode"] if isinstance(body, dict) else None
             except (ValueError, KeyError):
                 mode = None
-            if mode not in MODES:
+            # "Play again" (the token of the old match) takes the mode from that match.
+            again = body.get("again") if isinstance(body, dict) else None
+            if again is not None:
+                mode = "again"
+            if mode not in MODES and again is None:
                 return self.send_json(HTTPStatus.BAD_REQUEST, {"error": {
                     "code": "bad_mode", "message": 'The mode must be "computer" or "friend".'}})
             try:
-                result = host.create_match(mode, owner, body.get("game"))
+                result = host.create_match(mode, owner, body.get("game"), again)
             except HostError as error:
                 extra = {"Retry-After": str(error.retry_after)} if error.retry_after else {}
                 return self.send_json(error.status, {"error": {"code": error.code, "message": error.message}}, extra)
@@ -731,6 +890,9 @@ def parse_args(argv):
                         "reverse proxy that sets this header")
     parser.add_argument("--keep-ended", action="store_true", help="keep the folder of an ended match (logs)")
     parser.add_argument("--tick-hz", type=int, default=20)
+    parser.add_argument("--disconnect-grace-secs", type=int, default=None,
+                        help="a human who is away longer than this is Defeated in a match of two humans "
+                        "(server.ron disconnect_grace_secs; default: the default of turts_server)")
     args = parser.parse_args(argv)
     try:
         args.games = [Game(*values) for values in args.game or []]
@@ -754,7 +916,8 @@ def main(argv=None):
                     max_match_minutes=args.max_match_minutes, rate_per_minute=args.rate_per_minute,
                     port_base=args.port_base, port_count=args.port_count, routing=args.routing,
                     match_host=args.match_host, trust_forwarded=args.trust_forwarded,
-                    keep_ended=args.keep_ended, tick_hz=args.tick_hz, games=args.games)
+                    keep_ended=args.keep_ended, tick_hz=args.tick_hz, games=args.games,
+                    disconnect_grace_secs=args.disconnect_grace_secs)
     check_prepared(config)
     host = Host(config)
     stale = host.reap_stale()
