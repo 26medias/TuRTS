@@ -3214,7 +3214,7 @@ fn the_notices_list_shows_the_fresh_notices_newest_first_and_a_notice_leaves_aft
 fn the_hint_line_follows_the_steps_of_the_holdfast_list_and_goes_away_with_the_last() {
     use turts_net_protocol::{
         Activity, EconomyState, JobId, JobStage, JobState, OrderSummary, OrderTarget, Pos,
-        QueueState, SlotId, Snapshot, UnitId, UnitOrderRecord, UnitSnapshot,
+        QueueState, RallyTarget, SlotId, Snapshot, UnitId, UnitOrderRecord, UnitSnapshot,
     };
     let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/holdfast");
     let archive = turts_mod_runtime::archive::PackageArchive::parse(
@@ -3273,9 +3273,24 @@ fn the_hint_line_follows_the_steps_of_the_holdfast_list_and_goes_away_with_the_l
             OrderTarget::Point(Pos { x: 3.0, y: 3.0 }),
         ),
     );
-    assert_eq!(shown(&replica, 1.0).as_deref(), Some("train"));
-    // A villager in the queue of the castle ends step 2.
+    assert_eq!(shown(&replica, 1.0).as_deref(), Some("rally"));
+    // A rally of the own castle ends step 2. The client reads it from the order record of the
+    // castle (`UnitOrderRecord::rally`), as the server sends it.
     replica.last_applied_tick = Some(12);
+    replica.unit_orders.insert(
+        2,
+        UnitOrderRecord {
+            unit: UnitId(2),
+            activity: Activity::Idle,
+            current: None,
+            queued: vec![],
+            last_failure: None,
+            rally: Some(RallyTarget::Point(Pos { x: 3.0, y: 3.0 })),
+        },
+    );
+    assert_eq!(shown(&replica, 1.5).as_deref(), Some("train"));
+    // A villager in the queue of the castle ends step 3.
+    replica.last_applied_tick = Some(13);
     replica.economy.queues.push(QueueState {
         producer: UnitId(2),
         enabled: true,
@@ -3290,7 +3305,7 @@ fn the_hint_line_follows_the_steps_of_the_holdfast_list_and_goes_away_with_the_l
     });
     assert_eq!(shown(&replica, 2.0).as_deref(), Some("barracks"));
     // A placement that the server accepted but with no site yet counts as the Barracks.
-    replica.last_applied_tick = Some(13);
+    replica.last_applied_tick = Some(14);
     replica.unit_orders.insert(
         2,
         order(
@@ -3306,7 +3321,7 @@ fn the_hint_line_follows_the_steps_of_the_holdfast_list_and_goes_away_with_the_l
         None,
         "step 4 waits for a finished Barracks"
     );
-    replica.last_applied_tick = Some(14);
+    replica.last_applied_tick = Some(15);
     replica.units.insert(
         3,
         crate::replica::UnitReplica {
@@ -3317,7 +3332,7 @@ fn the_hint_line_follows_the_steps_of_the_holdfast_list_and_goes_away_with_the_l
         },
     );
     assert_eq!(shown(&replica, 4.0).as_deref(), Some("soldiers"));
-    replica.last_applied_tick = Some(15);
+    replica.last_applied_tick = Some(16);
     replica.economy.queues[0].jobs[0].recipe = "holdfast:train_swordsman".into();
     assert_eq!(shown(&replica, 5.0), None, "the last step is done: no line");
 }

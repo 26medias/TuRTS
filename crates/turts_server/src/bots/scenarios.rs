@@ -1015,15 +1015,17 @@ fn holdfast_end_tick(seed: u64, vary: bool) -> Option<u32> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/holdfast");
     let archive = PackageArchive::parse(&pack_dir(&root).unwrap()).unwrap();
     let mut app = live_archive_seeded(&archive, "holdfast:opponent", seed, |bot| {
-        // The package holdfast declares no variation; the test writes the one of the guide.
-        assert!(bot.variation.is_none());
-        if vary {
-            bot.variation = turts_mod_api::BotVariation {
+        // The package holdfast declares a variation. `vary` false removes it (the default
+        // value); `vary` true writes the one of the guide.
+        bot.variation = if vary {
+            turts_mod_api::BotVariation {
                 start_delay_ms: 6000,
                 squad_size_percent: 20,
                 choose_ties: true,
-            };
-        }
+            }
+        } else {
+            turts_mod_api::BotVariation::default()
+        };
     });
     for _ in 0..40_000 {
         app.update();
