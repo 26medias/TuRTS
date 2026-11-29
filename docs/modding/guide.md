@@ -848,6 +848,13 @@ The `world` block of `interface/hud.ron` also styles what the engine draws on th
   The line shows only for an own producer that is selected and has a rally point (right-click the ground with the producer selected). `width` is in pixels, about:
   a line wider than 1 is drawn as up to four lines side by side. With no `rally`, the line is amber and one pixel wide.
   StarCraft II, Age of Empires II and Warcraft III also show the rally line of the selected producer only.
+- `progress_bar: Some((width: 44, height: 6, background: "#000000", fill: "#4fd3ff"))` (API 0.2.4): a bar over a building that is under construction
+  (each own site, always) and over a selected own producer while a job runs (the first running job of its queue). The bar is full when the work is done.
+  `width` and `height` are in pixels. The bar stands one step above the health bar. With no `progress_bar`, no bar shows. A site of another slot
+  never shows a bar: the server sends the progress of the own slot only.
+- `cargo_bar: Some((width: 30, height: 4, background: "#000000", fill: "#f2d27a"))` (API 0.2.4): a bar over each own unit that has a `gatherer`
+  and an `inventory`, while it carries something. Full is `inventory.capacity`. The bar stands one step below the health bar. With no `cargo_bar`,
+  no bar shows.
 
 ### Alerts and notices
 

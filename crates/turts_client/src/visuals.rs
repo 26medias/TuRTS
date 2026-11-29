@@ -4,6 +4,7 @@
 //! are written only when geometry or presentation state changes. The meshes are shared across all
 //! units; owner colours come from the same palette material handles as the unit bodies.
 
+mod bars;
 mod blocked;
 mod health;
 mod hover;
@@ -91,6 +92,9 @@ struct VisualAssets {
     placement_style: placement::Style,
     /// The line to a rally point (`world.rally`).
     rally_style: queued::RallyStyle,
+    /// The progress bar and the load bar (`world.progress_bar`, `world.cargo_bar`).
+    bar_styles: bars::BarStyles,
+    bar_materials: bars::BarMaterials,
 }
 
 #[derive(SystemParam)]
@@ -198,7 +202,7 @@ impl Plugin for VisualsPlugin {
             .init_resource::<VisualState>()
             .add_systems(
                 Update,
-                (prepare_assets, draw_world_visuals)
+                (prepare_assets, draw_world_visuals, bars::draw_world_bars)
                     .chain()
                     .after(crate::render::sync_units)
                     .after(crate::present::update_presented)
@@ -288,6 +292,8 @@ fn prepare_assets(
         });
         assets.placement_style = placement::Style::from_world(world);
         assets.rally_style = queued::RallyStyle::from_world(world);
+        assets.bar_styles = bars::BarStyles::from_world(world);
+        assets.bar_materials = bars::BarMaterials::create(&assets.bar_styles, &mut materials);
         create_shared_meshes(&mut assets, &mut meshes);
         assets.ring_overlay_materials = ring_overlay_materials;
         assets.neutral_ring_overlays = neutral_ring_overlays;

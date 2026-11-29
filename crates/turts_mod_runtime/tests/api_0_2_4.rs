@@ -665,6 +665,22 @@ raw_case!(
     &[(HUD, WORLD_END, r##"health: "#00ff00"), rally: None),"##)]
 );
 raw_case!(
+    h11_world_progress_bar,
+    "world.progress_bar",
+    "",
+    HUD,
+    "world.progress_bar",
+    &[(HUD, WORLD_END, r##"health: "#00ff00"), progress_bar: None),"##)]
+);
+raw_case!(
+    h11_world_cargo_bar,
+    "world.cargo_bar",
+    "",
+    HUD,
+    "world.cargo_bar",
+    &[(HUD, WORLD_END, r##"health: "#00ff00"), cargo_bar: None),"##)]
+);
+raw_case!(
     h11_world_placement,
     "world.placement",
     "",

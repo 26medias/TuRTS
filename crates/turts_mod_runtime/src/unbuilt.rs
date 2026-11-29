@@ -97,7 +97,7 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("Value::Connection", "UI2-CONN"),
     // UI-PLACE: `world.progress_bar` (H11) and the cursor context `place` (H2). Built (lane hud):
     // `world.placement`, `world.build_area_ring`, `world.gap_ring`, `Predicate::Placing`.
-    line("world.progress_bar", "UI-PLACE"),
+    // `world.progress_bar` is built (`turts_client::visuals::bars`).
     // `cursors.place` is built (`turts_client::widgets::cursor`).
     // UI-LABEL: `world.unit_labels` (H24, errata E10, E22).
     line("world.unit_labels", "UI-LABEL"),
@@ -124,7 +124,7 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("ItemField::SupplyChange", "UI2-HUD"),
     line("ItemField::CausesShortage", "UI2-HUD"),
     line("PrimaryField::Cargo", "UI2-HUD"),
-    line("world.cargo_bar", "UI2-HUD"),
+    // `world.cargo_bar` is built (`turts_client::visuals::bars`).
     line("world.health_bar.scale_to_footprint", "UI2-HUD"),
     // `world.rally` is built (`turts_client::visuals::queued`).
     // `cursors.repair` and `cursors.rally` are built (`turts_client::widgets::cursor`).
