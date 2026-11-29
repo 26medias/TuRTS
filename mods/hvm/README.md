@@ -78,10 +78,10 @@ unit and building, in the colour of its slot (blue for slot 0, orange for slot 1
 
 | Model | Unit or node id | Kind | Footprint radius (m) and its source | Scale | Yaw | Lift (m) | Height (m) | Speed (m/s) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| rifle_infantry | `hvm:rifle_infantry` | figure | 0.65 (design) | 1.8078 | -90 | 0.037 | 1.8 | 3.8 |
-| maser_trooper | `hvm:maser_trooper` | figure | 0.72 (derived: infantry) | 1.8033 | -90 | 0.038 | 1.8 | 3.4 |
-| emp_sapper | `hvm:emp_sapper` | figure | 0.69 (design) | 1.792 | -90 | 0.036 | 1.8 | 3.6 |
-| surveyor | `hvm:surveyor` | figure | 0.65 (derived: infantry) | 1.7437 | -90 | 0.043 | 1.7 | 3.6 |
+| rifle_infantry | `hvm:rifle_infantry` | figure | 0.65 (design) | 1.8078 | -90 | 0.037 | 1.8 | 2.4 |
+| maser_trooper | `hvm:maser_trooper` | figure | 0.72 (derived: infantry) | 1.8033 | -90 | 0.038 | 1.8 | 2.2 |
+| emp_sapper | `hvm:emp_sapper` | figure | 0.69 (design) | 1.792 | -90 | 0.036 | 1.8 | 2.4 |
+| surveyor | `hvm:surveyor` | figure | 0.65 (derived: infantry) | 1.7437 | -90 | 0.043 | 1.7 | 2.2 |
 | survey_scanner | `hvm:survey_scanner` | prop | 1.0 (derived: prop) | 2.2465 | -90 | 1.121 | 2.2 | static |
 | engineer_truck | `hvm:engineer_truck` | unit | 2.0 (derived: vehicle) | 4.2891 | -90 | 1.462 | 2.9 | 5.5 |
 | supply_truck | `hvm:supply_truck` | unit | 2.0 (design) | 4.2423 | -90 | 1.371 | 2.7 | 6.0 |
@@ -95,7 +95,7 @@ unit and building, in the colour of its slot (blue for slot 0, orange for slot 1
 | reactor | `hvm:reactor` | building | 5.0 (derived: large building) | 8.757 | -90 | 3.669 | 7.3 | static |
 | salvage_lab | `hvm:salvage_lab` | building | 4.0 (derived: small building) | 8.699 | -90 | 4.341 | 8.7 | static |
 | gun_turret | `hvm:gun_turret` | building | 1.8 (design) | 3.104 | -90 | 1.537 | 3.1 | static |
-| humanoid_robot | `hvm:humanoid_robot` | figure | 0.75 (design) | 2.0961 | -90 | 0.059 | 2.1 | 3.8 |
+| humanoid_robot | `hvm:humanoid_robot` | figure | 0.75 (design) | 2.0961 | -90 | 0.059 | 2.1 | 2.6 |
 | robot_dog | `hvm:robot_dog` | unit | 0.9 (design) | 1.8945 | 180 | 0.945 | 1.9 | 9.0 |
 | scan_drone | `hvm:scan_drone` | unit | 1.0 (derived: drone) | 1.7992 | -90 | 0.631 | 1.3 | 9.0 |
 | attack_drone | `hvm:attack_drone` | unit | 1.0 (derived: drone) | 1.7616 | -90 | 0.538 | 1.1 | 9.0 |
@@ -116,6 +116,78 @@ unit and building, in the colour of its slot (blue for slot 0, orange for slot 1
 | feral_machine | `hvm:feral_machine` | unit | 1.5 (derived: vehicle, smaller) | 3.7345 | -90 | 1.864 | 3.7 | 5.0 |
 | wild_boar | `hvm:wild_boar` | unit | 0.6 (derived: animal) | 1.2655 | -90 | 0.429 | 0.9 | 4.5 |
 
+## Declared image ids (`assets/assets.ron`)
+
+The two order icons that the order files use are `icon_order_move`, `icon_order_stop` and `icon_order_attack`. The HUD of this package is a test layout (two nine-slice test panels, the selection panel): the design lane writes the real one with these ids.
+
+| Id | File | Purpose | Note |
+| --- | --- | --- | --- |
+| `icon_order_move` | `assets/hud/orders/order_move.png` | order icon: move |  |
+| `icon_order_stop` | `assets/hud/orders/order_stop.png` | order icon: stop |  |
+| `icon_order_attack` | `assets/hud/orders/order_attack.png` | order icon: attack |  |
+| `icon_order_attack_move` | `assets/hud/orders/order_attack_move.png` | order icon: attack move |  |
+| `icon_order_hold` | `assets/hud/orders/order_hold.png` | order icon: hold |  |
+| `icon_order_gather` | `assets/hud/orders/order_gather.png` | order icon: gather |  |
+| `icon_order_rally` | `assets/hud/orders/order_rally.png` | order icon: rally |  |
+| `icon_order_cancel` | `assets/hud/orders/order_cancel.png` | order icon: cancel |  |
+| `icon_order_repair` | `assets/hud/orders/order_repair.png` | order icon: repair |  |
+| `icon_order_build` | `assets/hud/orders/order_build.png` | order icon: build |  |
+| `icon_order_surrender` | `assets/hud/orders/order_surrender.png` | order icon: surrender |  |
+| `icon_order_hack` | `assets/hud/orders/order_hack.png` | order icon: hack |  |
+| `icon_order_stun` | `assets/hud/orders/order_stun.png` | order icon: stun |  |
+| `icon_order_survey` | `assets/hud/orders/order_survey.png` | order icon: survey |  |
+| `icon_order_dig` | `assets/hud/orders/order_dig.png` | order icon: dig |  |
+| `icon_order_fill` | `assets/hud/orders/order_fill.png` | order icon: fill |  |
+| `icon_order_lay_belt` | `assets/hud/orders/order_lay_belt.png` | order icon: lay belt |  |
+| `res_human_food_64` | `assets/hud/resources/res_human_food_64.png` | resource icon: human food |  |
+| `res_human_food_32` | `assets/hud/resources/res_human_food_32.png` | resource icon: human food |  |
+| `res_human_fuel_64` | `assets/hud/resources/res_human_fuel_64.png` | resource icon: human fuel |  |
+| `res_human_fuel_32` | `assets/hud/resources/res_human_fuel_32.png` | resource icon: human fuel |  |
+| `res_human_fissionables_64` | `assets/hud/resources/res_human_fissionables_64.png` | resource icon: human fissionables |  |
+| `res_human_fissionables_32` | `assets/hud/resources/res_human_fissionables_32.png` | resource icon: human fissionables |  |
+| `res_human_metals_64` | `assets/hud/resources/res_human_metals_64.png` | resource icon: human metals |  |
+| `res_human_metals_32` | `assets/hud/resources/res_human_metals_32.png` | resource icon: human metals |  |
+| `res_machine_metals_64` | `assets/hud/resources/res_machine_metals_64.png` | resource icon: machine metals |  |
+| `res_machine_metals_32` | `assets/hud/resources/res_machine_metals_32.png` | resource icon: machine metals |  |
+| `res_machine_lithium_64` | `assets/hud/resources/res_machine_lithium_64.png` | resource icon: machine lithium |  |
+| `res_machine_lithium_32` | `assets/hud/resources/res_machine_lithium_32.png` | resource icon: machine lithium |  |
+| `res_machine_energy_64` | `assets/hud/resources/res_machine_energy_64.png` | resource icon: machine energy |  |
+| `res_machine_energy_32` | `assets/hud/resources/res_machine_energy_32.png` | resource icon: machine energy |  |
+| `res_machine_compute_64` | `assets/hud/resources/res_machine_compute_64.png` | resource icon: machine compute |  |
+| `res_machine_compute_32` | `assets/hud/resources/res_machine_compute_32.png` | resource icon: machine compute |  |
+| `cursor_default` | `assets/hud/cursors/cursor_default.png` | pointer: default | hot spot (1, 1); cursor context `default` in `interface/hud.ron` |
+| `cursor_default_64` | `assets/hud/cursors/cursor_default_64.png` | pointer: default, double size | hot spot (1, 1); for a high-DPI screen (no context uses it yet) |
+| `cursor_move` | `assets/hud/cursors/cursor_move.png` | pointer: move | hot spot (1, 1); cursor context `move` in `interface/hud.ron` |
+| `cursor_move_64` | `assets/hud/cursors/cursor_move_64.png` | pointer: move, double size | hot spot (1, 1); for a high-DPI screen (no context uses it yet) |
+| `cursor_attack` | `assets/hud/cursors/cursor_attack.png` | pointer: attack | hot spot (1, 1); cursor context `attack` in `interface/hud.ron` |
+| `cursor_attack_64` | `assets/hud/cursors/cursor_attack_64.png` | pointer: attack, double size | hot spot (1, 1); for a high-DPI screen (no context uses it yet) |
+| `cursor_gather` | `assets/hud/cursors/cursor_gather.png` | pointer: gather | hot spot (1, 1); cursor context `gather` in `interface/hud.ron` |
+| `cursor_gather_64` | `assets/hud/cursors/cursor_gather_64.png` | pointer: gather, double size | hot spot (1, 1); for a high-DPI screen (no context uses it yet) |
+| `cursor_rally` | `assets/hud/cursors/cursor_rally.png` | pointer: rally | hot spot (1, 1); cursor context `rally` in `interface/hud.ron` |
+| `cursor_rally_64` | `assets/hud/cursors/cursor_rally_64.png` | pointer: rally, double size | hot spot (1, 1); for a high-DPI screen (no context uses it yet) |
+| `cursor_place` | `assets/hud/cursors/cursor_place.png` | pointer: place | hot spot (1, 1); cursor context `place` in `interface/hud.ron` |
+| `cursor_place_64` | `assets/hud/cursors/cursor_place_64.png` | pointer: place, double size | hot spot (1, 1); for a high-DPI screen (no context uses it yet) |
+| `cursor_repair` | `assets/hud/cursors/cursor_repair.png` | pointer: repair | hot spot (1, 1); cursor context `repair` in `interface/hud.ron` |
+| `cursor_repair_64` | `assets/hud/cursors/cursor_repair_64.png` | pointer: repair, double size | hot spot (1, 1); for a high-DPI screen (no context uses it yet) |
+| `cursor_invalid` | `assets/hud/cursors/cursor_invalid.png` | pointer: invalid | hot spot (1, 1); cursor context `forbidden` in `interface/hud.ron` |
+| `cursor_invalid_64` | `assets/hud/cursors/cursor_invalid_64.png` | pointer: invalid, double size | hot spot (1, 1); for a high-DPI screen (no context uses it yet) |
+| `skin_panel` | `assets/hud/skin/panel_b28.png` | nine-slice: panel | nine-slice, border 28 px |
+| `skin_panel_small` | `assets/hud/skin/panel_small_b14.png` | nine-slice: panel, for small widgets | nine-slice, border 14 px |
+| `skin_tooltip` | `assets/hud/skin/tooltip_b14.png` | nine-slice: tooltip | nine-slice, border 14 px |
+| `skin_tooltip_small` | `assets/hud/skin/tooltip_small_b7.png` | nine-slice: tooltip, for small widgets | nine-slice, border 7 px |
+| `skin_button_normal` | `assets/hud/skin/button_normal_b20.png` | nine-slice: button normal | nine-slice, border 20 px |
+| `skin_button_normal_small` | `assets/hud/skin/button_normal_small_b10.png` | nine-slice: button normal, for small widgets | nine-slice, border 10 px |
+| `skin_button_hover` | `assets/hud/skin/button_hover_b20.png` | nine-slice: button hover | nine-slice, border 20 px |
+| `skin_button_hover_small` | `assets/hud/skin/button_hover_small_b10.png` | nine-slice: button hover, for small widgets | nine-slice, border 10 px |
+| `skin_button_pressed` | `assets/hud/skin/button_pressed_b20.png` | nine-slice: button pressed | nine-slice, border 20 px |
+| `skin_button_pressed_small` | `assets/hud/skin/button_pressed_small_b10.png` | nine-slice: button pressed, for small widgets | nine-slice, border 10 px |
+| `skin_button_disabled` | `assets/hud/skin/button_disabled_b20.png` | nine-slice: button disabled | nine-slice, border 20 px |
+| `skin_button_disabled_small` | `assets/hud/skin/button_disabled_small_b10.png` | nine-slice: button disabled, for small widgets | nine-slice, border 10 px |
+| `ground_wasteland` | `assets/ground/wasteland_dust.png` | base ground of the map (`ground.base_colour`, tile 16 m); used by the gallery | 1024 by 1024, opaque |
+| `ground_concrete` | `assets/ground/base_concrete.png` | overlay for base areas (`ground.overlay.base_colour`, tile 16 m); the gallery has one patch under the Human buildings | 1024 by 1024, opaque |
+| `ground_road` | `assets/ground/road_dirt.png` | overlay for roads and tracks (tile 12 m); declared, a map has one overlay layer | 1024 by 1024, opaque |
+| `portrait_<unit id>` | `assets/portraits/<unit id>.png` | portrait and icon of each of the 37 units | 256 by 256 |
+
 ## Weapons in the hands
 
 `ModelDef.attachments` (API 0.2.25) fixes a weapon model to a bone. The four figures that have a `shoot` clip carry their weapon on `R_Hand` (rifle infantry: `weapon_rifle`, MASER trooper: `weapon_maser`, EMP sapper: `weapon_emp`, humanoid robot: `weapon_machine_rifle`). The
@@ -133,10 +205,35 @@ shows the portrait of the selected unit (64 by 64 pixels). A 16 bit PNG makes th
 next to the reference images (the green and orange paint of the tank turns sand coloured). With the lower light the colours are close to the references. The ground is the image `ground_dust.png`
 (a dark dust colour made for this package) so that the owner ring shows. Camera: pitch 0.75, zoom distance 2.5 to 260, so that a figure can be seen close.
 
-## Size of the package
+## Size of the package and the memory
 
-The archive is 76.5 MB (gzip: 63.3 MB, so a gzip of the transfer saves 17 percent); the 41 files are 71 MB, each with one 2048 by 2048 JPEG texture. The client downloads the whole archive and decodes every model
-(about 690 MB of pixels as RGBA, 1.0 to 1.9 GB of browser memory in the measured run). See the report of the lane for the load time.
+The archive is about 81 MB (the 41 models are 71 MB, each with one 2048 by 2048 JPEG; the three ground textures, the HUD images and the portraits add 5 MB). The client downloads the whole archive and decodes
+every model (about 690 MB of pixels as RGBA). The client keeps all models of a package, not only those that a match uses (the ones that a shown unit needs load first; at most two load at once). Measured on the
+gallery in headed Chrome, preview wasm build, wasm memory after the load:
+
+| Quality | Before this lane's change | After |
+| --- | --- | --- |
+| High (full size) | 1,915 MB | 1,148 MB |
+| Low (texture limit 512) | 1,287 MB | 1,175 MB |
+
+The change: the render copy of each texture keeps no CPU data (it was held twice), and the memory reader drops the glTF bytes after the load. The quality setting of the client (Low 512, Medium 1024, High 4096 pixels)
+already makes the render copy smaller, but Bevy decodes the full 2048 by 2048 image first, so Low saves little. The real fix is a smaller file: ask the art session for 1024 by 1024 textures (about 164 MB of pixels).
+
+## Walk speed
+
+The client plays the walk clip by the distance that the unit moved: cycles each second = speed / stride. Measured in the browser (the parade): rifle infantry at 2.4 m/s with stride 2.44 m made 1.03 cycles
+each second (expected 0.98). The authored walk is 0.42 cycles each second (2.37 s), so the clip plays at 2.3 times its authored rate at 2.4 m/s and at 3.7 times at 3.8 m/s. A person walks with about 1.9 steps each
+second, which is 0.95 cycles each second: **infantry speed 2.2 to 2.5 m/s makes the walk look natural and the feet do not slide**. Above 3 m/s the walk looks like a fast forward: use a run clip (a request below).
+The stub speeds of the five figures are 2.2 to 2.6 m/s for this reason.
+
+## Lighting variants
+
+`light` in `interface/hud.ron` is variant B (2,600 lux, ambient 40, colour #ffe8c4): deep colours, close to the reference images, a dark look. Variant L is lighter: `light: Some((direction: (-0.45, -1.0, -0.6), colour: "#fff0dc", illuminance: 5200.0, ambient: 100.0))`.
+The engine default (10,000 lux, ambient 80) overexposes the textures. The art session can choose; `release-v1-shots/hvm/light-variants.png` shows the tank, the barracks and the rifle infantry with both.
+
+## Ground
+
+`ground_wasteland` (1024 by 1024, tile 16 m) is the ground of the gallery and the parade. The gallery has one overlay patch of `ground_concrete` under the buildings of the Humans (150 by 26 m, feather 6 m). A map has one overlay layer, so `ground_road` is declared and not used.
 
 ## Requests for the art session
 

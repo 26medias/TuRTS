@@ -2,7 +2,7 @@
     id: "gallery",
     size: (x: 240.0, y: 265.0),
     environment: Some((background: "#aeb9bf", ground_margin: 60.0, boundary_colour: None, fog: None, antialiasing: Fxaa)),
-    ground: Some((base_colour: "hvm:ground_dust", normal: None, tile_size: 8.0)),
+    ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0, overlay: Some((colour: "#ffffff", base_colour: Some("hvm:ground_concrete"), tile_size: 16.0, roughness: 1.0, patches: [(centre: (x: 76.0, y: 60.0), size: (x: 150.0, y: 26.0), feather: 6.0)])))),
     placements: [
         (unit: "hvm:rifle_infantry", owner_slot: 0, pos: (x: 14.0, y: 16.0), contents: []),
         (unit: "hvm:maser_trooper", owner_slot: 0, pos: (x: 28.0, y: 16.0), contents: []),

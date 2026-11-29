@@ -9,13 +9,13 @@ def _place(unit, slot, x, y, order=None):
         s += ', start_order: Some((order: "hvm:order_move", target: Point((x: %s, y: %s))))' % (_num(order[0]), _num(order[1]))
     return s + ")"
 
-def _head(map_id, size):
+def _head(map_id, size, overlay=""):
     return """(
     id: "%s",
     size: (x: %s, y: %s),
     environment: Some((background: "#aeb9bf", ground_margin: 60.0, boundary_colour: None, fog: None, antialiasing: Fxaa)),
-    ground: Some((base_colour: "hvm:ground_dust", normal: None, tile_size: 8.0)),
-""" % (map_id, _num(size[0]), _num(size[1]))
+    ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0%s)),
+""" % (map_id, _num(size[0]), _num(size[1]), overlay)
 
 def gallery(table, placement):
     by = {r[0]: r for r in table}
@@ -44,7 +44,9 @@ def gallery(table, placement):
     for mid, x0, y, gap in [("surveyor", 170, 16, 6), ("supply_truck", 188, 16, 14), ("farm", 176, 44, 20), ("barracks", 176, 70, 20), ("field_hq", 176, 98, 20)]:
         out.append(_place(mid, 0, x0, y))
         out.append(_place(mid, 1, x0 + gap, y))
-    text = _head("gallery", (240, 265))
+    # One overlay patch (the concrete of base_concrete.png) under the buildings of the Humans: the proof that the overlay works.
+    patch = ', overlay: Some((colour: "#ffffff", base_colour: Some("hvm:ground_concrete"), tile_size: 16.0, roughness: 1.0, patches: [(centre: (x: 76.0, y: 60.0), size: (x: 150.0, y: 26.0), feather: 6.0)]))'
+    text = _head("gallery", (240, 265), patch)
     text += "    placements: [\n        " + ",\n        ".join(out) + ",\n    ],\n"
     text += "    nodes: [\n        " + ",\n        ".join(nodes) + ",\n    ],\n"
     text += "    slot_economy: [],\n)\n"

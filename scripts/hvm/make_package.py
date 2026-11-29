@@ -17,10 +17,10 @@ MODELS = os.path.join(PKG, "assets", "models")
 # id, faction, kind, name, source of the footprint, footprint radius (m), front, speed, health, armour, weapon (range, damage, cooldown_ms, type)
 # kind: figure (rigged), unit, building, prop, node
 T = [
-    ("rifle_infantry", "human", "figure", "Rifle infantry", "design", 0.65, "+X", 3.8, 120, "light", (16, 5, 700, "bullet")),
-    ("maser_trooper", "human", "figure", "MASER trooper", "derived: infantry", 0.72, "+X", 3.4, 110, "light", (14, 7, 900, "energy")),
-    ("emp_sapper", "human", "figure", "EMP sapper", "design", 0.69, "+X", 3.6, 100, "light", (10, 3, 1000, "emp")),
-    ("surveyor", "human", "figure", "Surveyor", "derived: infantry", 0.65, "+X", 3.6, 90, "light", None),
+    ("rifle_infantry", "human", "figure", "Rifle infantry", "design", 0.65, "+X", 2.4, 120, "light", (16, 5, 700, "bullet")),
+    ("maser_trooper", "human", "figure", "MASER trooper", "derived: infantry", 0.72, "+X", 2.2, 110, "light", (14, 7, 900, "energy")),
+    ("emp_sapper", "human", "figure", "EMP sapper", "design", 0.69, "+X", 2.4, 100, "light", (10, 3, 1000, "emp")),
+    ("surveyor", "human", "figure", "Surveyor", "derived: infantry", 0.65, "+X", 2.2, 90, "light", None),
     ("survey_scanner", "human", "prop", "Survey scanner", "derived: prop", 1.00, "+X", None, 60, "structure", None),
     ("engineer_truck", "human", "unit", "Engineer truck", "derived: vehicle", 2.00, "+X", 5.5, 300, "heavy", None),
     ("supply_truck", "human", "unit", "Supply truck", "design", 2.00, "+X", 6.0, 300, "heavy", None),
@@ -34,7 +34,7 @@ T = [
     ("reactor", "human", "building", "Reactor", "derived: large building", 5.00, "+X", None, 1200, "structure", None),
     ("salvage_lab", "human", "building", "Salvage lab", "derived: small building", 4.00, "+X", None, 900, "structure", None),
     ("gun_turret", "human", "building", "Gun turret", "design", 1.80, "+X", None, 800, "structure", (26, 14, 1000, "bullet")),
-    ("humanoid_robot", "machine", "figure", "Humanoid robot", "design", 0.75, "+X", 3.8, 130, "light", (16, 5, 700, "bullet")),
+    ("humanoid_robot", "machine", "figure", "Humanoid robot", "design", 0.75, "+X", 2.6, 130, "light", (16, 5, 700, "bullet")),
     ("robot_dog", "machine", "unit", "Robot dog", "design", 0.90, "-Z", 9.0, 100, "light", (3, 6, 500, "bullet")),
     ("scan_drone", "machine", "unit", "Scan drone", "derived: drone", 1.00, "+X", 9.0, 60, "light", None),
     ("attack_drone", "machine", "unit", "Attack drone", "derived: drone", 1.00, "+X", 9.0, 90, "light", (15, 4, 400, "bullet")),
@@ -254,17 +254,21 @@ def main():
     ids = lambda rows: "[" + ", ".join('"hvm:%s"' % r[0] for r in rows) + "]"
     w("orders/move.ron", '(id: "order_move", name: "Move", behaviour: Move, target: PointOrUnit, fire: None, engage: None, icon: "icon_order_move", hotkey: "key_move", cursor: None, card: None, units: %s, description: "Move.")\n' % ids(movers))
     w("orders/stop.ron", '(id: "order_stop", name: "Stop", behaviour: Stop, target: None, fire: None, engage: None, icon: "icon_order_stop", hotkey: "key_stop", cursor: None, card: None, units: %s, description: "Stop.")\n' % ids(movers))
-    w("orders/attack.ron", '(id: "order_attack", name: "Attack", behaviour: Attack, target: Unit, fire: None, engage: None, icon: "icon_order_move", hotkey: "key_attack", cursor: None, card: None, units: %s, description: "Attack an enemy.")\n' % ids(armed))
+    w("orders/attack.ron", '(id: "order_attack", name: "Attack", behaviour: Attack, target: Unit, fire: None, engage: None, icon: "icon_order_attack", hotkey: "key_attack", cursor: None, card: None, units: %s, description: "Attack an enemy.")\n' % ids(armed))
     names = lambda rows: ", ".join('"%s"' % ("visuals/%s.ron" % r[0]) for r in rows)
     portraits = "".join('    (id: "portrait_%s", path: "assets/portraits/%s.png", nine_slice: None),\n' % (r[0], r[0]) for r in units)
     models = ", ".join('(id: "%s_glb", path: "assets/models/%s.glb")' % (r[0], r[0]) for r in T)
     models += ", " + ", ".join('(id: "%s_glb", path: "assets/models/%s.glb")' % (m, m) for m, _ in WEAPONS)
+    hud = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hud_images.json")))
+    hud_images = ""
+    for e in hud:
+        nine = "Some((%d, %d, %d, %d))" % tuple(e["nine_slice"]) if e.get("nine_slice") else "None"
+        hud_images += '    (id: "%s", path: "%s", nine_slice: %s),\n' % (e["id"], e["file"], nine)
+    ground = "".join('    (id: "%s", path: "assets/ground/%s.png", nine_slice: None),\n' % (i, f) for i, f in [("ground_wasteland", "wasteland_dust"), ("ground_concrete", "base_concrete"), ("ground_road", "road_dirt")])
+    cursors = ", ".join('(id: "%s", image: "%s", hotspot: (%d, %d))' % (e["id"], e["id"], e["hotspot"][0], e["hotspot"][1]) for e in hud if e["kind"] == "pointer")
     w("assets/assets.ron", """(images: [
-    (id: "icon_order_move", path: "assets/icon_order_move.png", nine_slice: None),
-    (id: "icon_order_stop", path: "assets/icon_order_stop.png", nine_slice: None),
-    (id: "ground_dust", path: "assets/ground_dust.png", nine_slice: None),
-%s], fonts: [], sounds: [], cursors: [], models: [%s])
-""" % (portraits, models))
+%s%s%s], fonts: [], sounds: [], cursors: [%s], models: [%s])
+""" % (hud_images, ground, portraits, cursors, models))
     manifest = """(
     id: "hvm",
     title: "Humans against Machines (working title)",
@@ -310,7 +314,20 @@ def write_readme(table):
         lo, hi = glb_bounds(os.path.join(MODELS, r[0] + ".glb"))
         height = round(((hi[1] - lo[1]) if r[2] != "figure" else IDLE[r[0]][2] * 0 + 0.998) * scale, 1)
         rows.append("| %s | `hvm:%s` | %s | %s (%s) | %s | %s | %s | %s | %s |" % (r[0], r[0], r[2], ron_num(radius), r[4], scale, int(yaw), lift, height, r[7] if r[7] else "static"))
-    w("README.md", README_HEAD + "## Table of the models\n\n" + "\n".join(rows) + "\n\n" + README_TAIL)
+    hud = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hud_images.json")))
+    contexts = {"cursor_default": "default", "cursor_move": "move", "cursor_attack": "attack", "cursor_gather": "gather", "cursor_repair": "repair", "cursor_rally": "rally", "cursor_place": "place", "cursor_invalid": "forbidden"}
+    ids = ["| Id | File | Purpose | Note |", "| --- | --- | --- | --- |"]
+    for e in hud:
+        note = ""
+        if e.get("nine_slice"):
+            note = "nine-slice, border %d px" % e["nine_slice"][0]
+        elif e["kind"] == "pointer":
+            note = "hot spot (1, 1)" + (("; cursor context `%s` in `interface/hud.ron`" % contexts[e["id"]]) if e["id"] in contexts else "; for a high-DPI screen (no context uses it yet)")
+        ids.append("| `%s` | `%s` | %s | %s |" % (e["id"], e["file"], e["purpose"], note))
+    for i, f, p in [("ground_wasteland", "assets/ground/wasteland_dust.png", "base ground of the map (`ground.base_colour`, tile 16 m); used by the gallery"), ("ground_concrete", "assets/ground/base_concrete.png", "overlay for base areas (`ground.overlay.base_colour`, tile 16 m); the gallery has one patch under the Human buildings"), ("ground_road", "assets/ground/road_dirt.png", "overlay for roads and tracks (tile 12 m); declared, a map has one overlay layer")]:
+        ids.append("| `%s` | `%s` | %s | 1024 by 1024, opaque |" % (i, f, p))
+    ids.append("| `portrait_<unit id>` | `assets/portraits/<unit id>.png` | portrait and icon of each of the 37 units | 256 by 256 |")
+    w("README.md", README_HEAD + "## Table of the models\n\n" + "\n".join(rows) + "\n\n## Declared image ids (`assets/assets.ron`)\n\nThe two order icons that the order files use are `icon_order_move`, `icon_order_stop` and `icon_order_attack`. The HUD of this package is a test layout (two nine-slice test panels, the selection panel): the design lane writes the real one with these ids.\n\n" + "\n".join(ids) + "\n\n" + README_TAIL)
 
 README_TAIL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "readme_tail.md")).read()
 

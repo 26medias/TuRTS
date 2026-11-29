@@ -15,10 +15,35 @@ shows the portrait of the selected unit (64 by 64 pixels). A 16 bit PNG makes th
 next to the reference images (the green and orange paint of the tank turns sand coloured). With the lower light the colours are close to the references. The ground is the image `ground_dust.png`
 (a dark dust colour made for this package) so that the owner ring shows. Camera: pitch 0.75, zoom distance 2.5 to 260, so that a figure can be seen close.
 
-## Size of the package
+## Size of the package and the memory
 
-The archive is 76.5 MB (gzip: 63.3 MB, so a gzip of the transfer saves 17 percent); the 41 files are 71 MB, each with one 2048 by 2048 JPEG texture. The client downloads the whole archive and decodes every model
-(about 690 MB of pixels as RGBA, 1.0 to 1.9 GB of browser memory in the measured run). See the report of the lane for the load time.
+The archive is about 81 MB (the 41 models are 71 MB, each with one 2048 by 2048 JPEG; the three ground textures, the HUD images and the portraits add 5 MB). The client downloads the whole archive and decodes
+every model (about 690 MB of pixels as RGBA). The client keeps all models of a package, not only those that a match uses (the ones that a shown unit needs load first; at most two load at once). Measured on the
+gallery in headed Chrome, preview wasm build, wasm memory after the load:
+
+| Quality | Before this lane's change | After |
+| --- | --- | --- |
+| High (full size) | 1,915 MB | 1,148 MB |
+| Low (texture limit 512) | 1,287 MB | 1,175 MB |
+
+The change: the render copy of each texture keeps no CPU data (it was held twice), and the memory reader drops the glTF bytes after the load. The quality setting of the client (Low 512, Medium 1024, High 4096 pixels)
+already makes the render copy smaller, but Bevy decodes the full 2048 by 2048 image first, so Low saves little. The real fix is a smaller file: ask the art session for 1024 by 1024 textures (about 164 MB of pixels).
+
+## Walk speed
+
+The client plays the walk clip by the distance that the unit moved: cycles each second = speed / stride. Measured in the browser (the parade): rifle infantry at 2.4 m/s with stride 2.44 m made 1.03 cycles
+each second (expected 0.98). The authored walk is 0.42 cycles each second (2.37 s), so the clip plays at 2.3 times its authored rate at 2.4 m/s and at 3.7 times at 3.8 m/s. A person walks with about 1.9 steps each
+second, which is 0.95 cycles each second: **infantry speed 2.2 to 2.5 m/s makes the walk look natural and the feet do not slide**. Above 3 m/s the walk looks like a fast forward: use a run clip (a request below).
+The stub speeds of the five figures are 2.2 to 2.6 m/s for this reason.
+
+## Lighting variants
+
+`light` in `interface/hud.ron` is variant B (2,600 lux, ambient 40, colour #ffe8c4): deep colours, close to the reference images, a dark look. Variant L is lighter: `light: Some((direction: (-0.45, -1.0, -0.6), colour: "#fff0dc", illuminance: 5200.0, ambient: 100.0))`.
+The engine default (10,000 lux, ambient 80) overexposes the textures. The art session can choose; `release-v1-shots/hvm/light-variants.png` shows the tank, the barracks and the rifle infantry with both.
+
+## Ground
+
+`ground_wasteland` (1024 by 1024, tile 16 m) is the ground of the gallery and the parade. The gallery has one overlay patch of `ground_concrete` under the buildings of the Humans (150 by 26 m, feather 6 m). A map has one overlay layer, so `ground_road` is declared and not used.
 
 ## Requests for the art session
 

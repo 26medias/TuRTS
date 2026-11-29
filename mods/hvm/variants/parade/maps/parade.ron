@@ -2,7 +2,7 @@
     id: "parade",
     size: (x: 260.0, y: 125.0),
     environment: Some((background: "#aeb9bf", ground_margin: 60.0, boundary_colour: None, fog: None, antialiasing: Fxaa)),
-    ground: Some((base_colour: "hvm:ground_dust", normal: None, tile_size: 8.0)),
+    ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0)),
     placements: [
         (unit: "hvm:rifle_infantry", owner_slot: 0, pos: (x: 12.0, y: 10.0), contents: [], start_order: Some((order: "hvm:order_move", target: Point((x: 150.0, y: 10.0))))),
         (unit: "hvm:rifle_infantry", owner_slot: 0, pos: (x: 17.0, y: 10.0), contents: [], start_order: Some((order: "hvm:order_move", target: Point((x: 150.0, y: 10.0))))),
