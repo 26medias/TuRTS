@@ -519,6 +519,34 @@ smart or rally rule in `orders/rules.ron` names (a mouse click gives it), for an
 `UtilityRoutes` list shows, or for the `Produce`, `Construct`, `CancelProduction`, `CancelConstruction`, `UtilityRoute` and `Surrender` orders.
 An order with a hotkey but no button still gets the warning: the player has no sign of the key.
 
+### Hints
+
+A hint is a short line of help that shows on a condition and goes away when the player did the thing. `interface/hud.ron` has a list
+`hints`; each has `id`, `kind`, `text`, `starts` and `done`. Show the line with a widget that has `visible: [HintShown]` and
+`Text(text: Bind(Hint), ...)`. Tutorial games (StarCraft II, Age of Empires II) show one line at a time, in order, and the line leaves
+when the player does the step. The rule is the same:
+
+- `kind: Step` is one step of the first match. The engine shows the first step that is not done and whose `starts` holds. A step is
+  done in the first update in which its `done` holds, and it stays done. A step that is done at the start never shows.
+- `kind: Situation` shows when its `starts` holds and its `done` does not hold. A situation shows before a step. It is not kept:
+  when the state comes back, the line comes back.
+- `hint_fallback: Some("text")` shows when a step is not done and no hint starts. With no `hint_fallback` there is no line.
+
+The conditions (`HintCondition`): `MatchStarted`; `OwnUnits(units: [..], state: Pending | Site | Complete | Any, at_least: n)` (a
+`Pending` unit is a building that the castle holds or has accepted and that has no site yet); `OwnJob(production: "pkg:recipe")`
+(a unit in a queue, a held order or a site of this recipe); `OwnRally(unit: "pkg:castle")`; `OrderAccepted(order: "pkg:order",
+target: Point | Unit | Any)`; `SupplyShort("pkg:power")`; `JobOnHold(secs: 10.0)`; `HintDone("id")`; `HintShownFor(id: "id", secs: 5.0)`;
+`Selected(units: [..])`; `StepCurrent("id")`; and `All([..])`, `Any([..])`, `Not(..)`.
+
+```ron
+hints: [
+    (id: "gather", kind: Step, text: "Drag a box around your villagers, then right-click a tree stand.",
+        starts: MatchStarted, done: OrderAccepted(order: "holdfast:order_gather", target: Any)),
+    (id: "train", kind: Step, text: "Select the castle and press V to train a villager.",
+        starts: HintDone("gather"), done: OwnJob(production: "holdfast:train_worker")),
+],
+```
+
 ### Alerts and notices
 
 An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.

@@ -83,13 +83,9 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("rally", "L-RLY"),
     use_line("ground_rally: ApplyFirst", "L-RLY"),
     // L-REP: `repairer` (R1), `Repair` (O4), `OwnDamaged`, `needs: Repairer` (O6).
-    // UI-HINT: `hints`, `hint_fallback` (H14), `start_selection` (H18), `Value::Hint`,
-    // `Predicate::HintShown`.
-    line("hints", "UI-HINT"),
-    line("hint_fallback", "UI-HINT"),
+    // UI-HINT: `hints`, `hint_fallback`, `Value::Hint` and `Predicate::HintShown` are built (lane hud);
+    // `start_selection` (H18) is not.
     line("start_selection", "UI-HINT"),
-    line("Value::Hint", "UI-HINT"),
-    line("Predicate::HintShown", "UI-HINT"),
     // UI-ALERT: `alerts[].kind`, `clear_after` (H6), `{unit}` (H17), `focus` (H22),
     // `alert_sound_gap_secs` (H20). Built (lane hud): `select_on_click`, `sound_when`, and the triggers
     // `ConstructionComplete`, `InsufficientFunds`, `GathererIdle`.

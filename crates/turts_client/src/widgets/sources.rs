@@ -95,6 +95,12 @@ impl CoreFeed {
         }
     }
 
+    /// The same feed with the hint line that shows now.
+    pub fn with_hint(mut self, hint: hint::Feed) -> Self {
+        self.hint = hint;
+        self
+    }
+
     /// The same feed with the notices that are on the screen. `notices` is the feed of
     /// `NoticesFeed`, already cut to the fresh entries.
     pub fn with_notices(mut self, notices: &[serde_json::Value]) -> Self {

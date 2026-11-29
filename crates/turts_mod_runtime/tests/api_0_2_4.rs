@@ -517,7 +517,7 @@ raw_case!(
 raw_case!(
     h14_hints,
     "hints",
-    "UI-HINT",
+    "",
     HUD,
     "hints",
     &[(HUD, GUIDE, "    guide: [],\n    hints: [],")]
@@ -525,7 +525,7 @@ raw_case!(
 raw_case!(
     h14_hint_fallback,
     "hint_fallback",
-    "UI-HINT",
+    "",
     HUD,
     "hint_fallback",
     &[(HUD, GUIDE, "    guide: [],\n    hint_fallback: None,")]
@@ -906,7 +906,7 @@ fn h7_value_variants_in_a_text_widget() {
             "Value::MatchStats",
             "UI2-RESULT",
         ),
-        ("Bind(Hint)", "Value::Hint", "UI-HINT"),
+        ("Bind(Hint)", "Value::Hint", ""),
         (
             "Bind(SelectionPrimary(Activity))",
             "PrimaryField::Activity",
@@ -950,7 +950,7 @@ fn h10_predicates_in_a_visible_list() {
         ("Placing", "Predicate::Placing", "UI-PLACE"),
         ("MatchOver", "Predicate::MatchOver", ""),
         ("OutcomeIs(Victory)", "Predicate::OutcomeIs", ""),
-        ("HintShown", "Predicate::HintShown", "UI-HINT"),
+        ("HintShown", "Predicate::HintShown", ""),
         (
             r#"SupplyShort("cedar:wood")"#,
             "Predicate::SupplyShort",

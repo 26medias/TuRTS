@@ -215,12 +215,29 @@ pub(super) fn sync_widget_tree(world: &mut World) {
         .get_resource::<crate::client_shell::BindingLabels>()
         .cloned()
         .unwrap_or_default();
+    let match_id = state.welcome.map_or(0, |welcome| welcome.match_id);
+    let hint_feed = {
+        world.init_resource::<sources::hint::HintEngine>();
+        world.resource_scope(|_, mut engine: Mut<sources::hint::HintEngine>| {
+            sources::hint::update(
+                &mut engine,
+                match_id,
+                &interface,
+                &replica,
+                &content,
+                &selection,
+                owner_slot,
+                now,
+            )
+        })
+    };
     let core_feed = sources::CoreFeed::from_core(
         world
             .get_resource::<crate::core_adapter::CoreRuntime>()
             .and_then(|runtime| runtime.core()),
     )
-    .with_notices(&notices);
+    .with_notices(&notices)
+    .with_hint(hint_feed);
     let source_context = sources::SourceContext {
         binding_labels: Some(&binding_labels),
         replica: &replica,
