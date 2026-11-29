@@ -114,6 +114,18 @@ jobs:
       TURTS_REFUTATION_BUILD_ROOT: ${{ github.workspace }}/target/m3-t16/refutations/browser-build
     steps:
       - uses: actions/checkout@v4
+      # The browser client is linked with fat LTO in one codegen unit (profile wasm-release). On
+      # 2026-11-29 the hosted runner got a shutdown signal in that build three times (runs 46250834857,
+      # 46261986811, 46267468880), each time while it compiled turts_client_web. The cause is taken to
+      # be memory (not proven: a runner that dies leaves no record). More swap gives the link room.
+      - name: Add swap for the fat LTO link of the browser client
+        run: |
+          sudo swapoff -a || true
+          sudo fallocate -l 12G /mnt/turts-swap || sudo dd if=/dev/zero of=/mnt/turts-swap bs=1M count=12288
+          sudo chmod 600 /mnt/turts-swap
+          sudo mkswap /mnt/turts-swap
+          sudo swapon /mnt/turts-swap
+          free -h
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
