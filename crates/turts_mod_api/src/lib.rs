@@ -44,10 +44,11 @@ pub use interface::{
     CameraDef, CameraStart, DEFAULT_ALERT_ROW_SECS, DEFAULT_NOTICE_SECS, Dimension, Direction,
     Fill, FloatTextStyle, GuidePage, HintCondition, HintDef, HintKind, HintTarget, IconField,
     InterfaceDef, ItemField, LabelShow, LabelStyle, LightDef, LineStyle, MAX_MUSIC_FADE_SECS,
-    MAX_PLAYLIST_TRACKS, MusicDef, OutcomeKind, OutcomeReasonKind, OwnUnitState,
-    Placement as WidgetPlacement, PlacementStyle, PlaylistOrder, Predicate, PrimaryField,
-    Primitive, RepairStateKind, Size, SoundWhen, Source, StatField, SupplySide, TextAlign,
-    TextValue, TooltipStyle, UiSoundsDef, UnitPresentation, Value, Widget, WorldPoint, WorldStyle,
+    MAX_PLAYLIST_TRACKS, MusicDef, OutcomeKind, OutcomeReasonKind, OwnUnitState, OwnerMarkerShape,
+    OwnerMarkerStyle, Placement as WidgetPlacement, PlacementStyle, PlaylistOrder, Predicate,
+    PrimaryField, Primitive, RepairStateKind, Size, SoundWhen, Source, StatField, SupplySide,
+    TextAlign, TextValue, TooltipStyle, UiSoundsDef, UnitPresentation, Value, Widget, WorldPoint,
+    WorldStyle,
 };
 pub use lock::{LockEntry, Lockfile};
 pub use orders::{
@@ -64,9 +65,9 @@ pub use schema::{
     DropOffRule, EffectDef, EffectKind, EnvironmentDef, ExecutionContext, Exports, ExtractorDef,
     Facing, Footprint, GathererDef, GroundDef, GroundOverlayDef, GroundPatchDef, GroundRally,
     HealthDef, IncomeDef, InserterDef, InventoryDef, ItemStack, MachineDef, Manifest, MapDef,
-    MapSize, MatchDef, ModelAnimations, ModelDef, ModelLod, MovementDef, NodeDef, NodePlacement,
-    PackageKind, PaymentPolicy, Placement, ProducerDef, ProductionDef, Ratio, RecipeDef,
-    RefundRatio, RemovalDef, RepairCost, RepairerDef, ResearchStationDef, ResourceDef,
+    MapSize, MatchDef, ModelAnimations, ModelAttachment, ModelDef, ModelLod, MovementDef, NodeDef,
+    NodePlacement, PackageKind, PaymentPolicy, Placement, ProducerDef, ProductionDef, Ratio,
+    RecipeDef, RefundRatio, RemovalDef, RepairCost, RepairerDef, ResearchStationDef, ResourceDef,
     ResourceKind, RunRefunds, Shape, ShortEffect, SitePlacementDef, SlotEconomyInit, SlotRelation,
     StartOrder, StartPolicy, StartTarget, SupplyAmount, SupplyCounts, SupplyScope, TargetFilter,
     TechnologyDef, UniqueMap, UnitDef, VictoryRule, VisualDef, VisualEffectDef, VisualEffectRefs,
@@ -76,13 +77,13 @@ pub use schema::{
 pub use written::Written;
 
 /// Version of the engine API that this crate defines.
-pub const ENGINE_API_VERSION: &str = "0.2.24";
+pub const ENGINE_API_VERSION: &str = "0.2.25";
 
 /// Engine API versions released by the project, in ascending order.
 pub const RELEASED_ENGINE_APIS: &[&str] = &[
     "0.1.0", "0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8",
     "0.2.9", "0.2.10", "0.2.11", "0.2.12", "0.2.13", "0.2.14", "0.2.15", "0.2.16", "0.2.17",
-    "0.2.18", "0.2.19", "0.2.20", "0.2.21", "0.2.22", "0.2.23", "0.2.24",
+    "0.2.18", "0.2.19", "0.2.20", "0.2.21", "0.2.22", "0.2.23", "0.2.24", "0.2.25",
 ];
 
 /// The number of player slots of a match, which is the number of seats that the lobby offers
@@ -123,8 +124,8 @@ mod tests {
 
     #[test]
     fn current_release_and_historical_versions_are_stable() {
-        assert_eq!(ENGINE_API_VERSION, "0.2.24");
-        assert_eq!(RELEASED_ENGINE_APIS.len(), 26);
+        assert_eq!(ENGINE_API_VERSION, "0.2.25");
+        assert_eq!(RELEASED_ENGINE_APIS.len(), 27);
         assert_eq!(RELEASED_ENGINE_APIS[4], "0.2.3");
         assert_eq!(RELEASED_ENGINE_APIS[15], "0.2.14");
         assert_eq!(RELEASED_ENGINE_APIS[16], "0.2.15");

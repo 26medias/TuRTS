@@ -2047,6 +2047,7 @@ mod tests {
                 rally: None,
                 float_text: None,
                 unit_labels: None,
+                owner_marker: None,
             },
             alerts: vec![],
             reasons: BTreeMap::new(),

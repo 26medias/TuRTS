@@ -291,8 +291,8 @@ fn md4_refuses_version_and_file_size() {
             .contains("32 MiB")
     );
 }
-#[test]
-fn md4_accepts_skin_and_animation_without_a_format_change() {
+/// The sample model with one joint node and one clip named `Idle`.
+fn animated_sample() -> (Value, Vec<u8>) {
     let (mut doc, mut blob) = sample();
     let mut accessor = |values: &[f32], kind: &str, count: usize| {
         let offset = blob.len();
@@ -343,6 +343,11 @@ fn md4_accepts_skin_and_animation_without_a_format_change() {
     doc["nodes"][0]["skin"] = json!(0);
     doc["animations"] = json!([{"name":"Idle","samplers":[{"input":times,"output":translations}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}]);
     doc["buffers"][0]["byteLength"] = json!(blob.len());
+    (doc, blob)
+}
+#[test]
+fn md4_accepts_skin_and_animation_without_a_format_change() {
+    let (doc, blob) = animated_sample();
     validate(&doc, &blob, None).expect("MD4 valid animated model packs");
 }
 
@@ -537,4 +542,146 @@ fn unused_cycles_and_multiple_parent_nodes_are_refused_before_rig_loading() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("multiple parents"), "{error}");
+}
+
+/// API 0.2.25. Red when the pack check ignores `lift`: a model whose lowest point is 1 m above the
+/// origin is refused as floating, and `lift: -1.0` brings it to the ground.
+#[test]
+fn lift_moves_the_model_to_the_ground_in_the_pivot_check() {
+    let (mut doc, mut blob) = sample();
+    for offset in [4, 16, 28] {
+        blob[offset..offset + 4].copy_from_slice(&1_f32.to_le_bytes());
+    }
+    doc["accessors"][0]["min"] = json!([-0.4, 1., 0.]);
+    doc["accessors"][0]["max"] = json!([0.4, 1., 0.4]);
+    let refused = validate(&doc, &blob, None).unwrap_err().to_string();
+    assert!(
+        refused.contains("model.pivot") && refused.contains("lift"),
+        "{refused}"
+    );
+    validate(&doc, &blob, Some(("scale: 1.0", "scale: 1.0, lift: -1.0")))
+        .expect("lift -1 puts the lowest point on the ground");
+    validate(&doc, &blob, Some(("scale: 1.0", "scale: 1.0, lift: -3.0")))
+        .expect_err("lift -3 sinks the model");
+}
+
+/// API 0.2.25. Red when a yaw or a lift that is not a finite number in range is accepted.
+#[test]
+fn yaw_and_lift_must_be_finite_and_in_range() {
+    let (doc, blob) = sample();
+    for (edit, expected) in [
+        ("scale: 1.0, yaw_deg: 400.0", "model.yaw_deg"),
+        ("scale: 1.0, yaw_deg: -361.0", "model.yaw_deg"),
+        ("scale: 1.0, lift: 2000.0", "model.lift"),
+    ] {
+        let error = validate(&doc, &blob, Some(("scale: 1.0", edit)))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{edit}: {error}");
+    }
+    validate(
+        &doc,
+        &blob,
+        Some(("scale: 1.0", "scale: 1.0, yaw_deg: -90.0")),
+    )
+    .expect("a quarter turn packs");
+}
+
+fn files_with_gun(body: &Value, body_blob: &[u8]) -> BTreeMap<String, Vec<u8>> {
+    let mut files = files();
+    files.insert("assets/test.glb".into(), bytes(body, body_blob));
+    let (gun, gun_blob) = sample();
+    files.insert("assets/gun.glb".into(), bytes(&gun, &gun_blob));
+    let mut assets: turts_mod_api::AssetsDef =
+        ron::de::from_bytes(&files["assets/assets.ron"]).unwrap();
+    assets.models.push(turts_mod_api::FileAsset {
+        id: "gun".into(),
+        path: "assets/gun.glb".into(),
+    });
+    files.insert(
+        "assets/assets.ron".into(),
+        ron::ser::to_string(&assets).unwrap().into_bytes(),
+    );
+    files
+}
+fn with_visual(mut files: BTreeMap<String, Vec<u8>>, edit: &str) -> Result<Vec<String>, String> {
+    let path = "visuals/soldier.ron";
+    let text = String::from_utf8(files[path].clone())
+        .unwrap()
+        .replace("scale: 1.0", edit);
+    files.insert(path.into(), text.into_bytes());
+    let archive = PackageArchive::parse(&pack_files(&files).unwrap()).unwrap();
+    validate_models(&archive).map_err(|error| error.to_string())
+}
+
+/// API 0.2.25. Red when an attachment is not checked: a bone that the body lacks, an asset that the
+/// package lacks, an attached model with clips, a model with no animations, or a bad number.
+#[test]
+fn attachments_need_a_bone_an_asset_and_an_animated_body() {
+    let (doc, blob) = animated_sample();
+    let clips = r#"animations: Some((idle: Some((clip: "Idle"))))"#;
+    let good = format!(
+        r#"scale: 1.0, {clips}, attachments: [(asset: "skirmish:gun", bone: "joint", offset: (0.0, 0.1, 0.0), rotation_deg: (90.0, 0.0, 0.0), scale: 0.5)]"#
+    );
+    with_visual(files_with_gun(&doc, &blob), &good).expect("a weapon on a joint packs");
+    for (edit, expected) in [
+        (
+            format!(
+                r#"scale: 1.0, {clips}, attachments: [(asset: "skirmish:gun", bone: "R_Hand")]"#
+            ),
+            "unknown name `R_Hand`",
+        ),
+        (
+            format!(
+                r#"scale: 1.0, {clips}, attachments: [(asset: "skirmish:nope", bone: "joint")]"#
+            ),
+            "unknown model asset",
+        ),
+        (
+            format!(
+                r#"scale: 1.0, {clips}, attachments: [(asset: "skirmish:test", bone: "joint")]"#
+            ),
+            "static model",
+        ),
+        (
+            format!(
+                r#"scale: 1.0, {clips}, attachments: [(asset: "skirmish:gun", bone: "joint", scale: 0.0)]"#
+            ),
+            "scale must be finite and positive",
+        ),
+        (
+            r#"scale: 1.0, attachments: [(asset: "skirmish:gun", bone: "joint")]"#.to_string(),
+            "need an animated model",
+        ),
+    ] {
+        let error = with_visual(files_with_gun(&doc, &blob), &edit).unwrap_err();
+        assert!(error.contains(expected), "{edit}: {error}");
+    }
+}
+
+/// API 0.2.25. Red when a clip range that is empty, negative or not finite is accepted.
+#[test]
+fn a_clip_range_must_be_a_forward_part_of_the_clip() {
+    let (doc, blob) = animated_sample();
+    for (range, ok) in [
+        ("(0.0, 1.0)", true),
+        ("(0.5, 0.25)", false),
+        ("(-1.0, 1.0)", false),
+        ("(0.5, 0.5)", false),
+    ] {
+        let edit = format!(
+            r#"scale: 1.0, animations: Some((idle: Some((clip: "Idle")), attack: Some((clip: "Idle", range: Some({range})))))"#
+        );
+        let mut files = files();
+        files.insert("assets/test.glb".into(), bytes(&doc, &blob));
+        let result = with_visual(files, &edit);
+        assert_eq!(result.is_ok(), ok, "{range}: {result:?}");
+        if !ok {
+            assert!(
+                result
+                    .unwrap_err()
+                    .contains("model.animations.attack.range")
+            );
+        }
+    }
 }

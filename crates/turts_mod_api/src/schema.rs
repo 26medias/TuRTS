@@ -926,10 +926,45 @@ pub struct ModelDef {
     pub turret_node: Option<String>,
     #[serde(default)]
     pub muzzle_node: Option<String>,
+    /// API 0.2.25: turn the model about the vertical axis, in degrees, before the unit facing.
+    /// The engine looks along +Z. A model whose front is along +X needs -90; along -X, 90; along -Z, 180.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub yaw_deg: f32,
+    /// API 0.2.25: move the model up, in metres, after the scale. A static model that is centred
+    /// on the origin needs half its scaled height. The pack check wants the lowest point of the
+    /// scaled model (plus this value) within 0.05 m of the ground.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lift: f32,
+    /// API 0.2.25: models fixed to bones of this model (a weapon in a hand). The model needs
+    /// `animations` and a skeleton.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ModelAttachment>,
 }
 
 fn model_scale() -> f32 {
     1.0
+}
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+fn attachment_scale() -> f32 {
+    1.0
+}
+
+/// API 0.2.25: a model fixed to a bone of another model. The offset, the rotation and the scale are
+/// in the space of the bone, in model units (the figure files are 1.0 tall, so 0.1 is a tenth of the
+/// height). The rotation is in degrees, applied as X, then Y, then Z.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelAttachment {
+    pub asset: ContentRef,
+    pub bone: String,
+    #[serde(default)]
+    pub offset: (f32, f32, f32),
+    #[serde(default)]
+    pub rotation_deg: (f32, f32, f32),
+    #[serde(default = "attachment_scale")]
+    pub scale: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -972,6 +1007,10 @@ pub struct AnimationClipSettings {
     pub hold: Option<String>,
     #[serde(default)]
     pub yaw_offset_deg: f32,
+    /// API 0.2.25: play only this part of the clip, from the first second to the second (the clip
+    /// loops inside it). `fire_at` is a fraction of the part. Absent: the whole clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<(f32, f32)>,
 }
 /// Client animation selection. Missing actions fall back to idle, then the bind pose.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

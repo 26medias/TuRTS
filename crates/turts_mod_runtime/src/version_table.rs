@@ -1057,6 +1057,68 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     // order is the order of the first refusal, and a package that writes a `title` below 0.2.22
     // and also uses an older feature is refused for the older feature first, as before.
     raw("title", "0.2.22", RawGroup::Manifest, &["title"]),
+    // API 0.2.25: the placement of a model (yaw and lift), the models fixed to bones, the part of a
+    // clip that plays, and the owner marker on the ground. Last on purpose, as the title row.
+    raw(
+        "model.yaw_deg",
+        "0.2.25",
+        RawGroup::Visuals,
+        &["model", "yaw_deg"],
+    ),
+    raw(
+        "model.lift",
+        "0.2.25",
+        RawGroup::Visuals,
+        &["model", "lift"],
+    ),
+    raw(
+        "model.attachments",
+        "0.2.25",
+        RawGroup::Visuals,
+        &["model", "attachments"],
+    ),
+    raw(
+        "model.animations.idle.range",
+        "0.2.25",
+        RawGroup::Visuals,
+        &["model", "animations", "idle", "range"],
+    ),
+    raw(
+        "model.animations.move.range",
+        "0.2.25",
+        RawGroup::Visuals,
+        &["model", "animations", "move", "range"],
+    ),
+    raw(
+        "model.animations.attack.range",
+        "0.2.25",
+        RawGroup::Visuals,
+        &["model", "animations", "attack", "range"],
+    ),
+    raw(
+        "model.animations.death.range",
+        "0.2.25",
+        RawGroup::Visuals,
+        &["model", "animations", "death", "range"],
+    ),
+    raw(
+        "model.animations.work.range",
+        "0.2.25",
+        RawGroup::Visuals,
+        &["model", "animations", "work", "range"],
+    ),
+    raw(
+        "model.animations.hit.range",
+        "0.2.25",
+        RawGroup::Visuals,
+        &["model", "animations", "hit", "range"],
+    ),
+    raw(
+        "world.owner_marker",
+        "0.2.25",
+        RawGroup::Interface,
+        &["world", "owner_marker"],
+    ),
 ];
 
 impl Detect {
