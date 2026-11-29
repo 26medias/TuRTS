@@ -506,6 +506,36 @@ smart or rally rule in `orders/rules.ron` names (a mouse click gives it), for an
 `UtilityRoutes` list shows, or for the `Produce`, `Construct`, `CancelProduction`, `CancelConstruction`, `UtilityRoute` and `Surrender` orders.
 An order with a hotkey but no button still gets the warning: the player has no sign of the key.
 
+### Alerts and notices
+
+An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.
+Each alert rule has a `trigger`, a `text`, a `sound` (or `None`), a `cooldown`, a `priority` and a `minimap_ping`. The triggers that
+read the state of your slot are:
+
+- `GathererIdle(seconds)`: an own unit with the `gatherer` capability that has no order for longer than `seconds`. A gatherer that
+  waits for a reason ("the stand is empty") is the case of `GathererWaiting`, not of this trigger. With `select_on_click: true`,
+  a click on the line also selects the unit: this is the idle-worker button of Age of Empires II and StarCraft II.
+- `ConstructionComplete`: a building of your slot that was a site and is now finished. The place is the building.
+- `InsufficientFunds("pkg:credits")`: the server refused an order of your unit because the slot could not pay, and the slot holds
+  less than one recipe of that unit costs in this resource; or a job or a site waits for this resource (`ChargeOverTime`).
+  The line shows the text of the rule. The notice line also shows `reasons["insufficient_balance"]`.
+- `ProductionComplete` with `sound_when: QueueEmpty`: the line shows for each unit; the sound plays only when the producer has no
+  job left. The default is `sound_when: Always`.
+
+A line leaves the alert list after 20 seconds. A notice (the red line for an order that a unit cannot do) leaves the screen
+after 6 seconds, in `Bind(LastNotice)` and in the list `List(source: Notices, ...)`. The list shows the notices that are on the
+screen, the newest first. Each row has `Item(Name)`, `Item(Title)` and `Item(Body)`; all three hold the text.
+
+```ron
+(id: "idle_villager", trigger: GathererIdle(8.0), select_on_click: true, sound: Some("voice_villager_select"),
+    text: "A villager is idle. Click here, then right-click a tree stand.", minimap_ping: true, cooldown: 30.0, priority: 6, coalesce_radius: 0.0),
+(id: "no_credits", trigger: InsufficientFunds("holdfast:credits"), sound: Some("voice_error"), text: "Not enough credits.",
+    minimap_ping: false, cooldown: 4.0, priority: 8, coalesce_radius: 0.0),
+```
+
+A `Format` text keeps its words as you write them. `Format("{0}: {1}", [Item(Name), Item(Reason)])` shows `Crossbowman:` when
+the reason is empty, so write a text that reads well with an empty value.
+
 **The packer does not check these. It exits with 0:** a missing result box, the colours of `slot_colours`, `light` and `world`,
 and a widget that is hidden for ever. Open the game and look.
 

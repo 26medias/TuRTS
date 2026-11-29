@@ -2779,3 +2779,66 @@ fn a_list_and_a_grid_do_not_take_the_pointer_but_a_box_with_a_fill_does() {
     assert!(ignores(list), "a list must not take the pointer");
     assert!(!ignores(panel), "a panel with a fill must take the pointer");
 }
+
+/// A notice leaves the screen after `NOTICE_SECS`, in the last-notice text and in the `Notices`
+/// list. Red when `fresh_entries` keeps every entry (the notice of 75 s that the player saw).
+#[test]
+fn the_notices_list_shows_the_fresh_notices_newest_first_and_a_notice_leaves_after_its_time() {
+    use crate::feedback::{NOTICE_SECS, fresh_entries};
+    let feed = vec![
+        serde_json::json!({"text": "old", "at": 0.0}),
+        serde_json::json!({"text": "new", "at": 4.0}),
+        serde_json::json!({"text": "no time"}),
+    ];
+    let replica = crate::replica::Replica::new(20);
+    let content = crate::content::ClientContent::default();
+    let groups = BTreeMap::new();
+    let bindings = BTreeMap::new();
+    let input_map = turts_mod_api::InputMapDef {
+        actions: Vec::new(),
+        engine_overrides: Vec::new(),
+    };
+    let rows_at = |now: f64| {
+        let fresh = fresh_entries(&feed, now, NOTICE_SECS);
+        let core = sources::CoreFeed::default().with_notices(&fresh);
+        let context = sources::SourceContext {
+            binding_labels: None,
+            replica: &replica,
+            content: &content,
+            selection: &[],
+            owner_slot: 0,
+            interface: None,
+            interface_package: Some("test"),
+            control_groups: &groups,
+            alerts: &[],
+            bindings: &bindings,
+            input_map: &input_map,
+            guide: &[],
+            guide_open: false,
+            sound_on: false,
+            last_notice: None,
+            core: &core,
+        };
+        sources::read_source(&turts_mod_api::Source::Notices, context)
+            .items
+            .iter()
+            .map(|row| {
+                row.get(ItemField::Name)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows_at(5.0), ["no time", "new", "old"]);
+    assert_eq!(
+        rows_at(7.0),
+        ["no time", "new"],
+        "6 s after 0.0 the old notice is gone"
+    );
+    assert_eq!(
+        rows_at(11.0),
+        ["no time"],
+        "an entry with no time never expires"
+    );
+}

@@ -90,20 +90,14 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("start_selection", "UI-HINT"),
     line("Value::Hint", "UI-HINT"),
     line("Predicate::HintShown", "UI-HINT"),
-    // UI-ALERT: `alerts[].kind`, `clear_after` (H6), `units` (H5), `select_on_click`, `{unit}`
-    // (H17), `focus` (H22), `sound_when` (H21), `alert_sound_gap_secs` (H20), the triggers
-    // `ConstructionComplete`, `SupplyShort`, `SupplyRestored`, `InsufficientFunds`,
-    // `GathererIdle` (H4).
+    // UI-ALERT: `alerts[].kind`, `clear_after` (H6), `{unit}` (H17), `focus` (H22),
+    // `alert_sound_gap_secs` (H20). Built (lane hud): `select_on_click`, `sound_when`, and the triggers
+    // `ConstructionComplete`, `InsufficientFunds`, `GathererIdle`.
     line("alerts.kind", "UI-ALERT"),
     line("alerts.clear_after", "UI-ALERT"),
-    line("alerts.select_on_click", "UI-ALERT"),
     use_line("placeholder {unit}", "UI-ALERT"),
     line("alerts.focus", "UI-ALERT"),
-    line("alerts.sound_when", "UI-ALERT"),
     line("alert_sound_gap_secs", "UI-ALERT"),
-    line("AlertTrigger::ConstructionComplete", "UI-ALERT"),
-    line("AlertTrigger::InsufficientFunds", "UI-ALERT"),
-    line("AlertTrigger::GathererIdle", "UI-ALERT"),
     // UI2-CONN: the triggers `SlotDisconnected`, `SlotReconnected` (H4), `Value::Connection`.
     line("AlertTrigger::SlotDisconnected", "UI2-CONN"),
     line("AlertTrigger::SlotReconnected", "UI2-CONN"),
@@ -126,7 +120,6 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("hotkey", "UI-HUD"),
     line("card", "UI-HUD"),
     line("Source::SelectionTypes", "UI-HUD"),
-    line("Source::Notices", "UI-HUD"),
     line("Predicate::ItemHas", "UI-HUD"),
     line("ItemField::Role", "UI-HUD"),
     line("ItemField::Badge", "UI-HUD"),

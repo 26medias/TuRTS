@@ -191,12 +191,23 @@ pub(super) fn sync_widget_tree(world: &mut World) {
     let groups = world
         .get_resource::<GroupsFeed>()
         .map_or_else(Default::default, |feed| feed.0.clone());
-    let alerts = world
-        .get_resource::<AlertsFeed>()
-        .map_or_else(Vec::new, |feed| feed.0.clone());
-    let notices = world
-        .get_resource::<NoticesFeed>()
-        .map_or_else(Vec::new, |feed| feed.0.clone());
+    let now = world
+        .get_resource::<Time>()
+        .map_or(0.0, |time| time.elapsed_secs_f64());
+    let alerts = crate::feedback::fresh_entries(
+        world
+            .get_resource::<AlertsFeed>()
+            .map_or(&[][..], |feed| feed.0.as_slice()),
+        now,
+        crate::feedback::ALERT_ROW_SECS,
+    );
+    let notices = crate::feedback::fresh_entries(
+        world
+            .get_resource::<NoticesFeed>()
+            .map_or(&[][..], |feed| feed.0.as_slice()),
+        now,
+        crate::feedback::NOTICE_SECS,
+    );
     let bindings = world
         .get_resource::<crate::core_adapter::CorePreferences>()
         .map_or_else(Default::default, |prefs| prefs.runtime_bindings.clone());
@@ -208,7 +219,8 @@ pub(super) fn sync_widget_tree(world: &mut World) {
         world
             .get_resource::<crate::core_adapter::CoreRuntime>()
             .and_then(|runtime| runtime.core()),
-    );
+    )
+    .with_notices(&notices);
     let source_context = sources::SourceContext {
         binding_labels: Some(&binding_labels),
         replica: &replica,

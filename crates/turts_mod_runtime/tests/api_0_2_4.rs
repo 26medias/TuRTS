@@ -856,7 +856,7 @@ trigger_case!(
     h4_construction_complete,
     "ConstructionComplete",
     "AlertTrigger::ConstructionComplete",
-    "UI-ALERT"
+    ""
 );
 trigger_case!(
     h4_supply_short,
@@ -874,7 +874,7 @@ trigger_case!(
     h4_gatherer_idle,
     "GathererIdle(5.0)",
     "AlertTrigger::GathererIdle",
-    "UI-ALERT"
+    ""
 );
 trigger_case!(
     h4_slot_disconnected,
@@ -981,7 +981,7 @@ fn h7_source_variants_in_a_list_widget() {
     for (source, feature, owner) in [
         ("ConstructionQueue", "Source::ConstructionQueue", "UI-HUD"),
         ("Sites", "Source::Sites", ""),
-        ("Notices", "Source::Notices", "UI-HUD"),
+        ("Notices", "Source::Notices", ""),
         ("SelectionTypes", "Source::SelectionTypes", "UI-HUD"),
     ] {
         let widget = format!(
