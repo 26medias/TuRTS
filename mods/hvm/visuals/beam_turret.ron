@@ -1,0 +1,1 @@
+(target: Unit("hvm:beam_turret"), shape: Cuboid(x: 3.6, y: 3.6, z: 2.2), model: Some((asset: "hvm:beam_turret_glb", scale: 2.9389, yaw_deg: -90.0, lift: 1.203)))

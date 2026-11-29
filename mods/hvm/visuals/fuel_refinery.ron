@@ -1,0 +1,1 @@
+(target: Unit("hvm:fuel_refinery"), shape: Cuboid(x: 9.0, y: 9.0, z: 5.4), model: Some((asset: "hvm:fuel_refinery_glb", scale: 8.1737, yaw_deg: -90.0, lift: 3.712)))

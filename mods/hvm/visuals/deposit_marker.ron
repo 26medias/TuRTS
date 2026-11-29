@@ -1,0 +1,1 @@
+(target: Node("hvm:deposit_marker"), shape: Cuboid(x: 2.4, y: 2.4, z: 1.4), model: Some((asset: "hvm:deposit_marker_glb", scale: 2.4253, yaw_deg: -90.0, lift: 1.21)))

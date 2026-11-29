@@ -1,0 +1,1 @@
+(target: Unit("hvm:assembler"), shape: Cuboid(x: 10.0, y: 10.0, z: 6.0), model: Some((asset: "hvm:assembler_glb", scale: 8.876, yaw_deg: -90.0, lift: 4.048)))

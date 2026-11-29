@@ -1,0 +1,1 @@
+(target: Unit("hvm:hacker"), shape: Cuboid(x: 1.8, y: 1.8, z: 1.1), model: Some((asset: "hvm:hacker_glb", scale: 2.2753, yaw_deg: -90.0, lift: 1.135)))

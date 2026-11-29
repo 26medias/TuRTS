@@ -1,0 +1,1 @@
+(target: Unit("hvm:laser_air_defence"), shape: Cuboid(x: 4.4, y: 4.4, z: 2.6), model: Some((asset: "hvm:laser_air_defence_glb", scale: 4.6072, yaw_deg: -90.0, lift: 2.272)))
