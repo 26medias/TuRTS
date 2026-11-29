@@ -2960,6 +2960,122 @@ mod tests {
         );
     }
 
+    /// G3. A job that a `BlockStart` rule holds shows the state `supply_blocked`: the text of the mod
+    /// (`states`) or `Not enough`, then the resource. Red when the state is not mapped: the row has no state.
+    #[test]
+    fn a_supply_blocked_job_shows_not_enough_and_the_resource() {
+        let replica = Replica::new(20);
+        let content = ClientContent::default();
+        let (groups, bindings, alerts, guide, selection) =
+            (BTreeMap::new(), BTreeMap::new(), [], [], [1]);
+        let input = InputMapDef {
+            actions: vec![],
+            engine_overrides: vec![],
+        };
+        let record = turts_net_protocol::RateRecord {
+            done: 0,
+            total: 80,
+            per_tick: 0,
+            at_tick: 1,
+            state: turts_net_protocol::RecordState::SupplyBlocked("muster:food".into()),
+            charged: vec![],
+            held: false,
+            held_since_tick: 0,
+        };
+        let mut row = ItemData::default();
+        hud::set_work_state(
+            &mut row,
+            &record,
+            context(
+                &replica, &content, &selection, &groups, &alerts, &bindings, &input, &guide,
+            ),
+        );
+        assert_eq!(
+            row.get(ItemField::State),
+            Some(&serde_json::json!("Not enough: muster:food"))
+        );
+    }
+
+    /// G11. A recipe that `requires` a building shows disabled with the reason `Needs: <name>` until
+    /// the owner has a finished one; a building of another slot does not count. Red when
+    /// `missing_requirement` is not read: the entry is enabled and the reason is empty.
+    #[test]
+    fn build_menu_disables_a_recipe_that_requires_a_building_the_owner_lacks() {
+        let mut replica = Replica::new(20);
+        replica.units.insert(6, unit("muster:producer", 1));
+        replica.economy.balances.push(BalanceState {
+            resource: "muster:ore".into(),
+            on_hand: 100,
+            reserved: 0,
+        });
+        let recipe_id = ContentId::parse("muster:scout_recipe").unwrap();
+        let producer_id = ContentId::parse("muster:producer").unwrap();
+        let armory_id = ContentId::parse("muster:armory").unwrap();
+        let mut content = ClientContent::default();
+        let mut producer = resolved_unit("muster:producer", None);
+        producer.producer = Some(turts_mod_api::ResolvedProducer {
+            when_short: Vec::new(),
+            recipes: vec![recipe_id.clone()],
+            queue_capacity: 3,
+            spawn_offsets: vec![],
+        });
+        content.catalog.units.insert(producer_id, producer);
+        let mut armory = resolved_unit("muster:armory", None);
+        armory.name = "Armory".into();
+        content.catalog.units.insert(armory_id.clone(), armory);
+        content.catalog.production.insert(
+            recipe_id.clone(),
+            ResolvedProduction {
+                requires: vec![armory_id],
+                id: recipe_id,
+                name: "Scout".into(),
+                output_unit: ContentId::parse("muster:scout").unwrap(),
+                duration_ms: 4_000,
+                costs: vec![],
+                payment: PaymentPolicy::ChargeOnQueue,
+                cancel_refunds: refunds(),
+            },
+        );
+        let selection = [6];
+        let (groups, bindings, alerts, guide) = (BTreeMap::new(), BTreeMap::new(), [], []);
+        let input = InputMapDef {
+            actions: vec![],
+            engine_overrides: vec![],
+        };
+        let read = |replica: &Replica| {
+            read_source(
+                &Source::BuildMenu,
+                context(
+                    replica, &content, &selection, &groups, &alerts, &bindings, &input, &guide,
+                ),
+            )
+            .items
+        };
+        let rows = read(&replica);
+        assert_eq!(
+            rows[0].get(ItemField::Enabled),
+            Some(&serde_json::json!(false))
+        );
+        assert_eq!(
+            rows[0].get(ItemField::Reason),
+            Some(&serde_json::json!("Needs: Armory"))
+        );
+        // An armory of the other slot does not count.
+        replica.units.insert(7, unit("muster:armory", 2));
+        assert_eq!(
+            read(&replica)[0].get(ItemField::Enabled),
+            Some(&serde_json::json!(false))
+        );
+        // An own, finished armory turns the entry on.
+        replica.units.insert(8, unit("muster:armory", 1));
+        let rows = read(&replica);
+        assert_eq!(
+            rows[0].get(ItemField::Enabled),
+            Some(&serde_json::json!(true))
+        );
+        assert_eq!(rows[0].get(ItemField::Reason), Some(&serde_json::json!("")));
+    }
+
     #[test]
     fn build_menu_reports_reserved_duplicate_costs_queue_capacity_and_missing_research() {
         let mut replica = Replica::new(20);
