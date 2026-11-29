@@ -1,0 +1,1 @@
+(target: Unit("hvm:engineer_truck"), shape: Cuboid(x: 4.0, y: 4.0, z: 2.4), model: Some((asset: "hvm:engineer_truck_glb", scale: 4.2891, yaw_deg: -90.0, lift: 1.462)))

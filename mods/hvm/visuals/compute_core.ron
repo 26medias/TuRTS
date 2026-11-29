@@ -1,0 +1,1 @@
+(target: Unit("hvm:compute_core"), shape: Cuboid(x: 12.0, y: 12.0, z: 7.2), model: Some((asset: "hvm:compute_core_glb", scale: 9.9703, yaw_deg: -90.0, lift: 4.878)))

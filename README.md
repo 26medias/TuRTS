@@ -197,9 +197,11 @@ target/release/turts_client --server http://127.0.0.1:7000 --ws ws://127.0.0.1:7
 | `skirmish` | Older package; test and demo | The first playable skirmish. It stays as a test fixture. [Guide](mods/skirmish/README.md) |
 | `quarry_ridge`, `terrain_stockyard_ridge`, `quarry`, `terrain_stockyard`, `utility_yard` | Demo packages | Terrain work, and underground power lines (press U). [quarry](mods/quarry/README.md), [terrain_stockyard](mods/terrain_stockyard/README.md), [utility_yard](mods/utility_yard/README.md) |
 | `forge`, `base`, `stockyard`, `muster` | Demo packages | A factory with belts and a press; a harvester economy; timber only, for the public bot interface ([guide](mods/stockyard/README.md)); a larger development scene with an in-game guide (F1) |
+| `hvm` | Art package (working title: Humans against Machines) | The 41 models of the art session, with portraits, HUD images, cursors and ground textures. The unit stats are placeholders: a later lane writes the rules. It shows the engine fields of API 0.2.30 (model `yaw_deg`, `lift` and `attachments`, the clip `range`, the owner marker). [Guide](mods/hvm/README.md) |
+| `showcase_bots`, `showcase_combat`, `showcase_economy`, `showcase_factions`, `showcase_industry` | Showcase packages | One small package for each feature group of the API (bots, combat, economy, factions, industry). |
 | `acme`, `cedar`, `haul`, `visibility_probe` | Test packages | Used by the tests. |
 
-All 17 packages pack with the current `turts-pack`.
+All 23 packages pack with the current `turts-pack`.
 
 In the menu client the result screen, the failure screen and the lost-connection screen have a "Back to menu" button. It
 stops the local server and shows the menu again in the same window and process, so you can start another game.
@@ -222,7 +224,7 @@ script runs on the server only. Its design is
 
 Release 1 is the aim. The full project specification is the larger target:
 [RTS-Engine-Project-Specifications.md](RTS-Engine-Project-Specifications.md) (version 0.9). The engine API version is
-0.2.29 and the wire protocol version is 15 (`ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`,
+0.2.30 and the wire protocol version is 15 (`ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`,
 `NET_PROTOCOL_VERSION` in `crates/turts_net_protocol/src/lib.rs`).
 
 | Part of release 1 | State | What is in the code |

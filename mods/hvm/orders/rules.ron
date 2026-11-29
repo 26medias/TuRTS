@@ -1,0 +1,5 @@
+(queue_depth: 16, smart: [
+    (target: Ground, needs: Movement, order: "hvm:order_move"),
+    (target: ForeignUnitWeaponTarget, needs: Weapon, order: "hvm:order_attack"),
+    (target: Node, needs: Movement, order: "hvm:order_move"),
+])

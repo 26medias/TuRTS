@@ -216,3 +216,31 @@ fn a_status_marker_shows_above_the_unit_while_the_effect_lasts() {
         "no marker after the last tick"
     );
 }
+
+/// API 0.2.30 (`ModelDef.lift`) with API 0.2.26 (`MovementLayer::Air`): a model draws at the lift plus the
+/// flight height. The root of the unit sits at the flight height plus the lift of the placeholder shape
+/// (`sync_units`), and each model part adds `model_y_offset` (the model lift less the shape lift), so
+/// the lowest point of a model that is centred on its origin (-0.5 before the scale 6, `lift: 3`) is at
+/// 5.0 for the flyer and 0.0 for the walker. Red when the two heights do not add up (for example when
+/// the flight height replaces the lift, or the lift is added twice).
+#[test]
+fn a_model_with_lift_draws_at_the_lift_plus_the_flight_height() {
+    let mut app = app();
+    put_units(&mut app);
+    app.update();
+    let mut query = app.world_mut().query::<(&PresentedUnit, &Transform)>();
+    let roots: HashMap<u32, f32> = query
+        .iter(app.world())
+        .map(|(unit, transform)| (unit.0, transform.translation.y))
+        .collect();
+    let shape_lift = turts_client::render::mesh_lift(&Shape::Capsule {
+        radius: 0.3,
+        height: 1.8,
+    });
+    let (scale, lift, lowest) = (6.0_f32, 3.0_f32, -0.5_f32);
+    let base = |unit: u32| {
+        roots[&unit] + turts_client::models::model_y_offset(lift, shape_lift) + lowest * scale
+    };
+    assert!((base(1) - 0.0).abs() < 1e-5, "walker base {}", base(1));
+    assert!((base(2) - 5.0).abs() < 1e-5, "flyer base {}", base(2));
+}

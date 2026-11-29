@@ -1,0 +1,1 @@
+(target: Unit("hvm:belt_segment"), shape: Cuboid(x: 4.0, y: 4.0, z: 2.4), model: Some((asset: "hvm:belt_segment_glb", scale: 4.0051, yaw_deg: -90.0, lift: 1.482)))

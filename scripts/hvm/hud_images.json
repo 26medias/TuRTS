@@ -1,0 +1,809 @@
+[
+ {
+  "id": "icon_order_move",
+  "file": "assets/hud/orders/order_move.png",
+  "src": "orders/order_move.png",
+  "purpose": "order icon: move",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_stop",
+  "file": "assets/hud/orders/order_stop.png",
+  "src": "orders/order_stop.png",
+  "purpose": "order icon: stop",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_attack",
+  "file": "assets/hud/orders/order_attack.png",
+  "src": "orders/order_attack.png",
+  "purpose": "order icon: attack",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_attack_move",
+  "file": "assets/hud/orders/order_attack_move.png",
+  "src": "orders/order_attack_move.png",
+  "purpose": "order icon: attack move",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_hold",
+  "file": "assets/hud/orders/order_hold.png",
+  "src": "orders/order_hold.png",
+  "purpose": "order icon: hold",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_gather",
+  "file": "assets/hud/orders/order_gather.png",
+  "src": "orders/order_gather.png",
+  "purpose": "order icon: gather",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_rally",
+  "file": "assets/hud/orders/order_rally.png",
+  "src": "orders/order_rally.png",
+  "purpose": "order icon: rally",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_cancel",
+  "file": "assets/hud/orders/order_cancel.png",
+  "src": "orders/order_cancel.png",
+  "purpose": "order icon: cancel",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_repair",
+  "file": "assets/hud/orders/order_repair.png",
+  "src": "orders/order_repair.png",
+  "purpose": "order icon: repair",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_build",
+  "file": "assets/hud/orders/order_build.png",
+  "src": "orders/order_build.png",
+  "purpose": "order icon: build",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_surrender",
+  "file": "assets/hud/orders/order_surrender.png",
+  "src": "orders/order_surrender.png",
+  "purpose": "order icon: surrender",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_hack",
+  "file": "assets/hud/orders/order_hack.png",
+  "src": "orders/order_hack.png",
+  "purpose": "order icon: hack",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_stun",
+  "file": "assets/hud/orders/order_stun.png",
+  "src": "orders/order_stun.png",
+  "purpose": "order icon: stun",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_survey",
+  "file": "assets/hud/orders/order_survey.png",
+  "src": "orders/order_survey.png",
+  "purpose": "order icon: survey",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_dig",
+  "file": "assets/hud/orders/order_dig.png",
+  "src": "orders/order_dig.png",
+  "purpose": "order icon: dig",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_fill",
+  "file": "assets/hud/orders/order_fill.png",
+  "src": "orders/order_fill.png",
+  "purpose": "order icon: fill",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "icon_order_lay_belt",
+  "file": "assets/hud/orders/order_lay_belt.png",
+  "src": "orders/order_lay_belt.png",
+  "purpose": "order icon: lay belt",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "order icon"
+ },
+ {
+  "id": "res_human_food_64",
+  "file": "assets/hud/resources/res_human_food_64.png",
+  "src": "resources/res_human_food_64.png",
+  "purpose": "resource icon: human food",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_human_food_32",
+  "file": "assets/hud/resources/res_human_food_32.png",
+  "src": "resources/res_human_food_32.png",
+  "purpose": "resource icon: human food",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_human_fuel_64",
+  "file": "assets/hud/resources/res_human_fuel_64.png",
+  "src": "resources/res_human_fuel_64.png",
+  "purpose": "resource icon: human fuel",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_human_fuel_32",
+  "file": "assets/hud/resources/res_human_fuel_32.png",
+  "src": "resources/res_human_fuel_32.png",
+  "purpose": "resource icon: human fuel",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_human_fissionables_64",
+  "file": "assets/hud/resources/res_human_fissionables_64.png",
+  "src": "resources/res_human_fissionables_64.png",
+  "purpose": "resource icon: human fissionables",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_human_fissionables_32",
+  "file": "assets/hud/resources/res_human_fissionables_32.png",
+  "src": "resources/res_human_fissionables_32.png",
+  "purpose": "resource icon: human fissionables",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_human_metals_64",
+  "file": "assets/hud/resources/res_human_metals_64.png",
+  "src": "resources/res_human_metals_64.png",
+  "purpose": "resource icon: human metals",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_human_metals_32",
+  "file": "assets/hud/resources/res_human_metals_32.png",
+  "src": "resources/res_human_metals_32.png",
+  "purpose": "resource icon: human metals",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_machine_metals_64",
+  "file": "assets/hud/resources/res_machine_metals_64.png",
+  "src": "resources/res_machine_metals_64.png",
+  "purpose": "resource icon: machine metals",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_machine_metals_32",
+  "file": "assets/hud/resources/res_machine_metals_32.png",
+  "src": "resources/res_machine_metals_32.png",
+  "purpose": "resource icon: machine metals",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_machine_lithium_64",
+  "file": "assets/hud/resources/res_machine_lithium_64.png",
+  "src": "resources/res_machine_lithium_64.png",
+  "purpose": "resource icon: machine lithium",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_machine_lithium_32",
+  "file": "assets/hud/resources/res_machine_lithium_32.png",
+  "src": "resources/res_machine_lithium_32.png",
+  "purpose": "resource icon: machine lithium",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_machine_energy_64",
+  "file": "assets/hud/resources/res_machine_energy_64.png",
+  "src": "resources/res_machine_energy_64.png",
+  "purpose": "resource icon: machine energy",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_machine_energy_32",
+  "file": "assets/hud/resources/res_machine_energy_32.png",
+  "src": "resources/res_machine_energy_32.png",
+  "purpose": "resource icon: machine energy",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_machine_compute_64",
+  "file": "assets/hud/resources/res_machine_compute_64.png",
+  "src": "resources/res_machine_compute_64.png",
+  "purpose": "resource icon: machine compute",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "res_machine_compute_32",
+  "file": "assets/hud/resources/res_machine_compute_32.png",
+  "src": "resources/res_machine_compute_32.png",
+  "purpose": "resource icon: machine compute",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "resource icon"
+ },
+ {
+  "id": "cursor_default",
+  "file": "assets/hud/cursors/cursor_default.png",
+  "src": "cursors/cursor_default.png",
+  "purpose": "pointer: default",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_default_64",
+  "file": "assets/hud/cursors/cursor_default_64.png",
+  "src": "cursors/cursor_default_64.png",
+  "purpose": "pointer: default, double size",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_move",
+  "file": "assets/hud/cursors/cursor_move.png",
+  "src": "cursors/cursor_move.png",
+  "purpose": "pointer: move",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_move_64",
+  "file": "assets/hud/cursors/cursor_move_64.png",
+  "src": "cursors/cursor_move_64.png",
+  "purpose": "pointer: move, double size",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_attack",
+  "file": "assets/hud/cursors/cursor_attack.png",
+  "src": "cursors/cursor_attack.png",
+  "purpose": "pointer: attack",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_attack_64",
+  "file": "assets/hud/cursors/cursor_attack_64.png",
+  "src": "cursors/cursor_attack_64.png",
+  "purpose": "pointer: attack, double size",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_gather",
+  "file": "assets/hud/cursors/cursor_gather.png",
+  "src": "cursors/cursor_gather.png",
+  "purpose": "pointer: gather",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_gather_64",
+  "file": "assets/hud/cursors/cursor_gather_64.png",
+  "src": "cursors/cursor_gather_64.png",
+  "purpose": "pointer: gather, double size",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_rally",
+  "file": "assets/hud/cursors/cursor_rally.png",
+  "src": "cursors/cursor_rally.png",
+  "purpose": "pointer: rally",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_rally_64",
+  "file": "assets/hud/cursors/cursor_rally_64.png",
+  "src": "cursors/cursor_rally_64.png",
+  "purpose": "pointer: rally, double size",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_place",
+  "file": "assets/hud/cursors/cursor_place.png",
+  "src": "cursors/cursor_place.png",
+  "purpose": "pointer: place",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_place_64",
+  "file": "assets/hud/cursors/cursor_place_64.png",
+  "src": "cursors/cursor_place_64.png",
+  "purpose": "pointer: place, double size",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_repair",
+  "file": "assets/hud/cursors/cursor_repair.png",
+  "src": "cursors/cursor_repair.png",
+  "purpose": "pointer: repair",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_repair_64",
+  "file": "assets/hud/cursors/cursor_repair_64.png",
+  "src": "cursors/cursor_repair_64.png",
+  "purpose": "pointer: repair, double size",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_invalid",
+  "file": "assets/hud/cursors/cursor_invalid.png",
+  "src": "cursors/cursor_invalid.png",
+  "purpose": "pointer: invalid",
+  "size": [
+   32,
+   32
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cursor_invalid_64",
+  "file": "assets/hud/cursors/cursor_invalid_64.png",
+  "src": "cursors/cursor_invalid_64.png",
+  "purpose": "pointer: invalid, double size",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "pointer",
+  "hotspot": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "skin_panel",
+  "file": "assets/hud/skin/panel_b28.png",
+  "src": "skin/panel_b28.png",
+  "purpose": "nine-slice: panel",
+  "size": [
+   128,
+   128
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   28,
+   28,
+   28,
+   28
+  ]
+ },
+ {
+  "id": "skin_panel_small",
+  "file": "assets/hud/skin/panel_small_b14.png",
+  "src": "skin/panel_small_b14.png",
+  "purpose": "nine-slice: panel, for small widgets",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   14,
+   14,
+   14,
+   14
+  ]
+ },
+ {
+  "id": "skin_tooltip",
+  "file": "assets/hud/skin/tooltip_b14.png",
+  "src": "skin/tooltip_b14.png",
+  "purpose": "nine-slice: tooltip",
+  "size": [
+   128,
+   128
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   14,
+   14,
+   14,
+   14
+  ]
+ },
+ {
+  "id": "skin_tooltip_small",
+  "file": "assets/hud/skin/tooltip_small_b7.png",
+  "src": "skin/tooltip_small_b7.png",
+  "purpose": "nine-slice: tooltip, for small widgets",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   7,
+   7,
+   7,
+   7
+  ]
+ },
+ {
+  "id": "skin_button_normal",
+  "file": "assets/hud/skin/button_normal_b20.png",
+  "src": "skin/button_normal_b20.png",
+  "purpose": "nine-slice: button normal",
+  "size": [
+   128,
+   128
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   20,
+   20,
+   20,
+   20
+  ]
+ },
+ {
+  "id": "skin_button_normal_small",
+  "file": "assets/hud/skin/button_normal_small_b10.png",
+  "src": "skin/button_normal_small_b10.png",
+  "purpose": "nine-slice: button normal, for small widgets",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   10,
+   10,
+   10,
+   10
+  ]
+ },
+ {
+  "id": "skin_button_hover",
+  "file": "assets/hud/skin/button_hover_b20.png",
+  "src": "skin/button_hover_b20.png",
+  "purpose": "nine-slice: button hover",
+  "size": [
+   128,
+   128
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   20,
+   20,
+   20,
+   20
+  ]
+ },
+ {
+  "id": "skin_button_hover_small",
+  "file": "assets/hud/skin/button_hover_small_b10.png",
+  "src": "skin/button_hover_small_b10.png",
+  "purpose": "nine-slice: button hover, for small widgets",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   10,
+   10,
+   10,
+   10
+  ]
+ },
+ {
+  "id": "skin_button_pressed",
+  "file": "assets/hud/skin/button_pressed_b20.png",
+  "src": "skin/button_pressed_b20.png",
+  "purpose": "nine-slice: button pressed",
+  "size": [
+   128,
+   128
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   20,
+   20,
+   20,
+   20
+  ]
+ },
+ {
+  "id": "skin_button_pressed_small",
+  "file": "assets/hud/skin/button_pressed_small_b10.png",
+  "src": "skin/button_pressed_small_b10.png",
+  "purpose": "nine-slice: button pressed, for small widgets",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   10,
+   10,
+   10,
+   10
+  ]
+ },
+ {
+  "id": "skin_button_disabled",
+  "file": "assets/hud/skin/button_disabled_b20.png",
+  "src": "skin/button_disabled_b20.png",
+  "purpose": "nine-slice: button disabled",
+  "size": [
+   128,
+   128
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   20,
+   20,
+   20,
+   20
+  ]
+ },
+ {
+  "id": "skin_button_disabled_small",
+  "file": "assets/hud/skin/button_disabled_small_b10.png",
+  "src": "skin/button_disabled_small_b10.png",
+  "purpose": "nine-slice: button disabled, for small widgets",
+  "size": [
+   64,
+   64
+  ],
+  "kind": "nine-slice",
+  "nine_slice": [
+   10,
+   10,
+   10,
+   10
+  ]
+ }
+]

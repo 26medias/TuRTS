@@ -1,0 +1,1 @@
+(target: Unit("hvm:battle_tank"), shape: Cuboid(x: 4.4, y: 4.4, z: 2.6), model: Some((asset: "hvm:battle_tank_glb", scale: 4.479, yaw_deg: -90.0, lift: 1.334)))

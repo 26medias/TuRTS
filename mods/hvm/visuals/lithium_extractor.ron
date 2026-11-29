@@ -1,0 +1,1 @@
+(target: Unit("hvm:lithium_extractor"), shape: Cuboid(x: 9.0, y: 9.0, z: 5.4), model: Some((asset: "hvm:lithium_extractor_glb", scale: 7.9118, yaw_deg: -90.0, lift: 3.531)))

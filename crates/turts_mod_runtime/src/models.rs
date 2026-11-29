@@ -99,6 +99,15 @@ pub fn inspect_glb(package: &str, file: &str, bytes: &[u8]) -> Result<ModelInfo,
         ) {
             return Err(fail("images", "image bytes must be PNG or JPEG".into()));
         }
+        if format == Some(image::ImageFormat::Png)
+            && crate::asset_headers::png_header(data).is_some_and(|header| header.bit_depth > 8)
+        {
+            return Err(fail(
+                "images",
+                "PNG texture has more than 8 bits for each channel; the browser cannot show it"
+                    .into(),
+            ));
+        }
         let (w, h) = reader
             .into_dimensions()
             .map_err(|e| fail("images", e.to_string()))?;
@@ -722,6 +731,88 @@ pub fn validate_models(archive: &PackageArchive) -> Result<Vec<String>, ModError
     }
     Ok(warnings)
 }
+/// API 0.2.30: the attachments of a model. A model asset, a bone of the model, finite numbers.
+fn validate_attachments(
+    package: &str,
+    file: &str,
+    model: &ModelDef,
+    models: &BTreeMap<String, ModelInfo>,
+) -> Result<(), ModError> {
+    if model.attachments.is_empty() {
+        return Ok(());
+    }
+    if model.attachments.len() > 8 {
+        return Err(error(
+            package,
+            file,
+            "model.attachments",
+            "a model has at most 8 attachments",
+        ));
+    }
+    let local = |asset: &str| {
+        asset
+            .strip_prefix(&format!("{package}:"))
+            .unwrap_or(asset)
+            .to_owned()
+    };
+    let body = models.get(&local(&model.asset));
+    if model.animations.is_none() || body.is_none_or(|info| info.clips.is_empty()) {
+        return Err(error(
+            package,
+            file,
+            "model.attachments",
+            "attachments need an animated model: the model has no clips or the visual has no `animations`",
+        ));
+    }
+    for attachment in &model.attachments {
+        let info = models.get(&local(&attachment.asset)).ok_or_else(|| {
+            error(
+                package,
+                file,
+                "model.attachments.asset",
+                format!("unknown model asset `{}`", attachment.asset),
+            )
+        })?;
+        if !info.clips.is_empty() {
+            return Err(error(
+                package,
+                file,
+                "model.attachments.asset",
+                format!(
+                    "`{}` has clips; an attachment is a static model",
+                    attachment.asset
+                ),
+            ));
+        }
+        check_name(
+            package,
+            file,
+            "model.attachments.bone",
+            &Some(attachment.bone.clone()),
+            &body.map(|info| info.nodes.clone()).unwrap_or_default(),
+        )?;
+        let numbers = [
+            attachment.offset.0,
+            attachment.offset.1,
+            attachment.offset.2,
+            attachment.rotation_deg.0,
+            attachment.rotation_deg.1,
+            attachment.rotation_deg.2,
+        ];
+        if numbers.iter().any(|v| !v.is_finite())
+            || !attachment.scale.is_finite()
+            || attachment.scale <= 0.0
+        {
+            return Err(error(
+                package,
+                file,
+                "model.attachments",
+                "offset and rotation_deg must be finite; scale must be finite and positive",
+            ));
+        }
+    }
+    Ok(())
+}
 fn validate_visual_model(
     package: &str,
     file: &str,
@@ -738,6 +829,23 @@ fn validate_visual_model(
             "scale must be finite and positive",
         ));
     }
+    if !model.yaw_deg.is_finite() || !(-360.0..=360.0).contains(&model.yaw_deg) {
+        return Err(error(
+            package,
+            file,
+            "model.yaw_deg",
+            "yaw_deg must be finite and between -360 and 360",
+        ));
+    }
+    if !model.lift.is_finite() || model.lift.abs() > 1000.0 {
+        return Err(error(
+            package,
+            file,
+            "model.lift",
+            "lift must be finite and within 1000 m",
+        ));
+    }
+    validate_attachments(package, file, model, models)?;
     let mut threshold = 1.0;
     let mut triangles = usize::MAX;
     for (level, asset, below) in std::iter::once((0, model.asset.as_str(), None)).chain(
@@ -825,6 +933,16 @@ fn validate_visual_model(
                         &settings.hold,
                         &info.clips,
                     )?;
+                    if settings.range.is_some_and(|(from, to)| {
+                        !from.is_finite() || !to.is_finite() || from < 0.0 || to <= from
+                    }) {
+                        return Err(error(
+                            package,
+                            file,
+                            &format!("model.animations.{action}.range"),
+                            "range must be two finite seconds, the first at least 0 and below the second",
+                        ));
+                    }
                     if settings.stride.is_some_and(|v| !v.is_finite() || v <= 0.0)
                         || settings
                             .fire_at
@@ -858,12 +976,15 @@ fn validate_visual_model(
         if ratio > 1.2 {
             warnings.push(format!("{package}/{file}: model.bounds: LOD {level} radius is {ratio:.3} times the footprint"));
         }
-        if (min[1] * model.scale).abs() > 0.05 {
+        if (min[1] * model.scale + model.lift).abs() > 0.05 {
             return Err(error(
                 package,
                 file,
                 "model.pivot",
-                format!("LOD {level} lowest scaled point must be within 0.05 of ground"),
+                format!(
+                    "LOD {level} lowest scaled point must be within 0.05 of ground; `lift` moves the model up (it is {})",
+                    model.lift
+                ),
             ));
         }
         if level == 0 && info.triangles > 20_000 && model.lods.is_empty() {

@@ -102,6 +102,8 @@ pub struct UnitAnimation {
     pub quality: Quality,
     pub visible: bool,
     pub yaw_offset: f32,
+    /// `ModelDef.yaw_deg` in radians: the model turn under the unit facing (API 0.2.30).
+    pub base_yaw: f32,
     phase: f32,
     pending_time: f32,
 }
@@ -116,6 +118,26 @@ pub struct BodySerial(pub u64);
 
 pub type GpuChildren = Vec<(Entity, AssetId<Mesh>, bevy::asset::UntypedAssetId)>;
 
+/// A static model fixed to a bone of a rig (`ModelDef.attachments`, API 0.2.30). `transform` is the
+/// attachment in the space of the bone; each part has its own transform in the attached model.
+pub(crate) struct RigAttachment {
+    pub bone: String,
+    pub transform: Transform,
+    pub parts: Vec<(
+        Handle<Mesh>,
+        Handle<crate::fx::flash::ModelMaterial>,
+        Transform,
+    )>,
+}
+
+/// The pose of the model under its unit: the turn about the vertical axis in degrees and the lift in
+/// metres (`ModelDef.yaw_deg`, `ModelDef.lift`, API 0.2.30).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RigPose {
+    pub yaw_deg: f32,
+    pub lift: f32,
+}
+
 /// Build the same named hierarchy and skin links as the glTF loader, with shared render assets.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_rig(
@@ -125,6 +147,8 @@ pub(crate) fn spawn_rig(
     flash_unit: Option<u32>,
     pos: Vec2,
     lift: f32,
+    pose: RigPose,
+    attachments: &[RigAttachment],
     scale: f32,
     gltf: &Gltf,
     asset: AssetId<Gltf>,
@@ -176,7 +200,9 @@ pub(crate) fn spawn_rig(
     let primitives = library.meshes.get(&asset)?;
     let player = commands
         .spawn((
-            Transform::from_xyz(0., -lift, 0.).with_scale(Vec3::splat(scale)),
+            Transform::from_xyz(0., crate::models::model_y_offset(pose.lift, lift), 0.)
+                .with_rotation(Quat::from_rotation_y(pose.yaw_deg.to_radians()))
+                .with_scale(Vec3::splat(scale)),
             Visibility::default(),
             ChildOf(root),
             AnimationPlayer::default(),
@@ -291,7 +317,29 @@ pub(crate) fn spawn_rig(
             gpu.push((child.id(), primitive.mesh.id(), material.id().untyped()));
         }
     }
+    for attachment in attachments {
+        let Some(bone) = source.nodes().find_map(|node| {
+            let data = nodes.get(&gltf.nodes[node.index()])?;
+            (data.name == attachment.bone).then(|| entities[&node.index()])
+        }) else {
+            continue;
+        };
+        for (mesh, material, part) in &attachment.parts {
+            let mut child = commands.spawn((
+                bevy::mesh::MeshTag::new(0),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                attachment.transform.mul_transform(*part),
+                ChildOf(bone),
+            ));
+            if let Some(unit) = flash_unit {
+                child.insert(crate::fx::flash::ModelFlash(unit));
+            }
+            gpu.push((child.id(), mesh.id(), material.id().untyped()));
+        }
+    }
     commands.entity(root).insert(UnitAnimation {
+        base_yaw: pose.yaw_deg.to_radians(),
         player,
         pose_nodes: (0..gltf.nodes.len()).map(|i| entities[&i]).collect(),
         bind_pose: gltf
@@ -314,6 +362,24 @@ pub(crate) fn spawn_rig(
         pending_time: 0.,
     });
     Some((player, gpu))
+}
+
+/// The part of a clip that plays: its first second and its length. `range` (API 0.2.30) picks a part
+/// of the clip; an absent or empty range plays the whole clip.
+pub(crate) fn clip_part(
+    settings: Option<&turts_mod_api::AnimationClipSettings>,
+    duration: f32,
+) -> (f32, f32) {
+    let Some((from, to)) = settings.and_then(|s| s.range) else {
+        return (0., duration);
+    };
+    let from = from.clamp(0., duration);
+    let to = to.clamp(from, duration);
+    if to - from <= 0.001 {
+        (0., duration)
+    } else {
+        (from, to - from)
+    }
 }
 
 /// Unit movement is inferred from shown displacement, so blocked units do not walk in place.
@@ -394,7 +460,7 @@ pub fn animate_units(
             rig.current = None;
             rig.yaw_offset = 0.;
             if let Ok(mut transform) = transforms.get_mut(rig.player) {
-                transform.rotation = Quat::IDENTITY;
+                transform.rotation = Quat::from_rotation_y(rig.base_yaw);
             }
             for (node, rest) in rig.pose_nodes.iter().zip(&rig.bind_pose) {
                 if let Ok(mut transform) = transforms.get_mut(*node) {
@@ -422,7 +488,13 @@ pub fn animate_units(
         } else {
             0.
         };
-        let rotation = Quat::from_rotation_y(rig.yaw_offset);
+        // The range belongs to the clip of the entry. A hold clip of another name plays whole.
+        let (part_start, part_len) = if name == entry.clip() {
+            clip_part(settings, clip.duration)
+        } else {
+            (0., clip.duration)
+        };
+        let rotation = Quat::from_rotation_y(rig.base_yaw + rig.yaw_offset);
         if let Ok(mut transform) = transforms.get_mut(rig.player)
             && transform.rotation != rotation
         {
@@ -433,13 +505,16 @@ pub fn animate_units(
             let active = transitions.play(&mut player, clip.node, Duration::from_secs_f32(0.15));
             if !rig.dead && !(fired || rig.shot_left > 0.) {
                 active.repeat();
-                active.seek_to(rig.phase * clip.duration);
+                active.seek_to(part_start + rig.phase * part_len);
+            } else if rig.dead {
+                active.seek_to(part_start);
             }
             if fired {
-                let release = settings.and_then(|s| s.fire_at).unwrap_or(0.) * clip.duration;
-                let start = (release - 0.05).max(0.);
+                let release =
+                    part_start + settings.and_then(|s| s.fire_at).unwrap_or(0.) * part_len;
+                let start = (release - 0.05).max(part_start);
                 active.seek_to(start);
-                rig.shot_left = (clip.duration - start).max(0.001);
+                rig.shot_left = (part_start + part_len - start).max(0.001);
             }
             rig.current = Some(name);
         }
@@ -468,13 +543,14 @@ pub fn animate_units(
                 && !attacking
                 && settings.and_then(|s| s.stride).is_some()
             {
-                active.seek_to(((rig.phase + rig.distance_loops) % 1.) * clip.duration);
+                active.seek_to(part_start + ((rig.phase + rig.distance_loops) % 1.) * part_len);
             } else if visible && rig.pending_time >= cadence {
                 let next = active.seek_time() + rig.pending_time;
+                let end = part_start + part_len;
                 active.seek_to(if rig.dead || rig.shot_left > 0. {
-                    next.min((clip.duration - f32::EPSILON * clip.duration.max(1.)).max(0.))
+                    next.min((end - f32::EPSILON * end.max(1.)).max(0.))
                 } else {
-                    next % clip.duration.max(0.001)
+                    part_start + (next - part_start).rem_euclid(part_len.max(0.001))
                 });
             }
         }
@@ -568,6 +644,7 @@ mod tests {
                     quality: Quality::High,
                     visible: true,
                     yaw_offset: 0.,
+                    base_yaw: 0.,
                     phase: 0.,
                     pending_time: 0.,
                 },
@@ -607,6 +684,97 @@ mod tests {
                 },
             );
         app.update();
+    }
+    /// API 0.2.30. Red when `range` is ignored (the whole clip plays) or not clamped to the clip.
+    #[test]
+    fn a_clip_range_picks_a_part_of_the_clip() {
+        let ranged: turts_mod_api::AnimationClipSettings =
+            ron::from_str(r#"(clip: "Shoot", range: Some((1.0, 3.0)))"#).unwrap();
+        assert_eq!(clip_part(Some(&ranged), 9.0), (1.0, 2.0));
+        assert_eq!(clip_part(None, 9.0), (0.0, 9.0));
+        let late: turts_mod_api::AnimationClipSettings =
+            ron::from_str(r#"(clip: "Shoot", range: Some((8.0, 20.0)))"#).unwrap();
+        assert_eq!(
+            clip_part(Some(&late), 9.0),
+            (8.0, 1.0),
+            "the end is the end of the clip"
+        );
+        let empty: turts_mod_api::AnimationClipSettings =
+            ron::from_str(r#"(clip: "Shoot", range: Some((9.0, 12.0)))"#).unwrap();
+        assert_eq!(
+            clip_part(Some(&empty), 9.0),
+            (0.0, 9.0),
+            "an empty part plays the clip"
+        );
+    }
+    /// API 0.2.30. Red when the attack clip is played from its start or to its end, not inside the
+    /// range: the shot starts at `range.0 + fire_at * length - 0.05` and ends at `range.1`.
+    #[test]
+    fn a_ranged_attack_plays_only_its_part() {
+        let (mut app, root, player) = fixture();
+        app.world_mut()
+            .entity_mut(root)
+            .get_mut::<UnitAnimation>()
+            .unwrap()
+            .mapping = ron::from_str::<ModelAnimations>(
+            r#"(idle: Some((clip: "Idle")),attack: Some((clip: "Shoot", fire_at: Some(0.5), range: Some((0.2, 0.6)))))"#,
+        )
+        .unwrap();
+        app.world_mut()
+            .resource_mut::<VisualEvents>()
+            .fired
+            .insert(1);
+        step(&mut app, 0., 0.016, Activity::Attacking);
+        let rig = app.world().get::<UnitAnimation>(root).unwrap();
+        let time = app
+            .world()
+            .get::<AnimationPlayer>(player)
+            .unwrap()
+            .animation(rig.clips.clips["Shoot"].node)
+            .unwrap()
+            .seek_time();
+        assert!(
+            (time - 0.35).abs() <= 0.03,
+            "start 0.2 + 0.5 * 0.4 - 0.05, got {time}"
+        );
+        assert!(
+            (rig.shot_left - (0.6 - 0.35 - 0.016)).abs() < 0.01,
+            "the shot ends at 0.6 s of the clip: {}",
+            rig.shot_left
+        );
+    }
+    /// API 0.2.30. Red when the hold clip, which has the name of the attack clip, plays outside the
+    /// range of the attack: between two shots the pose must stay inside the range.
+    #[test]
+    fn a_hold_clip_of_the_same_name_loops_inside_the_range() {
+        let (mut app, root, player) = fixture();
+        app.world_mut()
+            .entity_mut(root)
+            .get_mut::<UnitAnimation>()
+            .unwrap()
+            .mapping = ron::from_str::<ModelAnimations>(
+            r#"(idle: Some((clip: "Idle")),attack: Some((clip: "Shoot", fire_at: Some(0.5), range: Some((0.2, 0.6)), hold: Some("Shoot"))))"#,
+        )
+        .unwrap();
+        for _ in 0..200 {
+            step(&mut app, 0., 0.016, Activity::Attacking);
+            let rig = app.world().get::<UnitAnimation>(root).unwrap();
+            let Some(active) = app
+                .world()
+                .get::<AnimationPlayer>(player)
+                .unwrap()
+                .animation(rig.clips.clips["Shoot"].node)
+            else {
+                continue;
+            };
+            let time = active.seek_time();
+            assert!(
+                (0.2 - 1e-3..=0.6 + 1e-3).contains(&time),
+                "time {time} left the range"
+            );
+        }
+        let rig = app.world().get::<UnitAnimation>(root).unwrap();
+        assert_eq!(rig.current.as_deref(), Some("Shoot"), "the hold clip plays");
     }
     /// A terrain order reads `Gathering` for its whole life. The operator's case (2026-11-26): units that waited out
     /// of reach played the dig clip.
@@ -1111,6 +1279,7 @@ mod crowd_tests {
                 quality: Quality::High,
                 visible: true,
                 yaw_offset: 0.,
+                base_yaw: 0.,
                 phase: 0.,
                 pending_time: 0.,
             });

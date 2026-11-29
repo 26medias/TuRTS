@@ -205,6 +205,41 @@ pub fn select_lod(
     }
     level
 }
+/// Place a static model part: scale it, turn it about the vertical axis (`yaw_deg`), then raise it
+/// (`lift`, in metres after the scale). API 0.2.30.
+pub(crate) fn placed_transform(node: Transform, scale: f32, yaw_deg: f32, lift: f32) -> Transform {
+    let turn = Quat::from_rotation_y(yaw_deg.to_radians());
+    Transform {
+        translation: turn * (node.translation * scale) + Vec3::Y * lift,
+        rotation: turn * node.rotation,
+        scale: node.scale * scale,
+    }
+}
+/// The height of a model part over the root of its unit, in metres. The root of a unit sits at
+/// the ground, plus the flight height of an `Air` unit (API 0.2.26), plus the lift of the
+/// placeholder shape (`mesh_lift`, which the model does not use); the model adds its own `lift`
+/// (API 0.2.30). So the model stands at the ground plus the flight height plus `lift`.
+pub fn model_y_offset(model_lift: f32, mesh_lift: f32) -> f32 {
+    model_lift - mesh_lift
+}
+/// The transform of an attachment in the space of its bone: offset, then rotation in degrees (X, Y,
+/// Z), then scale. API 0.2.30.
+pub(crate) fn attachment_transform(attachment: &turts_mod_api::ModelAttachment) -> Transform {
+    Transform {
+        translation: Vec3::new(
+            attachment.offset.0,
+            attachment.offset.1,
+            attachment.offset.2,
+        ),
+        rotation: Quat::from_euler(
+            EulerRot::XYZ,
+            attachment.rotation_deg.0.to_radians(),
+            attachment.rotation_deg.1.to_radians(),
+            attachment.rotation_deg.2.to_radians(),
+        ),
+        scale: Vec3::splat(attachment.scale),
+    }
+}
 /// Rate-limited visual yaw (+Z forward), independent of server movement and combat.
 pub fn turn_toward(yaw: f32, direction: Vec2, dt: f32) -> f32 {
     if direction.length_squared() < 1e-8 {
@@ -233,7 +268,9 @@ fn limited_texture(
     let limit = quality.texture_limit();
     if source.width() <= limit && source.height() <= limit {
         let mut result = source.clone();
-        result.asset_usage = bevy::asset::RenderAssetUsages::default();
+        // The render copy keeps no CPU data: with the default usage each model texture was held twice
+        // in the browser memory (the glTF original and this copy; 41 textures of 2048 by 2048 made 1.9 GB).
+        result.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
         let result = images.add(result);
         cache.insert((handle.id(), quality), result.clone());
         return result;
@@ -245,13 +282,66 @@ fn limited_texture(
     let mut result = Image::from_dynamic(
         scaled,
         source.texture_descriptor.format.is_srgb(),
-        bevy::asset::RenderAssetUsages::default(),
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
     );
     result.sampler = source.sampler.clone();
     let result = images.add(result);
     cache.insert((handle.id(), quality), result.clone());
     result
 }
+
+/// The shared render material of one glTF material, for one owner slot and one quality. The cache is
+/// `ModelState::materials`, so a model part and an attachment of the same file share it.
+#[allow(clippy::too_many_arguments)]
+fn model_material(
+    state: &mut ModelState,
+    sources: &ModelSources,
+    material_assets: &Assets<StandardMaterial>,
+    model_materials: &mut Assets<crate::fx::flash::ModelMaterial>,
+    images: &mut Assets<Image>,
+    source: &Handle<GltfMaterial>,
+    slot: Option<u8>,
+    quality: Quality,
+) -> Handle<crate::fx::flash::ModelMaterial> {
+    let key = (source.id(), slot, quality);
+    if let Some(handle) = state.materials.get(&key) {
+        return handle.clone();
+    }
+    let raw = sources.materials.get(source).cloned().unwrap_or_default();
+    let mut material = bevy::pbr::gltf::standard_material_from_gltf_material(&raw);
+    if let Some(slot) = slot
+        .and_then(|slot| {
+            sources.palette.0.get(crate::palette::owner_palette_index(
+                slot,
+                sources.palette.0.len(),
+            ))
+        })
+        .and_then(|h| material_assets.get(h))
+    {
+        material.base_color = slot.base_color;
+    }
+    for texture in [
+        &mut material.base_color_texture,
+        &mut material.normal_map_texture,
+        &mut material.metallic_roughness_texture,
+        &mut material.occlusion_texture,
+        &mut material.emissive_texture,
+    ] {
+        if let Some(h) = texture.as_mut() {
+            *h = limited_texture(h, quality, images, &mut state.images);
+        }
+    }
+    let handle = model_materials.add(crate::fx::flash::ModelMaterial {
+        base: material,
+        extension: crate::fx::flash::FlashExtension::default(),
+    });
+    state.materials.insert(key, handle.clone());
+    handle
+}
+
+/// Most models that load at the same time. One model decodes a 2048 by 2048 texture and its meshes in one
+/// task; on the browser thread the tasks of all the models together block the page.
+const MAX_MODELS_LOADING: usize = 2;
 
 /// Models replace the fallback atomically after their dependent meshes and textures are ready.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -290,8 +380,48 @@ pub(crate) fn sync_models(
     if presentation.models.is_empty() {
         return;
     }
-    for (id, bytes) in &presentation.models {
-        if !state.handles.contains_key(id) {
+    // Load the models one or two at a time, the ones that a shown unit needs first. A package of 41 models
+    // (about 700 MB of pixels) that started all its decoders at once kept the browser thread busy for
+    // longer than the 10 seconds of the connection timeout, and the client never joined.
+    let mut in_flight = state
+        .handles
+        .iter()
+        .filter(|(id, handle)| {
+            !state.templates.contains_key(*id)
+                && !sources.server.is_loaded_with_dependencies(*handle)
+        })
+        .count();
+    if in_flight < MAX_MODELS_LOADING {
+        let mut wanted: Vec<&String> = Vec::new();
+        let shown_content = sources
+            .presented
+            .units
+            .iter()
+            .map(|unit| unit.content_id.as_str());
+        let node_content = sources
+            .replica
+            .replica
+            .as_ref()
+            .into_iter()
+            .flat_map(|replica| replica.nodes.values().map(|node| node.content_id.as_str()));
+        for content in shown_content.chain(node_content) {
+            if let Some(model) = presentation.model_visuals.get(content) {
+                wanted.push(&model.asset);
+                wanted.extend(model.lods.iter().map(|lod| &lod.asset));
+                wanted.extend(model.attachments.iter().map(|a| &a.asset));
+            }
+        }
+        wanted.extend(presentation.models.keys());
+        for id in wanted {
+            if in_flight >= MAX_MODELS_LOADING {
+                break;
+            }
+            let Some(bytes) = presentation.models.get(id) else {
+                continue;
+            };
+            if state.handles.contains_key(id) {
+                continue;
+            }
             let path = format!("{}.glb", id.replace(':', "/"));
             // Bevy's memory reader owns a Vec. Copy once when this asset first loads.
             source.0.insert_asset(Path::new(&path), bytes.to_vec());
@@ -307,6 +437,7 @@ pub(crate) fn sync_models(
                 })
                 .load(format!("package://{path}"));
             state.handles.insert(id.clone(), handle);
+            in_flight += 1;
         }
     }
     let live_tickets: std::collections::HashSet<_> = shown
@@ -345,6 +476,10 @@ pub(crate) fn sync_models(
         let Some(document) = gltf.source.as_ref() else {
             continue;
         };
+        // The loader has the bytes: drop the second copy that the memory reader holds.
+        source
+            .0
+            .remove_asset(Path::new(&format!("{}.glb", id.replace(':', "/"))));
         let mut primitives = Vec::new();
         let mut complete = true;
         let scenes: Vec<_> = document
@@ -530,6 +665,40 @@ pub(crate) fn sync_models(
                 .and_then(|name| gltf.named_materials.get(name.as_str()))
                 .map(|h| h.id());
             let animated = model.animations.is_some() && !gltf.animations.is_empty();
+            // Attachments (API 0.2.30) wait until every attached model is ready, so that a figure
+            // never shows for a moment without its weapon.
+            let mut attachments = Vec::new();
+            let mut waiting = false;
+            if animated {
+                for attachment in &model.attachments {
+                    let Some(parts) = state.templates.get(&attachment.asset).cloned() else {
+                        waiting = true;
+                        break;
+                    };
+                    let mut converted = Vec::new();
+                    for part in parts {
+                        let material = model_material(
+                            &mut state,
+                            &sources,
+                            &material_assets,
+                            &mut model_materials,
+                            &mut images,
+                            &part.material,
+                            None,
+                            quality,
+                        );
+                        converted.push((part.mesh.clone(), material, part.transform));
+                    }
+                    attachments.push(crate::animation::RigAttachment {
+                        bone: attachment.bone.clone(),
+                        transform: attachment_transform(attachment),
+                        parts: converted,
+                    });
+                }
+            }
+            if waiting {
+                continue;
+            }
             let mut rig_materials = HashMap::new();
             let mut children = Vec::new();
             let mut gpu_children = Vec::new();
@@ -539,58 +708,31 @@ pub(crate) fn sync_models(
                 } else {
                     None
                 };
-                let key = (primitive.material.id(), slot, quality);
-                let material = if let Some(handle) = state.materials.get(&key) {
-                    handle.clone()
-                } else {
-                    let raw = sources
-                        .materials
-                        .get(&primitive.material)
-                        .cloned()
-                        .unwrap_or_default();
-                    let mut material = bevy::pbr::gltf::standard_material_from_gltf_material(&raw);
-                    if let Some(slot) = slot
-                        .and_then(|slot| {
-                            sources.palette.0.get(crate::palette::owner_palette_index(
-                                slot,
-                                sources.palette.0.len(),
-                            ))
-                        })
-                        .and_then(|h| material_assets.get(h))
-                    {
-                        material.base_color = slot.base_color;
-                    }
-                    for texture in [
-                        &mut material.base_color_texture,
-                        &mut material.normal_map_texture,
-                        &mut material.metallic_roughness_texture,
-                        &mut material.occlusion_texture,
-                        &mut material.emissive_texture,
-                    ] {
-                        if let Some(h) = texture.as_mut() {
-                            *h = limited_texture(h, quality, &mut images, &mut state.images);
-                        }
-                    }
-                    let handle = model_materials.add(crate::fx::flash::ModelMaterial {
-                        base: material,
-                        extension: crate::fx::flash::FlashExtension::default(),
-                    });
-                    state.materials.insert(key, handle.clone());
-                    handle
-                };
+                let material = model_material(
+                    &mut state,
+                    &sources,
+                    &material_assets,
+                    &mut model_materials,
+                    &mut images,
+                    &primitive.material,
+                    slot,
+                    quality,
+                );
                 rig_materials.insert(primitive.material.id(), material.clone());
                 if animated {
                     continue;
                 }
-                let mut local = primitive.transform;
-                local.translation *= model.scale;
-                local.scale *= model.scale;
-                local.translation.y -= acquired
-                    .0
-                    .content
-                    .shapes
-                    .get(content)
-                    .map_or(0.0, crate::render::mesh_lift);
+                let mut local =
+                    placed_transform(primitive.transform, model.scale, model.yaw_deg, 0.0);
+                local.translation.y += model_y_offset(
+                    model.lift,
+                    acquired
+                        .0
+                        .content
+                        .shapes
+                        .get(content)
+                        .map_or(0.0, crate::render::mesh_lift),
+                );
                 let child = commands
                     .spawn((
                         Mesh3d(primitive.mesh.clone()),
@@ -610,16 +752,18 @@ pub(crate) fn sync_models(
             }
             if !animated
                 && let Some(name) = model.muzzle_node.as_deref()
-                && let Some(mut local) = named_node_transform(gltf, name)
+                && let Some(local) = named_node_transform(gltf, name)
             {
-                local.translation *= model.scale;
-                local.scale *= model.scale;
-                local.translation.y -= acquired
-                    .0
-                    .content
-                    .shapes
-                    .get(content)
-                    .map_or(0., crate::render::mesh_lift);
+                let mut local = placed_transform(local, model.scale, model.yaw_deg, 0.0);
+                local.translation.y += model_y_offset(
+                    model.lift,
+                    acquired
+                        .0
+                        .content
+                        .shapes
+                        .get(content)
+                        .map_or(0., crate::render::mesh_lift),
+                );
                 let anchor = commands
                     .spawn((local, ChildOf(entity), crate::fx::UnitMuzzle(id)))
                     .id();
@@ -638,6 +782,11 @@ pub(crate) fn sync_models(
                         .shapes
                         .get(content)
                         .map_or(0., crate::render::mesh_lift),
+                    crate::animation::RigPose {
+                        yaw_deg: model.yaw_deg,
+                        lift: model.lift,
+                    },
+                    &attachments,
                     model.scale,
                     gltf,
                     handle.id(),
@@ -819,6 +968,36 @@ mod tests {
             );
         }
     }
+    /// API 0.2.30. Red when the lift or the yaw is ignored: a model that is centred on its origin
+    /// (lowest point -0.5 before the scale 6) must stand on the ground with `lift: 3`, and a front
+    /// along +X must turn to +Z with `yaw_deg: -90`.
+    #[test]
+    fn a_static_model_is_scaled_turned_and_lifted_onto_the_ground() {
+        let node = Transform::IDENTITY;
+        let placed = placed_transform(node, 6.0, -90.0, 3.0);
+        // The point (0.5, -0.5, 0) of the file: the front end of the lowest edge.
+        let front = placed.transform_point(Vec3::new(0.5, -0.5, 0.0));
+        assert!(front.x.abs() < 1e-4, "the front looks along +Z: {front:?}");
+        assert!((front.z - 3.0).abs() < 1e-4, "front at +3 m: {front:?}");
+        assert!(front.y.abs() < 1e-4, "the base is on the ground: {front:?}");
+        assert!((placed.scale.x - 6.0).abs() < 1e-6);
+        let unplaced = placed_transform(node, 6.0, 0.0, 0.0);
+        assert!((unplaced.transform_point(Vec3::new(0.5, -0.5, 0.0)).y + 3.0).abs() < 1e-4);
+    }
+    /// Red when the attachment offset, rotation or scale is dropped or applied in the wrong order.
+    #[test]
+    fn an_attachment_is_placed_in_the_space_of_its_bone() {
+        let attachment: turts_mod_api::ModelAttachment = ron::from_str(
+            r#"(asset: "p:rifle", bone: "R_Hand", offset: (0.0, 0.1, 0.0), rotation_deg: (90.0, 0.0, 0.0), scale: 0.5)"#,
+        )
+        .unwrap();
+        let transform = attachment_transform(&attachment);
+        let point = transform.transform_point(Vec3::new(0.0, 0.0, 1.0));
+        // Scale 0.5, then X 90 degrees turns +Z to -Y, then the offset 0.1 up.
+        assert!(
+            point.x.abs() < 1e-5 && (point.y - (0.1 - 0.5)).abs() < 1e-5 && point.z.abs() < 1e-5
+        );
+    }
     #[test]
     fn md7_lod_responds_to_screen_height_and_has_hysteresis() {
         let model = turts_mod_api::ModelDef {
@@ -828,6 +1007,9 @@ mod tests {
             muzzle_node: None,
             scale: 1.,
             animations: None,
+            yaw_deg: 0.,
+            lift: 0.,
+            attachments: Vec::new(),
             lods: vec![turts_mod_api::ModelLod {
                 asset: "test:low".into(),
                 below_screen_height: 0.08,

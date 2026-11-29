@@ -1421,6 +1421,15 @@ The `world` block of `interface/hud.ron` also styles what the engine draws on th
 a large army never fills the screen with text. A label stands under the widgets of your HUD: a panel hides the label of a unit that stands behind it.
 `mods/holdfast` shows the name of every unit, so a player can tell a Warrior from a Swordsman at a distance.
 
+### The owner marker
+
+`owner_marker: Some((shape: Ring, size: 1.15, opacity: 0.85, thickness: 0.14))` in the `world` block (API 0.2.30) draws a ring or a disc on the ground under every
+unit that has a model, in the colour of its slot (`slot_colours`). The radius is the larger half side of the scaled model, times `size`. `shape` is `Ring` or `Disc`;
+`opacity` is 0 to 1 (default 0.6); `thickness` is the width of a ring as a fraction of the radius (default 0.18). Use it when the models have no part that takes the
+colour of the owner (`team_material`): a player tells the sides apart at a glance, for units and for buildings. Warcraft III and Command and Conquer mark the ground
+under a unit in the same way; StarCraft II and Age of Empires IV tint a mask in the model. With no `owner_marker`, nothing is drawn. The marker shows only the units
+that the client shows (a unit in the fog has none), and a shape-only unit has none.
+
 ### Alerts and notices
 
 An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.
@@ -1746,6 +1755,55 @@ No art file is needed. `mods/skirmish/visuals/soldier.ron` shows a model with an
 (target: Unit("template:fighter"), shape: Capsule(radius: 0.4, height: 1.8))
 ```
 
+### The model of a unit
+
+A visual can carry a 3D model (`model: Some((...))`, a binary glTF file of `assets/models` named in `assets.models`). The fields:
+
+| Field | Meaning |
+| --- | --- |
+| `asset` | The id of the model asset, `"pkg:id"`. |
+| `scale` | A number that multiplies the file. Default 1. |
+| `yaw_deg` | (API 0.2.30) Turn the model about the vertical axis, in degrees, before the facing of the unit. Default 0. |
+| `lift` | (API 0.2.30) Move the model up, in metres, after the scale. Default 0. |
+| `animations` | The clips for `idle`, `move`, `attack`, `death`, `work` and `hit`. |
+| `attachments` | (API 0.2.30) Models fixed to bones of this model. |
+| `team_material`, `turret_node`, `muzzle_node`, `lods` | A material that takes the colour of the owner, two named nodes, and lower levels of detail. |
+
+The engine looks along +Z: a unit that walks to larger y turns its +Z side to that direction. Many tools write a model with its front along +X.
+Look at the model from above and from the side, find the axis of its front, and write `yaw_deg`: front along +X needs -90, along -X needs 90,
+along +Z needs 0, along -Z needs 180. The same turn puts a static building with its front toward the camera of a camera with `yaw: 0.0`.
+
+A model that is centred on its origin has half of its height below the ground. The pack check wants the lowest point of the scaled model,
+plus `lift`, within 0.05 m of the ground (`model.pivot`). For a centred model write `lift` as half of the scaled height. A rigged figure
+that stands on its feet needs only the small lift that the check asks for.
+
+The pack check also wants the model to fit the footprint of the unit: the radius of the scaled model in the horizontal plane (half of the larger
+side in x, and half in z, as the hypotenuse) must be 0.5 to 1.5 times the footprint radius (`model.bounds`). A rigged figure is fitted with the first frame of its
+idle clip, not with the pose of the file.
+
+A clip entry is a name, or `(clip: "walk", stride: Some(2.4), fire_at: Some(0.3), hold: Some("idle"), yaw_offset_deg: 0.0, range: Some((3.5, 6.75)))`.
+`stride` is the distance, in metres of ground, that the unit covers in one cycle of the clip: the engine plays the clip by the distance that the
+unit moved, so the feet do not slide. Measure it from the file: the speed of a foot during its contact with the ground, in model units per second, times
+the length of the clip, times `scale`. `range` (API 0.2.30) plays only the part of the clip from the first second to the second, and loops inside it;
+`fire_at` is then a fraction of the part, and a `hold` clip with the same name as the attack clip uses the same part. Use it for a clip that is
+longer than the action needs (a 9 second shoot clip). `mods/hvm` has the numbers for five figures.
+
+`attachments` (API 0.2.30) fixes a static model to a bone of an animated model, for example a weapon in a hand:
+
+```ron
+attachments: [(asset: "hvm:weapon_rifle_glb", bone: "R_Hand", offset: (0.0, 0.05, 0.0), rotation_deg: (0.0, 90.0, 0.0), scale: 0.4)]
+```
+
+The offset, the rotation (degrees, applied as X, Y, Z) and the scale are in the space of the bone, in model units (a figure file is 1.0 tall, so
+0.1 is a tenth of the height). The attached model has no clips. The unit shows only when the attached models are loaded. At most 8 attachments.
+The packer refuses a bone that the model does not have and lists the bones.
+
+Likely mistakes and the real messages:
+
+    hvm/visuals/battle_tank.ron: model.pivot: LOD 0 lowest scaled point must be within 0.05 of ground; `lift` moves the model up (it is 0)
+    hvm/visuals/battle_tank.ron: model.attachments.bone: unknown name `R_Hnad`; did you mean `R_Hand`?; names: ...
+    hvm/visuals/rifle_infantry.ron: model.animations.attack.range: range must be two finite seconds, the first at least 0 and below the second
+
 Likely mistakes and the real messages:
 
     template/manifest.ron: exports.visuals: unit `template:fighter` has no visual; add a file under visuals/ for it and list the file in exports.visuals
@@ -1770,8 +1828,13 @@ The four icons of the template are 1 by 1 pixel placeholder images (the same byt
 ], fonts: [], sounds: [], cursors: [], models: [])
 ```
 
+A PNG must have 8 bits for each channel. The browser cannot show a 16 bit PNG (the client would stop), so the packer refuses it with the field and the fix: save the file with 8 bits.
+The same holds for a PNG texture inside a model. Textures cost memory: a 2048 by 2048 texture is 16 MB decoded, and the client keeps every model of the package, so a package of 40 models needs
+about 0.7 GB for the pixels. Use 1024 by 1024 textures when you can.
+
 Likely mistakes and the real messages:
 
+    template/assets/assets.ron: images[0].path: PNG has 16 bits for each channel; save it with 8 bits (the browser cannot show a 16 bit image)
     template/orders/move.ron: icon: unknown image asset `icon_order_mvoe`
     template/assets/assets.ron: images[1].path: asset file `assets/icon_order_stop.png` is missing
     skirmish/assets/assets.ron: models.path: missing model `assets/models/soldier_anim.glb`

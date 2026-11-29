@@ -1,0 +1,5 @@
+(actions: [
+    (name: "key_move", default: [Key(code: "KeyM", mods: [])]),
+    (name: "key_stop", default: [Key(code: "KeyS", mods: [])]),
+    (name: "key_attack", default: [Key(code: "KeyA", mods: [])]),
+], engine_overrides: [])

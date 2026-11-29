@@ -1,0 +1,1 @@
+(target: Node("hvm:metal_ore_node"), shape: Cuboid(x: 5.0, y: 5.0, z: 3.0), model: Some((asset: "hvm:metal_ore_node_glb", scale: 4.0898, yaw_deg: -90.0, lift: 1.242)))

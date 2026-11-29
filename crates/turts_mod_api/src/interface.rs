@@ -674,6 +674,42 @@ pub struct WorldStyle {
     /// API 0.2.4, row H24: name labels over units. `None`: no labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit_labels: Option<LabelStyle>,
+    /// API 0.2.30: a ring or a disc on the ground under every unit that has an owner, in the colour
+    /// of its slot. `None`: nothing is drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_marker: Option<OwnerMarkerStyle>,
+}
+
+/// API 0.2.30: the owner marker on the ground. Its radius is the larger half side of the scaled
+/// model, times `size`. `opacity` is 0 to 1. `thickness` is the width of a ring as a fraction of the
+/// radius (0 to 1); it is ignored for a disc.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerMarkerStyle {
+    pub shape: OwnerMarkerShape,
+    #[serde(default = "owner_marker_size")]
+    pub size: f32,
+    #[serde(default = "owner_marker_opacity")]
+    pub opacity: f32,
+    #[serde(default = "owner_marker_thickness")]
+    pub thickness: f32,
+}
+fn owner_marker_size() -> f32 {
+    1.0
+}
+fn owner_marker_opacity() -> f32 {
+    0.6
+}
+fn owner_marker_thickness() -> f32 {
+    0.18
+}
+
+/// API 0.2.30: the shape of the owner marker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum OwnerMarkerShape {
+    Disc,
+    Ring,
 }
 
 /// API 0.2.4, row H11: the colours of the placement ghost. All three fields are required.

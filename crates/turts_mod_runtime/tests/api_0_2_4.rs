@@ -1120,10 +1120,10 @@ fn a_package_with_no_new_feature_is_accepted_at_both_requirements() {
 
 /// The current release preserves the historical releases used by feature-floor fixtures.
 #[test]
-fn the_engine_api_retains_historical_releases_and_adds_0_2_24() {
-    assert_eq!(ENGINE_API_VERSION, "0.2.29");
-    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.29"));
-    assert_eq!(RELEASED_ENGINE_APIS.len(), 31);
+fn the_engine_api_retains_historical_releases_and_adds_0_2_30() {
+    assert_eq!(ENGINE_API_VERSION, "0.2.30");
+    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.30"));
+    assert_eq!(RELEASED_ENGINE_APIS.len(), 32);
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
     assert_eq!(RELEASED_ENGINE_APIS[18], "0.2.17");
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
@@ -1464,5 +1464,73 @@ fn g13_g15_rules_are_checked() {
         };
         let error = refusal(&archive("^0.2.25", &case), message).to_string();
         assert!(error.contains(message), "{message}: {error}");
+    }
+}
+
+// ---- API 0.2.30: the placement of a model, the models fixed to bones, the clip range, the owner marker ----
+
+/// Each new field of API 0.2.30 needs it: a package that says `^0.2.29` is refused with the field, the
+/// version and the file, and the package packs at `^0.2.30`. Red when a row of the version table is
+/// missing (the package then packs at `^0.2.29`).
+#[test]
+fn the_model_placement_and_owner_marker_fields_need_api_0_2_30() {
+    const MODEL_ANCHOR: &str = "shape:";
+    let cases: [(&str, &str, &str, &str, &str); 5] = [
+        (
+            "model.yaw_deg",
+            VISUAL,
+            MODEL_ANCHOR,
+            r#"model: Some((asset: "cedar:x", yaw_deg: 90.0)), shape:"#,
+            "model.yaw_deg",
+        ),
+        (
+            "model.lift",
+            VISUAL,
+            MODEL_ANCHOR,
+            r#"model: Some((asset: "cedar:x", lift: 1.5)), shape:"#,
+            "model.lift",
+        ),
+        (
+            "model.attachments",
+            VISUAL,
+            MODEL_ANCHOR,
+            r#"model: Some((asset: "cedar:x", attachments: [])), shape:"#,
+            "model.attachments",
+        ),
+        (
+            "model.animations.attack.range",
+            VISUAL,
+            MODEL_ANCHOR,
+            r#"model: Some((asset: "cedar:x", animations: Some((attack: Some((clip: "a", range: Some((0.0, 1.0)))))))), shape:"#,
+            "model.animations.attack.range",
+        ),
+        (
+            "world.owner_marker",
+            HUD,
+            WORLD_END,
+            r##"health: "#00ff00"), owner_marker: None),"##,
+            "world.owner_marker",
+        ),
+    ];
+    for (feature, file, anchor, new, path) in cases {
+        let edits: &'static [Edit] = Box::leak(Box::new([(file, anchor, new)]));
+        let case = Case {
+            feature,
+            owner: "",
+            file,
+            path,
+            edits,
+            adds: &[],
+        };
+        let error = refusal(&archive("^0.2.29", &case), feature).to_string();
+        assert_eq!(
+            error,
+            format!(
+                "cedar/manifest.ron: engine_api: `{feature}` needs engine api 0.2.30; `^0.2.29` admits 0.2.29 (written in {file}: {path})"
+            ),
+            "{feature}"
+        );
+        load(&archive("^0.2.30", &case))
+            .unwrap_or_else(|error| panic!("{feature} at ^0.2.30: {error}"));
     }
 }

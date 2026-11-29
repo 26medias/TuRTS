@@ -300,3 +300,35 @@ pub(super) fn sync_props(
         props.entities.insert(want.key, (entity, translation));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use turts_mod_api::Shape;
+
+    /// A stage (site look) and a wreck are plain shapes on the ground at the position of the unit.
+    /// Their height does not read the `lift` or the `yaw_deg` of the model of the unit (API 0.2.30):
+    /// the base of the stage stays on the ground (scene y 0) while it rises, under a model that its
+    /// own `lift` raises. Red when the base of the stage leaves the ground at any progress.
+    #[test]
+    fn the_base_of_a_stage_stays_on_the_ground_while_it_rises() {
+        let prop = PropDef {
+            shape: Shape::Cuboid {
+                x: 4.0,
+                y: 4.0,
+                z: 3.0,
+            },
+            colour: "#888888".into(),
+        };
+        for rise in [0.15, 0.5, 1.0] {
+            let (translation, scale) = centre(&prop, Vec2::new(10.0, 20.0), rise);
+            let half = 3.0 / 2.0 * scale.y;
+            assert!(
+                (translation.y - half).abs() < 1e-6,
+                "rise {rise}: the base is at {} not 0",
+                translation.y - half
+            );
+            assert_eq!((translation.x, translation.z), (10.0, 20.0));
+        }
+    }
+}

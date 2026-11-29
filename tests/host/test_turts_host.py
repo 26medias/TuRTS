@@ -967,12 +967,10 @@ class Games(HttpCase):
 
 
 
-class SlowClients(HttpCase):
-    """L4: a client that sends half a request must not hold a thread for ever."""
+class CappedHttpCase(HttpCase):
+    """A launcher with the thread cap (QuietServer) on a free local port."""
 
     CAP = 16
-    config_args = {"rate_per_minute": 100, "max_matches": 8, "per_address_matches": 20,
-                   "header_timeout": 2.0, "request_timeout": 2.0, "max_handler_threads": CAP}
 
     def start_http(self):
         self.httpd = th.QuietServer(("127.0.0.1", 0), th.make_handler(self.host), self.CAP)
@@ -984,6 +982,18 @@ class SlowClients(HttpCase):
     @staticmethod
     def handler_threads():
         return sum(1 for thread in threading.enumerate() if "process_request_thread" in thread.name)
+
+    def waiting_connections(self):
+        """The connections that have sent no complete request (the server closes the oldest of them at the cap)."""
+        with self.httpd._waiting_lock:
+            return len(self.httpd._waiting)
+
+
+class SlowClients(CappedHttpCase):
+    """L4: a client that sends half a request must not hold a thread for ever."""
+
+    config_args = {"rate_per_minute": 100, "max_matches": 8, "per_address_matches": 20,
+                   "header_timeout": 2.0, "request_timeout": 2.0, "max_handler_threads": CappedHttpCase.CAP}
 
     def test_half_sent_requests_hold_at_most_the_thread_cap_and_the_timeout_frees_them(self):
         # Red on a launcher with no socket timeout and no thread cap: 26 idle connections hold 26
@@ -1013,6 +1023,18 @@ class SlowClients(HttpCase):
         status, _, _ = self.request("/api/games")
         self.assertEqual(status, 200, "a normal request works after the idle ones are gone")
 
+
+class CapOfRequestsInProgress(CappedHttpCase):
+    """A request in progress is not an idle connection: at the cap the server answers 503 and keeps it.
+
+    This is a class of its own because the time of a body is long here (120 seconds). In `SlowClients`
+    the body time is 2 seconds, and on a loaded computer the first holder could time out before the
+    last holder had its thread: the test then waited for a state that never came.
+    """
+
+    config_args = {"rate_per_minute": 100, "max_matches": 8, "per_address_matches": 20,
+                   "header_timeout": 2.0, "request_timeout": 120.0, "max_handler_threads": CappedHttpCase.CAP}
+
     def test_a_connection_over_the_cap_gets_503_at_once_when_every_thread_is_in_a_request(self):
         # Red when the cap is missing: the extra connection waits with no answer. The holders have sent
         # complete headers and wait for a body (a request in progress): the server does not close
@@ -1026,14 +1048,23 @@ class SlowClients(HttpCase):
                          b"Content-Length: 10\r\n\r\n")
             holders.append(sock)
         self.addCleanup(lambda: [sock.close() for sock in holders])
-        time.sleep(0.2)
-        deadline = time.monotonic() + 3.0
-        while self.handler_threads() < cap and time.monotonic() < deadline:
+        # Wait for the state that the test is about, not for a time: every holder has a thread AND the
+        # server has read its complete headers (it is then a request in progress, no longer a waiting
+        # connection). A thread that exists but has not read the headers yet (a loaded computer) is
+        # still a waiting connection, and the server closes it for the new connection: the extra
+        # connection then gets a thread and waits, and the 503 never comes. The old test waited 0.2
+        # seconds and for the thread count only, and failed on a loaded computer. The body time of this
+        # class is 120 seconds, so that no holder times out while the others come up.
+        deadline = time.monotonic() + 20.0
+        while (self.handler_threads() < cap or self.waiting_connections()) and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertEqual(self.handler_threads(), cap, "every holder has a thread")
+        self.assertEqual(self.waiting_connections(), 0, "every holder is a request in progress")
         extra = socket.create_connection(("127.0.0.1", port))
         self.addCleanup(extra.close)
-        extra.settimeout(0.5)
+        # The 503 is sent at once, so a long limit costs no time when it works. A limit that is too
+        # short makes the test depend on the load of the computer.
+        extra.settimeout(10.0)
         self.assertTrue(extra.recv(1024).startswith(b"HTTP/1.1 503"))
 
 
