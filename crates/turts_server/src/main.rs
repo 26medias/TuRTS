@@ -21,6 +21,7 @@ mod orders;
 mod outbound;
 mod permissions;
 mod room;
+mod script_hook;
 mod session;
 mod session_diagnostics;
 mod stats;

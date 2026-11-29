@@ -1,0 +1,115 @@
+//! The per-slot notice state: messages and objectives (design 7 and 14.8).
+//!
+//! This is the state only. The wire records and the HUD are built in another step. A slot reads
+//! its own notices and never the notices of another slot.
+
+use bevy_ecs::prelude::Resource;
+use serde::{Deserialize, Serialize};
+
+use super::{GameOpRefusal, MAX_OBJECTIVES_PER_SLOT};
+use crate::slots::SLOT_COUNT;
+
+/// The most messages that one slot keeps. A new message past this count drops the oldest.
+pub const MAX_MESSAGES_PER_SLOT: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ObjectiveState {
+    Active,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    /// A number that grows with each message of the match, so a reader can tell a new message
+    /// from one that it knows.
+    pub serial: u64,
+    pub text: String,
+    /// The message is gone from this tick on.
+    pub expires_tick: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Objective {
+    pub id: String,
+    pub text: String,
+    pub state: ObjectiveState,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotNotices {
+    pub messages: Vec<Message>,
+    pub objectives: Vec<Objective>,
+}
+
+/// The notices of every slot, indexed by slot number.
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notices {
+    pub slots: Vec<SlotNotices>,
+    next_serial: u64,
+}
+
+impl Default for Notices {
+    fn default() -> Self {
+        Self {
+            slots: vec![SlotNotices::default(); usize::from(SLOT_COUNT)],
+            next_serial: 1,
+        }
+    }
+}
+
+impl Notices {
+    pub(crate) fn push_message(&mut self, slot: u8, text: &str, expires_tick: u64) {
+        let serial = self.next_serial;
+        self.next_serial += 1;
+        let notices = &mut self.slots[usize::from(slot)];
+        notices.messages.push(Message {
+            serial,
+            text: text.to_owned(),
+            expires_tick,
+        });
+        if notices.messages.len() > MAX_MESSAGES_PER_SLOT {
+            notices.messages.remove(0);
+        }
+    }
+
+    /// Set or replace an objective. A new objective past the limit is refused.
+    pub(crate) fn set_objective(
+        &mut self,
+        slot: u8,
+        id: &str,
+        text: &str,
+        state: ObjectiveState,
+    ) -> Result<(), GameOpRefusal> {
+        let notices = &mut self.slots[usize::from(slot)];
+        if let Some(existing) = notices.objectives.iter_mut().find(|o| o.id == id) {
+            existing.text = text.to_owned();
+            existing.state = state;
+            return Ok(());
+        }
+        if notices.objectives.len() >= MAX_OBJECTIVES_PER_SLOT {
+            return Err(GameOpRefusal::TooManyObjectives);
+        }
+        notices.objectives.push(Objective {
+            id: id.to_owned(),
+            text: text.to_owned(),
+            state,
+        });
+        Ok(())
+    }
+
+    /// Whether a new objective for `slot` would exceed the limit.
+    pub(crate) fn objective_would_overflow(&self, slot: u8, id: &str) -> bool {
+        let notices = &self.slots[usize::from(slot)];
+        notices.objectives.len() >= MAX_OBJECTIVES_PER_SLOT
+            && !notices.objectives.iter().any(|o| o.id == id)
+    }
+
+    pub(crate) fn expire(&mut self, tick: u64) {
+        for notices in &mut self.slots {
+            notices
+                .messages
+                .retain(|message| message.expires_tick > tick);
+        }
+    }
+}

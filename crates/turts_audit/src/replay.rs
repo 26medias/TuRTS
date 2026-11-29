@@ -242,6 +242,14 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         command.operation_id
                     ));
                 }
+                if command.origin == turts_sim::gameops::CommandOrigin::Script
+                    && !matches!(command.input.kind, turts_sim::CommandKind::Order(_))
+                {
+                    return Err(format!(
+                        "script command {} is not an order",
+                        command.operation_id
+                    ));
+                }
                 if matches!(command.input.kind, turts_sim::CommandKind::Order(_)) {
                     validate_order_policy(command)?;
                     validate_order_result(command)?;
@@ -350,6 +358,18 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                             ));
                         }
                         validate_clock_continuity(&cursor, &operation.before, "command operation")?;
+                    }
+                    turts_sim::economy::transaction::AuditPhase::GameOps => {
+                        // A game operation runs in `SimSet::GameOps`, before the movement of
+                        // the tick, like income: it leaves the movement pending.
+                        if is_command {
+                            return Err(format!(
+                                "command operation {} has GameOps phase",
+                                operation.operation_id
+                            ));
+                        }
+                        validate_clock_continuity(&cursor, &operation.before, "game operation")?;
+                        crate::script::validate_game_op(operation)?;
                     }
                     turts_sim::economy::transaction::AuditPhase::Orders => {
                         validate_operation_phase(
@@ -543,6 +563,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                             }
                         }
                         turts_sim::economy::transaction::AuditPhase::Other
+                        | turts_sim::economy::transaction::AuditPhase::GameOps
                         | turts_sim::economy::transaction::AuditPhase::PostMovementOrders => {
                             unreachable!()
                         }
@@ -1166,6 +1187,14 @@ fn validate_actor_records(
     let mut witness_index = BTreeMap::<(u32, u8, u32), Vec<(usize, &EconomyLogRecord)>>::new();
     for (index, record) in records.iter().enumerate() {
         let key = match record {
+            // A command of a script is not an actor submission: it has no witness duty, and it
+            // must not take the place of the command of a player with the same slot and
+            // sequence (design 14.5, A16).
+            EconomyLogRecord::CommandBoundary(command)
+                if command.origin == turts_sim::gameops::CommandOrigin::Script =>
+            {
+                None
+            }
             EconomyLogRecord::CommandBoundary(command) => Some((
                 command.before.economy.tick,
                 command.input.slot.0,
@@ -9525,6 +9554,9 @@ fn validate_operation_phase(
         | turts_sim::economy::transaction::AuditPhase::Orders => {
             validate_clock_continuity(previous, current, "orders operation")
         }
+        turts_sim::economy::transaction::AuditPhase::GameOps => {
+            validate_clock_continuity(previous, current, "game operation")
+        }
         turts_sim::economy::transaction::AuditPhase::PostMovementOrders => {
             validate_operation_continuity(previous, current, movement_pending)
         }
@@ -10336,6 +10368,7 @@ mod tests {
             store_audited_unit_orders(&mut after, unit_id, orders);
         }
         let boundary = turts_sim::CommandAudit {
+            origin: Default::default(),
             operation_id: 1,
             operation_end_id: None,
             input: command.clone(),
@@ -11602,6 +11635,7 @@ mod tests {
             },
         };
         let boundary = turts_sim::CommandAudit {
+            origin: Default::default(),
             operation_id: 1,
             operation_end_id: Some(1),
             input: command.clone(),

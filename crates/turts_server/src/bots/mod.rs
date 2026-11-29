@@ -262,14 +262,20 @@ fn install_with_registry_and_limits(
         installation,
         installation_recorded: false,
     });
+    add_drive_system(app);
+    Ok(())
+}
+/// The place of the bot step in the tick: after `GameOps`, before the admission of the players
+/// and before `Commands` (design 14.6, see `script_hook.rs`).
+pub(crate) fn add_drive_system(app: &mut App) {
+    crate::script_hook::install(app);
     app.add_systems(
         FixedPreUpdate,
         drive
-            .after(SimSet::Construction)
+            .after(SimSet::GameOps)
             .before(session::admit_player_commands)
             .before(SimSet::Commands),
     );
-    Ok(())
 }
 fn artifact_limits(limits: BotLimitsConfig) -> Result<turts_audit::ActorOperatorLimits, String> {
     Ok(turts_audit::ActorOperatorLimits {
@@ -686,7 +692,7 @@ mod tests {
 mod scenarios;
 
 #[cfg(test)]
-mod replay;
+pub(crate) mod replay;
 
 #[cfg(test)]
 mod benchmark_tests;

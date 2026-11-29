@@ -1087,10 +1087,6 @@ fn prepare_output(
         .production
         .get(&job.recipe)
         .ok_or(RejectReason::UnknownRecipe)?;
-    let output = catalog
-        .units
-        .get(&recipe.output_unit)
-        .ok_or(RejectReason::MissingCapability)?;
     let output_type = world
         .get_resource::<UnitTypes>()
         .and_then(|types| types.find(&recipe.output_unit.to_string()))
@@ -1100,12 +1096,64 @@ fn prepare_output(
         .and_then(|types| types.get(output_type))
         .ok_or(RejectReason::MissingCapability)?
         .radius;
+    let rally = rally_target(world, producer).ok_or(RejectReason::MissingCapability)?;
+    let offsets: Vec<bevy_math::Vec2> = offsets
+        .iter()
+        .map(|off| pos + bevy_math::Vec2::new(off.x, off.y))
+        .collect();
+    let direction = (rally - pos).try_normalize().unwrap_or(bevy_math::Vec2::Y);
+    let Some(point) = find_free_point(
+        world,
+        &catalog,
+        output_type,
+        radius,
+        &FreePointSearch {
+            origin: pos,
+            origin_radius: type_entry.radius,
+            first_choices: &offsets,
+            direction,
+            reach: 12.0,
+        },
+    )?
+    else {
+        return Ok(None);
+    };
+    prepare_unit_at(
+        world,
+        &recipe.output_unit,
+        output_type,
+        owner,
+        point,
+        rally,
+        rally_node(world, producer),
+    )
+    .map(Some)
+}
+
+/// Where to look for a free place: the listed first choices, then rings round `origin` out to
+/// `origin_radius + reach`.
+pub(crate) struct FreePointSearch<'a> {
+    pub(crate) origin: bevy_math::Vec2,
+    pub(crate) origin_radius: f32,
+    pub(crate) first_choices: &'a [bevy_math::Vec2],
+    pub(crate) direction: bevy_math::Vec2,
+    pub(crate) reach: f32,
+}
+
+/// The one search for a free place of a new unit. Production and the game operation
+/// `spawn_unit` both use it, so a spawned unit follows the same overlap, map, terrain and node
+/// rules as a produced one.
+pub(crate) fn find_free_point(
+    world: &World,
+    catalog: &turts_mod_api::ContentCatalog,
+    output_type: turts_mod_api::UnitTypeId,
+    radius: f32,
+    search: &FreePointSearch<'_>,
+) -> Result<Option<bevy_math::Vec2>, RejectReason> {
     let bounds = world
         .get_resource::<crate::MapBounds>()
         .copied()
         .ok_or(RejectReason::ArithmeticOverflow)?;
-    let rally = rally_target(world, producer).ok_or(RejectReason::MissingCapability)?;
-    let producer_radius = type_entry.radius;
     let mut circles = Vec::new();
     for e in world.iter_entities() {
         let (Some(id), Some(position), Some(kind)) = (
@@ -1145,7 +1193,7 @@ fn prepare_output(
                 .is_none_or(|terrain| {
                     crate::terrain::support_elevation(
                         terrain,
-                        &catalog,
+                        catalog,
                         world.resource::<UnitTypes>(),
                         output_type,
                         point,
@@ -1161,15 +1209,11 @@ fn prepare_output(
                     >= radius + catalog.nodes.get(&n.content_id).map_or(0.0, |d| d.radius)
             })
     };
-    let mut candidate = offsets
-        .iter()
-        .map(|off| pos + bevy_math::Vec2::new(off.x, off.y))
-        .find(|p| free(*p));
-    let direction = (rally - pos).try_normalize().unwrap_or(bevy_math::Vec2::Y);
+    let mut candidate = search.first_choices.iter().copied().find(|p| free(*p));
     let mut ring = 1;
     while candidate.is_none() {
-        let distance = producer_radius + radius + ring as f32 * (2.0 * radius);
-        if distance > producer_radius + 12.0 {
+        let distance = search.origin_radius + radius + ring as f32 * (2.0 * radius);
+        if distance > search.origin_radius + search.reach {
             break;
         }
         let count = ((std::f32::consts::TAU * distance / (2.0 * radius)).floor() as usize).max(8);
@@ -1182,10 +1226,10 @@ fn prepare_output(
             };
             let angle = step * std::f32::consts::TAU / count as f32;
             let (sin, cos) = libm::sincosf(angle);
-            let point = pos
+            let point = search.origin
                 + bevy_math::Vec2::new(
-                    direction.x * cos - direction.y * sin,
-                    direction.x * sin + direction.y * cos,
+                    search.direction.x * cos - search.direction.y * sin,
+                    search.direction.x * sin + search.direction.y * cos,
                 ) * distance;
             if free(point) {
                 candidate = Some(point);
@@ -1194,9 +1238,28 @@ fn prepare_output(
         }
         ring += 1;
     }
-    let Some(point) = candidate else {
-        return Ok(None);
-    };
+    Ok(candidate)
+}
+
+/// Everything a new unit needs before the creating transaction runs (inventory, capability
+/// rows, operating activation). Nothing is written.
+pub(crate) fn prepare_unit_at(
+    world: &World,
+    content: &ContentId,
+    output_type: turts_mod_api::UnitTypeId,
+    owner: SlotId,
+    point: bevy_math::Vec2,
+    rally: bevy_math::Vec2,
+    rally_node: Option<NodeId>,
+) -> Result<PreparedOutput, RejectReason> {
+    let catalog = &world
+        .get_resource::<InstalledCatalog>()
+        .ok_or(RejectReason::UnknownRecipe)?
+        .0;
+    let output = catalog
+        .units
+        .get(content)
+        .ok_or(RejectReason::MissingCapability)?;
     let inventory = output
         .inventory
         .as_ref()
@@ -1215,23 +1278,23 @@ fn prepare_output(
     } else {
         None
     };
-    Ok(Some(PreparedOutput {
+    Ok(PreparedOutput {
         owner,
         rally,
-        rally_node: rally_node(world, producer),
+        rally_node,
         mobile: output.movement.is_some(),
         output_type,
-        content: recipe.output_unit.clone(),
+        content: content.clone(),
         point,
         inventory,
         gatherer: output.gatherer.is_some(),
         producer: output.producer.is_some(),
         capability_rows,
         activation,
-    }))
+    })
 }
 
-struct PreparedOutput {
+pub(crate) struct PreparedOutput {
     owner: SlotId,
     rally: bevy_math::Vec2,
     rally_node: Option<NodeId>,
@@ -1285,14 +1348,40 @@ fn stage_output(
     {
         return Err(RejectReason::UnknownJob);
     }
-    let id = tx.allocate_unit_id()?;
     tx.stage_job_terminal(
         producer,
         &queue[0],
         crate::receipts::TerminalWorkState::Completed,
     );
+    let recipe = queue[0].recipe.clone();
     queue.remove(0);
     tx.stage_queues(queues);
+    let owner = output.owner.0;
+    let id = stage_unit(tx, output)?;
+    tx.stage_fact(crate::gameops::events::GameFact::ProductionCompleted {
+        producer,
+        recipe,
+        output_unit: id,
+        owner,
+    });
+    tx.stage_event(
+        owner,
+        EconomyEventKind::ProductionCompleted {
+            producer,
+            job: job_id.0,
+            output_unit_id: id,
+        },
+    )?;
+    Ok(id)
+}
+
+/// Allocate the id of a prepared unit and stage its creation and its operating activation.
+/// Production and the game operation `spawn_unit` share this one path.
+pub(crate) fn stage_unit(
+    tx: &mut transaction::Transaction<'_>,
+    output: PreparedOutput,
+) -> Result<u32, RejectReason> {
+    let id = tx.allocate_unit_id()?;
     tx.stage_spawn(transaction::SpawnWrite {
         id,
         unit_type: output.output_type,
@@ -1313,14 +1402,6 @@ fn stage_output(
     if let Some((activation, clock)) = output.activation {
         tx.stage_operating_activation(id, activation, clock)?;
     }
-    tx.stage_event(
-        output.owner.0,
-        EconomyEventKind::ProductionCompleted {
-            producer,
-            job: job_id.0,
-            output_unit_id: id,
-        },
-    )?;
     Ok(id)
 }
 

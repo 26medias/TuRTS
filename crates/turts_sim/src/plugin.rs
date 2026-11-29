@@ -32,7 +32,7 @@ use crate::{
 /// The sets of the fixed step, in the order in which they run inside one tick (design 6.2, 6.4,
 /// 6.7.8; the ruling `ruling-l0-sim-order.md`):
 ///
-/// `FixedPreUpdate`: `Advance`, `Supply`, `Construction`, `Commands`. `FixedUpdate`: `Income`,
+/// `FixedPreUpdate`: `Advance`, `Supply`, `Construction`, `GameOps`, `Commands`. `FixedUpdate`: `Income`,
 /// `Orders`, `Movement`, `Gather`, `Extract`, `Transport`, `Inserters`, `Production`, `Acquire`,
 /// `Repair`, `Combat`, `Outcome`, `Utilities`. `FixedPostUpdate`: `Collect`.
 ///
@@ -50,6 +50,10 @@ pub enum SimSet {
     Advance,
     Supply,
     Construction,
+    /// Game operations (`crate::gameops`): the operations of a script or another host, applied
+    /// after `Construction` and before `Commands`. The script step of the server runs before
+    /// this set (design 14.6).
+    GameOps,
     Commands,
     Income,
     Orders,
@@ -126,6 +130,13 @@ impl Plugin for SimPlugin {
             .init_resource::<NextEventOrdinal>()
             .init_resource::<SpawnedThisTick>()
             .init_resource::<RemovedThisTick>()
+            .init_resource::<crate::gameops::GameOpQueue>()
+            .init_resource::<crate::gameops::GameOpResults>()
+            .init_resource::<crate::gameops::triggers::GameTimers>()
+            .init_resource::<crate::gameops::triggers::GameAreas>()
+            .init_resource::<crate::gameops::notices::Notices>()
+            .init_resource::<crate::gameops::events::PendingGameFacts>()
+            .init_resource::<crate::gameops::events::TickGameEvents>()
             .init_resource::<crate::economy::views_m3::RemovedHistory>()
             .insert_resource(Slots::new(SLOT_COUNT))
             .insert_resource(SimClock {
@@ -137,6 +148,7 @@ impl Plugin for SimPlugin {
                     SimSet::Advance,
                     SimSet::Supply,
                     SimSet::Construction,
+                    SimSet::GameOps,
                     SimSet::Commands,
                 )
                     .chain()
@@ -188,6 +200,12 @@ impl Plugin for SimPlugin {
             .add_systems(
                 FixedPreUpdate,
                 drain_commands.in_set(SimSet::Commands).after(advance_tick),
+            )
+            .add_systems(
+                FixedPreUpdate,
+                crate::gameops::run_game_ops
+                    .in_set(SimSet::GameOps)
+                    .run_if(not_stopped),
             )
             .add_systems(
                 FixedPreUpdate,
@@ -281,6 +299,7 @@ impl Plugin for SimPlugin {
                     crate::orders::writer::collect_order_inputs
                         .in_set(VisibilityBoundary::CompletedBefore),
                     crate::visibility::refresh_completed,
+                    crate::gameops::triggers::run_triggers,
                     publish_completed_tick.in_set(VisibilityBoundary::CompletedAfter),
                     crate::economy::transaction::finish_tick_audit
                         .in_set(VisibilityBoundary::CompletedAfter),
@@ -338,7 +357,9 @@ fn publish_completed_tick(world: &mut World) {
         .filter_map(|event| match &event.kind {
             crate::economy::events::EconomyEventKind::Destroyed {
                 unit,
-                cause: crate::economy::events::RemoveCause::Killed { .. },
+                cause:
+                    crate::economy::events::RemoveCause::Killed { .. }
+                    | crate::economy::events::RemoveCause::KilledNoKiller,
                 ..
             } => Some(*unit),
             _ => None,
@@ -492,6 +513,8 @@ fn publish_completed_tick(world: &mut World) {
             &completed,
         ),
     };
+    let game_events = crate::gameops::events::build(world, &batch, &completed.units);
+    world.insert_resource(game_events);
     world.insert_resource(batch);
     world.insert_resource(CompletedWorld(completed));
     world.resource_mut::<NextEventOrdinal>().0 = Some(0);
@@ -515,10 +538,11 @@ mod tests {
     /// `Production` is the one pay pass, over producers and sites in ascending unit id.
     /// `Acquire` builds the grids, `Repair` heals before `Combat` damages, and `Outcome` runs
     /// after the death path of `Combat` and before `Collect`.
-    const TICK_ORDER: [SimSet; 19] = [
+    const TICK_ORDER: [SimSet; 20] = [
         SimSet::Advance,
         SimSet::Supply,
         SimSet::Construction,
+        SimSet::GameOps,
         SimSet::Commands,
         SimSet::Income,
         SimSet::Orders,
@@ -540,7 +564,11 @@ mod tests {
     fn mark(app: &mut App, set: SimSet) {
         let system = move |mut ran: ResMut<Ran>| ran.0.push(set);
         match set {
-            SimSet::Advance | SimSet::Supply | SimSet::Construction | SimSet::Commands => {
+            SimSet::Advance
+            | SimSet::Supply
+            | SimSet::Construction
+            | SimSet::GameOps
+            | SimSet::Commands => {
                 app.add_systems(FixedPreUpdate, system.in_set(set));
             }
             SimSet::Collect => {

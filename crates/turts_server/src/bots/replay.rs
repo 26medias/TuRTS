@@ -166,18 +166,25 @@ pub(crate) fn install(
         error: None,
         verified_ticks: 0,
     });
-    app.add_systems(
-        FixedPreUpdate,
-        prepare
-            .after(SimSet::Construction)
-            .before(super::drive)
-            .before(session::admit_player_commands),
-    );
+    add_prepare_system(app);
     app.add_systems(
         FixedLast,
         verify.after(crate::economylog::capture_completed_tick),
     );
     Ok(())
+}
+/// The replay `prepare` runs after `Construction` and before the script step (design 14.6): it
+/// injects the recorded inputs of the tick before anything reads them.
+pub(crate) fn add_prepare_system(app: &mut App) {
+    crate::script_hook::install(app);
+    app.add_systems(
+        FixedPreUpdate,
+        prepare
+            .after(SimSet::Construction)
+            .before(crate::script_hook::ScriptStep)
+            .before(super::drive)
+            .before(session::admit_player_commands),
+    );
 }
 fn prepare(world: &mut World) {
     let Some(mut playback) = world.remove_resource::<Playback>() else {

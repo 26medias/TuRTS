@@ -130,7 +130,7 @@ pub fn install(app: &mut App, advertised: Advertised) {
     app.add_systems(
         FixedPreUpdate,
         admit_player_commands
-            .after(SimSet::Construction)
+            .after(SimSet::GameOps)
             .before(SimSet::Commands),
     );
     app.add_systems(
@@ -2038,7 +2038,7 @@ mod admission_tests {
             .add_systems(
                 FixedPreUpdate,
                 admit_player_commands
-                    .after(SimSet::Construction)
+                    .after(SimSet::GameOps)
                     .before(SimSet::Commands),
             );
         app.init_resource::<StagedPlayerCommands>()
