@@ -70,7 +70,11 @@ pub(crate) fn apply_order(
     // tick decides the match. It is refused when the package has no victory rule.
     if command.behaviour == Behaviour::Surrender {
         let given_up = command.units.is_empty()
-            && crate::outcome::forfeit(world, slot.0, crate::outcome::OutcomeReason::Surrendered);
+            && crate::outcome::forfeit_by_command(
+                world,
+                slot.0,
+                crate::outcome::OutcomeReason::Surrendered,
+            );
         return (
             if given_up {
                 Ok(crate::command::Applied { job_id: None })

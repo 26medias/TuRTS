@@ -202,6 +202,54 @@ pub struct OrderPolicyAudit {
     pub unit_capabilities: Vec<OrderUnitCapabilitiesAudit>,
 }
 
+/// The catalog definition of an order, as the audit records it with each order command (the
+/// replay compares it with the immutable catalog). The server uses it for the orders of players
+/// and bots, and the engine uses it for its own orders (`orders::start`).
+pub fn order_policy_audit(
+    catalog: &turts_mod_api::ContentCatalog,
+    id: &ContentId,
+    definition: &turts_mod_api::OrderDef,
+    queue_depth: u8,
+) -> OrderPolicyAudit {
+    OrderPolicyAudit {
+        id: id.clone(),
+        behaviour: definition.behaviour,
+        target: definition.target,
+        fire: definition.fire,
+        engage: definition.engage,
+        units: definition.units.clone(),
+        queue_depth,
+        unit_capabilities: catalog
+            .units
+            .iter()
+            .map(|(id, unit)| OrderUnitCapabilitiesAudit {
+                terrain_worker: !unit.terrain_tools.is_empty(),
+                cargo_unloader: unit.terrain_cargo.is_some(),
+                unit: id.to_string(),
+                movement: unit.movement.is_some(),
+                weapon: unit.weapon.is_some(),
+                gatherer: unit.gatherer.is_some(),
+                producer: unit.producer.is_some(),
+                research: unit.research.is_some(),
+                removable: unit
+                    .removal
+                    .as_ref()
+                    .is_some_and(|policy| policy.by_command),
+                toggleable: unit.extractor.is_some()
+                    || unit.inserter.is_some()
+                    || unit.machine.is_some()
+                    || unit.research.is_some()
+                    || unit.producer.is_some()
+                    || unit.weapon.is_some()
+                    || unit.constructor.is_some()
+                    || unit.repairer.is_some()
+                    || !unit.terrain_tools.is_empty()
+                    || unit.terrain_cargo.is_some(),
+            })
+            .collect(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderUnitCapabilitiesAudit {
     pub unit: String,
