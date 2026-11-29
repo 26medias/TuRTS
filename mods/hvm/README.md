@@ -79,14 +79,14 @@ unit and building, in the colour of its slot (blue for slot 0, orange for slot 1
 
 | Model | Unit or node id | Kind | Footprint radius (m) and its source | Scale | Yaw | Lift (m) | Height (m) | Speed (m/s) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| rifle_infantry | `hvm:rifle_infantry` | figure | 0.65 (design) | 1.8078 | -90 | 0.037 | 1.8 | 2.4 |
-| maser_trooper | `hvm:maser_trooper` | figure | 0.72 (derived: infantry) | 1.8033 | -90 | 0.038 | 1.8 | 2.2 |
-| emp_sapper | `hvm:emp_sapper` | figure | 0.69 (design) | 1.792 | -90 | 0.036 | 1.8 | 2.4 |
-| surveyor | `hvm:surveyor` | figure | 0.65 (derived: infantry) | 1.7437 | -90 | 0.043 | 1.7 | 2.2 |
+| rifle_infantry | `hvm:rifle_infantry` | figure | 0.95 (design (art session 2026-11-29)) | 2.6419 | -90 | 0.053 | 2.7 | 3.4 |
+| maser_trooper | `hvm:maser_trooper` | figure | 0.95 (design (art session 2026-11-29)) | 2.3794 | -90 | 0.049 | 2.4 | 3.4 |
+| emp_sapper | `hvm:emp_sapper` | figure | 0.95 (design (art session 2026-11-29)) | 2.4672 | -90 | 0.049 | 2.5 | 3.2 |
+| surveyor | `hvm:surveyor` | figure | 0.95 (design (art session 2026-11-29)) | 2.5487 | -90 | 0.063 | 2.5 | 3.6 |
 | survey_scanner | `hvm:survey_scanner` | prop | 1.0 (derived: prop) | 2.2465 | -90 | 1.121 | 2.2 | static |
-| engineer_truck | `hvm:engineer_truck` | unit | 2.0 (derived: vehicle) | 4.2891 | -90 | 1.462 | 2.9 | 5.5 |
-| supply_truck | `hvm:supply_truck` | unit | 2.0 (design) | 4.2423 | -90 | 1.371 | 2.7 | 6.0 |
-| battle_tank | `hvm:battle_tank` | unit | 2.2 (design) | 4.479 | -90 | 1.334 | 2.7 | 5.0 |
+| engineer_truck | `hvm:engineer_truck` | unit | 2.0 (derived: vehicle) | 4.2891 | -90 | 1.462 | 2.9 | 6.3 |
+| supply_truck | `hvm:supply_truck` | unit | 2.0 (design) | 4.2423 | -90 | 1.371 | 2.7 | 6.3 |
+| battle_tank | `hvm:battle_tank` | unit | 2.2 (design) | 4.479 | -90 | 1.334 | 2.7 | 5.1 |
 | laser_air_defence | `hvm:laser_air_defence` | unit | 2.2 (derived: vehicle) | 4.6072 | -90 | 2.272 | 4.5 | 5.0 |
 | field_hq | `hvm:field_hq` | building | 6.0 (design) | 14.0971 | -90 | 7.035 | 14.1 | static |
 | barracks | `hvm:barracks` | building | 4.5 (design) | 7.6401 | -90 | 3.454 | 6.9 | static |
@@ -96,14 +96,14 @@ unit and building, in the colour of its slot (blue for slot 0, orange for slot 1
 | reactor | `hvm:reactor` | building | 5.0 (derived: large building) | 8.757 | -90 | 3.669 | 7.3 | static |
 | salvage_lab | `hvm:salvage_lab` | building | 4.0 (derived: small building) | 8.699 | -90 | 4.341 | 8.7 | static |
 | gun_turret | `hvm:gun_turret` | building | 1.8 (design) | 3.104 | -90 | 1.537 | 3.1 | static |
-| humanoid_robot | `hvm:humanoid_robot` | figure | 0.75 (design) | 2.0961 | -90 | 0.059 | 2.1 | 2.6 |
-| robot_dog | `hvm:robot_dog` | unit | 0.9 (design) | 1.8945 | 180 | 0.945 | 1.9 | 9.0 |
+| humanoid_robot | `hvm:humanoid_robot` | figure | 1.0 (design (art session 2026-11-29)) | 2.7947 | -90 | 0.078 | 2.9 | 3.3 |
+| robot_dog | `hvm:robot_dog` | unit | 1.2 (design (art session 2026-11-29)) | 2.526 | 180 | 0.22 | 2.7 | 5.6 |
 | scan_drone | `hvm:scan_drone` | unit | 1.0 (derived: drone) | 1.7992 | -90 | 0.631 | 1.3 | 9.0 |
 | attack_drone | `hvm:attack_drone` | unit | 1.0 (derived: drone) | 1.7616 | -90 | 0.538 | 1.1 | 9.0 |
 | constructor | `hvm:constructor` | unit | 2.0 (derived: vehicle) | 3.944 | -90 | 1.791 | 3.6 | 3.5 |
-| hauler | `hvm:hauler` | unit | 2.0 (design) | 3.944 | -90 | 1.021 | 2.0 | 6.0 |
-| sentient_tank | `hvm:sentient_tank` | unit | 2.3 (design) | 4.4088 | -90 | 1.399 | 2.8 | 5.0 |
-| hacker | `hvm:hacker` | unit | 0.9 (derived: as robot_dog) | 2.2753 | -90 | 1.135 | 2.3 | 5.0 |
+| hauler | `hvm:hauler` | unit | 2.0 (design) | 3.944 | -90 | 1.021 | 2.0 | 6.3 |
+| sentient_tank | `hvm:sentient_tank` | unit | 2.3 (design) | 4.4088 | -90 | 1.399 | 2.8 | 5.1 |
+| hacker | `hvm:hacker` | unit | 1.2 (design (art session 2026-11-29)) | 3.0339 | 0 | 0.179 | 3.2 | 5.0 |
 | compute_core | `hvm:compute_core` | building | 6.0 (design) | 9.9703 | -90 | 4.878 | 9.8 | static |
 | assembler | `hvm:assembler` | building | 5.0 (design) | 8.876 | -90 | 4.048 | 8.1 | static |
 | belt_segment | `hvm:belt_segment` | building | 2.0 (derived: a belt piece) | 4.0051 | -90 | 1.482 | 3.0 | static |
@@ -115,7 +115,7 @@ unit and building, in the colour of its slot (blue for slot 0, orange for slot 1
 | metal_ore_node | `hvm:metal_ore_node` | node | 2.5 (derived: node) | 4.0898 | -90 | 1.242 | 2.5 | static |
 | deposit_marker | `hvm:deposit_marker` | node | 1.2 (derived: node) | 2.4253 | -90 | 1.21 | 2.4 | static |
 | feral_machine | `hvm:feral_machine` | unit | 1.5 (derived: vehicle, smaller) | 3.7345 | -90 | 1.864 | 3.7 | 5.0 |
-| wild_boar | `hvm:wild_boar` | unit | 0.6 (derived: animal) | 1.2655 | -90 | 0.429 | 0.9 | 4.5 |
+| wild_boar | `hvm:wild_boar` | unit | 0.6 (derived: animal) | 1.2498 | -90 | 0.069 | 0.9 | 4.5 |
 
 ## Declared image ids (`assets/assets.ron`)
 

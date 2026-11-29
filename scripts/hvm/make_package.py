@@ -18,14 +18,14 @@ MODELS = os.path.join(PKG, "assets", "models")
 # id, faction, kind, name, source of the footprint, footprint radius (m), front, speed, health, armour, weapon (range, damage, cooldown_ms, type)
 # kind: figure (rigged), unit, building, prop, node
 T = [
-    ("rifle_infantry", "human", "figure", "Rifle infantry", "design", 0.65, "+X", 2.4, 120, "light", (16, 5, 700, "bullet")),
-    ("maser_trooper", "human", "figure", "MASER trooper", "derived: infantry", 0.72, "+X", 2.2, 110, "light", (14, 7, 900, "energy")),
-    ("emp_sapper", "human", "figure", "EMP sapper", "design", 0.69, "+X", 2.4, 100, "light", (10, 3, 1000, "emp")),
-    ("surveyor", "human", "figure", "Surveyor", "derived: infantry", 0.65, "+X", 2.2, 90, "light", None),
+    ("rifle_infantry", "human", "figure", "Rifle infantry", "design (art session 2026-11-29)", 0.95, "+X", 3.4, 120, "light", (16, 5, 700, "bullet")),
+    ("maser_trooper", "human", "figure", "MASER trooper", "design (art session 2026-11-29)", 0.95, "+X", 3.4, 110, "light", (14, 7, 900, "energy")),
+    ("emp_sapper", "human", "figure", "EMP sapper", "design (art session 2026-11-29)", 0.95, "+X", 3.2, 100, "light", (10, 3, 1000, "emp")),
+    ("surveyor", "human", "figure", "Surveyor", "design (art session 2026-11-29)", 0.95, "+X", 3.6, 90, "light", None),
     ("survey_scanner", "human", "prop", "Survey scanner", "derived: prop", 1.00, "+X", None, 60, "structure", None),
-    ("engineer_truck", "human", "unit", "Engineer truck", "derived: vehicle", 2.00, "+X", 5.5, 300, "heavy", None),
-    ("supply_truck", "human", "unit", "Supply truck", "design", 2.00, "+X", 6.0, 300, "heavy", None),
-    ("battle_tank", "human", "unit", "Battle tank", "design", 2.20, "+X", 5.0, 500, "heavy", (24, 20, 1500, "bullet")),
+    ("engineer_truck", "human", "unit", "Engineer truck", "derived: vehicle", 2.00, "+X", 6.3, 300, "heavy", None),
+    ("supply_truck", "human", "unit", "Supply truck", "design", 2.00, "+X", 6.3, 300, "heavy", None),
+    ("battle_tank", "human", "unit", "Battle tank", "design", 2.20, "+X", 5.1, 500, "heavy", (24, 20, 1500, "bullet")),
     ("laser_air_defence", "human", "unit", "Laser air defence", "derived: vehicle", 2.20, "+X", 5.0, 350, "heavy", (22, 8, 600, "energy")),
     ("field_hq", "human", "building", "Field headquarters", "design", 6.00, "+X", None, 2000, "structure", None),
     ("barracks", "human", "building", "Barracks", "design", 4.50, "+X", None, 1200, "structure", None),
@@ -35,14 +35,14 @@ T = [
     ("reactor", "human", "building", "Reactor", "derived: large building", 5.00, "+X", None, 1200, "structure", None),
     ("salvage_lab", "human", "building", "Salvage lab", "derived: small building", 4.00, "+X", None, 900, "structure", None),
     ("gun_turret", "human", "building", "Gun turret", "design", 1.80, "+X", None, 800, "structure", (26, 14, 1000, "bullet")),
-    ("humanoid_robot", "machine", "figure", "Humanoid robot", "design", 0.75, "+X", 2.6, 130, "light", (16, 5, 700, "bullet")),
-    ("robot_dog", "machine", "unit", "Robot dog", "design", 0.90, "-Z", 9.0, 100, "light", (3, 6, 500, "bullet")),
+    ("humanoid_robot", "machine", "figure", "Humanoid robot", "design (art session 2026-11-29)", 1.00, "+X", 3.3, 130, "light", (16, 5, 700, "bullet")),
+    ("robot_dog", "machine", "unit", "Robot dog", "design (art session 2026-11-29)", 1.20, "-Z", 5.6, 100, "light", (3, 6, 500, "bullet")),
     ("scan_drone", "machine", "unit", "Scan drone", "derived: drone", 1.00, "+X", 9.0, 60, "light", None),
     ("attack_drone", "machine", "unit", "Attack drone", "derived: drone", 1.00, "+X", 9.0, 90, "light", (15, 4, 400, "bullet")),
     ("constructor", "machine", "unit", "Constructor", "derived: vehicle", 2.00, "+X", 3.5, 300, "heavy", None),
-    ("hauler", "machine", "unit", "Hauler", "design", 2.00, "+X", 6.0, 300, "heavy", None),
-    ("sentient_tank", "machine", "unit", "Sentient tank", "design", 2.30, "+X", 5.0, 500, "heavy", (24, 20, 1500, "energy")),
-    ("hacker", "machine", "unit", "Hacker", "derived: as robot_dog", 0.90, "+X", 5.0, 120, "light", (12, 2, 1000, "emp")),
+    ("hauler", "machine", "unit", "Hauler", "design", 2.00, "+X", 6.3, 300, "heavy", None),
+    ("sentient_tank", "machine", "unit", "Sentient tank", "design", 2.30, "+X", 5.1, 500, "heavy", (24, 20, 1500, "energy")),
+    ("hacker", "machine", "unit", "Hacker", "design (art session 2026-11-29)", 1.20, "+Z", 5.0, 120, "light", (12, 2, 1000, "emp")),
     ("compute_core", "machine", "building", "Compute core", "design", 6.00, "+X", None, 2000, "structure", None),
     ("assembler", "machine", "building", "Assembler", "design", 5.00, "+X", None, 1200, "structure", None),
     ("belt_segment", "machine", "building", "Belt segment", "derived: a belt piece", 2.00, "+X", None, 400, "structure", None),
@@ -63,47 +63,58 @@ WEAPONS = [
     ("weapon_machine_rifle", "machine"),
 ]
 CLIPS = {"idle": "idle", "walk": "walk", "shoot": "shoot", "fall": "fall"}
-IDLE = {
-    "rifle_infantry": (0.2356, 0.3398, -0.0202),
-    "maser_trooper": (0.2608, 0.3779, -0.0208),
-    "emp_sapper": (0.2606, 0.3580, -0.0199),
-    "surveyor": (0.2740, 0.3297, -0.0247),
-    "humanoid_robot": (0.2205, 0.3474, -0.0281),
-}
 # Per figure: the stride of the walk clip in metres of ground for one cycle (measured, see README), the part
 # of the shoot clip that plays for an attack, and the hold clip.
 FIGURE = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures.json")))
 
-def glb_bounds(path):
-    b = open(path, "rb").read()
-    n, = struct.unpack("<I", b[12:16])
-    js = json.loads(b[20:20 + n])
-    lo = [1e9] * 3
-    hi = [-1e9] * 3
-    for m in js["meshes"]:
-        for p in m["primitives"]:
-            a = js["accessors"][p["attributes"]["POSITION"]]
-            for i in range(3):
-                lo[i] = min(lo[i], a["min"][i])
-                hi[i] = max(hi[i], a["max"][i])
-    return lo, hi
+sys.path.insert(0, HERE)
+import glbpose
+
+# The clip whose first frame fits a skinned model (the pack check uses the first frame of the idle clip). A quadruped has no idle clip:
+# its idle is the first frame of its walk clip (visual_ron).
+QUAD_CLIP = "preset:quadruped:walk"
+QUADS = ("robot_dog", "hacker", "wild_boar")
+_cache = {}
+
+def pose_clip(row):
+    mid, kind = row[0], row[2]
+    return "idle" if kind == "figure" else (QUAD_CLIP if mid in QUADS else None)
+
+def glb_bounds(row):
+    """Bounds of the model of a table row in model units: the scene nodes for a static file, the first frame of the pose clip for a skinned one."""
+    key = row[0]
+    if key not in _cache:
+        _cache[key] = glbpose.Glb(os.path.join(MODELS, row[0] + ".glb")).bounds(pose_clip(row))
+    return _cache[key]
+
+def stride_m(row, scale):
+    """Metres of ground for one cycle of the walk clip: the speed of the feet while they touch the ground, times the clip length, times scale."""
+    g = glbpose.Glb(os.path.join(MODELS, row[0] + ".glb"))
+    clip = "walk" if row[2] == "figure" else QUAD_CLIP
+    names = g.node_names()
+    if row[2] == "figure":
+        feet = [i for i, n in enumerate(names) if n and n.endswith("ToeBase")]
+    else:
+        kids = {i: set(n.get("children", [])) for i, n in enumerate(g.js["nodes"])}
+        joints = set(g.js["skins"][0]["joints"])
+        leaves = [j for j in joints if not (kids[j] & joints)]
+        duration = glbpose.clip_duration(g, clip)
+        low = {j: min(glbpose.joint_positions(g, glbpose.sample_pose(g, clip, k * duration / 30))[j][1] for k in range(31)) for j in leaves}
+        feet = sorted(leaves, key=lambda j: low[j])[:4]  # the four feet: the leaf joints that go lowest
+    speed, _, _ = glbpose.measure_walk(g, clip, feet)
+    return round(speed * glbpose.clip_duration(g, clip) * scale, 3)
 
 def placement(row):
     """scale, yaw, lift, footprint radius of one table row."""
     mid, faction, kind, name, source, radius, front, speed, hp, armour, weapon = row
-    lo, hi = glb_bounds(os.path.join(MODELS, mid + ".glb"))
+    lo, hi = glb_bounds(row)
     # The scale follows the footprint: the radius of the scaled model in the horizontal plane (the hypotenuse of
     # the two half sides) is FIT times the footprint radius. The pack check (model.bounds) wants 0.5 to 1.5.
+    # A skinned model is fitted with the first frame of its pose clip, as the pack check does (inspect_glb, clip_bounds).
     half_x = max(abs(lo[0]), abs(hi[0]))
     half_z = max(abs(lo[2]), abs(hi[2]))
-    lift_base = -lo[1]
-    if kind == "figure":
-        # The pack check fits the model with the bounds of the first frame of the idle clip, not with the T pose of
-        # the file (inspect_glb, clip_bounds["idle"]): half x and half z of that pose, in model units.
-        half_x, half_z, iy = IDLE[mid]
-        lift_base = -iy  # the feet of the idle pose touch the ground
     scale = FIT * radius / math.hypot(half_x, half_z)
-    lift = round(lift_base * scale, 3)
+    lift = round(-lo[1] * scale, 3)
     return round(scale, 4), YAW[front], lift, radius
 
 def ron_num(v):
@@ -136,12 +147,14 @@ def visual_ron(row):
     model = ['asset: "hvm:%s_glb"' % mid, "scale: %s" % ron_num(scale), "yaw_deg: %s" % ron_num(yaw)]
     if lift:
         model.append("lift: %s" % ron_num(lift))
+    if mid in QUADS:
+        # No idle clip: the first instants of the walk clip stand for the idle (the pack check fits the first frame).
+        walk = 'clip: "%s", stride: Some(%s)' % (QUAD_CLIP, ron_num(stride_m(row, scale)))
+        model.append('animations: Some((idle: Some((clip: "%s", range: Some((0.0, 0.05)))), move: Some((%s))))' % (QUAD_CLIP, walk))
     if kind == "figure":
         f = FIGURE.get(mid, {})
         anim = ['idle: Some((clip: "idle"))']
-        walk = 'clip: "walk"'
-        if f.get("stride"):
-            walk += ", stride: Some(%s)" % ron_num(f["stride"])
+        walk = 'clip: "walk", stride: Some(%s)' % ron_num(stride_m(row, scale))
         anim.append("move: Some((%s))" % walk)
         if f.get("shoot_range"):
             a, b = f["shoot_range"]
@@ -317,8 +330,8 @@ def write_readme(table):
     rows = ["| Model | Unit or node id | Kind | Footprint radius (m) and its source | Scale | Yaw | Lift (m) | Height (m) | Speed (m/s) |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in table:
         scale, yaw, lift, radius = placement(r)
-        lo, hi = glb_bounds(os.path.join(MODELS, r[0] + ".glb"))
-        height = round(((hi[1] - lo[1]) if r[2] != "figure" else IDLE[r[0]][2] * 0 + 0.998) * scale, 1)
+        lo, hi = glb_bounds(r)
+        height = round((hi[1] - lo[1]) * scale, 1)
         rows.append("| %s | `hvm:%s` | %s | %s (%s) | %s | %s | %s | %s | %s |" % (r[0], r[0], r[2], ron_num(radius), r[4], scale, int(yaw), lift, height, r[7] if r[7] else "static"))
     hud = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hud_images.json")))
     contexts = {"cursor_default": "default", "cursor_move": "move", "cursor_attack": "attack", "cursor_gather": "gather", "cursor_repair": "repair", "cursor_rally": "rally", "cursor_place": "place", "cursor_invalid": "forbidden"}

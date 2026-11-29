@@ -1,1 +1,1 @@
-(target: Unit("hvm:wild_boar"), shape: Cuboid(x: 1.2, y: 1.2, z: 1.0), model: Some((asset: "hvm:wild_boar_glb", scale: 1.2655, yaw_deg: -90.0, lift: 0.429)))
+(target: Unit("hvm:wild_boar"), shape: Cuboid(x: 1.2, y: 1.2, z: 1.0), model: Some((asset: "hvm:wild_boar_glb", scale: 1.2498, yaw_deg: -90.0, lift: 0.069, animations: Some((idle: Some((clip: "preset:quadruped:walk", range: Some((0.0, 0.05)))), move: Some((clip: "preset:quadruped:walk", stride: Some(1.582))))))))
