@@ -48,4 +48,19 @@ The figures for one build differ by a factor of two between runs. They cannot sh
 | after | 1 | 10.6 | 99.9 ms | 133.3 ms |
 | after | 2 | 8.4 | 83.3 ms | 300.0 ms |
 
+Paired run: both builds ran at the same time on the same host (Chrome 158, two windows), so the load is equal
+for both. Source of the "after" build: `4e147bd8`. Same 400-unit scene, 8 s windows.
+
+| Pair | before fps (median / p95) | after fps (median / p95) |
+| ---: | --- | --- |
+| 1 | 3.9 (250 / 450 ms) | 5.7 (150 / 350 ms) |
+| 2 | 18.3 (50 / 83 ms) | 19.1 (50 / 83 ms) |
+| 3 | 13.5 (67 / 133 ms) | 13.8 (67 / 117 ms) |
+
+In the paired runs the "after" build is not slower. A fourth pair is not valid: the GPU process of the
+"after" window ran out of device memory (another process held 9 of 10 GB).
+
+Screenshots (1920x1080, near and far zoom, three frames each, about 0.7 to 1.9 s apart; the HUD clock
+shows the time): `/home/julien/Data/work-dir/TuRTS/lane-fog-play/shots/`.
+
 Open: repeat on a quiet host. The shader change is four texture taps in place of one texel load.
