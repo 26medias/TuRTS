@@ -40,4 +40,7 @@ Ctrl and a digit set a group. J jumps to the last attack alert. F1 shows the gui
         S=$(mktemp -d); cp -a mods/holdfast "$S/holdfast"
         sed -i 's/(unit: "holdfast:base", owner_slot: 1/(unit: "holdfast:keep", owner_slot: 1/' "$S/holdfast/maps/field.ron"
         turts-pack "$S/holdfast"   # writes $S/holdfast.tar
+- Sound (API 0.2.19): two placeholder music drones in a playlist, a victory and a defeat stinger, a button click, and two lines for each
+  Villager and soldier response (the second line is the first with a moved pitch). Sound is off until the player turns it on. All of it is
+  placeholder made with ffmpeg; see `assets/CREDITS.md`. The package sets `effects_voices`, `audible_range` and `alert_sound_gap_secs`.
 - Art sources and licences are in `assets/CREDITS.md`.

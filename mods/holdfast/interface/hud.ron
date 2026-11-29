@@ -67,12 +67,25 @@
         "holdfast:base": (icon: Some("portrait_base"), portrait: Some("portrait_base"), responses: {"error": ["voice_error"]}),
         "holdfast:keep": (icon: Some("portrait_base"), portrait: Some("portrait_base"), responses: {"error": ["voice_error"]}),
         "holdfast:barracks": (icon: Some("portrait_barracks"), portrait: Some("portrait_barracks"), responses: {"error": ["voice_error"]}),
-        "holdfast:worker": (icon: Some("portrait_worker"), portrait: Some("portrait_worker"), responses: {"select": ["voice_villager_select"], "order": ["voice_villager_order"], "error": ["voice_error"]}),
-        "holdfast:soldier": (icon: Some("portrait_soldier"), portrait: Some("portrait_soldier"), responses: {"select": ["voice_soldier_select"], "order": ["voice_soldier_order"], "error": ["voice_error"]}),
-        "holdfast:swordsman": (icon: Some("portrait_swordsman"), portrait: Some("portrait_swordsman"), responses: {"select": ["voice_soldier_select"], "order": ["voice_soldier_order"], "error": ["voice_error"]}),
-        "holdfast:warrior": (icon: Some("portrait_warrior"), portrait: Some("portrait_warrior"), responses: {"select": ["voice_soldier_select"], "order": ["voice_soldier_order"], "error": ["voice_error"]}),
+        "holdfast:worker": (icon: Some("portrait_worker"), portrait: Some("portrait_worker"), responses: {"select": ["voice_villager_select", "voice_villager_select_b"], "order": ["voice_villager_order", "voice_villager_order_b"], "error": ["voice_error"]}),
+        "holdfast:soldier": (icon: Some("portrait_soldier"), portrait: Some("portrait_soldier"), responses: {"select": ["voice_soldier_select", "voice_soldier_select_b"], "order": ["voice_soldier_order", "voice_soldier_order_b"], "error": ["voice_error"]}),
+        "holdfast:swordsman": (icon: Some("portrait_swordsman"), portrait: Some("portrait_swordsman"), responses: {"select": ["voice_soldier_select", "voice_soldier_select_b"], "order": ["voice_soldier_order", "voice_soldier_order_b"], "error": ["voice_error"]}),
+        "holdfast:warrior": (icon: Some("portrait_warrior"), portrait: Some("portrait_warrior"), responses: {"select": ["voice_soldier_select", "voice_soldier_select_b"], "order": ["voice_soldier_order", "voice_soldier_order_b"], "error": ["voice_error"]}),
         "holdfast:tower": (icon: Some("portrait_tower"), portrait: Some("portrait_tower"), responses: {"error": ["voice_error"]})
     },
+    // Sound (API 0.2.19 and 0.2.4 H16, H20). At most 16 effect sounds at one time; an effect sound
+    // is silent 50 map units from the centre of the view; two alert sounds are 3 s apart.
+    effects_voices: Some(16),
+    audible_range: Some(50.0),
+    alert_sound_gap_secs: Some(3.0),
+    music: Some((
+        playlist: ["music_drone_a", "music_drone_b"],
+        order: InOrder,
+        fade_secs: 3.0,
+        victory: Some("music_victory"),
+        defeat: Some("music_defeat"),
+    )),
+    ui_sounds: Some((button_click: Some("ui_click"))),
     selection_priority: ["holdfast:soldier", "holdfast:swordsman", "holdfast:warrior", "holdfast:worker", "holdfast:tower", "holdfast:barracks", "holdfast:base", "holdfast:keep"],
     guide: [
         (id: "goal", title: "GOAL", body: "Destroy the enemy castle. The computer attacks in waves."),
