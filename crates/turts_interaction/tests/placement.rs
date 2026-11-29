@@ -242,3 +242,32 @@ fn preview_stays_unknown_for_unobserved_public_clearance_region() {
         assert_eq!(verdicts[0], verdicts[1]);
     }
 }
+
+/// The ghost gives the drawing what it needs: the gap of the recipe and the ring of each build
+/// area of the own slot (the footprint radius plus `build_area`, as the check reads it). Red when
+/// the ghost has no rings: the client would have nothing to draw.
+#[test]
+fn the_ghost_carries_the_gap_and_the_build_area_rings() {
+    let world = world();
+    let mut core = Core::default();
+    enter(&mut core, &world);
+    let px = core.project_world_to_screen(vec2(8.0, 8.0), &VIEW);
+    let effects = core.step(
+        &[InputEvent::PointerMove {
+            px,
+            over_widget: false,
+        }],
+        &world,
+        &VIEW,
+        30,
+    );
+    let ghost = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Placement(output) => output.ghost.as_ref(),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(ghost.gap, 1.0);
+    assert_eq!(ghost.areas, vec![(vec2(0.0, 0.0), 21.0)]);
+}

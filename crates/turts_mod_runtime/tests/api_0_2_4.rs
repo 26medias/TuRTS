@@ -638,7 +638,7 @@ raw_case!(
 raw_case!(
     h11_world_placement,
     "world.placement",
-    "UI-PLACE",
+    "",
     HUD,
     "world.placement",
     &[(HUD, WORLD_END, r##"health: "#00ff00"), placement: None),"##)]
@@ -947,7 +947,7 @@ fn h7_value_variants_in_a_text_widget() {
 #[test]
 fn h10_predicates_in_a_visible_list() {
     for (predicate, feature, owner) in [
-        ("Placing", "Predicate::Placing", "UI-PLACE"),
+        ("Placing", "Predicate::Placing", ""),
         ("MatchOver", "Predicate::MatchOver", ""),
         ("OutcomeIs(Victory)", "Predicate::OutcomeIs", ""),
         ("HintShown", "Predicate::HintShown", ""),

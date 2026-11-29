@@ -7,11 +7,13 @@ use turts_mod_api::keys::{REASON_KEYS, STATE_KEYS};
 use turts_net_protocol::economy::{GatherStage, GatherWaitReason};
 use turts_net_protocol::{Activity, CommandRejectReason};
 
-/// The three keys that only the client writes (design 6.10 row H1).
-const CLIENT_REASON_KEYS: [&str; 3] = [
+/// The four keys that only the client writes (design 6.10 row H1; `placement_unknown` is the key of
+/// a ghost whose area is in the fog).
+const CLIENT_REASON_KEYS: [&str; 4] = [
     "no_applicable_order",
     "queue_disabled",
     "already_researching",
+    "placement_unknown",
 ];
 /// The wire keys that protocol 5 adds (6.1, 6.7.7); `L0-WIRE` adds the variants.
 const NEW_WIRE_REASON_KEYS: [&str; 11] = [
@@ -31,7 +33,7 @@ const NEW_WIRE_REASON_KEYS: [&str; 11] = [
 #[test]
 fn every_wire_reason_key_is_a_reason_key_in_wire_order() {
     // `ALL` holds the 37 keys of protocol 4 in their old order, then the 9 keys of protocol 5.
-    // `REASON_KEYS` puts the 3 client keys between the two groups (design 6.10), so the old
+    // `REASON_KEYS` puts the 4 client keys between the two groups (design 6.10), so the old
     // keys match by index and the new keys match by name and order at the end of the list.
     let (old_keys, new_keys) = CommandRejectReason::ALL.split_at(37);
     for (index, reason) in old_keys.iter().enumerate() {

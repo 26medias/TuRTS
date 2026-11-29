@@ -34,6 +34,11 @@ pub struct Ghost {
     pub radius: f32,
     pub valid: bool,
     pub reason: Option<String>,
+    /// `placement.gap` of the recipe: the ghost keeps this distance from other buildings.
+    pub gap: f32,
+    /// The rings of the build area of the own units that give one: the centre and the outer radius
+    /// (the footprint radius and `build_area`). Empty when the recipe needs no build area.
+    pub areas: Vec<(Vec2, f32)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +118,8 @@ fn ghost(core: &Core, px: Vec2, world: &dyn WorldView, view: &Viewport) -> Optio
                 radius: recipe.radius,
                 valid: false,
                 reason: Some("placement_unknown".into()),
+                gap: recipe.gap,
+                areas: areas(facts, recipe, world),
             });
         }
     }
@@ -144,7 +151,28 @@ fn ghost(core: &Core, px: Vec2, world: &dyn WorldView, view: &Viewport) -> Optio
         radius: recipe.radius,
         valid: reason.is_none(),
         reason,
+        gap: recipe.gap,
+        areas: areas(facts, recipe, world),
     })
+}
+
+/// The build-area rings of the own slot, for the ghost that needs a build area.
+fn areas(facts: &Facts, recipe: &Recipe, world: &dyn WorldView) -> Vec<(Vec2, f32)> {
+    if !recipe.in_build_area {
+        return Vec::new();
+    }
+    facts
+        .build_sources
+        .get(&world.own_slot().0)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|source| {
+            (
+                Vec2::new(source.footprint.centre.x, source.footprint.centre.y),
+                source.footprint.radius + source.build_area,
+            )
+        })
+        .collect()
 }
 
 pub fn intercept(

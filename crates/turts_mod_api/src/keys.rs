@@ -2,7 +2,7 @@
 //! these names in its interface file (`reasons`, `cursors`, `states`); the packer refuses a name
 //! that is not here and prints the list in its `(allowed: ...)` text.
 //!
-/// Reason keys: the 37 wire keys of `CommandRejectReason::as_str` in its order, the 3 keys that
+/// Reason keys: the 37 wire keys of `CommandRejectReason::as_str` in its order, the 4 keys that
 /// only the client writes, then the 9 new wire keys of protocol 5 (design 6.1, 6.7.7). The lobby
 /// refusals (`colour_taken`, `colour_unknown`, `lobby_changed`, `not_in_lobby`) are shell texts,
 /// not `reasons` keys. `crates/turts_client/tests/api_keys.rs` checks the wire part against the
@@ -49,6 +49,8 @@ pub const REASON_KEYS: &[&str] = &[
     "no_applicable_order",
     "queue_disabled",
     "already_researching",
+    // The placement ghost could not be checked: part of its area is not seen (fog of war).
+    "placement_unknown",
     // The new wire keys of protocol 5.
     "site_outside_map",
     "site_out_of_area",
@@ -123,8 +125,8 @@ mod tests {
     fn the_lists_have_the_counts_of_the_design() {
         assert_eq!(
             REASON_KEYS.len(),
-            51,
-            "design 6.10: 37 wire + 3 client + 9 new, then 2 of protocol 11"
+            52,
+            "design 6.10: 37 wire + 3 client + 9 new, then 2 of protocol 11, and the client key placement_unknown"
         );
         assert_eq!(CURSOR_CONTEXTS.len(), 9, "design 6.10 row H2");
         assert_eq!(
@@ -148,8 +150,9 @@ mod tests {
         assert_eq!(position("blocked"), Some(36));
         assert_eq!(position("no_applicable_order"), Some(37));
         assert_eq!(position("already_researching"), Some(39));
-        assert_eq!(position("site_outside_map"), Some(40));
-        assert_eq!(position("match_over"), Some(48));
+        assert_eq!(position("placement_unknown"), Some(40));
+        assert_eq!(position("site_outside_map"), Some(41));
+        assert_eq!(position("match_over"), Some(49));
         // The lobby refusals are shell texts, not `reasons` keys (design 6.10).
         for key in [
             "colour_taken",

@@ -98,14 +98,10 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("AlertTrigger::SlotDisconnected", "UI2-CONN"),
     line("AlertTrigger::SlotReconnected", "UI2-CONN"),
     line("Value::Connection", "UI2-CONN"),
-    // UI-PLACE: `world.placement`, `world.build_area_ring`, `world.gap_ring`,
-    // `world.progress_bar` (H11), the cursor context `place` (H2), `Predicate::Placing`.
-    line("world.placement", "UI-PLACE"),
-    line("world.build_area_ring", "UI-PLACE"),
-    line("world.gap_ring", "UI-PLACE"),
+    // UI-PLACE: `world.progress_bar` (H11) and the cursor context `place` (H2). Built (lane hud):
+    // `world.placement`, `world.build_area_ring`, `world.gap_ring`, `Predicate::Placing`.
     line("world.progress_bar", "UI-PLACE"),
     line("cursors.place", "UI-PLACE"),
-    line("Predicate::Placing", "UI-PLACE"),
     // UI-LABEL: `world.unit_labels` (H24, errata E10, E22).
     line("world.unit_labels", "UI-LABEL"),
     // UI-HUD: `role` (H19), `card` (O10), `Value::Supply`, the list sources `ConstructionQueue`,

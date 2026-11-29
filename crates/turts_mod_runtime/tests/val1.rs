@@ -983,8 +983,8 @@ fn m1_m2_h15_the_match_file() {
 fn h1_h2_h3_the_key_lists() {
     assert_eq!(
         REASON_KEYS.len(),
-        51,
-        "design 6.10: 37 + 3 + 9 keys, then 2 of protocol 11"
+        52,
+        "design 6.10: 37 + 3 + 9 keys, then 2 of protocol 11, and the client key `placement_unknown`"
     );
     assert_eq!(
         STATE_KEYS.len(),

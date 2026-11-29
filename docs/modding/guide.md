@@ -547,6 +547,24 @@ hints: [
 ],
 ```
 
+### The placement ghost
+
+When the player starts a building (a button or the `hotkey` of the recipe), a ghost follows the pointer. The `world` block sets how it looks:
+
+- `placement: Some((valid: "#4fd36b", invalid: "#ff5a3c", stripes: true))`: the colour of the ghost ring on a spot that the server accepts, the colour on a spot
+  that it refuses, and diagonal stripes in the ring of a refused spot (they help a player who cannot tell the two colours apart). With
+  no `placement`, the ghost is a green or a red ring.
+- `build_area_ring: Some((colour: "#f2d27a", width: 2.0))`: the ring of the build area of each own unit that has `build_area`, drawn while the recipe
+  needs one (`placement.in_build_area`). The radius is the footprint of the unit plus `build_area`, as the server checks it.
+- `gap_ring: Some((colour: "#ff9f40", width: 1.0))`: the ghost footprint grown by the `placement.gap` of the recipe.
+- `width` is in pixels, about: a line wider than 1 is drawn as up to four rings.
+
+A `visible: [Placing]` widget shows only while the ghost follows the pointer (use it for a one-line help). A click on a refused spot shows the
+notice of the cause: `reasons["site_blocked"]` and the other `site_*` keys. The key `placement_unknown` is for a spot whose area the player
+has not seen yet (fog of war): the client cannot check it, so it refuses the click and shows `reasons["placement_unknown"]`. With no text
+in `reasons`, the engine words are used ("Something is in the way", "You cannot see that spot well enough to build there").
+The checks use the rules of the server, never the mesh that the player sees.
+
 ### Alerts and notices
 
 An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.

@@ -125,6 +125,40 @@ pub fn reason_text(reason: CommandRejectReason, overrides: &BTreeMap<String, Str
     }
 }
 
+/// The words of a notice when the mod `reasons` map has no text for its key. A refused building
+/// spot names its cause in the engine words; a key that the engine does not know gets the plain line.
+pub fn notice_fallback(key: &str) -> &'static str {
+    match key {
+        "no_applicable_order" => "Cannot do that",
+        "placement_unknown" => "You cannot see that spot well enough to build there",
+        "site_outside_map" => "Outside the map",
+        "site_out_of_area" => "Too far from your base",
+        "site_blocked" => "Something is in the way",
+        "site_near_building" => "Too close to a building",
+        "site_near_resource" => "Too close to a resource",
+        "construction_queue_full" => "The construction queue is full",
+        _ => "Order unavailable",
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::notice_fallback;
+
+    /// Every cause of a refused building spot has its own words, so the player never reads
+    /// "Order unavailable" for a spot. Red when a key falls to the plain line.
+    #[test]
+    fn each_site_reason_key_has_its_own_engine_words() {
+        for key in turts_mod_api::keys::REASON_KEYS
+            .iter()
+            .filter(|key| key.starts_with("site_") || **key == "placement_unknown")
+        {
+            assert_ne!(notice_fallback(key), "Order unavailable", "{key}");
+        }
+        assert_eq!(notice_fallback("not_a_key"), "Order unavailable");
+    }
+}
+
 /// How long a notice line stays on the screen, in seconds. Shipped RTS games show an error line
 /// for a few seconds (Age of Empires II about 4, StarCraft II about 5).
 pub const NOTICE_SECS: f64 = 6.0;
@@ -583,11 +617,7 @@ fn update_feedback(
                     else {
                         continue;
                     };
-                    let fallback = if key == "no_applicable_order" {
-                        "Cannot do that"
-                    } else {
-                        "Order unavailable"
-                    };
+                    let fallback = notice_fallback(key);
                     let text = acquired
                         .0
                         .presentation
