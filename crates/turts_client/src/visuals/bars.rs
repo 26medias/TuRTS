@@ -188,7 +188,7 @@ pub(super) fn collect(
             }
         }
     }
-    bars.sort_by(|a, b| (a.kind, a.unit).cmp(&(b.kind, b.unit)));
+    bars.sort_by_key(|bar| (bar.kind, bar.unit));
     bars.dedup_by(|a, b| (a.kind, a.unit) == (b.kind, b.unit));
     bars
 }
@@ -222,6 +222,7 @@ const BAR_HEIGHT: f32 = 2.2;
 /// The vertical step between two bars, in pixels.
 const BAR_STEP_PX: f32 = 8.0;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_world_bars(
     mut commands: Commands,
     state: Res<crate::ingest::ReplicaState>,
