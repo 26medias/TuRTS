@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use rune::alloc::borrow::TryToOwned;
 use rune::runtime::{Object, RuntimeError, TypeHash, Value};
 
-use crate::limits::{STATE_MAX_BYTES, STATE_MAX_DEPTH, STATE_MAX_NODES};
+use crate::limits::{
+    MAX_ERROR_PATH_BYTES, STATE_MAX_BYTES, STATE_MAX_DEPTH, STATE_MAX_NODES, cut_text,
+};
 
 /// A plain value: an integer, a float, a bool, a string, a list, or an object with string keys.
 #[derive(Clone, Debug, PartialEq)]
@@ -128,7 +130,7 @@ impl Failure {
             }
         }
         StateError {
-            path,
+            path: cut_text(&path, MAX_ERROR_PATH_BYTES),
             reason: self.reason,
         }
     }
@@ -296,6 +298,39 @@ mod tests {
         );
         let error = PlainValue::from_rune(&value).unwrap_err();
         assert_eq!(error.path, "state.a[1].b", "{error}");
+    }
+
+    /// A bad node under 30 keys of 16 KiB: the path of the error was 491,761 bytes (the stats file was
+    /// rewritten with it each second). It is cut to 1 KiB, and keeps its start and its end. Red when
+    /// the path is not cut (the length), or when the cut keeps only one end.
+    #[test]
+    fn the_path_of_a_failure_under_long_keys_is_cut_to_one_kib() {
+        let mut node = object("leaf", rune::to_value(()).unwrap());
+        let key = "k".repeat(16 * 1024);
+        for level in 0..30 {
+            node = object(&format!("{key}{level:02}"), node);
+        }
+        let error = PlainValue::from_rune(&node).unwrap_err();
+        assert!(
+            error.path.len() <= MAX_ERROR_PATH_BYTES,
+            "{}",
+            error.path.len()
+        );
+        assert!(error.path.starts_with("state.kkkk"), "the start stays");
+        assert!(error.path.ends_with(".leaf"), "the end stays");
+        assert!(error.path.contains("bytes cut"), "the cut is marked");
+        assert!(error.to_string().len() < MAX_ERROR_PATH_BYTES + 400);
+    }
+
+    /// The cut never splits a character, and a short text is not changed.
+    #[test]
+    fn cut_text_keeps_both_ends_and_whole_characters() {
+        assert_eq!(cut_text("short", 128), "short");
+        let text = "é".repeat(5_000);
+        let cut = cut_text(&text, 512);
+        assert!(cut.len() <= 512, "{}", cut.len());
+        assert!(cut.starts_with('é') && cut.ends_with('é'));
+        assert!(cut.contains("bytes cut"));
     }
 
     /// The key bytes count too: keys alone can pass the limit of the bytes.

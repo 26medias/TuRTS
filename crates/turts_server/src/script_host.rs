@@ -21,8 +21,8 @@ use bevy::app::{App, FixedPreUpdate};
 use bevy::ecs::{resource::Resource, schedule::IntoScheduleConfigs, world::World};
 use serde::{Deserialize, Serialize};
 use turts_script::{
-    CallOutput, Event, Limits, MAX_EVENTS, MAX_FAULTS, ScriptError, ScriptErrorKind, ScriptRuntime,
-    SourceFile,
+    CallOutput, Event, Limits, MAX_ERROR_FILE_BYTES, MAX_ERROR_MESSAGE_BYTES, MAX_EVENTS,
+    MAX_FAULTS, ScriptError, ScriptErrorKind, ScriptRuntime, SourceFile, cut_text,
 };
 use turts_sim::{
     Tick,
@@ -400,12 +400,15 @@ impl ScriptHost {
             let expected = self.tape.operations.get(&tick).cloned().unwrap_or_default();
             let mut status = world.resource_mut::<ScriptStatus>();
             if expected != queued && status.replay_error.is_none() {
-                status.replay_error = Some(format!(
-                    "tick {tick}: the script made {} operation(s), the log has {}: {:?} against {:?}",
-                    queued.len(),
-                    expected.len(),
-                    queued,
-                    expected
+                status.replay_error = Some(cut_text(
+                    &format!(
+                        "tick {tick}: the script made {} operation(s), the log has {}: {:?} against {:?}",
+                        queued.len(),
+                        expected.len(),
+                        queued,
+                        expected
+                    ),
+                    MAX_ERROR_MESSAGE_BYTES,
                 ));
             }
         }
@@ -421,16 +424,26 @@ impl ScriptHost {
 
     fn fault(&mut self, world: &mut World, tick: u32, error: &ScriptError) {
         self.faults += 1;
+        // The text of an error can be as long as a script makes it (a message, a path in the
+        // state). The log and the stats file get a cut text of a fixed size.
         let record = ScriptErrorRecord {
             tick,
             kind: error.kind.name().to_owned(),
-            file: error.file.clone(),
+            file: error
+                .file
+                .as_deref()
+                .map(|file| cut_text(file, MAX_ERROR_FILE_BYTES)),
             line: error.line,
-            message: error.message.clone(),
+            message: cut_text(&error.message, MAX_ERROR_MESSAGE_BYTES),
+        };
+        let place = match (&record.file, record.line) {
+            (Some(file), Some(line)) => format!("{file}:{line}: "),
+            (Some(file), None) => format!("{file}: "),
+            _ => String::new(),
         };
         eprintln!(
-            "turts_server: script fault {} of {MAX_FAULTS} at tick {tick}: {error}",
-            self.faults
+            "turts_server: script fault {} of {MAX_FAULTS} at tick {tick}: {place}{} error: {}",
+            self.faults, record.kind, record.message
         );
         {
             let mut status = world.resource_mut::<ScriptStatus>();

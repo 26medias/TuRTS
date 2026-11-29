@@ -537,3 +537,7 @@ Empires, StarCraft II triggers) cap the number of objects and the work of a scri
   incomplete, and it now takes the movement as done after any operation that leaves the match finished. Test: `crates/turts_server/tests/engine_audit.rs` (G1, G2, and S1 to S6, one
   audited match for each family of script operations: spawn, remove, damage, heal, add_balance, change_owner, damage_area, remove_units, order, order_units with move, attack and
   stop, a gather order that is refused, set_outcome, end_match, message, set_objective, timers and areas; S6 is the shipped package outpost with two bots to its end, tick 4,664).
+- **The size of an error text (B).** The error of the state check copied the whole path: 30 keys of 16 KiB gave an error text of 491,761 bytes, and the stats file (rewritten each
+  second) was 1.48 MB. `turts_script::cut_text` keeps the start and the end of a text and puts a marker in the middle. The path of a state error is cut to 1 KiB
+  (`MAX_ERROR_PATH_BYTES`, `plain.rs`). The host cuts each error that it logs and writes to the stats file: the message to 2 KiB, the file name to 256 bytes, and the first difference of
+  a replay to 2 KiB (`script_host.rs`). Tests: `the_path_of_a_failure_under_long_keys_is_cut_to_one_kib` and `b_the_text_of_a_script_error_is_cut_to_a_fixed_size_...`.

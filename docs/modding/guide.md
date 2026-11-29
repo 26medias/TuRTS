@@ -1303,7 +1303,8 @@ proportion to the nodes and the bytes: a state that holds one list many times co
 
 **Faults.** A call that passes a limit, stops with an error (a wrong type, an `unwrap` of an `Err`, a wrong argument), or returns a state that is not plain data is
 a fault. The operations of the call are dropped and the state stays as it was before the call. The server writes the fault to its log and to the `--stats` file
-(`script.errors`: the tick, the kind, the file, the line and the text). The third fault switches the script off for the match: each slot gets the message
+(`script.errors`: the tick, the kind, the file, the line and the text). The text is cut to 2 KiB, and a path in a state error to 1 KiB: the start and the end stay, and
+a marker says how many bytes went. The third fault switches the script off for the match: each slot gets the message
 "The game rules stopped: script error". When the rule is `Scripted` with no built-in defeat, the match ends as a Draw for each slot that is not decided (reason `ScriptFault`);
 with another rule the match goes on by that rule. A match never runs with no way to end. A script that faults at the start of a call of `init` is called again in the next tick; three faults of `init` also switch it off.
 

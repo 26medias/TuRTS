@@ -21,6 +21,38 @@ pub const STATE_MAX_BYTES: usize = 1 << 20;
 /// The longest text that a host function copies out of the script (design 14.2: every host
 /// function has its own bound, because the memory limit does not count host allocations).
 pub const MAX_TEXT_BYTES: usize = 1_024;
+/// The longest path text in the error of the state check. A state of 30 keys of 16 KiB made an error
+/// text of 491,761 bytes, and the stats file was rewritten with it each second.
+pub const MAX_ERROR_PATH_BYTES: usize = 1_024;
+/// The longest error message that the host writes to its log and to the stats file.
+pub const MAX_ERROR_MESSAGE_BYTES: usize = 2_048;
+/// The longest file name that the host writes with an error.
+pub const MAX_ERROR_FILE_BYTES: usize = 256;
+
+/// `text` cut to at most `max` bytes (`max` is at least 128): the start and the end stay, and a
+/// marker with the number of bytes that went is in the middle. A cut never splits a character.
+pub fn cut_text(text: &str, max: usize) -> String {
+    const MARKER_ROOM: usize = 64;
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let keep = max.saturating_sub(MARKER_ROOM);
+    let mut head = keep / 2;
+    while !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = text.len() - (keep - keep / 2);
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!(
+        "{} [... {} bytes cut ...] {}",
+        &text[..head],
+        tail - head,
+        &text[tail..]
+    )
+}
+
 /// The longest list (units, slots) that a host function copies out of the script.
 pub const MAX_LIST: usize = 1_024;
 /// The limits of the package (design 3): script files and bytes of source. The manifest check
