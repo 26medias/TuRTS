@@ -241,15 +241,14 @@ pub(super) fn sync_widget_tree(world: &mut World) {
     }
     let mut roots = Vec::new();
     for widget in &interface.root {
-        roots.push(spawn_widget(
+        roots.push(spawn_root_widget(
             world,
-            None,
+            roots.len(),
             widget,
             authored_size,
             &source_context,
             interface_package.as_deref().unwrap_or_default(),
             &interface.tooltip_style,
-            None,
         ));
     }
     for (page_index, page) in interface.guide.iter().enumerate() {
@@ -257,21 +256,61 @@ pub(super) fn sync_widget_tree(world: &mut World) {
             let mut widget = widget.clone();
             widget.id = format!("guide.{page_index}.{}", widget.id);
             widget.visible.push(Predicate::GuideOpen);
-            roots.push(spawn_widget(
+            roots.push(spawn_root_widget(
                 world,
-                None,
+                roots.len(),
                 &widget,
                 authored_size,
                 &source_context,
                 interface_package.as_deref().unwrap_or_default(),
                 &interface.tooltip_style,
-                None,
             ));
         }
     }
     refresh_bound_widgets(world, &source_context);
     world.resource_mut::<WidgetTree>().entities = roots;
     world.resource_mut::<WidgetTree>().key = key;
+}
+
+/// The place of a root widget in the UI stack: its layer first, then its place in the interface.
+///
+/// Bevy sorts the roots of one z index with an unstable sort and no rule for equal roots
+/// (`bevy_ui-0.20.0/src/stack.rs:112-113`). The tree is spawned again on every selection change,
+/// so all its roots are new in one frame, and the order of two overlapping roots came from where
+/// the ECS kept them. A root that the interface lists later is above one that it lists earlier.
+fn root_stack_order(layer: i16, root_index: usize) -> i32 {
+    let index = root_index.min(ROOT_STACK_STRIDE as usize - 1) as i32;
+    i32::from(layer) * ROOT_STACK_STRIDE + index
+}
+
+/// More roots than this in one interface share the top place of their layer.
+const ROOT_STACK_STRIDE: i32 = 1024;
+
+/// Spawn one root of the interface. `root_index` is its place in the interface, with the pages of
+/// the guide after the roots.
+pub(super) fn spawn_root_widget(
+    world: &mut World,
+    root_index: usize,
+    widget: &Widget,
+    parent_size: Vec2,
+    source_context: &sources::SourceContext<'_>,
+    interface_package: &str,
+    tooltip_style: &turts_mod_api::TooltipStyle,
+) -> Entity {
+    let id = spawn_widget(
+        world,
+        None,
+        widget,
+        parent_size,
+        source_context,
+        interface_package,
+        tooltip_style,
+        None,
+    );
+    world
+        .entity_mut(id)
+        .insert(ZIndex(root_stack_order(widget.layer, root_index)));
+    id
 }
 
 fn clear_widget_tree(world: &mut World) {
@@ -578,7 +617,13 @@ pub(super) fn spawn_widget(
             }
             world.entity_mut(id).add_child(child);
         }
-        Primitive::List { .. } | Primitive::Grid { .. } => {}
+        // A list or a grid only lays out its rows. It draws nothing, so it must not take the pointer
+        // from a widget under it: the command card and the build card of a package overlap, and a
+        // card that lay over the buttons of the other took their clicks and their hover. The rows
+        // are separate nodes and keep the pointer.
+        Primitive::List { .. } | Primitive::Grid { .. } => {
+            world.entity_mut(id).insert(bevy::picking::Pickable::IGNORE);
+        }
         Primitive::Tooltip { value } if row_tooltip.is_none() => {
             let tooltip = sources::read_value_for_item(value, *source_context, item);
             world.entity_mut(id).insert((

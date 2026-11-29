@@ -2548,3 +2548,234 @@ fn repair_hud_uses_owner_actions_and_clears_stale_names() {
         ));
     }
 }
+
+#[test]
+fn overlapping_root_widgets_of_one_layer_stack_in_declaration_order() {
+    // The widget tree is despawned and spawned again on every selection change (the `key` in
+    // tree.rs has the selection), so all its roots are new in one frame. Bevy sorts new roots of
+    // one z index with an unstable sort and no rule (bevy_ui-0.20.0/src/stack.rs:112-113), so the
+    // order comes from where the ECS keeps the roots. In the release game the command card and the
+    // build card overlap: when the command card got the upper place, the train buttons of a
+    // barracks got no pointer. Here the earlier root is in a table that the ECS visits later.
+    let replica = crate::replica::Replica::new(20);
+    let content = crate::content::ClientContent::default();
+    let selection = Vec::new();
+    let groups = BTreeMap::new();
+    let alerts = Vec::new();
+    let bindings = BTreeMap::new();
+    let input_map = turts_mod_api::InputMapDef {
+        actions: Vec::new(),
+        engine_overrides: Vec::new(),
+    };
+    let guide = Vec::new();
+    let context = sources::SourceContext {
+        binding_labels: None,
+        replica: &replica,
+        content: &content,
+        selection: &selection,
+        owner_slot: 0,
+        interface: None,
+        interface_package: Some("test"),
+        control_groups: &groups,
+        alerts: &alerts,
+        bindings: &bindings,
+        input_map: &input_map,
+        guide: &guide,
+        guide_open: false,
+        sound_on: false,
+        last_notice: None,
+        core: sources::CoreFeed::empty(),
+    };
+    let boxed = |id: &str, fill: Option<Fill>| Widget {
+        id: id.into(),
+        at: None,
+        size: Size {
+            w: turts_mod_api::Dimension::Px(100.0),
+            h: turts_mod_api::Dimension::Px(100.0),
+        },
+        layer: 0,
+        visible: Vec::new(),
+        tooltip: None,
+        widget: Primitive::Box {
+            fill,
+            border: None,
+            children: Vec::new(),
+        },
+    };
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        bevy::asset::AssetPlugin::default(),
+        bevy::input::InputPlugin,
+        bevy::window::WindowPlugin {
+            primary_window: None,
+            ..Default::default()
+        },
+        bevy::transform::TransformPlugin,
+        bevy::image::ImagePlugin::default(),
+        bevy::image::TextureAtlasPlugin,
+        bevy::mesh::MeshPlugin,
+        bevy::text::TextPlugin,
+        bevy::camera::CameraPlugin,
+        bevy::picking::PickingPlugin,
+        bevy::picking::InteractionPlugin,
+        bevy::input_focus::InputFocusPlugin,
+        bevy::input_focus::InputDispatchPlugin,
+        bevy::ui::UiPlugin,
+    ));
+    app.world_mut()
+        .spawn((Window::default(), bevy::window::PrimaryWindow));
+    app.finish();
+    app.cleanup();
+    let size = Vec2::new(1280.0, 720.0);
+    let style = test_tooltip_style();
+    // The ECS visits roots of one table in the order of its rows. Despawning the first root moves
+    // the last root to its row (swap remove), as a rebuild of the tree next to other roots does.
+    let widgets = [
+        boxed("filler", None),
+        boxed("earlier", None),
+        boxed("later", None),
+    ];
+    let ids = widgets
+        .iter()
+        .enumerate()
+        .map(|(index, widget)| {
+            spawn_root_widget(
+                app.world_mut(),
+                index,
+                widget,
+                size,
+                &context,
+                "test",
+                &style,
+            )
+        })
+        .collect::<Vec<_>>();
+    app.world_mut().despawn(ids[0]);
+    let ids = &ids[1..];
+    app.update();
+    let stack = |entity: Entity| {
+        app.world()
+            .get::<bevy::ui::ComputedStackIndex>(entity)
+            .expect("a root has a stack index")
+            .0
+    };
+    assert!(
+        stack(ids[0]) < stack(ids[1]),
+        "the later root of one layer must stack above the earlier one: {} and {}",
+        stack(ids[0]),
+        stack(ids[1])
+    );
+}
+
+#[test]
+fn a_list_and_a_grid_do_not_take_the_pointer_but_a_box_with_a_fill_does() {
+    // The command card and the build card of a package overlap. The card that lay over the buttons
+    // of the other took their pointer (hover and click), so the train buttons of a barracks did not
+    // answer. A list or a grid only lays out rows; its rows stay hit targets.
+    let replica = crate::replica::Replica::new(20);
+    let content = crate::content::ClientContent::default();
+    let selection = Vec::new();
+    let groups = BTreeMap::new();
+    let alerts = Vec::new();
+    let bindings = BTreeMap::new();
+    let input_map = turts_mod_api::InputMapDef {
+        actions: Vec::new(),
+        engine_overrides: Vec::new(),
+    };
+    let guide = Vec::new();
+    let context = sources::SourceContext {
+        binding_labels: None,
+        replica: &replica,
+        content: &content,
+        selection: &selection,
+        owner_slot: 0,
+        interface: None,
+        interface_package: Some("test"),
+        control_groups: &groups,
+        alerts: &alerts,
+        bindings: &bindings,
+        input_map: &input_map,
+        guide: &guide,
+        guide_open: false,
+        sound_on: false,
+        last_notice: None,
+        core: sources::CoreFeed::empty(),
+    };
+    let size = Size {
+        w: turts_mod_api::Dimension::Px(100.0),
+        h: turts_mod_api::Dimension::Px(100.0),
+    };
+    let item = Widget {
+        id: "item".into(),
+        at: None,
+        size,
+        layer: 0,
+        visible: Vec::new(),
+        tooltip: None,
+        widget: Primitive::Box {
+            fill: Some(Fill::Colour("#ffffff".into())),
+            border: None,
+            children: Vec::new(),
+        },
+    };
+    let root = |id: &str, primitive: Primitive| Widget {
+        id: id.into(),
+        at: None,
+        size,
+        layer: 0,
+        visible: Vec::new(),
+        tooltip: None,
+        widget: primitive,
+    };
+    let grid = root(
+        "grid",
+        Primitive::Grid {
+            source: turts_mod_api::Source::BuildMenu,
+            columns: 3,
+            rows: 2,
+            cell: (100, 50),
+            gap: 4,
+            item: Box::new(item.clone()),
+        },
+    );
+    let list = root(
+        "list",
+        Primitive::List {
+            source: turts_mod_api::Source::BuildMenu,
+            direction: turts_mod_api::Direction::Horizontal,
+            gap: 4,
+            max_items: 3,
+            item: Box::new(item.clone()),
+        },
+    );
+    let panel = root(
+        "panel",
+        Primitive::Box {
+            fill: Some(Fill::Colour("#ffffff".into())),
+            border: None,
+            children: Vec::new(),
+        },
+    );
+    let mut world = World::new();
+    let [grid, list, panel] = [&grid, &list, &panel].map(|widget| {
+        spawn_widget(
+            &mut world,
+            None,
+            widget,
+            Vec2::new(1280.0, 720.0),
+            &context,
+            "test",
+            &test_tooltip_style(),
+            None,
+        )
+    });
+    let ignores = |entity: Entity| {
+        world
+            .get::<bevy::picking::Pickable>(entity)
+            .is_some_and(|pickable| *pickable == bevy::picking::Pickable::IGNORE)
+    };
+    assert!(ignores(grid), "a grid must not take the pointer");
+    assert!(ignores(list), "a list must not take the pointer");
+    assert!(!ignores(panel), "a panel with a fill must take the pointer");
+}

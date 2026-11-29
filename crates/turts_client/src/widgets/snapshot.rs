@@ -253,6 +253,7 @@ pub fn snapshot(world: &World) -> Value {
             "text":text,
             "button_pressed":button && entity.contains::<bevy::ui::Pressed>(),
             "capture_root":entity.contains::<UiCaptureRoot>(),
+            "stack_index":entity.get::<bevy::ui::ComputedStackIndex>().map(|index| index.0),
         }));
     }
     for entity in entities_with::<WorldTooltip>(world) {
