@@ -1,0 +1,54 @@
+// Audit net: spawn_unit, remove_unit, damage, heal, change_owner, damage_area, remove_units, add_balance.
+pub fn init(game) {
+    game.set_timer("a", 5, false);
+    game.set_timer("b", 40, false);
+    game.set_timer("c", 80, false);
+    game.set_timer("d", 120, false);
+    game.set_timer("e", 180, false);
+    #{}
+}
+
+fn first(game, owner, kind) {
+    let rows = game.units(#{ owner: owner, type: kind }, 0).unwrap();
+    rows[0]
+}
+
+pub fn on_events(state, game, events) {
+    for e in events {
+        if e.kind != "timer" { continue; }
+        if e.id == "a" {
+            game.spawn_unit("outpost:lancer", 0, [20.0, 18.0]);
+            game.spawn_unit("outpost:lancer", 1, [24.0, 18.0]);
+            game.spawn_unit("outpost:lancer", 1, [24.0, 18.0]);
+            game.spawn_unit("outpost:archer", 0, [20.0, 20.0]);
+            game.spawn_unit("outpost:archer", 1, [24.0, 20.0]);
+            game.spawn_unit("outpost:rider", 0, [20.0, 16.0]);
+            game.spawn_unit("outpost:rider", 1, [24.0, 16.0]);
+            game.spawn_unit("outpost:worker", 1, [30.0, 18.0]);
+            game.spawn_unit("outpost:nothing", 0, [30.0, 18.0]);
+        }
+        if e.id == "b" {
+            let l = first(game, 0, "outpost:lancer");
+            game.damage(l.id, 3);
+            game.heal(l.id, 2);
+            let a = first(game, 1, "outpost:archer");
+            game.damage(a.id, a.health);
+            let r = first(game, 1, "outpost:rider");
+            game.remove_unit(r.id);
+        }
+        if e.id == "c" {
+            let l = first(game, 0, "outpost:lancer");
+            game.change_owner([l.id], 1);
+            game.damage_area(#{ circle: [24.0, 18.0, 3.0] }, 4);
+        }
+        if e.id == "d" {
+            game.remove_units(#{ owner: 1, type: "outpost:worker" });
+            game.add_balance(0, "outpost:credits", 100);
+            game.add_balance(1, "outpost:credits", 200);
+            game.add_balance(1, "outpost:credits", -30);
+            game.add_balance(1, "outpost:credits", -100000);
+        }
+        if e.id == "e" { game.end_match_draw(); }
+    }
+    state
+}

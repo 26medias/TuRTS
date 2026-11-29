@@ -457,6 +457,18 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         movement_pending = false;
                     }
                 }
+                // A finished match runs no more systems of the tick (`SimSet::Movement` and the
+                // other sets of `FixedUpdate` have the run condition `match_running`). A script
+                // can end the match in `SimSet::GameOps`, before the movement: nothing moves after it.
+                if operation
+                    .after
+                    .economy
+                    .match_outcomes
+                    .as_ref()
+                    .is_some_and(|outcomes| outcomes.end_tick.is_some())
+                {
+                    movement_pending = false;
+                }
                 if operation
                     .events
                     .iter()

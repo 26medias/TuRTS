@@ -57,7 +57,7 @@ pub const SPAWN_REACH: f32 = 8.0;
 pub const MAX_SPAWNS_PER_TICK: u32 = 16;
 /// The most living units that a script spawned in one match. A spawn over it is refused with
 /// `too_many_script_units`. `server.ron` can lower it; a package cannot raise it.
-pub const MAX_SCRIPT_UNITS: u32 = 1_000;
+pub const MAX_SCRIPT_UNITS: u32 = 600;
 /// The most seconds of a message.
 pub const MAX_MESSAGE_SECONDS: u32 = 3600;
 /// The text that every slot gets when the script faults too often (design section 8).

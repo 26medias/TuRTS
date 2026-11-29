@@ -1960,8 +1960,13 @@ fn h2_the_living_units_of_a_script_have_a_limit_and_a_removed_unit_makes_room() 
 #[test]
 fn h2_the_limits_of_the_host_can_only_be_lowered() {
     let top = super::ScriptSpawnLimits::default();
-    assert_eq!((top.per_tick, top.living), (16, 1_000));
+    assert_eq!((top.per_tick, top.living), (16, 600));
     assert_eq!(super::ScriptSpawnLimits::lowered(None, None), top);
+    assert_eq!(
+        super::ScriptSpawnLimits::lowered(None, Some(1_000)),
+        top,
+        "the old limit of 1,000 is above the limit now"
+    );
     assert_eq!(
         super::ScriptSpawnLimits::lowered(Some(99), Some(5_000)),
         top

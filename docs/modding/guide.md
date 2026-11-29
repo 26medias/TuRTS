@@ -1263,7 +1263,7 @@ Units include a building that is still a site.
 
 | Call | Meaning | Reasons of a refusal |
 | --- | --- | --- |
-| `spawn_unit(type, owner, [x, y])` | A unit appears at the point, or at the nearest free place within 8 m. It costs nothing. The engine accepts at most 16 spawns in one tick and at most 1,000 living units that the script spawned (see "Limits of a script over time"). | `unknown_type`, `bad_slot`, `bad_position`, `no_free_place`, `too_many_spawns_this_tick`, `too_many_script_units` |
+| `spawn_unit(type, owner, [x, y])` | A unit appears at the point, or at the nearest free place within 8 m. It costs nothing. The engine accepts at most 16 spawns in one tick and at most 600 living units that the script spawned (see "Limits of a script over time"). | `unknown_type`, `bad_slot`, `bad_position`, `no_free_place`, `too_many_spawns_this_tick`, `too_many_script_units` |
 | `remove_unit(unit)` | The unit leaves the match (`cause` `"removed"`). | `unknown_unit`, `spawned_this_tick` |
 | `damage(unit, amount)`, `heal(unit, amount)` | Change health. Damage can destroy (`cause` `"killed"`, `killer_slot` `-1`). Heal stops at the maximum. | `unknown_unit`, `no_health`, `amount_out_of_range` |
 | `add_balance(slot, resource, amount)` | Add to a balance. A negative amount takes away, never below 0 and never from what waiting work holds. | `unknown_resource`, `bad_slot`, `overflow` |
@@ -1293,10 +1293,10 @@ operations, and the query limits above. The template script used 19 instructions
 
 **Limits of a script over time.** The limits of one call do not stop a script that makes the same operations in every tick. The engine
 counts these limits in the simulation, and a refusal comes back as the event `operation_refused`: at most 16 accepted `spawn_unit` operations in one tick
-(`too_many_spawns_this_tick`), and at most 1,000 living units that the script spawned in the match (`too_many_script_units`; a unit that dies or is removed
+(`too_many_spawns_this_tick`), and at most 600 living units that the script spawned in the match (`too_many_script_units`; a unit that dies or is removed
 makes room). The host can lower both with `script_spawns_per_tick` and `script_units_max` in `server.ron`; a package cannot raise them. Plan for it: spawn a
-wave in a few ticks, not in one tick. Each unit costs time in every tick after it appears, so a script that keeps 1,000 units alive on a small map makes the
-ticks long; the limit is a ceiling, not a target. The check of the state (64 levels, 100,000 nodes, 1 MiB) counts the bytes of the keys too, and its time is in
+wave in a few ticks, not in one tick. Each unit costs time in every tick after it appears, so a script that keeps 600 units alive on a small map makes the
+ticks long (measured: p99 22 ms at 600 living script units on a 54 by 34 field, about 75 ms at 1,000; the tick budget is 50 ms); the limit is a ceiling, not a target. The check of the state (64 levels, 100,000 nodes, 1 MiB) counts the bytes of the keys too, and its time is in
 proportion to the nodes and the bytes: a state that holds one list many times counts each time. A stop of the budget in a function that has no line of its own
 (an empty `loop { }`, an endless recursion) names the file, the function and the line of its `fn`.
 

@@ -506,12 +506,13 @@ Empires, StarCraft II triggers) cap the number of objects and the work of a scri
   bytes of the keys are checked as they are counted. Tests: the walk of the bomb and of a state of 100,000 nodes takes less than 150 ms (2 ms measured, 770 ms
   for the old walk); a shared list of 131,071 nodes (1,048,568 bytes, under the byte limit) is stopped only by the node count.
 - **Limits over time (H2).** The engine, in `gameops/apply.rs`, accepts at most `MAX_SPAWNS_PER_TICK` = 16 `spawn_unit` operations in a tick and at most
-  `MAX_SCRIPT_UNITS` = 1,000 living units that a script spawned. Refusals: `too_many_spawns_this_tick`, `too_many_script_units`. The checks run before the search
+  `MAX_SCRIPT_UNITS` = 600 living units that a script spawned (it was 1,000; see the decision below). Refusals: `too_many_spawns_this_tick`, `too_many_script_units`. The checks run before the search
   for a free place. `server.ron` can lower both (`script_spawns_per_tick`, `script_units_max`); `boot` inserts `ScriptSpawnLimits` for the live match and the
   replay. The time of the spawn path: a spawn cloned the whole catalog and the node list; it borrows them now. A profile of 1,000 crowded units shows that the
   time of a tick is the flock step of the movement (about 50% of the samples), not the spawn: 4.8 ms at 250 units, 12 ms at 500, 64 ms at 1,000 (p50, a 54 by 34
-  field, all units fighting). The limit of 1,000 bounds the cost but does not make it small on a small map. Needs decision: a lower default (500 to 700) or a
-  better crowd step.
+  field, all units fighting). The limit of 1,000 bounded the cost but did not make it small on a small map. **Decided (orchestrator, 2026-11-29, after a measurement):** the default is
+  600. At 600 living script units the p99 of a tick is 22 ms; at 1,000 it is about 75 ms, over the 50 ms budget at 20 Hz. The crowd movement step is the cost, not the
+  spawn. `server.ron` can still lower the limit, and cannot raise it.
 - **Privacy of the serial (M2).** One counter of message serials for each slot. A shared counter let a slot count the messages of another slot.
 - **The forfeit rule (M3).** `run_outcome_check` returned at once for `Scripted(defeat: [])`, so a surrender or a Disconnected forfeit left the other slot undecided. Under
   every rule, after a forfeit, when only one team has slots that are not Defeated and the match has two teams or more, each undecided slot of that team gets
@@ -519,8 +520,14 @@ Empires, StarCraft II triggers) cap the number of objects and the work of a scri
 - **The audit of an acquisition (M1).** The audit knew an automatic order only as an Attack point pause. A unit with an acquire capability and no order (a unit that
   a script spawned) engages an enemy in reach: an operation of the phase `PostMovementOrders` writes the acquired target, the move target and the move rows.
   `validate_acquire_transition` checks the shape of that change (nothing else changes, no event, no acquired target on a unit with an order, a target that exists).
-  The choice of the enemy is left to the replay. Two later gaps of the audit model stay open for scripted matches: a stale `last_failure` kept by an accepted
-  order, and the movement dispatch counters of a script order (see the report of the repair).
+  The choice of the enemy is left to the replay. Two later gaps of the audit were closed in the next repair (see "Audit gaps of scripted matches" below).
 - **Small repairs.** The match server refuses a file whose real path is outside `static_dir` (L1). A script that is off reads no event and counts no fault (L2). A
   budget stop in a function with no place of its own names the file, the function and the line of its `fn` (L3). The public host sets a read timeout of 15 s
   and at most 64 connection threads (L4).
+- **Audit gaps of scripted matches (the net).** Two gaps made the audit refuse matches that the engine can produce. (1) The engine kept the `last_failure` of an old order when an accepted
+  Attack order replaced it (`orders/apply.rs`; Move, Hold, Gather and the deferred path clear it). The engine was wrong, and an Attack with `Replace` now writes
+  the orders as the other behaviours do (`set_unit_orders`: the failure and the acquired target go, the rally and the repair latch stay). (2) The audit model waited for the
+  movement stage in a tick where a game operation ended the match. A finished match runs no set of `FixedUpdate` (`match_running`), so nothing moves. The model was
+  incomplete, and it now takes the movement as done after any operation that leaves the match finished. Test: `crates/turts_server/tests/engine_audit.rs` (G1, G2, and S1 to S6, one
+  audited match for each family of script operations: spawn, remove, damage, heal, add_balance, change_owner, damage_area, remove_units, order, order_units with move, attack and
+  stop, a gather order that is refused, set_outcome, end_match, message, set_objective, timers and areas; S6 is the shipped package outpost with two bots to its end, tick 4,664).

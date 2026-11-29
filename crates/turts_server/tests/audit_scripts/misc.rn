@@ -1,0 +1,37 @@
+// Audit net: message, set_objective, timers (once, repeating, cancelled), areas (register, enter, leave, remove).
+pub fn init(game) {
+    game.register_area("gate", #{ circle: [20.0, 18.0, 4.0] });
+    game.register_area("yard", #{ rect: [30.0, 10.0, 40.0, 20.0] });
+    game.set_timer("tick5", 5, true);
+    game.set_timer("once", 12, false);
+    game.set_timer("never", 50, false);
+    game.set_timer("move", 30, false);
+    game.set_timer("drop", 90, false);
+    game.set_timer("end", 200, false);
+    #{ n: 0 }
+}
+pub fn on_events(state, game, events) {
+    for e in events {
+        if e.kind == "timer" && e.id == "tick5" {
+            state.n += 1;
+            if state.n == 2 { game.cancel_timer("never"); }
+            if state.n == 3 { game.spawn_unit("outpost:lancer", 0, [20.0, 18.0]); game.spawn_unit("outpost:rider", 1, [34.0, 14.0]); }
+            if state.n == 20 { game.cancel_timer("tick5"); }
+        }
+        if e.kind == "timer" && e.id == "once" {
+            game.message([0, 1], "Hello", 5);
+            game.set_objective([0], "first", "Reach the yard", "active");
+            game.set_objective([1], "first", "Hold the yard", "active");
+        }
+        if e.kind == "timer" && e.id == "move" {
+            game.order_units(#{ owner: 0, type: "outpost:lancer" }, "outpost:order_move", [35.0, 15.0]);
+        }
+        if e.kind == "area_entered" && e.area == "yard" {
+            game.set_objective([0], "first", "Reach the yard", "done");
+            game.set_objective([1], "first", "Hold the yard", "failed");
+        }
+        if e.kind == "timer" && e.id == "drop" { game.remove_area("yard"); }
+        if e.kind == "timer" && e.id == "end" { game.end_match_draw(); }
+    }
+    state
+}

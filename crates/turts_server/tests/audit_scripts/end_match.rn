@@ -1,0 +1,21 @@
+// Audit net: end_match_reason for the team of slot 1, after a move that is in the air.
+pub fn init(game) {
+    game.set_timer("a", 10, false);
+    game.set_timer("b", 80, false);
+    #{}
+}
+pub fn on_events(state, game, events) {
+    for e in events {
+        if e.kind == "timer" && e.id == "a" {
+            game.spawn_unit("outpost:lancer", 0, [20.0, 18.0]);
+            game.spawn_unit("outpost:lancer", 1, [36.0, 18.0]);
+        }
+        if e.kind == "timer" && e.id == "b" {
+            let team = 0;
+            for slot in game.slots().unwrap() { if slot.slot == 1 { team = slot.team; } }
+            game.order_units(#{ owner: 0 }, "outpost:order_move", [28.0, 18.0]);
+            game.end_match_reason(team, "scout_win");
+        }
+    }
+    state
+}
