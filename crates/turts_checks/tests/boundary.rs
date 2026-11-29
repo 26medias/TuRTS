@@ -112,6 +112,18 @@ fn t1_boundary_script_passes() {
         "checked: turts_client_web wasm32-unknown-unknown: no turts_audit".to_string(),
         format!("checked: turts_interaction {host}: no turts_audit"),
         "checked: turts_interaction wasm32-unknown-unknown: no turts_audit".to_string(),
+        format!("checked: turts_script {host}: no bevy*"),
+        format!("checked: turts_script {host}: no turts_sim"),
+        format!("checked: turts_script {host}: no MPL license"),
+        format!("checked: turts_client {host}: no turts_script"),
+        "checked: turts_client wasm32-unknown-unknown: no turts_script".to_string(),
+        format!("checked: turts_client_web {host}: no turts_script"),
+        "checked: turts_client_web wasm32-unknown-unknown: no turts_script".to_string(),
+        format!("checked: turts_interaction {host}: no turts_script"),
+        "checked: turts_interaction wasm32-unknown-unknown: no turts_script".to_string(),
+        format!("checked: turts_net_protocol {host}: no turts_script"),
+        "checked: turts_net_protocol wasm32-unknown-unknown: no turts_script".to_string(),
+        format!("checked: turts_sim {host}: no turts_script"),
         format!("checked: turts_rules {host}: no bevy*"),
         "checked: turts_rules wasm32-unknown-unknown: no bevy*".to_string(),
         format!(
@@ -266,6 +278,100 @@ const AUDIT_FORBIDDEN: [&str; 10] = [
     "turts_net_lightyear",
 ];
 
+/// Write the standalone manifest of a copy of the workspace crate `name` and run one boundary rule
+/// on it for the host and for wasm32. `dependencies` is the `[dependencies]` body. Returns the
+/// outputs, host first.
+fn planted_copy(name: &str, dependencies: &str, rule: &[&str], targets: &[&str]) -> Vec<Output> {
+    let root = repo_root();
+    let (temp, manifest) = standalone_copy(name);
+    let text = format!(
+        "[workspace]\nresolver = \"3\"\n\n[package]\nname = \"{name}\"\nversion = \"0.2.0\"\nedition = \"2024\"\nlicense = \"LicenseRef-TBD\"\npublish = false\n\n[dependencies]\n{dependencies}"
+    );
+    std::fs::write(&manifest, text).expect("write standalone manifest");
+    let outputs = targets
+        .iter()
+        .map(|target| {
+            Command::new("bash")
+                .arg("scripts/boundary.sh")
+                .args(rule)
+                .args(["--crate", name, "--target", target, "--manifest"])
+                .arg(&manifest)
+                .env("CARGO_NET_OFFLINE", "true")
+                .current_dir(&root)
+                .output()
+                .expect("boundary script starts")
+        })
+        .collect();
+    let _ = std::fs::remove_dir_all(temp);
+    outputs
+}
+
+/// Design 14.9 (A2): the red fixture of the script rows. A copy of a client-side crate with one
+/// planted edge to `turts_script` is red on both targets. Without the rows of `boundary.sh`, Rune
+/// could enter a browser build and this test would be green.
+#[test]
+fn t1x_client_copy_with_a_turts_script_edge_is_red() {
+    let root = repo_root();
+    let dependencies = format!(
+        "glam = \"=0.33.12\"\nturts_mod_api = {{ path = \"{}\" }}\nturts_net_protocol = {{ path = \"{}\" }}\nturts_script = {{ path = \"{}\" }}\n",
+        root.join("crates/turts_mod_api").display(),
+        root.join("crates/turts_net_protocol").display(),
+        root.join("crates/turts_script").display(),
+    );
+    let outputs = planted_copy(
+        "turts_interaction",
+        &dependencies,
+        &["--rule", "forbid", "--names", "turts_script"],
+        &[host_triple().as_str(), "wasm32-unknown-unknown"],
+    );
+    assert_eq!(outputs.len(), 2);
+    for output in &outputs {
+        assert_red(
+            output,
+            "forbidden edge: turts_interaction -> turts_script\n",
+        );
+    }
+}
+
+/// Design 4 and 14.9: the script runtime does not reach the simulation.
+#[test]
+fn t1x_script_copy_with_a_turts_sim_edge_is_red() {
+    let root = repo_root();
+    let dependencies = format!(
+        "rune = {{ version = \"=0.14.2\", default-features = false, features = [\"std\"] }}\nturts_mod_api = {{ path = \"{}\" }}\nturts_sim = {{ path = \"{}\" }}\n",
+        root.join("crates/turts_mod_api").display(),
+        root.join("crates/turts_sim").display(),
+    );
+    let outputs = planted_copy(
+        "turts_script",
+        &dependencies,
+        &["--rule", "forbid", "--names", "turts_sim"],
+        &[host_triple().as_str()],
+    );
+    assert_red(&outputs[0], "forbidden edge: turts_script -> turts_sim\n");
+}
+
+/// Design 14.10, A14: the licence gate is red when `smartstring` (MPL-2.0) is in the tree of the
+/// script runtime, and green on the real crate (the full run prints the `no MPL license` line).
+#[test]
+fn t1x_script_copy_with_smartstring_is_red_for_the_licence() {
+    let root = repo_root();
+    let dependencies = format!(
+        "rune = {{ version = \"=0.14.2\", default-features = false, features = [\"std\"] }}\nturts_mod_api = {{ path = \"{}\" }}\nsmartstring = \"=1.0.1\"\n",
+        root.join("crates/turts_mod_api").display(),
+    );
+    let outputs = planted_copy(
+        "turts_script",
+        &dependencies,
+        &["--rule", "no-mpl"],
+        &[host_triple().as_str()],
+    );
+    assert_red(
+        &outputs[0],
+        "forbidden license: turts_script -> smartstring v1.0.1 MPL-2.0+\n",
+    );
+}
+
 #[test]
 fn t1x_audit_copy_with_mod_runtime_is_red() {
     // The fixture crate cannot prove this row: `tree` selects the package by name
@@ -313,7 +419,7 @@ fn t1x_audit_copy_with_mod_runtime_is_red() {
 
 /// The names that the `turts_rules` rows of `scripts/boundary.sh` forbid, in the script order:
 /// every other workspace crate, `wgpu` and `winit`. The `bevy*` crates have their own row.
-const RULES_FORBIDDEN: [&str; 15] = [
+const RULES_FORBIDDEN: [&str; 16] = [
     "turts_bot",
     "turts_audit",
     "turts_checks",
@@ -325,6 +431,7 @@ const RULES_FORBIDDEN: [&str; 15] = [
     "turts_net_lightyear",
     "turts_net_protocol",
     "turts_pack",
+    "turts_script",
     "turts_server",
     "turts_sim",
     "wgpu",

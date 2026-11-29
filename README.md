@@ -201,7 +201,7 @@ does not always return to its place; a terrain tool button acts for the first se
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo check --workspace --exclude turts_server --target wasm32-unknown-unknown --locked
+cargo check --workspace --exclude turts_server --exclude turts_script --target wasm32-unknown-unknown --locked
 cargo test --workspace --exclude turts_server --locked
 CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test -p turts_server --release --locked
 bash scripts/boundary.sh

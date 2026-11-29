@@ -110,7 +110,7 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
 - `bash scripts/boundary.sh`: the T1 forbidden-edge checks (design 4.1). The fixture must be red.
 - `bash scripts/acceptance.sh`: builds both binaries and runs the ignored process tests in
   release, one at a time.
-- `cargo check --workspace --exclude turts_server --target wasm32-unknown-unknown`: wasm32 check.
+- `cargo check --workspace --exclude turts_server --exclude turts_script --target wasm32-unknown-unknown`: wasm32 check.
 - `trunk build --release` in `crates/turts_client_web`: the browser build.
 - `bash scripts/t7.sh`: T7, the browser join in headless Chrome. It needs trunk, brotli, node
   with `npm ci` done in `tests/browser`, and Chrome.

@@ -31,7 +31,7 @@ jobs:
       - name: Clippy (native, strict)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check (wasm32)
-        run: cargo check --workspace --exclude turts_server --target wasm32-unknown-unknown --locked
+        run: cargo check --workspace --exclude turts_server --exclude turts_script --target wasm32-unknown-unknown --locked
       - name: Test (native, headless)
         run: cargo test --workspace --exclude turts_server --locked
       # The terrain_group target of turts_server did not end in 3 h in debug (hosted run 45074697686;

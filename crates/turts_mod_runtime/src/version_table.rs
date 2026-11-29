@@ -217,10 +217,25 @@ const fn variant_0_2_18(name: &'static str) -> VersionTableRow {
     }
 }
 
+const fn variant_0_2_19(name: &'static str) -> VersionTableRow {
+    VersionTableRow {
+        name,
+        detect: Detect::Variant(name),
+        since_api: "0.2.19",
+    }
+}
+
 /// Add one row for each new feature of a released API. A later API adds its rows here with the
 /// detection kind that its design row names, and nowhere else. The order is the order of the
 /// first refusal when one package has several problems.
 pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
+    raw(
+        "exports.scripts",
+        "0.2.19",
+        RawGroup::Manifest,
+        &["exports", "scripts"],
+    ),
+    variant_0_2_19("VictoryRule::Scripted"),
     raw(
         "exports.utilities",
         "0.2.18",
@@ -1152,6 +1167,7 @@ mod tests {
                 "0.2.15" => ("^0.2.14", "0.2.14"),
                 "0.2.17" => ("^0.2.16", "0.2.16"),
                 "0.2.18" => ("^0.2.17", "0.2.17"),
+                "0.2.19" => ("^0.2.18", "0.2.18"),
                 other => panic!("row {}: the test has no requirement for {other}", row.name),
             };
             let text = manifest_text_with_export(requirement, field)
@@ -1167,8 +1183,8 @@ mod tests {
         }
         // 6 rows of 0.2.1 and 0.2.3, and `exports.combat`, `exports.match`,
         // `exports.visual_effects` of 0.2.4, plus `exports.bots` of 0.2.15, plus
-        // `exports.utilities` of 0.2.18.
-        assert_eq!(raw_rows, 14);
+        // `exports.utilities` of 0.2.18, plus `exports.scripts` of 0.2.19.
+        assert_eq!(raw_rows, 15);
     }
 
     /// A row on a `Written` field of an enum variant fires when the key is written, also with

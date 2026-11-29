@@ -1,7 +1,8 @@
 //! Manifest validation.
 
 use turts_mod_api::{
-    ENGINE_API_VERSION, KNOWN_CAPABILITIES, Manifest, ModError, PackageId, PackageKind,
+    ENGINE_API_VERSION, KNOWN_CAPABILITIES, MAX_SCRIPT_FILES, Manifest, ModError, PackageId,
+    PackageKind, SCRIPTS_SERVER_CAPABILITY,
 };
 
 use crate::archive::{MANIFEST_PATH, is_safe_path};
@@ -66,6 +67,8 @@ pub fn validate_manifest(m: &Manifest) -> Result<(), ModError> {
         }
     }
 
+    validate_scripts(m, &fail)?;
+
     crate::resolve::validate_dependency_fields(m)?;
 
     let maps_valid = match m.kind {
@@ -113,6 +116,65 @@ pub fn validate_manifest(m: &Manifest) -> Result<(), ModError> {
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// The script exports (API 0.2.19, design 3): `.rn` paths, at most 16 files, a Game package only,
+/// and the capability `scripts.server` goes with them: both or neither.
+fn validate_scripts(m: &Manifest, fail: &dyn Fn(&str, String) -> ModError) -> Result<(), ModError> {
+    let scripts = &m.exports.scripts;
+    let requested = m
+        .capabilities
+        .iter()
+        .any(|capability| capability == SCRIPTS_SERVER_CAPABILITY);
+    if !scripts.is_empty() && m.kind == PackageKind::Library {
+        return Err(fail(
+            "exports.scripts",
+            "a library cannot export scripts; only a game runs scripts".to_string(),
+        ));
+    }
+    if scripts.len() > MAX_SCRIPT_FILES {
+        return Err(fail(
+            "exports.scripts",
+            format!(
+                "a package exports at most {MAX_SCRIPT_FILES} script files, found {}",
+                scripts.len()
+            ),
+        ));
+    }
+    for path in scripts {
+        if !is_safe_path(path) || !path.ends_with(".rn") {
+            return Err(fail(
+                "exports.scripts",
+                format!(
+                    "script path `{path}` must be relative, stay inside the archive, and end with .rn"
+                ),
+            ));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    if let Some(path) = scripts.iter().find(|path| !seen.insert(path.as_str())) {
+        return Err(fail(
+            "exports.scripts",
+            format!("script path `{path}` is listed twice"),
+        ));
+    }
+    if !scripts.is_empty() && !requested {
+        return Err(fail(
+            "exports.scripts",
+            format!(
+                "script files need the capability `{SCRIPTS_SERVER_CAPABILITY}`; add it to `capabilities`"
+            ),
+        ));
+    }
+    if scripts.is_empty() && requested {
+        return Err(fail(
+            "capabilities",
+            format!(
+                "capability `{SCRIPTS_SERVER_CAPABILITY}` is requested but `exports.scripts` lists no file"
+            ),
+        ));
     }
     Ok(())
 }

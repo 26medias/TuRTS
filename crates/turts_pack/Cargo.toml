@@ -12,6 +12,10 @@ turts_mod_runtime = { path = "../turts_mod_runtime" }
 turts_sim = { path = "../turts_sim" }
 bevy_ecs = { workspace = true }
 
+# Scripts compile on the host only (design 4, 14.9): Rune stays out of the wasm32 check.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+turts_script = { path = "../turts_script" }
+
 [[bin]]
 name = "turts-pack"
 path = "src/main.rs"

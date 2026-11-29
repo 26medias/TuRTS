@@ -59,6 +59,12 @@ client check it:
     client shows any other text as white or black and says nothing. Write #RRGGBB, or #RRGGBBAA with alpha.
   - The Format rule: a `Format` text of the HUD counts its values from 0. A placeholder such as
     {1} with no value 1 is refused, and so is a value that no placeholder shows.
+  - The script rule (API 0.2.19): the files of `exports.scripts` (`.rn`, at most 16 files and 256 KiB)
+    need the capability `scripts.server`, and the capability needs the files. turts-pack compiles them
+    with the engine compiler and refuses a syntax error or a call to a function that does not exist
+    (error with the file and the line), and a script with no `pub fn init(game)` or no
+    `pub fn on_events(state, game, events)`. It runs nothing. The server runs the scripts from the next
+    engine step.
   - The bot rule: the `factory` of each controller of a bot profile must be a controller that the
     host has. The error lists the known names. The host would refuse the profile only when it starts.
 

@@ -93,6 +93,10 @@ pub struct Exports {
     /// API 0.2.18 (M6): underground utility types.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub utilities: Vec<String>,
+    /// API 0.2.19: script files (`.rn`) that the server runs. Only a Game package can export
+    /// scripts, and the capability `scripts.server` goes with them (design 3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<String>,
 }
 
 /// A map that rejects duplicate keys during deserialization.
@@ -1177,7 +1181,29 @@ pub enum StartPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum VictoryRule {
-    LastTeamStanding { defeat: Vec<DefeatClause> },
+    LastTeamStanding {
+        defeat: Vec<DefeatClause>,
+    },
+    /// API 0.2.19: a script decides who wins and loses (the operations `set_outcome`,
+    /// `end_match`). `defeat` is the optional built-in defeat list, with the conditions of
+    /// `LastTeamStanding`. An empty list has no built-in defeat and no built-in end.
+    Scripted {
+        defeat: Vec<DefeatClause>,
+    },
+}
+
+impl VictoryRule {
+    /// The built-in defeat conditions of the rule.
+    pub fn defeat(&self) -> &[DefeatClause] {
+        match self {
+            VictoryRule::LastTeamStanding { defeat } | VictoryRule::Scripted { defeat } => defeat,
+        }
+    }
+
+    /// True when a script decides outcomes.
+    pub fn is_scripted(&self) -> bool {
+        matches!(self, VictoryRule::Scripted { .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

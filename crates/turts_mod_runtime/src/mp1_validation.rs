@@ -28,8 +28,8 @@ use turts_mod_api::{
     InputMapDef, InterfaceDef, MapDef, MatchDef, ModError, OrderDef, OrderRulesDef, PackageId,
     PaymentPolicy, Predicate, Primitive, ProductionDef, RefundRatio, ResourceDef, ResourceKind,
     ShortEffect, SmartOrder, SmartTarget, SoundWhen, StartOrder, StartPolicy, StartTarget,
-    StatField, SupplyCounts, TargetKind, TechnologyDef, TextValue, UnitDef, Value, VictoryRule,
-    WhenShort, Widget,
+    StatField, SupplyCounts, TargetKind, TechnologyDef, TextValue, UnitDef, Value, WhenShort,
+    Widget,
 };
 
 use crate::archive::{MANIFEST_PATH, PackageArchive};
@@ -170,6 +170,8 @@ struct Pack {
     matches: Vec<(String, MatchDef)>,
     maps: Vec<(String, MapDef)>,
     manifest_exports_match: usize,
+    /// True when the manifest exports script files (API 0.2.19).
+    has_scripts: bool,
 }
 
 impl Pack {
@@ -190,6 +192,7 @@ impl Pack {
             matches: archive.match_defs()?,
             maps: archive.maps()?,
             manifest_exports_match: archive.manifest.exports.match_files.len(),
+            has_scripts: !archive.manifest.exports.scripts.is_empty(),
         })
     }
 
@@ -1497,9 +1500,17 @@ impl Pack {
             crate::content::validate_lobby_palette(palette)
                 .map_err(|message| self.fail(file, "start", message))?;
         }
-        let Some(VictoryRule::LastTeamStanding { defeat }) = &definition.victory else {
+        let Some(victory) = &definition.victory else {
             return Ok(());
         };
+        if victory.is_scripted() && !self.has_scripts {
+            return Err(self.fail(
+                file,
+                "victory",
+                "`Scripted` needs a script that decides the outcome: write `exports.scripts`",
+            ));
+        }
+        let defeat = victory.defeat();
         let units = self.unit_locals();
         let mut disconnects = 0;
         for (index, clause) in defeat.iter().enumerate() {
