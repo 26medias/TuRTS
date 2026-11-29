@@ -1769,3 +1769,203 @@ fn with_no_operation_queued_the_step_does_nothing() {
             .is_empty()
     );
 }
+
+/// Privacy (design 14.8): the serial of a message counts the messages of its own slot only. With
+/// one counter for all slots, slot 1 saw the serials 1 and 5 after three private messages went to
+/// slot 0, and so learned how many messages slot 0 got. Red with one shared counter.
+#[test]
+fn the_serial_of_a_message_counts_the_messages_of_its_own_slot() {
+    let mut app = scene(options());
+    let msg = |slot: u8, text: &str| GameOp::Message {
+        slots: vec![slot],
+        text: text.into(),
+        seconds: 60,
+    };
+    run_ops(&mut app, vec![msg(1, "first for 1")]);
+    run_ops(
+        &mut app,
+        vec![msg(0, "secret a"), msg(0, "secret b"), msg(0, "secret c")],
+    );
+    run_ops(&mut app, vec![msg(1, "second for 1")]);
+    let notices = app.world().resource::<super::notices::Notices>();
+    let serials = |slot: usize| -> Vec<u64> {
+        notices.slots[slot]
+            .messages
+            .iter()
+            .map(|m| m.serial)
+            .collect()
+    };
+    assert_eq!(serials(1), vec![1, 2], "slot 1 sees consecutive serials");
+    assert_eq!(serials(0), vec![1, 2, 3], "slot 0 counts its own messages");
+}
+
+fn open_scene() -> App {
+    scene(Options {
+        scripted: Some(vec![]),
+        ..options()
+    })
+}
+
+/// M3 (design 14.11): under `Scripted(defeat: [])` a forfeit gives the match to the last team
+/// that stands. Red when the early return of `run_outcome_check` skips the forfeit: the other slot
+/// stays undecided for ever. Both reasons of a forfeit, both slots.
+#[test]
+fn m3_a_forfeit_under_an_open_scripted_rule_ends_the_match_for_the_last_team() {
+    for reason in [OutcomeReason::Surrendered, OutcomeReason::Disconnected] {
+        for given_up in [0u8, 1] {
+            let mut app = open_scene();
+            app.update();
+            assert!(crate::outcome::forfeit(app.world_mut(), given_up, reason));
+            app.update();
+            let state = outcomes(&app);
+            let other = state.slots[usize::from(1 - given_up)].expect("the other slot is decided");
+            assert_eq!(
+                (other.outcome, other.reason),
+                (Outcome::Victory, OutcomeReason::OpponentsDefeated),
+                "{reason:?} by slot {given_up}"
+            );
+            assert_eq!(state.end_tick, Some(other.tick), "the match ends");
+            assert!(
+                events(&app).iter().any(|event| matches!(
+                    event,
+                    GameEvent::OutcomeChanged { slot, outcome: Outcome::Victory, .. }
+                        if *slot == 1 - given_up
+                )),
+                "the script gets outcome_changed for the winner"
+            );
+        }
+    }
+}
+
+/// Red when the rule ends a match with one team, or a match in which no slot forfeited (a script
+/// that sets a Defeat itself keeps the decision), or when two teams still stand.
+#[test]
+fn m3_the_forfeit_rule_leaves_a_one_team_match_and_a_script_defeat_alone() {
+    let mut one_team = open_scene();
+    one_team
+        .world_mut()
+        .resource_mut::<crate::MatchConfig>()
+        .teams = vec![0; 8];
+    one_team.update();
+    assert!(crate::outcome::forfeit(
+        one_team.world_mut(),
+        1,
+        OutcomeReason::Surrendered
+    ));
+    one_team.update();
+    let state = outcomes(&one_team);
+    assert!(
+        state.slots[0].is_none() && state.end_tick.is_none(),
+        "{state:?}"
+    );
+
+    let mut scripted_defeat = open_scene();
+    let refusal = one(
+        &mut scripted_defeat,
+        GameOp::SetOutcome {
+            slot: 1,
+            outcome: Outcome::Defeat,
+            reason: "lost".into(),
+        },
+    );
+    assert_eq!(refusal, None);
+    scripted_defeat.update();
+    let state = outcomes(&scripted_defeat);
+    assert!(
+        state.slots[0].is_none() && state.end_tick.is_none(),
+        "{state:?}"
+    );
+}
+
+fn spawn_at(index: usize) -> GameOp {
+    // A grid with 4 m between the points: no search for a free place is needed.
+    GameOp::SpawnUnit {
+        unit_type: cid(WORKER),
+        owner: 1,
+        pos: [
+            20.0 + 4.0 * (index % 8) as f32,
+            20.0 + 4.0 * (index / 8) as f32,
+        ],
+    }
+}
+
+/// H2 (design 14.14): the engine accepts at most 16 `spawn_unit` operations for each tick; the
+/// others are refused with `too_many_spawns_this_tick`, and the next tick accepts again. Red when
+/// the per-tick count is missing (20 are accepted) or is never reset (the next tick has none).
+#[test]
+fn h2_at_most_16_spawns_are_accepted_for_each_tick() {
+    let mut app = scene(options());
+    let refusals = run_ops(&mut app, (0..20).map(spawn_at).collect());
+    let accepted = refusals.iter().filter(|r| r.is_none()).count();
+    assert_eq!(
+        accepted,
+        super::MAX_SPAWNS_PER_TICK as usize,
+        "{refusals:?}"
+    );
+    assert!(
+        refusals[16..]
+            .iter()
+            .all(|r| *r == Some(GameOpRefusal::TooManySpawnsThisTick)),
+        "{refusals:?}"
+    );
+    // The refusal reaches the script as the event `operation_refused` with this reason.
+    assert_eq!(
+        GameOpRefusal::TooManySpawnsThisTick.as_str(),
+        "too_many_spawns_this_tick"
+    );
+    let next = run_ops(&mut app, (16..20).map(spawn_at).collect());
+    assert!(next.iter().all(Option::is_none), "{next:?}");
+}
+
+/// H2: at most MAX_SCRIPT_UNITS living units that a script spawned. The test lowers the limit to 5
+/// as `server.ron` can. A unit that is removed makes room. Red when the living count is missing
+/// (the sixth spawn is accepted) or when a dead unit still counts (the spawn after the removal is
+/// refused).
+#[test]
+fn h2_the_living_units_of_a_script_have_a_limit_and_a_removed_unit_makes_room() {
+    let mut app = scene(options());
+    app.world_mut()
+        .insert_resource(super::ScriptSpawnLimits::lowered(None, Some(5)));
+    let mut spawned = Vec::new();
+    for round in 0..2 {
+        let refusals = run_ops(&mut app, (round * 3..round * 3 + 3).map(spawn_at).collect());
+        for result in &app.world().resource::<GameOpResults>().0 {
+            spawned.extend(result.outcome.ok().and_then(|applied| applied.unit));
+        }
+        if round == 0 {
+            assert!(refusals.iter().all(Option::is_none), "{refusals:?}");
+        } else {
+            assert_eq!(
+                refusals,
+                vec![None, None, Some(GameOpRefusal::TooManyScriptUnits)],
+                "5 living units: the sixth is refused"
+            );
+        }
+    }
+    assert_eq!(spawned.len(), 5);
+    assert_eq!(one(&mut app, GameOp::RemoveUnit { unit: spawned[0] }), None);
+    assert_eq!(
+        one(&mut app, spawn_at(7)),
+        None,
+        "a removed unit makes room"
+    );
+    assert_eq!(
+        one(&mut app, spawn_at(8)),
+        Some(GameOpRefusal::TooManyScriptUnits),
+        "the room is used"
+    );
+}
+
+/// H2: the limits of `server.ron` can only lower the limits of the engine.
+#[test]
+fn h2_the_limits_of_the_host_can_only_be_lowered() {
+    let top = super::ScriptSpawnLimits::default();
+    assert_eq!((top.per_tick, top.living), (16, 1_000));
+    assert_eq!(super::ScriptSpawnLimits::lowered(None, None), top);
+    assert_eq!(
+        super::ScriptSpawnLimits::lowered(Some(99), Some(5_000)),
+        top
+    );
+    let low = super::ScriptSpawnLimits::lowered(Some(2), Some(10));
+    assert_eq!((low.per_tick, low.living), (2, 10));
+}

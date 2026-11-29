@@ -254,6 +254,10 @@ impl ScriptHost {
             }
             return;
         }
+        // A script that is off costs nothing: no event is read, no fault is counted or logged.
+        if self.disabled {
+            return;
+        }
         self.ingest(world, tick);
         if self.disabled {
             return;
@@ -453,6 +457,15 @@ impl ScriptHost {
     /// The state after the last good call.
     pub(crate) fn state(&self) -> Option<&turts_script::PlainValue> {
         self.runtime.as_ref().and_then(ScriptRuntime::state)
+    }
+
+    /// Make the script off with `count` events that wait for it, as after three faults in a match
+    /// that goes on (a Scripted rule with a defeat list).
+    pub(crate) fn force_off_with_pending(&mut self, count: usize) {
+        self.disabled = true;
+        self.pending = (0..count)
+            .map(|_| Event::Timer { id: "x".into() })
+            .collect();
     }
 
     /// Let step run again in the same tick (a measurement loop).

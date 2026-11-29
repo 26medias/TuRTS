@@ -52,6 +52,12 @@ pub const MAX_FILTER_ROWS: usize = 1024;
 /// A spawned unit appears at the requested point, or at the nearest free point within this
 /// distance (world units).
 pub const SPAWN_REACH: f32 = 8.0;
+/// The most `spawn_unit` operations that the engine accepts in one tick. The next ones are refused
+/// with `too_many_spawns_this_tick`. `server.ron` can lower it; a package cannot raise it.
+pub const MAX_SPAWNS_PER_TICK: u32 = 16;
+/// The most living units that a script spawned in one match. A spawn over it is refused with
+/// `too_many_script_units`. `server.ron` can lower it; a package cannot raise it.
+pub const MAX_SCRIPT_UNITS: u32 = 1_000;
 /// The most seconds of a message.
 pub const MAX_MESSAGE_SECONDS: u32 = 3600;
 /// The text that every slot gets when the script faults too often (design section 8).
@@ -199,6 +205,10 @@ pub enum GameOpRefusal {
     UnknownResource,
     Overflow,
     TooManyUnits,
+    /// The tick already accepted `MAX_SPAWNS_PER_TICK` spawns (the limit of the match).
+    TooManySpawnsThisTick,
+    /// The script has `MAX_SCRIPT_UNITS` living units that it spawned (the limit of the match).
+    TooManyScriptUnits,
     /// The match has no `Scripted` victory rule: a script cannot decide its outcome.
     NotScripted,
     OutcomeFinal,
@@ -236,6 +246,8 @@ impl GameOpRefusal {
             Self::UnknownResource => "unknown_resource",
             Self::Overflow => "overflow",
             Self::TooManyUnits => "too_many_units",
+            Self::TooManySpawnsThisTick => "too_many_spawns_this_tick",
+            Self::TooManyScriptUnits => "too_many_script_units",
             Self::NotScripted => "not_scripted",
             Self::OutcomeFinal => "outcome_final",
             Self::NotParticipant => "not_participant",
@@ -275,6 +287,46 @@ pub struct GameOpResult {
     /// player command that has the same slot and sequence (design 14.5, A16).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub orders: Vec<CommandResult>,
+}
+
+/// The limits of the spawns of a script (design 14.14). The engine counts them, so a script cannot
+/// load the match with units: each spawn costs a search for a free place and then the cost of the
+/// new unit in every tick after it.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScriptSpawnLimits {
+    /// The most accepted `spawn_unit` operations in one tick.
+    pub per_tick: u32,
+    /// The most living units that the script spawned in the match.
+    pub living: u32,
+}
+
+impl Default for ScriptSpawnLimits {
+    fn default() -> Self {
+        Self {
+            per_tick: MAX_SPAWNS_PER_TICK,
+            living: MAX_SCRIPT_UNITS,
+        }
+    }
+}
+
+impl ScriptSpawnLimits {
+    /// The limits of the match for the values of `server.ron`. A value can only lower a limit.
+    pub fn lowered(per_tick: Option<u32>, living: Option<u32>) -> Self {
+        let default = Self::default();
+        Self {
+            per_tick: per_tick.map_or(default.per_tick, |value| value.min(default.per_tick)),
+            living: living.map_or(default.living, |value| value.min(default.living)),
+        }
+    }
+}
+
+/// What the engine counts for the limits: the units that a script spawned and that still live,
+/// and the spawns that the tick accepted.
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+pub struct ScriptSpawns {
+    living: std::collections::BTreeSet<u32>,
+    tick: u32,
+    accepted_this_tick: u32,
 }
 
 /// The operations that wait for `SimSet::GameOps` of the next tick.

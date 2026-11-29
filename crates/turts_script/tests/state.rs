@@ -177,3 +177,13 @@ fn a_shared_list_cannot_pass_the_node_limit_by_repeating_itself() {
     let error = init_state(body).unwrap_err();
     assert_eq!(error.kind, ScriptErrorKind::State, "{error}");
 }
+
+/// 2^17 - 1 nodes by sharing are 1,048,568 bytes: under the byte limit, so only the count of
+/// nodes stops them (the test above also stops at the byte limit).
+#[test]
+fn a_shared_list_of_131071_nodes_is_stopped_by_the_node_count() {
+    let body = "let v = []; let i = 0; while i < 16 { v = [v, v]; i += 1; } v";
+    let error = init_state(body).unwrap_err();
+    assert_eq!(error.kind, ScriptErrorKind::State, "{error}");
+    assert!(error.message.contains("nodes"), "{error}");
+}

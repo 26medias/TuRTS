@@ -92,6 +92,8 @@ struct Compiled {
     unit: Arc<Unit>,
     runtime: Arc<RuntimeContext>,
     sources: Sources,
+    /// The text of each source, in the order of the files (the first one has the prelude).
+    texts: Vec<String>,
 }
 
 fn line_of(sources: &Sources, id: rune::SourceId, offset: usize) -> (Option<String>, Option<u32>) {
@@ -148,6 +150,7 @@ fn compile(files: &[SourceFile]) -> Result<Compiled, ScriptError> {
             unit: Arc::new(unit),
             runtime,
             sources,
+            texts,
         }),
         Err(_) => Err(first_fatal(&diagnostics, &sources, &texts)),
     }
@@ -222,6 +225,7 @@ pub fn check_sources(files: &[SourceFile]) -> Result<(), ScriptError> {
 pub struct ScriptRuntime {
     vm: Vm,
     sources: Sources,
+    texts: Vec<String>,
     ctx: Rc<Ctx>,
     game: Value,
     limits: Limits,
@@ -242,6 +246,7 @@ impl ScriptRuntime {
         Ok(ScriptRuntime {
             vm,
             sources: compiled.sources,
+            texts: compiled.texts,
             ctx,
             game,
             limits,
@@ -422,18 +427,30 @@ impl ScriptRuntime {
                 })
         };
         // A stop of the budget has no location in the error: the last instruction that ran is the one.
-        let (file, line) = error
+        let found = error
             .first_location()
             .and_then(|location| located(location.ip))
             .or_else(|| located(last_ip))
-            .unwrap_or((None, None));
+            .filter(|(file, _)| file.is_some());
+        // A function with no instruction that has a place (a bare `loop { }`, or a recursion)
+        // gives the place of the function: its file and the line of its `fn`, never null.
+        let (file, line, function) = match found {
+            Some((file, line)) => (file, line, None),
+            None => {
+                let (name, file, line) = self.function_place(last_ip);
+                (file, line, name)
+            }
+        };
+        let in_function = function
+            .map(|name| format!(" (in the function `{name}`)"))
+            .unwrap_or_default();
         let message = match kind {
             ScriptErrorKind::Budget => format!(
-                "the call used all of its {instructions} instructions (the budget is {} plus {} for each event); look for a loop that does not end",
+                "the call used all of its {instructions} instructions (the budget is {} plus {} for each event); look for a loop that does not end{in_function}",
                 self.limits.instructions_base, self.limits.instructions_per_event
             ),
             ScriptErrorKind::Memory => format!(
-                "the call needed more than its {} bytes of memory ({text})",
+                "the call needed more than its {} bytes of memory ({text}){in_function}",
                 self.limits.memory
             ),
             _ if text.contains("Missing instance function") && text.contains("::game::Game") => {
@@ -442,9 +459,58 @@ impl ScriptRuntime {
                     crate::game::METHODS.join(", ")
                 )
             }
-            _ => text,
+            _ => format!("{text}{in_function}"),
         };
         ScriptError::new(kind, message).at(file, line)
+    }
+
+    /// The source files, in the order of the package files.
+    fn each_source(&self) -> impl Iterator<Item = &rune::Source> {
+        (0..).map_while(|index| {
+            rune::SourceId::try_from(index)
+                .ok()
+                .and_then(|id| self.sources.get(id))
+        })
+    }
+
+    /// The best place that the script text gives for the function that ran at `ip`: its name,
+    /// the file, and the line of its `fn`. The file is always the first file at least.
+    fn function_place(&self, ip: usize) -> (Option<String>, Option<String>, Option<u32>) {
+        let name = self
+            .vm
+            .unit()
+            .debug_info()
+            .and_then(|debug| debug.function_at(ip))
+            .and_then(|(_, signature)| {
+                signature
+                    .path
+                    .to_string()
+                    .rsplit("::")
+                    .next()
+                    .map(str::to_owned)
+            })
+            .filter(|name| !name.is_empty());
+        if let Some(name) = &name {
+            for (source, text) in self.each_source().zip(&self.texts) {
+                let needle = format!("fn {name}");
+                let hit = text.lines().position(|text| {
+                    text.find(&needle)
+                        .is_some_and(|at| text[at + needle.len()..].trim_start().starts_with('('))
+                });
+                if let Some(line) = hit {
+                    return (
+                        Some(name.clone()),
+                        Some(source.name().to_string()),
+                        Some(line as u32 + 1),
+                    );
+                }
+            }
+        }
+        let file = self
+            .each_source()
+            .next()
+            .map(|source| source.name().to_string());
+        (name, file, None)
     }
 }
 

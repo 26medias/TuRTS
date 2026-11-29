@@ -38,6 +38,15 @@ server.ron is one RON record. The listener, package, URL and tick fields are req
   match_seed    Optional unsigned 64-bit seed of the match. The \"random\" function of a package
                 script is the only user. Absent: a random seed from the operating system. The
                 \"match_seed\" field of the --stats file holds the seed of the run.
+  script_spawns_per_tick
+                Optional. The most spawn_unit operations of the package script that the match
+                accepts in one tick. Default and maximum 16. A lower value lowers the limit; a
+                package cannot raise it. The next operations are refused with
+                \"too_many_spawns_this_tick\".
+  script_units_max
+                Optional. The most living units that the package script spawned in the match.
+                Default and maximum 1000. A lower value lowers the limit; a package cannot raise
+                it. A spawn over the limit is refused with \"too_many_script_units\".
   terrain_seed_file Optional private file with one unsigned decimal 64-bit terrain seed.
                 Absent: generate a private seed from operating-system entropy.
   terrain_provenance Optional new private provenance file. Default: .turts-private/terrain-*.json.
@@ -171,6 +180,14 @@ pub struct HostConfig {
     /// the `--stats` file as `match_seed`, so a run can be repeated.
     #[serde(default)]
     pub match_seed: Option<u64>,
+    /// The most accepted `spawn_unit` operations in one tick. It can only lower the engine
+    /// limit (`turts_sim::gameops::MAX_SPAWNS_PER_TICK`).
+    #[serde(default)]
+    pub script_spawns_per_tick: Option<u32>,
+    /// The most living units that the script spawned. It can only lower the engine limit
+    /// (`turts_sim::gameops::MAX_SCRIPT_UNITS`).
+    #[serde(default)]
+    pub script_units_max: Option<u32>,
 }
 
 /// The grace time of `server.ron` when it names none, in seconds. A page reload takes about

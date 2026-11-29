@@ -399,3 +399,80 @@ fn a_changed_outcome_log_is_refused() {
         "a surrender with a unit"
     );
 }
+
+fn spawn(run: &mut Run, unit: &str, owner: u8, pos: [f32; 2]) {
+    run.app
+        .world_mut()
+        .resource_mut::<turts_sim::gameops::GameOpQueue>()
+        .0
+        .push(turts_sim::gameops::GameOp::SpawnUnit {
+            unit_type: turts_mod_api::ContentId::parse(unit).unwrap(),
+            owner,
+            pos,
+        });
+}
+
+/// M1. Two soldiers of two slots stand idle 6 m apart (units that a script spawned have no order).
+/// Each one has an acquire capability, so the engine makes it engage the other: an operation of the
+/// phase PostMovementOrders that writes the acquired target and the move target. The audit knew
+/// only an Attack point pause there, and refused every such match ("post-movement order operation
+/// 82 is not an Attack point pause"). Red when the audit has no rule for the acquisition; the
+/// log must hold at least one such operation, so the test cannot pass with no acquisition.
+#[test]
+fn the_acquisition_of_idle_units_validates() {
+    let mut run = Run::new(&holdfast(&[]));
+    run.tick(2);
+    spawn(&mut run, "holdfast:soldier", 0, [30.0, 30.0]);
+    spawn(&mut run, "holdfast:soldier", 1, [36.0, 30.0]);
+    run.tick(60);
+    let acquisitions = run
+        .records
+        .iter()
+        .filter(|record| match record {
+            EconomyLogRecord::Operation(op) if op.phase == AuditPhase::PostMovementOrders => {
+                let acquired = |state: &turts_sim::AuditState| {
+                    state
+                        .unit_orders
+                        .iter()
+                        .any(|row| row.orders.acquired.is_some())
+                };
+                !acquired(&op.before) && acquired(&op.after)
+            }
+            _ => false,
+        })
+        .count();
+    assert!(acquisitions >= 1, "the soldiers did not acquire each other");
+    run.audit().unwrap();
+}
+
+/// M1. An edited log must still be refused: the acquired target of the first acquisition is changed to
+/// a unit that does not exist. Red when the rule accepts any change of the acquired target.
+#[test]
+fn an_acquired_target_that_does_not_exist_is_refused() {
+    let mut run = Run::new(&holdfast(&[]));
+    run.tick(2);
+    spawn(&mut run, "holdfast:soldier", 0, [30.0, 30.0]);
+    spawn(&mut run, "holdfast:soldier", 1, [36.0, 30.0]);
+    run.tick(60);
+    run.audit().unwrap();
+    let mut edited = false;
+    for record in &mut run.records {
+        let EconomyLogRecord::Operation(op) = record else {
+            continue;
+        };
+        if op.phase != AuditPhase::PostMovementOrders || edited {
+            continue;
+        }
+        for row in &mut op.after.unit_orders {
+            if let Some(acquired) = &mut row.orders.acquired
+                && !edited
+            {
+                acquired.target = 9999;
+                edited = true;
+            }
+        }
+    }
+    assert!(edited, "no acquisition to edit");
+    let error = run.audit().unwrap_err();
+    assert!(error.contains("absent unit 9999"), "{error}");
+}

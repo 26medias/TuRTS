@@ -51,6 +51,8 @@ fn return_crossing(key: u64) -> Result<u32, Vec<(u32, turts_sim::Vec2)>> {
         public_url: "http://127.0.0.1:7000".into(),
         tick_hz: 20,
         disconnect_grace_secs: 45,
+        script_spawns_per_tick: None,
+        script_units_max: None,
         static_dir: None,
         start_policy: None,
         bot_limits: Default::default(),

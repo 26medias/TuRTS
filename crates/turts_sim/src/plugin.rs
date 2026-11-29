@@ -131,6 +131,8 @@ impl Plugin for SimPlugin {
             .init_resource::<SpawnedThisTick>()
             .init_resource::<RemovedThisTick>()
             .init_resource::<crate::gameops::GameOpQueue>()
+            .init_resource::<crate::gameops::ScriptSpawnLimits>()
+            .init_resource::<crate::gameops::ScriptSpawns>()
             .init_resource::<crate::gameops::GameOpResults>()
             .init_resource::<crate::gameops::triggers::GameTimers>()
             .init_resource::<crate::gameops::triggers::GameAreas>()

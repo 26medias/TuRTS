@@ -21,8 +21,8 @@ pub enum ObjectiveState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
-    /// A number that grows with each message of the match, so a reader can tell a new message
-    /// from one that it knows.
+    /// A number that grows with each message of the slot, so a reader can tell a new message
+    /// from one that it knows. It counts the messages of one slot only.
     pub serial: u64,
     pub text: String,
     /// The message is gone from this tick on.
@@ -50,7 +50,10 @@ pub struct Notices {
     /// objective, a message that ran out). The wire sends the notices of a slot in the delta of
     /// that tick (design 14.8).
     pub changed_at: Vec<u32>,
-    next_serial: u64,
+    /// The next serial of each slot. One counter for each slot, so the serial of a message
+    /// never shows how many messages another slot got (design 14.8: a slot learns nothing of the
+    /// notices of another slot).
+    next_serial: Vec<u64>,
 }
 
 impl Default for Notices {
@@ -58,7 +61,7 @@ impl Default for Notices {
         Self {
             slots: vec![SlotNotices::default(); usize::from(SLOT_COUNT)],
             changed_at: vec![0; usize::from(SLOT_COUNT)],
-            next_serial: 1,
+            next_serial: vec![1; usize::from(SLOT_COUNT)],
         }
     }
 }
@@ -73,8 +76,9 @@ impl Notices {
 
     pub(crate) fn push_message(&mut self, slot: u8, text: &str, expires_tick: u64, tick: u32) {
         self.changed_at[usize::from(slot)] = tick;
-        let serial = self.next_serial;
-        self.next_serial += 1;
+        let counter = &mut self.next_serial[usize::from(slot)];
+        let serial = *counter;
+        *counter += 1;
         let notices = &mut self.slots[usize::from(slot)];
         notices.messages.push(Message {
             serial,

@@ -9,7 +9,7 @@ use turts_mod_api::ContentId;
 use super::{
     CommandOrigin, GameOp, GameOpApplied, GameOpRefusal, GameOpResult, MAX_FILTER_ROWS,
     MAX_ID_CHARS, MAX_MESSAGE_SECONDS, MAX_TEXT_CHARS, ObjectiveState, SCRIPT_FAULT_MESSAGE,
-    SPAWN_REACH, UnitFilter,
+    SPAWN_REACH, ScriptSpawnLimits, ScriptSpawns, UnitFilter,
     filter::matching_units,
     notices::Notices,
     triggers::{GameAreas, GameTimers},
@@ -252,11 +252,11 @@ fn spawn_unit(
     if !pos.is_finite() {
         return Err(GameOpRefusal::BadPosition);
     }
-    let catalog = world
+    check_spawn_limits(world)?;
+    let catalog = &world
         .get_resource::<InstalledCatalog>()
         .ok_or(GameOpRefusal::UnknownType)?
-        .0
-        .clone();
+        .0;
     if !catalog.units.contains_key(unit_type) {
         return Err(GameOpRefusal::UnknownType);
     }
@@ -268,7 +268,7 @@ fn spawn_unit(
     let first_choices = [pos];
     let point = find_free_point(
         world,
-        &catalog,
+        catalog,
         type_id,
         radius,
         &FreePointSearch {
@@ -283,7 +283,7 @@ fn spawn_unit(
     .ok_or(GameOpRefusal::NoFreePlace)?;
     let prepared = prepare_unit_at(world, unit_type, type_id, SlotId(owner), point, point, None)
         .map_err(command_refusal)?;
-    transact(world, |tx| {
+    let unit = transact(world, |tx| {
         let unit = stage_unit(tx, prepared)?;
         tx.stage_event(
             owner,
@@ -294,7 +294,39 @@ fn spawn_unit(
         )?;
         Ok(unit)
     })
-    .map_err(command_refusal)
+    .map_err(command_refusal)?;
+    note_spawn(world, unit);
+    Ok(unit)
+}
+
+/// The two limits of the spawns of a script (design 14.14). They are checked before the search
+/// for a free place, so a refused spawn costs almost nothing.
+fn check_spawn_limits(world: &mut World) -> Result<(), GameOpRefusal> {
+    let limits = *world.resource::<ScriptSpawnLimits>();
+    let tick = world.resource::<Tick>().0;
+    let mut spawns = world.resource_mut::<ScriptSpawns>();
+    if spawns.tick != tick {
+        spawns.tick = tick;
+        spawns.accepted_this_tick = 0;
+    }
+    if spawns.accepted_this_tick >= limits.per_tick {
+        return Err(GameOpRefusal::TooManySpawnsThisTick);
+    }
+    // A unit that died or was removed no longer counts.
+    let mut living = std::mem::take(&mut spawns.living);
+    living.retain(|unit| unit_entity(world, *unit).is_some());
+    let full = living.len() >= limits.living as usize;
+    world.resource_mut::<ScriptSpawns>().living = living;
+    if full {
+        return Err(GameOpRefusal::TooManyScriptUnits);
+    }
+    Ok(())
+}
+
+fn note_spawn(world: &mut World, unit: u32) {
+    let mut spawns = world.resource_mut::<ScriptSpawns>();
+    spawns.accepted_this_tick += 1;
+    spawns.living.insert(unit);
 }
 
 fn remove_one(world: &mut World, unit: u32) -> Result<(), GameOpRefusal> {

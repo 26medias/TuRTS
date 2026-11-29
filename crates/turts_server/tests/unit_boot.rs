@@ -53,6 +53,8 @@ fn config(package: &Path) -> HostConfig {
         public_url: PUBLIC_URL.to_string(),
         tick_hz: 20,
         disconnect_grace_secs: 45,
+        script_spawns_per_tick: None,
+        script_units_max: None,
         static_dir: None,
         start_policy: None,
         bot_limits: Default::default(),
