@@ -108,7 +108,7 @@
     guide: [
         (id: "goal", title: "GOAL", body: "Destroy the enemy castle. The computer attacks in waves."),
         (id: "wood", title: "TIMBER", body: "Villagers cut timber and carry it to the castle for credits. Select the castle and right-click a tree stand: new villagers go there by themselves."),
-        (id: "build", title: "BUILD", body: "Select the castle. Press Barracks (B) or Tower (T), then click free ground near it. Press V for a villager. With a Barracks selected, X trains a Crossbowman, W a Swordsman and F a Warrior."),
+        (id: "build", title: "BUILD", body: "Select the castle. Press Barracks or Tower, then click free ground near it. Each button shows its key."),
         (id: "army", title: "ARMY", body: "Crossbowmen beat Warriors. Swordsmen beat Crossbowmen. Warriors beat Swordsmen and break buildings."),
         (id: "keys", title: "KEYS", body: "Left-click selects. Drag a box for a group. Right-click moves, gathers or attacks. Arrows pan. Wheel zooms."),
     ],
