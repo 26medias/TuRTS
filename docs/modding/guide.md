@@ -211,7 +211,7 @@ difference, so one seed is one match: the same seed gives the same match two tim
 `--bot SLOT,PROFILE,SEED`. With `--computer-slot` the seed is `match_seed` of `server.ron`, or a random one from the operating system.
 On a scratch copy of `mods/holdfast` with this `variation` (and `engine_api: "^0.2.23"`), the Holdfast bot against itself ended on six different
 ticks for the seeds 1 to 6 (21680, 16101, 16267, 14249, 24283, 23291), and the same seeds gave the same ticks again. With no
-`variation` every seed gave 16096. The shipped `mods/holdfast` has no `variation` yet.
+`variation` every seed gave 16096. The shipped `mods/holdfast` has a `variation` (`start_delay_ms: 30000, squad_size_percent: 18, choose_ties: true`) since 2026-11-29.
 To balance a game, run many seeds (see "Run many matches fast").
 
 ## 7. Pack it
@@ -301,16 +301,16 @@ folder first, so that no `.tar` file comes into `mods/`:
         --max-speed --exit-at-match-end --stats "$S/stats.json"
     cat "$S/stats.json"
 
-In a real run on one machine (a release build, 2026-11-29) this took 1.6 seconds of wall time for 4,664 ticks (233 seconds at 20 ticks each
-second) and exited with 0. The result is in the stats file:
+In a real run on one machine (a release build, 2026-11-29) the match ended at tick 5,277 (264 seconds at 20 ticks each
+second) and the server exited with 0. The result is in the stats file:
 
 - `match_state`: `"running"` or `"over"`.
 - `match_end_tick`: the tick of the end (`null` while the match runs). The tick counter stops there.
 - `match_outcomes`: one record for each slot with `outcome` (`Victory`, `Defeat` or `Draw`), `reason` and `tick`.
   The three fields are `null` until the slot is decided.
 
-For `mods/outpost` the file held `"match_end_tick":4664`, slot 0 `Victory` (`OpponentsDefeated`) and slot 1 `Defeat`
-(`KeyUnitsLost`). The package has a script (see "A scripted match" below). To read it for many seeds, run the server again for each seed (one match at a time; two
+For `mods/outpost` the file held `"match_end_tick":5277`, slot 0 `Defeat` (`KeyUnitsLost`) and slot 1 `Victory`
+(`OpponentsDefeated`). The package has a script (see "A scripted match" below). To read it for many seeds, run the server again for each seed (one match at a time; two
 servers at one time need two different port pairs in two `server.ron` files):
 
     for SEED in 1 2 3; do
@@ -319,8 +319,8 @@ servers at one time need two different port pairs in two `server.ron` files):
         jq -c '{end: .match_end_tick, outcomes: [.match_outcomes[].outcome]}' "$S/stats-$SEED.json"
     done
 
-Each run gave `{"end":4664,"outcomes":["Victory","Defeat"]}`: the outpost bot gave the same match for these three
-seeds, because its profile has no `variation`. A profile with a `variation` (section 6) gives a different match for each seed.
+The runs gave the end ticks 4,727, 6,948 and 5,899 (slot 0 won the first two, slot 1 the third): the outpost bot has a `variation`
+(section 6), so each seed gives a different match. A profile with no `variation` gives the same match for every seed.
 
 To test one bot against a side that does nothing, add a second profile with no goals, list it in `exports.bots`,
 and start it with `--bot 0,mygame:idle,1`. Its one controller finds no squad rule, so it proposes no order:
@@ -371,7 +371,7 @@ not decide whether the victory rule holds: the replay does that.
 (`match_seed` in `server.ron`, or the one that the stats file reports) and the same orders end on the same tick with the same outcomes, with the
 clock or with `--max-speed`. Two more fields are in the stats file: `match_seed` and `script` (`calls`, `faults`, `disabled`, `pending_events`, and `errors`: the tick, the kind, the file,
 the line and the text of each fault). `reason` of an outcome that a script gave is `{"Scripted":"hill_held"}`; after three faults it is `"ScriptFault"`.
-`mods/outpost` has the rule "hold the hill for 60 seconds". A bot does not hold the hill by itself, so a hill match needs the side that you test to move a unit there. A command script does
+`mods/outpost` has the rule "hold the hill for 180 seconds" (3 minutes alone on the hill; a unit of the other team in it stops the count and the count starts again from 0). A bot does not hold the hill by itself, so a hill match needs the side that you test to move a unit there. A command script does
 that (`--command-script`: a JSON list of orders at fixed ticks; unit 4 is the worker of slot 0 and unit 8 the worker of slot 1 on this map). With the idle profile above for both slots:
 
     [{"tick": 5, "slot": 0, "envelope": {"order": "outpost:order_move", "units": [4], "target": {"Point": {"x": 28.0, "y": 18.0}}, "queue": "Replace", "group": 0}}]
@@ -380,9 +380,9 @@ that (`--command-script`: a JSON list of orders at fixed ticks; unit 4 is the wo
         --max-speed --exit-at-match-end --stats "$S/stats.json"
     jq -c '{end: .match_end_tick, outcomes: [.match_outcomes[] | [.outcome, .reason]]}' "$S/stats.json"
 
-The result was `{"end":1262,"outcomes":[["Victory",{"Scripted":"hill_held"}],["Defeat",{"Scripted":"hill_held"}]]}`: 5 ticks to give the order, about 100 ticks to walk,
-1,200 ticks (60 seconds) to hold, and the tick of the event. Slot 1 against the same idle side gives the mirror result. The opponent bots of Outpost against each other end on tick 4,664
-by a key building (`OpponentsDefeated` and `KeyUnitsLost`); the bounty of the script explains the 38 ticks more than the 4,626 of the match with no script.
+The result was `{"end":3662,"outcomes":[["Victory",{"Scripted":"hill_held"}],["Defeat",{"Scripted":"hill_held"}]]}`: 5 ticks to give the order, about 100 ticks to walk,
+3,600 ticks (180 seconds) to hold, and the tick of the event. Slot 1 against the same idle side gives the mirror result. The opponent bots of Outpost against each other end on a tick between 4,700 and 7,000
+by a key building (seeds 1 to 8: 4,727 to 6,948) (`OpponentsDefeated` and `KeyUnitsLost`).
 `docs/measurements/script-runtime.md` has the table. To see the same seed give the same match, give a script that uses `game.random` (for example `game.end_match_reason(game.random(2), "coin")` in a timer)
 and run it with `match_seed: Some(1)` and `Some(3)`: the winner differs between the seeds, and not between two runs of one seed.
 
@@ -393,7 +393,7 @@ and run it with `match_seed: Some(1)` and `Some(3)`: the winner differs between 
 - **Two resources.** Ore becomes credits. Crystal becomes gems. Archers and Riders cost gems. The crystal nodes are in the middle of the map.
 - **Three fighting units in a triangle.** Lancer beats Rider, Rider beats Archer, Archer beats Lancer (damage 2 times).
 - **A second key building.** You lose when you lose your Headquarters or your Signal beacon.
-- **A script** (`scripts/main.rn`). A team that has a unit in the circle in the middle of the map, with no enemy unit in it, for 60 seconds wins ("Hill held"). An objective line
+- **A script** (`scripts/main.rn`). A team that has a unit in the circle in the middle of the map, with no enemy unit in it, for 180 seconds wins ("Hill held"). An objective line
   shows the hold time, a message line comes every 75 seconds, and a kill pays a bounty. The two key buildings stay the built-in defeat of `match.ron` (`Scripted(defeat: [...])`).
   The HUD has the two list widgets for the lines (`script_objectives`, `script_messages`).
 

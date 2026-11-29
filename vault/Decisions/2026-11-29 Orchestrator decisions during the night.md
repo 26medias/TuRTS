@@ -74,4 +74,75 @@ Each item has one line of why and the place in the code or the design. The place
   Holdfast-bot-against-Holdfast-bot match with `--max-speed` still ended with a result (tick 25,277, slot 1 won). The same match
   with no start order ended at tick 16,096 (slot 1 won). The reason in this item is therefore not shown for `spawn_order`; a
   `start_order` on map placements was not tried. The orchestrator should confirm or correct the reason.
+- **Checked again (lane-game, 2026-11-29, engine API 0.2.23): both earlier reports are true, each for its own field.** With
+  `start_order` on the ten villager placements and the old profile (no variation, 16 units to attack), a bot against bot match
+  had no result in 60,000 ticks (seeds 1 and 2). With `spawn_order` on the villager unit type, the same match ended at tick 25,277
+  (slot 1 won). **This item is replaced by item 8 below: Holdfast now uses `start_order`.**
 - Reverse by: add `spawn_order` or `start_order` to the Holdfast data and run the bot-against-bot probe.
+
+
+## Game calls of the release packages (2026-11-29, lane-game)
+
+Status of every item in this section: **orchestrator decision, CEO may reverse.** The Game Director was not available. Each call
+uses the common answer of shipped games. Package data only: no crate code changed. Two test files changed because their expected
+text came from the shipped package (named in each item).
+
+### 8. Holdfast: the computer plays a little differently each match, and the villagers start at work
+
+- Industry practice: shipped computer players vary the start of a build step, the size of the first attack, and the choice
+  among equal targets (StarCraft, Age of Empires 2, Warcraft 3). StarCraft 2 workers start mining (2015 and later); Age of Empires 2
+  starts them idle. The call: StarCraft 2. A new player sees the economy work in the first second. The hint line then teaches the next step.
+- What changed (`mods/holdfast`): `start_order` (gather, `NearestNode`) on the ten villager placements, equal for both slots; manifest
+  `engine_api` `^0.2.23`; `bots/opponent.ron` has `variation: (start_delay_ms: 30000, squad_size_percent: 18, choose_ties: true)`,
+  seven villagers (was five), `min_units: 24` (was 16) and army targets 14, 9 and 8 for the last three rows (was 10, 7, 6). The slot data stay equal.
+  The first hint is now "Your villagers cut timber. Select the castle and press V to train more." The second hint teaches the stand rally.
+  Tests changed: `crates/turts_pack/tests/producer_weapon.rs` (expected `engine_api` text) and `crates/turts_pack/tests/start_orders.rs`
+  (the scratch copy removes the shipped start orders first, so the tests still test the engine field).
+- Why the old profile had no result (traced in a variant match, tick log): both armies leave at the same time, meet in the middle and kill each other; the next waves repeat
+  it until the near tree stands are empty (about 27 to 29 minutes) and both sides have fewer units than they need to attack. The villagers of the bot
+  do not see the middle stands, so they cannot go on. A larger variation breaks the symmetry. This is a property of the bot profile, not of the engine.
+- Numbers (release build, `--max-speed`, scratch copy with `start_when: MatchRunning` and an idle profile for the other slot; the first attack is the first
+  tick when an army unit is within 8 map units of a unit of the idle side, from `--tick-log`). Seeds 1 to 8, the bot is slot 0:
+  | Seed | First attack (tick) | Idle side loses (tick) | Bot against bot, seeds (s, s+100) | Bot against bot, seeds (s, s+8) |
+  | --- | --- | --- | --- | --- |
+  | 1 | 8145 | 9339 | 27056 | 17121 |
+  | 2 | 6396 | 7681 | 11786 | 11535 |
+  | 3 | 7399 | 8718 | 20113 | 34347 |
+  | 4 | 7041 | 8289 | 17723 | 17269 |
+  | 5 | 6457 | 7847 | no result in 60,000 | 12119 |
+  | 6 | 8395 | 9771 | 51546 | 20740 |
+  | 7 | 6958 | 8124 | 49738 | 15768 |
+  | 8 | 6418 | 7811 | 11698 | 13118 |
+  The first attack is at 5.3 to 7.0 minutes (the limit was 5 to 8); the idle side loses at 6.4 to 8.1 minutes (the limit was 6 to 11); 8 different end
+  ticks in each column. Over seeds 1 to 32 (pairs s, s+100) 30 matches ended (no result: seeds 5 and 20); over seeds 33 to 64, 25 of 32. Over 64 idle runs
+  (seeds 1 to 64), 2 first attacks came a little before the 5 minute limit (tick 5771 and 5921, seeds 50 and 49, which is 4.8 and 4.9 minutes); the other 62 are inside 5 to 8 minutes. **Not solved:** about one match in seven
+  of bot against bot (9 of 64) still has no result in 60,000 ticks (50 minutes). The cause is the economy of the bot: the node list that a bot gets holds only the stands that its slot sees now (`crates/turts_server/src/bots/projection.rs:214` to `216`, `node_visible`), and no unit of the bot looks at the middle stands, so its villagers stand idle when the near stands are empty. A human can always end such a match.
+  I found no profile value that removes it and keeps the first attack after 5 minutes: the two goals pull the army size in opposite directions. The engine capability that would
+  fix it is a bot economy that sends villagers to a stand it remembers; that needs a decision (not made here).
+- Reverse by: remove the `start_order` fields and the `variation` row; restore the old profile numbers (git history of `mods/holdfast`).
+
+### 9. Outpost: a person can win by the hill
+
+- Industry practice: king of the hill (Age of Empires 2) and capture points (Company of Heroes): the point can be contested, the time counts only
+  while one side is alone on it, and the hold time is long enough that one early unit does not decide the match.
+- What changed (`mods/outpost`): the hold time is 180 seconds (was 60; one `hold_seconds()` function in `scripts/main.rn`, used by every text); the key
+  buildings and the barracks moved away from the hill so that a unit that stands on the hill does not shoot a key building by itself
+  (slot 0 barracks (11, 9), beacon (7, 27); slot 1 barracks (45, 27), beacon (49, 9)); the bot has a `variation` (10 seconds late, 20 percent) and its first squad is
+  6 units (was 4; manifest `^0.2.23`). The hill is unchanged: centre (28, 18), radius 5, 21 map units from each headquarters. The count already stopped and restarted from 0 when a unit of the other team was in the circle.
+  The bot reaches the hill after 2.2 to 2.5 minutes and fights there. It cannot win by the hill in the first 3 minutes: the count needs 180 seconds alone. Tests changed: the A13 tests in
+  `crates/turts_server/src/script_host_tests.rs` (60 to 180 seconds).
+- Why the old rule failed: with the old beacon at (17, 22) and the old barracks at (13, 10), every unit on the hill saw an enemy key building within its
+  acquire range (12 to 14) and went to kill it, so a "hill" match ended by a key building; and 60 seconds was less than the time the bot needs to arrive.
+- Numbers (release build, `--max-speed`; the person is a scripted player on slot 0: a command script gives the economy orders (one worker gathers, two more villagers,
+  a lancer about every 150 ticks) and a script in the scratch copy sends all lancers to the hill at the tick "go" and again every 5 seconds; the bot is slot 1; seeds 1 to 8):
+  | Scripted player | Result for the eight seeds |
+  | --- | --- |
+  | does nothing | the bot wins by a key building at tick 9977 to 10622 (8.3 to 8.9 minutes), 8 of 8 |
+  | one worker stands on the hill from tick 75 | the same as above, 9997 to 10585: one unit does not decide it, 8 of 8 |
+  | builds an army, goes to the hill at tick 2400 (2 min) | wins by the hill at tick 8202 to 8662 (6.8 to 7.2 minutes), 8 of 8 |
+  | same, goes at tick 3600 (3 min) | wins by the hill at 8562 to 9342 (7.1 to 7.8 minutes), 8 of 8 |
+  | same, goes at tick 4800 (4 min) | wins by the hill at 8802 to 10862 (7.3 to 9.1 minutes), 8 of 8 |
+  | bot against bot, seeds (s, s+100) | ends by a key building at tick 4727 to 6948 (3.9 to 5.8 minutes), 8 of 8; no match ended by the hill |
+  The limits were: a person with an army wins in 5 to 12 minutes (6.8 to 9.1 minutes here); a person who does nothing loses (8.3 to 8.9 minutes); the bot does not win by the hill in the first 3 minutes (it never won by the hill).
+  The scripted player is a simple proxy for a person: it does not defend or react. A real person still has to be tested.
+- Reverse by: set `hold_seconds()` to 60 and restore the old positions (git history of `mods/outpost`).

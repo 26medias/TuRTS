@@ -1,7 +1,10 @@
 // The rules of Outpost that data cannot say (docs/modding/guide.md, "scripts/").
 //
 // 1. Hold the hill: a circle in the middle of the map. A team that has a unit in it, with no enemy
-//    unit in it, for 60 seconds in a row wins. The result screen says "Hill held".
+//    unit in it, for hold_seconds() seconds in a row wins. The result screen says "Hill held". The point
+//    is contestable: a unit of the other team in the circle stops the count, and the count starts again
+//    from 0. The hold time is long (3 minutes alone) so that one early unit cannot decide the match:
+//    a team has to beat the units that come to the hill, then keep it.
 // 2. An objective line shows the hold time.
 // 3. A wave message every 75 seconds.
 // 4. A bounty: the slot of a unit that kills an enemy unit gets credits.
@@ -14,9 +17,9 @@ fn hill_shape() {
     #{ circle: [28.0, 18.0, 5.0] }
 }
 
-// 60 checks, one each second, in a row.
+// The checks, one each second, in a row: 180 seconds (3 minutes) alone on the hill.
 fn hold_seconds() {
-    60
+    180
 }
 
 pub fn init(game) {
@@ -35,7 +38,7 @@ pub fn on_events(state, game, events) {
     for e in events {
         match e.kind {
             "match_started" => {
-                game.message([0, 1], "Hold the hill in the middle for 60 seconds to win.", 45);
+                game.message([0, 1], `Hold the hill in the middle for ${hold_seconds()} seconds to win.`, 45);
                 show_hill(state, game);
             }
             "area_entered" if e.area == "hill" => {
@@ -49,7 +52,7 @@ pub fn on_events(state, game, events) {
             }
             "timer" if e.id == "wave" => {
                 state.wave += 1;
-                game.message([0, 1], `Wave ${state.wave}: hold the hill for 60 seconds.`, 8);
+                game.message([0, 1], `Wave ${state.wave}: hold the hill for ${hold_seconds()} seconds.`, 8);
             }
             "unit_destroyed" if e.killer_slot >= 0 && e.killer_slot != e.owner => {
                 let bounty = bounty_for(e.type);
@@ -93,7 +96,7 @@ fn hill_holder(state) {
     holder
 }
 
-// Once a second: count the seconds of a team that holds the hill, and end the match at 60.
+// Once a second: count the seconds of a team that holds the hill, and end the match at hold_seconds().
 fn hill_second(state, game) {
     let holder = hill_holder(state);
     if holder >= 0 {
@@ -110,9 +113,9 @@ fn hill_second(state, game) {
         let slot = 0;
         while slot < state.teams.len() {
             if state.teams[slot] == holder {
-                game.set_objective([slot], "hill", "You held the hill for 60 seconds", "done");
+                game.set_objective([slot], "hill", `You held the hill for ${hold_seconds()} seconds`, "done");
             } else {
-                game.set_objective([slot], "hill", "The enemy held the hill for 60 seconds", "failed");
+                game.set_objective([slot], "hill", `The enemy held the hill for ${hold_seconds()} seconds`, "failed");
             }
             slot += 1;
         }
@@ -126,13 +129,13 @@ fn hill_second(state, game) {
 fn show_hill(state, game) {
     let slot = 0;
     while slot < state.teams.len() {
-        let text = "Hold the hill for 60 seconds";
+        let text = `Hold the hill for ${hold_seconds()} seconds`;
         if state.holder == -2 {
             text = "The hill is contested";
         } else if state.holder >= 0 && state.holder == state.teams[slot] {
-            text = `You hold the hill: ${state.held} / 60 s`;
+            text = `You hold the hill: ${state.held} / ${hold_seconds()} s`;
         } else if state.holder >= 0 {
-            text = `The enemy holds the hill: ${state.held} / 60 s`;
+            text = `The enemy holds the hill: ${state.held} / ${hold_seconds()} s`;
         }
         game.set_objective([slot], "hill", text, "active");
         slot += 1;

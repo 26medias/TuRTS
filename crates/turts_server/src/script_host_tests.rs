@@ -918,28 +918,31 @@ fn notice_texts(app: &App, slot: usize) -> (Vec<String>, Vec<(String, String)>) 
 }
 
 /// A13. The hill: a team that has a unit in the circle in the middle of the map, with no enemy
-/// unit in it, for 60 seconds in a row wins by end_match with the reason hill_held. The objective
+/// unit in it, for 180 seconds in a row wins by end_match with the reason hill_held. The objective
 /// line shows the hold time.
 /// Red when: the script does not count the seconds, ends the match early or late, or gives
 /// another reason key.
 #[test]
-fn a13_a_team_that_holds_the_hill_for_60_seconds_wins_with_the_reason_hill_held() {
+fn a13_a_team_that_holds_the_hill_for_180_seconds_wins_with_the_reason_hill_held() {
     let mut app = outpost_app();
     spawn(&mut app, "outpost:worker", 0, 28.0, 18.0);
     run(&mut app, 600);
     // After 30 seconds the line shows the time, for each slot, from its own side.
     let (_, own) = notice_texts(&app, 0);
-    assert_eq!(own[0].0, "You hold the hill: 29 / 60 s", "{own:?}");
+    assert_eq!(own[0].0, "You hold the hill: 29 / 180 s", "{own:?}");
     let (_, other) = notice_texts(&app, 1);
     assert_eq!(
-        other[0].0, "The enemy holds the hill: 29 / 60 s",
+        other[0].0, "The enemy holds the hill: 29 / 180 s",
         "{other:?}"
     );
     assert!(app.world().resource::<MatchOutcomes>().end_tick.is_none());
-    run(&mut app, 700);
+    // 600 ticks run; the count has 29 of 180 seconds. The match ends at about tick 3,600.
+    run(&mut app, 3_000);
+    assert!(app.world().resource::<MatchOutcomes>().end_tick.is_none());
+    run(&mut app, 200);
     let outcomes = app.world().resource::<MatchOutcomes>();
     let end = outcomes.end_tick.expect("the match ended");
-    assert!((1_200..=1_340).contains(&end), "ended at tick {end}");
+    assert!((3_600..=3_740).contains(&end), "ended at tick {end}");
     let key = OutcomeReason::Scripted(turts_mod_api::ReasonKey::new("hill_held").unwrap());
     assert_eq!(outcomes.slots[0].unwrap().outcome, Outcome::Victory);
     assert_eq!(outcomes.slots[0].unwrap().reason, key);
@@ -950,7 +953,7 @@ fn a13_a_team_that_holds_the_hill_for_60_seconds_wins_with_the_reason_hill_held(
     assert_eq!(
         own[0],
         (
-            "You held the hill for 60 seconds".to_owned(),
+            "You held the hill for 180 seconds".to_owned(),
             "Done".to_owned()
         )
     );
@@ -1007,7 +1010,7 @@ fn a13_bounty_messages_and_the_key_buildings() {
     let (messages, _) = notice_texts(&app, 0);
     assert_eq!(
         messages,
-        ["Hold the hill in the middle for 60 seconds to win."]
+        ["Hold the hill in the middle for 180 seconds to win."]
     );
     run(&mut app, 300);
     let credits = |slot: u8| {
