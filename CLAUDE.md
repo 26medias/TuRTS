@@ -4,12 +4,26 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository state
 
-This repository holds the Cargo workspace (M1 to M3 and QA0 are done and merged) and the specification.
-`RTS-Engine-Project-Specifications.md` (version 0.8, 2026-10-29) is the source of record for
-all design decisions. Read it before you start any implementation work. The M1 numbers
-(bytes per tick, tick time, frame time, memory, download size) are in
+This repository holds the Cargo workspace (15 crates under `crates/`) and the specification.
+`RTS-Engine-Project-Specifications.md` (version 0.9, 2026-11-29) is the source of record for
+all design decisions. Read it before you start any implementation work.
+
+**Release 1 is the aim** (CEO, 2026-11-28, `vault/Decisions/2026-11-28 Finish line - one browser game, moddable, Steam later.md`):
+one browser game at a public URL; moddable by data packages, and since 2026-11-29 by scripts; compatible
+with a later Steam release (the native client joins the same servers and plays the same packages). The CEO
+decided that the specs and plans do not bind the build. What is built (the feature lanes of 2026-11-28 and
+2026-11-29, on the branch `release/v1`; `main` takes it only with the CEO): the release game `mods/holdfast`,
+the proof game `mods/outpost`, the modding guide `docs/modding/guide.md` and `mods/template`, the public match host
+`scripts/host/`, the script runtime (Rune, server only), computer players that scout, solo play (native), the
+surrender and disconnect rules, a HUD with hotkeys, hints, alerts and a placement ghost, music and sound
+rules, and a soft fog of war. What is not built: the public address (no domain, no TLS, no machine), and what the
+CEO cut from release 1 (see "Roadmap"). The art and the sound of the game are placeholders; the CEO
+(2026-11-29) will make the final 3D assets later with a 3D asset generator. The README has the status table.
+
+The numbers: the M1 numbers (bytes per tick, tick time, frame time, memory, download size) are in
 `docs/measurements/m1.md`; the M2 and M3 numbers are in `docs/measurements/m2.md` and
-`docs/measurements/m3.md` (also `m1-network-spike.md`, `m2-accounting.md`, `m2-public-api.md`).
+`docs/measurements/m3.md` (also `m1-network-spike.md`, `m2-accounting.md`, `m2-public-api.md`); later numbers are in
+`m4b.md`, `scripting.md`, `script-runtime-crate.md`, `script-runtime.md` and `fog-smooth.md`.
 They are recorded, not judged; the budgets stay open (spec 15).
 
 Toolchain: `rust-toolchain.toml` pins stable with the
@@ -31,7 +45,7 @@ machine type and image with every benchmark result. Delete test VMs when a run e
 
 A mod-first real-time strategy (RTS) engine in Rust + Bevy. The browser WebAssembly client is
 the primary product. A desktop executable is secondary. Multiplayer is a core requirement.
-The official game is a default mod that uses only the public mod API.
+The official game is a default mod that uses only the public mod API (release 1: `mods/holdfast`).
 
 The goal (spec 3.1, G1, Decided 2026-10-29): "Build the Ultimate RTS engine." A mod must be
 able to reproduce the player-facing mechanics of the reference RTS games, within the terrain
@@ -85,14 +99,17 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
 
 ## Build and test commands
 
-- `cargo test --workspace`: all tests. A test that needs a running server is `#[ignore]`; run
+- `cargo test --workspace --exclude turts_server --locked`: all tests but the server's (CI). Run the server's tests in
+  release, with the debug assertions on: `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
+  cargo test -p turts_server --release --locked` (the debug build takes hours). A test that needs a running server is `#[ignore]`; run
   it with `scripts/acceptance.sh`. A test that starts one binary on its own runs by default:
   `turts-pack`, the `--help` texts, and the headless client against a small fake HTTP server
   (`crates/turts_client/tests/rejected_exit.rs`).
 - QA0 instruments (Python 3 standard library only; the `agents` CI job runs them):
   - `python3 scripts/qa/yardstick.py --check`: the yardstick list `docs/qa/yardstick-a.tsv`
     (355 rows, 181 CORE) matches the inventory.
-  - `python3 scripts/qa/completeness.py --self-test` then `--enforce`: the completeness gate.
+  - `python3 scripts/qa/completeness.py --self-test` then `--enforce`: the completeness gate. CI runs only the `--self-test`;
+    `--enforce` is red on 2026-11-29 with 38 lines of rule R8 ("spec file has no registry row"), among them the script runtime design.
     The spec registry is `docs/qa/specs.tsv` (`client` yes/no, `gate` draft/gated/done). The
     self-test runs the 21 cases of `tests/qa/completeness/cases.tsv`; a case passes only on set
     equality of rule ids. When a mutation gives an extra rule, fix the fixture, never the
@@ -107,7 +124,9 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
     is red until that milestone rewrites it. Known gap: a key built in a variable passes the
     check; code review must catch it.
   - Evidence and probes from the QA0 design live under `docs/qa/probes/` with `SHA256SUMS`.
-- `bash scripts/boundary.sh`: the T1 forbidden-edge checks (design 4.1). The fixture must be red.
+- `bash scripts/boundary.sh`: the T1 forbidden-edge checks (design 4.1), the script runtime rules (no `bevy*` and no `turts_sim` in
+  `turts_script`; no client, wire or simulation crate reaches it; no MPL licence in its tree), and the `test-probes` feature check. The fixture must be red.
+- `python3 -B tests/host/test_turts_host.py`: the tests of the match host `scripts/host/turts_host.py` (53 tests, real processes and ports; the `agents` CI job runs them).
 - `bash scripts/acceptance.sh`: builds both binaries and runs the ignored process tests in
   release, one at a time.
 - `cargo check --workspace --exclude turts_server --exclude turts_script --target wasm32-unknown-unknown`: wasm32 check.
@@ -122,7 +141,11 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
   resolver. It is never the root of a match (`a library cannot be the root of a match`; QA0
   design rule LR7). A Game that declares a dependency is refused on the server path with
   `dependency <id> <requirement> is not provided` (design rule LR3) until the server serves
-  libraries at MP2 (K5). `ENGINE_API_VERSION` is 0.2.2. The version table
+  libraries at MP2 (K5). `ENGINE_API_VERSION` is 0.2.20 (`crates/turts_mod_api/src/lib.rs`) and `NET_PROTOCOL_VERSION` is 12
+  (`crates/turts_net_protocol/src/lib.rs`). `turts-pack` compiles the script files of `exports.scripts` (Rune, native only; API 0.2.19) and
+  reports each error with the file and the line, exit 2; it runs nothing. It prints a warning (exit 0) for a `.ron` file that no
+  `exports` list names and for an order or recipe that no HUD widget can show, and it refuses a bad HUD colour, a `Format` text with a wrong placeholder
+  and an unknown bot controller factory. The version table
   (`crates/turts_mod_runtime/src/version_table.rs`) names each new manifest feature
   (`dependencies`, `kind: Library`) with its `since_api`, and refuses a manifest whose
   `engine_api` requirement admits a released API older than that. An unknown manifest field
@@ -144,6 +167,17 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
     slot (`--bot` for each slot); the server refuses to start otherwise. Off by default.
   - `--stats P` also holds the match result: `match_state` (`running` or `over`), `match_end_tick`, and
     `match_outcomes` (a record for each slot). `--economy-log` is large: about 1 GB for 86 seconds.
+  - `--computer-slot SLOT`: the computer plays SLOT with the one public bot profile of the package. `--bot SLOT,PROFILE,SEED`:
+    a named profile and seed; repeat it for each slot.
+  - `--script-log P`: test hook. One JSON line for each call of the package script (`init` or `on_events`): identity `Script`, tick,
+    call, events and the operations that the call queued. The stats file also has `match_seed` and a `script` object (calls, faults,
+    disabled, pending events, the newest errors, `replay_error`). A compile error in a script stops the start with the file and the line.
+  - `--exit-when-stdin-closes`: exit with 0 when the standard input reaches its end. Solo play uses it (see below). Off by default.
+  - `--command-script P`: fixed-tick JSON order envelopes with no network client. `--order-log P`: `tick,unit_id,state,reason`.
+  - `server.ron` fields added for release 1: `match_seed` (optional u64; the script `random` is its only user; absent: a seed from the
+    operating system, written to the stats file), `disconnect_grace_secs` (default 45: in a match of two or more humans, a human who has
+    no connection for longer is Defeated with the reason `Disconnected`; a reload inside the time keeps the slot; a match with one human
+    and bots has no such rule), `start_policy` (optional override: `Immediate`, `AllSeated`, `AllSeatedReady`).
 - `turts_client --server URL --ws URL [options]`: the native client. `turts_client --help`
   lists everything below. `--server` and `--ws` are required, except for solo play:
   - Solo play (D41, no web address): `turts_client --solo <package .tar or directory> [--computer-slot N]
@@ -181,20 +215,25 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
 
 ## Crate layout
 
-Source: `docs/superpowers/specs/2026-10-26-m1-foundation-design.md` section 4.1, with the M2
-and M3 files added to the `turts_sim` and `turts_client` rows. Crates are under `crates/`. Packages are under `mods/`.
+Source: `docs/superpowers/specs/2026-10-26-m1-foundation-design.md` section 4.1, with the later crates and files added; the forbidden edges are the rules of `scripts/boundary.sh` (the script runtime rules come from
+`docs/superpowers/specs/2026-11-29-script-runtime-design.md` 4 and 14.9). Crates are under `crates/`. Packages are under `mods/`.
 
 | Crate | Responsibility | Forbidden dependencies |
 | --- | --- | --- |
-| `turts_mod_api` | Content ids, package schema types, `UnitRegistry`, `ENGINE_API_VERSION`, `ModError`. | Any `bevy*` crate. |
-| `turts_net_protocol` | Wire messages, `NET_PROTOCOL_VERSION`. No transport. | Any `bevy*` crate. |
-| `turts_sim` | Authoritative headless world: fixed ticks, flat map, movement, command validation, the M2 and M3 economy (`economy/`), the M3 boot and commands (`boot_m3.rs`, `command_m3.rs`). | `bevy_render`, `bevy_winit`, `bevy_pbr`, `turts_mod_runtime`. |
+| `turts_mod_api` | Content ids, package schema types (units, maps, orders, interface, input, visibility, bots, terrain, utilities), `UnitRegistry`, `ENGINE_API_VERSION`, `ModError`, the capability `scripts.server` and the script file limits. | Any `bevy*` crate. |
+| `turts_net_protocol` | Wire messages, `NET_PROTOCOL_VERSION`. No transport. | Any `bevy*` crate; `turts_script`. |
+| `turts_sim` | Authoritative headless world: fixed ticks, movement, command validation, the M2 and M3 economy (`economy/`), the M3 boot and commands (`boot_m3.rs`, `command_m3.rs`), visibility (`visibility.rs`), terrain, utilities, the game operations that scripts use (`gameops/`, the set `SimSet::GameOps`), and the outcome rules including `Scripted` (`outcome.rs`). It does not know Rune. | `bevy_render`, `bevy_winit`, `bevy_pbr`, `turts_mod_runtime`, `turts_script`, `turts_audit`. |
 | `turts_mod_runtime` | Archive read, manifest and lockfile parse, hash, validation, `pack_dir`, the client path check `visuals_by_unit`, the pure dependency resolver `resolve::resolve` (QA0 design rules LR1 to LR8; one production caller, `turts_pack/src/lib.rs`, on the Game path; the client never calls it), and the version table `version_table.rs`. | Any `bevy*` crate. |
-| `turts_pack` (library and binary) | `load_package`, the one path from a package to the world, called by the server and by the packer; the `turts-pack` binary. It needs `turts_sim`, so it cannot live in `turts_mod_runtime`. | Not a dependency of `turts_client`. |
+| `turts_pack` (library and binary) | `load_package`, the one path from a package to the world, called by the server and by the packer; the `turts-pack` binary, which also compiles the scripts (Rune only behind `cfg(not(target_family = "wasm"))`). It needs `turts_sim`, so it cannot live in `turts_mod_runtime`. | Not a dependency of `turts_client`. |
 | `turts_net_lightyear` | The shared lightyear `ProtocolPlugin`: one registration order for both ends. | `turts_sim`, `turts_mod_runtime`. |
-| `turts_server` (binary) | Headless host: HTTP endpoints, lightyear server, snapshots and deltas, tick log, `--stats`, `--synthetic-units`. | `bevy_render`, `bevy_winit`, `bevy_pbr`. |
-| `turts_client` (library and binary) | All client logic: fetch, acquisition, join, replica, interpolation, presentation, input, the economy UI (`economy_ui.rs`), scenarios (`scenario.rs`), the live view (`live_view.rs`). | `turts_sim`. |
-| `turts_client_web` (cdylib) | Thin wasm32 entry for the browser client. Sets `window.turts_debug`, `turts_move`, `turts_memory_bytes`, and `turts_scene`: the active 3D cameras (`cameras_3d`), the camera view (`clip_from_world`, `viewport_logical_rect`, `viewport_physical_rect`, `window_logical_size`, `scale_factor`, `render_adapter`), and `units`, the scene entities with a mesh and a unit id, each with `translation`, `ground_screen_center` and `pick_radius` (for T7 and the browser oracles). | Never `turts_sim` (host and wasm32; checked by `scripts/boundary.sh`). |
+| `turts_server` (binary) | Headless host: HTTP endpoints, lightyear server, snapshots and deltas, the room and lobby, bots, the script host (`script_host.rs`, `script_view.rs`, `script_convert.rs`, `script_hook.rs`), surrender and disconnect rules, tick log, `--stats`, `--synthetic-units`. | `bevy_render`, `bevy_winit`, `bevy_pbr`; the feature `test-probes` of `turts_sim` on its normal and build edges. |
+| `turts_client` (library and binary) | All client logic: fetch, acquisition, join, replica, interpolation, presentation, input, the widget HUD, audio and music (`audio.rs`, `music.rs`), the soft fog (`fog_field.rs`), solo play and its menu (`solo.rs`, `solo_menu.rs`), scenarios (`scenario.rs`), the live view (`live_view.rs`). | `turts_sim`, `turts_script`, `turts_audit`. |
+| `turts_client_web` (cdylib) | Thin wasm32 entry for the browser client. Sets `window.turts_debug`, `turts_move`, `turts_memory_bytes`, and `turts_scene`: the active 3D cameras (`cameras_3d`), the camera view (`clip_from_world`, `viewport_logical_rect`, `viewport_physical_rect`, `window_logical_size`, `scale_factor`, `render_adapter`), and `units`, the scene entities with a mesh and a unit id, each with `translation`, `ground_screen_center` and `pick_radius` (for T7 and the browser oracles). | Never `turts_sim`, `turts_script` or `turts_audit` (host and wasm32; checked by `scripts/boundary.sh`). |
+| `turts_script` | The mod script runtime: compile Rune with file and line errors, run `init` and `on_events` under budgets, plain event, query and operation types, the `GameHost` trait. Server only. | Any `bevy*` crate; `turts_sim`; any crate with an MPL licence in its tree. No client crate, no wire crate, `turts_interaction` and `turts_sim` may depend on it. Excluded from the wasm32 check. |
+| `turts_bot` | Portable bot controllers, bounded observations and coordinated ordinary orders. The host gives permitted immutable facts; the crate never gets a mutable world. | Any `bevy*` crate, `turts_sim`, `turts_server`, `turts_mod_runtime`, `turts_pack`, `turts_audit`, `turts_net_protocol`, `turts_net_lightyear`, `turts_client`, `turts_client_web`, `turts_interaction`, `wgpu`, `winit` (host and wasm32). |
+| `turts_rules` | The one copy of each pure rule (placement, relations, damage, charging, healing, visibility, terrain geometry, utilities). Plain values in and out. | Every dependency: no `bevy*`, no workspace crate, no `wgpu`, no `winit` (host and wasm32). |
+| `turts_interaction` | Renderer-independent input and interaction core of a client: selection, picking, camera, smart orders, placement, hints, minimap, terrain and utility tools. | Any `bevy*` crate, `turts_sim`, `turts_script`, `turts_audit`, `wgpu`, `winit` (host and wasm32). |
+| `turts_audit` | Trusted audit validators that read the economy log (replay, paid work, sight, terrain, script events). | `bevy_render`, `bevy_winit`, `bevy_pbr`, `turts_client`, `turts_client_web`, `turts_interaction`, `turts_server`, `turts_pack`, `turts_mod_runtime`, `turts_net_lightyear` (host and wasm32). `turts_sim`, `turts_client`, `turts_client_web` and `turts_interaction` must not depend on it. |
 | `turts_checks` | Test-only: T1 boundary test and the no-content scan. | Not a dependency of any crate. |
 
 Workspace-wide: no `lightyear_prediction`, no `bevy_replicon`. `vendor/aeronet_websocket` is a
@@ -207,7 +246,6 @@ boundary check can prove it goes red.
 
 Do not assume any of these. Prototype browser-first and report measurements:
 
-- Scripting language (Rhai is a candidate only). It stays Open until the MS spike (G14).
 - Network transport (WebSocket is in use; WebTransport and WebRTC are candidates). The
   networking library is selected: lightyear (D18, G13).
 - Desktop delivery method (native Bevy or a wrapper such as Tauri).
@@ -216,7 +254,16 @@ Do not assume any of these. Prototype browser-first and report measurements:
 - Presentation: importer features, animation formats, crowd path, camera/lighting API.
 - Player control design: control model, player input map, HUD, camera controls, audio, client
   shell, order envelope, client interaction core (D65 to D74, design Proposed); fog of war (no
-  decision register row); solo-play server form (D41); WebGL fallback.
+  decision register row); the browser form of solo play (D41, a wasm module); WebGL fallback.
+
+Settled since the last edition of this list (do not treat them as open):
+
+- Scripting language: **Rune 0.14.2** (MS report `docs/reports/2026-11-16-scripting-selection.md`; the CEO declined the MPL
+  dependency, 2026-11-16). The server-side runtime is built (2026-11-29, API 0.2.19): `crates/turts_script`, the script host in
+  `crates/turts_server`, design `docs/superpowers/specs/2026-11-29-script-runtime-design.md` (spec D34, 5.3, 5.4: Baseline, built
+  2026-11-29). Scripts run on the server only. The numbers of a call (4,000 instructions plus 40 for each event, 16 MiB, 256 operations,
+  64 queries) are numbers of that design, not spec budgets.
+- Solo play, native form: a child process (`turts_client --solo`, D41, Baseline 2026-11-29).
 
 These lines are decided (CEO, 2026-10-29), not open; assume them: per-unit acceptance of group
 orders with per-unit reasons (G6, D65); engine UI widgets with mod layout and content (G5,
@@ -224,10 +271,22 @@ D67); the order type as a content id in an open envelope (G7, D73).
 
 ## Roadmap
 
-Section 14 lists validation milestones. M1 to M3 and QA0 are done. The order after them is MC,
-MP1, MP2, M4, M4b, M5, MS, MB, M6, M7, M8 to M13 (G10, Decided 2026-10-29). Section 16.2
-defines the first playable mod (MP1): one faction, three infantry types, one resource and
-harvester, one tank, one turret, a command center, and a power station.
+The finish line of release 1 (CEO, 2026-11-28) replaces the milestone order of section 14 for planning. Release 1 is: a person opens
+a public URL in Chrome and plays one complete skirmish, alone against the computer or with a friend; a modder makes a new game as
+a package with the public mod API and the written guide (data, and since 2026-11-29 scripts), with no engine edit; nothing blocks a
+later Steam release (the native client plays the same server and the same packages). The specs and the plans do not bind the build.
+
+- **Done:** M1, M2, M3, QA0, M4, M4b, MS (language selected; runtime built 2026-11-29), M6; MC, MP1 and MP2 delivered their
+  capabilities (no acceptance by a person is recorded); the unit fog of war part of M5; the release game Holdfast, the proof game
+  Outpost, the guide and template, the public match host, native solo play.
+- **Not done, needed for release 1:** the public address (a domain name, a TLS certificate, one machine; the CEO must approve the cost); the
+  readiness probes of `docs/qa/cold-play.md` on Holdfast (the buttons probe fails: F8s); final art and sound (placeholders now).
+- **Cut from release 1** (the spec keeps them; no work until the CEO asks): MB as a milestone (Outpost is the small second package that
+  proves the mod path), M7 and M12 (scale), M8 (registry, index, automatic setup), M9 to M11 (rooms, slots without spawn assumptions,
+  spectators, replays, saves), M13 (compiled assets), geological discovery of M5.
+- The older order MC, MP1, MP2, M4, M4b, M5, MS, MB, M6, M7, M8 to M13 (G10, Decided 2026-10-29) stays in section 14 as the
+  full plan. Section 16.2 defines the first playable mod (MP1): one faction, three infantry types, one resource and
+  harvester, one tank, one turret, a command center, and a power station.
 
 ## Development workflow
 
