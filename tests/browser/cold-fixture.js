@@ -26,11 +26,14 @@
 //   rightDead     true: a right click on open ground shows nothing
 //   cameraButton  true: a "Center" button that moves the camera: the scene centres shift by 40 px, nothing else changes
 //   helpButton    true: a "Help" button that opens a "help_panel" widget; helpDead true: it does nothing
+//   confirmButton true: a "Surrender" button that opens a full-size question ("Yes, surrender" / "No, keep playing") that takes every click until it is answered;
+//                 the UI record has the row `surrender_prompt` for it (as the real client does), unless confirmHidden is true (the record before the repair)
+//   overlayPasses true: the start overlay leaves on the first press and the same press reaches the control under it (as the real client does)
 //   hover         true: resting the pointer on the Help button shows a "help::tooltip" and a "help_glow" widget
 
 function fixtureGame(options = {}) {
     const opts = { startOverlay: false, guide: null, guideWords: 12, alerts: 0, alertsLateMs: 0, units: 3, selectShows: true, noPanel: false, selectsNothing: false, noise: false,
-        orders: true, ordersDead: false, enemyShows: true, nodeShows: true, groundKeeps: false, rightDead: false, helpButton: false, helpDead: false, cameraButton: false, hover: false, ...options };
+        orders: true, ordersDead: false, enemyShows: true, nodeShows: true, groundKeeps: false, rightDead: false, helpButton: false, helpDead: false, cameraButton: false, hover: false, confirmButton: false, confirmHidden: false, overlayPasses: false, ...options };
     return `<!doctype html><meta charset="utf-8"><title>fixture game</title>
 <body style="margin:0;background:#1c1f26;font:16px sans-serif;color:#fff;overflow:hidden">
 <style>
@@ -49,6 +52,9 @@ function fixtureGame(options = {}) {
   #guide_copy { left: 37px; top: 37px; width: 430px; height: 640px; overflow: hidden; }
   #guide_close { left: 1179px; top: 15px; width: 92px; height: 44px; background: #2a4; color: #fff; border: 0; }
   .alert { left: 929px; width: 332px; height: 28px; background: #234; z-index: 60; }
+  #surrender { left: 900px; top: 20px; width: 100px; height: 30px; z-index: 10; }
+  #confirm { left: 0; top: 0; width: 1280px; height: 720px; background: rgba(0,0,0,0.6); z-index: 200; display: none; }
+  #confirm button { top: 340px; width: 160px; height: 40px; border: 0; color: #fff; }
   #help { left: 1100px; top: 20px; width: 80px; height: 30px; z-index: 10; }
   #help_panel { left: 900px; top: 60px; width: 300px; height: 100px; background: #532; display: none; z-index: 10; padding: 8px; }
   .order { left: 1000px; width: 264px; height: 28px; background: #000; color: #fff; border: 0; z-index: 5; display: none; text-align: left; }
@@ -69,6 +75,7 @@ function fixtureGame(options = {}) {
 <div id="orders"></div>
 <div id="alerts"></div>
 ${opts.cameraButton ? '<button id="cam" class="abs" style="left:1100px;top:80px;width:80px;height:30px;z-index:10;opacity:0.99">Center</button>' : ""}
+${opts.confirmButton ? '<button id="surrender" class="abs">Surrender</button><div id="confirm" class="abs"><button id="yes" class="abs" style="left:440px;background:#922">Yes, surrender</button><button id="no" class="abs" style="left:640px;background:#246">No, keep playing</button></div>' : ""}
 ${opts.helpButton ? '<button id="help" class="abs">Help</button><div id="help_panel" class="abs">Help text</div>' : ""}
 ${opts.guide ? `<div id="guide" class="abs" style="background:${opts.guide === "opaque" ? "rgb(20,30,40)" : "rgba(20,30,40,0.8)"}"><div id="guide_copy" class="abs"></div><button id="guide_close" class="abs">Close</button></div>` : ""}
 ${opts.startOverlay ? '<div id="overlay" class="abs"><div id="start_text" class="abs" style="left:546px;top:346px;width:188px;height:29px;font-size:26px">Click to play</div></div>' : ""}
@@ -145,9 +152,18 @@ if (OPTS.noise) document.addEventListener("mousedown", () => setTimeout(() => { 
 const copy = $("guide_copy");
 if (copy) copy.textContent = Array.from({ length: OPTS.guideWords }, (_, k) => "word" + k).join(" ");
 const overlay = $("overlay");
-if (overlay) overlay.addEventListener("mousedown", () => overlay.remove());
+if (overlay) overlay.addEventListener("mousedown", (event) => {
+    overlay.remove();
+    if (OPTS.overlayPasses) document.elementFromPoint(event.clientX, event.clientY)?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: event.clientX, clientY: event.clientY, button: event.button }));
+});
 const guide = $("guide");
 if (guide) $("guide_close").addEventListener("mousedown", () => guide.remove());
+const surrender = $("surrender");
+if (surrender) {
+    if (OPTS.confirmHidden) $("confirm").style.background = "transparent"; // a question that draws nothing near the button
+    surrender.addEventListener("mousedown", () => { $("confirm").style.display = "block"; });
+    $("no").addEventListener("mousedown", () => { $("confirm").style.display = "none"; });
+}
 const cam = $("cam");
 if (cam) cam.addEventListener("mousedown", () => { camX += 40; });
 const help = $("help");
@@ -167,6 +183,14 @@ function widgets() {
     const g = $("guide");
     if (g && document.body.contains(g)) { w("guide", "widget", g); w("guide_copy", "widget", copy, { text: copy.textContent }); w("guide_close", "button", $("guide_close"), { text: "Close" }); }
     document.querySelectorAll(".alert").forEach((el, k) => w("alert_rows/alert_line[" + k + "]", "button", el, { text: el.textContent }));
+    if (surrender) {
+        w("surrender_button", "button", surrender, { text: "Surrender" });
+        if ($("confirm").style.display === "block" && !OPTS.confirmHidden) {
+            const part = (text, el) => ({ text, rect: rect(el), visible: true, button_rect: el.tagName === "BUTTON" ? rect(el) : null, button_visible: el.tagName === "BUTTON" });
+            list.push({ id: "surrender_prompt", kind: "surrender_prompt", rect: [0, 0, 1280, 720], visible: true, enabled: true, capture_root: true, focus_policy_block: true,
+                text_nodes: [part("Surrender?", $("confirm")), part("Yes, surrender", $("yes")), part("No, keep playing", $("no"))] });
+        }
+    }
     if (cam) w("camera_button", "button", cam, { text: "Center", widget_action: { kind: "center_camera", x: 1, y: 1 } });
     if (help) { w("help", "button", help, { text: "Help" }); const p = $("help_panel"); if (p.style.display === "block") w("help_panel", "widget", p, { text: "Help text" }); }
     if (hovered) { list.push({ id: "help::tooltip", kind: "widget", rect: [1100, 52, 90, 20], visible: true, enabled: true, text: "Help tip" }); list.push({ id: "help_glow", kind: "widget", rect: [1096, 16, 88, 38], visible: true, enabled: true, text: null }); }

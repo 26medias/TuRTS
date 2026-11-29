@@ -69,7 +69,7 @@ async function readWorld() {
     const compact = (widget) => ({
         id: widget.id, kind: widget.kind ?? null, rect: widget.rect ?? null, text: typeof widget.text === "string" ? widget.text.slice(0, 4000) : null,
         visible: widget.visible === true, enabled: widget.enabled !== false, capture_root: widget.capture_root === true,
-        focus_policy_block: widget.focus_policy_block === true, text_nodes: Array.isArray(widget.text_nodes) ? widget.text_nodes.slice(0, 4) : null,
+        focus_policy_block: widget.focus_policy_block === true, text_nodes: Array.isArray(widget.text_nodes) ? widget.text_nodes.slice(0, 8) : null,
         action: widget.widget_action ?? null,
     });
     const noticeText = (notice) => (typeof notice === "string" ? notice : notice.text ?? notice.message ?? "");
@@ -137,6 +137,26 @@ function armedOrderSeen(button, world) {
     if (!name) return false;
     return (world.ui ?? []).some((widget) => widget.kind === "client_notice" && widget.visible === true
         && typeof widget.text === "string" && widget.text.startsWith(`${name}: `) && /\b(click|choose)\b/.test(widget.text));
+}
+
+// A question that a click opened (the UI record row `surrender_prompt`) takes the pointer: every later click meets it.
+// A person answers it. The probe answers it the same way, with a real click on the answer that keeps the match ("No"),
+// so the next button is not under the question. Found on release/v1: the first click on the Surrender button opened the
+// question, the record had no row for it, and the open question took the clicks on the three buttons that came after.
+const SAFE_ANSWER = /^(no|cancel|close|dismiss|back)\b/i;
+const openQuestion = (ui) => ui.find((widget) => widget.kind === "surrender_prompt" && widget.visible);
+
+async function answerQuestion(session, ui) {
+    const layer = openQuestion(ui);
+    if (!layer) return null;
+    const node = (layer.text_nodes || []).find((entry) => entry.button_visible && entry.button_rect && SAFE_ANSWER.test((entry.text ?? "").trim()));
+    if (!node) return { answered: false, reason: "the question has no visible answer that keeps the match" };
+    const [x, y] = center(node.button_rect);
+    await session.handle({ cmd: "move", args: [String(x), String(y)] });
+    await session.sleep(300);
+    await session.handle({ cmd: "click", args: [String(x), String(y), "left"] });
+    await session.sleep(500);
+    return { answered: !openQuestion((await session.readWorld()).ui), answer: node.text, point: [x, y] };
 }
 
 // The record that a click is judged by: id to the state of the widget. Left out: the start overlay (it leaves on the
@@ -473,8 +493,11 @@ async function buttons(session, options) {
         const actedBox = !overlayLeft && changeStats(image(look.b), image(file), box).box_changed >= Math.max(MIN_BOX_PIXELS, 3 * changeStats(image(look.a), image(look.b), box).box_changed);
         const cameraMoved = medianShift(before, after) > 3;
         const armed = armedOrderSeen(button, after);
-        return { n, id: button.id, text: button.text, point: [x, y], acted: changed.length > 0 || actedBox || cameraMoved || armed, acted_ui: changed.length > 0, acted_box: actedBox, armed_order: armed,
+        const result = { n, id: button.id, text: button.text, point: [x, y], acted: changed.length > 0 || actedBox || cameraMoved || armed, acted_ui: changed.length > 0, acted_box: actedBox, armed_order: armed,
             camera_moved: cameraMoved, overlay_left: overlayLeft, changed_ids: changed };
+        const answer = await answerQuestion(session, after.ui);
+        if (answer) result.question = answer;
+        return result;
     };
     // What changes by itself in 200 ms, with no input: it is not the effect of a click.
     const first = normalisedUi(ready.world.ui);

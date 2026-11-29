@@ -25,7 +25,9 @@ client on one server sees "This game is full". Session folders must not exist an
    commit and the sha256 of each tool file. If the tool files change, these runs are stale: run them again.
 3. **First-click probe of the candidate build at 1280x720, then at 1024x768** (`--probe first-click --viewport WxH`).
    Both must PASS (P1, P3, P4), with P5, F9, F9b, F3 and F6 clean.
-4. **Buttons probe** (`--probe buttons`): F8-start, F8, and the 20 s watch for F6.
+4. **Buttons probe** (`--probe buttons`): F8-start, F8, and the 20 s watch for F6. A click can open a question
+   (the surrender question, UI record row `surrender_prompt`): that is a change that counts, and the probe answers it with a
+   real click on "No" before the next button, as a person does.
 5. **If step 3 or 4 failed, stop.** The result is NOT-READY. Run no agent session. Ask no person.
 6. **Agent session** (300 s, section 4): the statement at 60 s and the report.
 7. **The checker** over all folders:

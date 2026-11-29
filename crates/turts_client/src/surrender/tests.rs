@@ -192,3 +192,38 @@ fn the_question_closes_when_the_result_comes_and_does_not_open_after_it() {
     assert_eq!(overlays(&mut app), 0, "no question after the result");
     assert!(queued(&app).is_empty());
 }
+
+fn prompt_row(app: &App) -> Option<serde_json::Value> {
+    crate::widgets::snapshot::snapshot(app.world())
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "surrender_prompt")
+        .cloned()
+}
+
+/// Red when the open question has no row in the UI bridge. The buttons probe of the cold-play tool
+/// reads that record: with no row, the first click on the Surrender button "changed nothing" and
+/// the question that stayed open took every later click (release/v1, 777e70a5).
+#[test]
+fn the_open_question_is_a_row_of_the_ui_bridge_with_both_answers() {
+    let mut app = app(true);
+    assert!(
+        prompt_row(&app).is_none(),
+        "no row while the question is closed"
+    );
+    ask(&mut app);
+    let row = prompt_row(&app).expect("the open question has a row");
+    let words: Vec<&str> = row["text_nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["text"].as_str().unwrap())
+        .collect();
+    assert!(words.contains(&"Yes, surrender"), "{words:?}");
+    assert!(words.contains(&"No, keep playing"), "{words:?}");
+    let no = button(&mut app, SurrenderButton::No);
+    app.world_mut().trigger(Activate { entity: no });
+    app.update();
+    assert!(prompt_row(&app).is_none(), "no row after the answer");
+}

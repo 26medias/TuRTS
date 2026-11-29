@@ -484,6 +484,35 @@ test("buttons probe: a start overlay that vanishes on the first click does not c
     assert.equal(record.summary.verdict, "FAIL", "the dead button does nothing after the start either");
 });
 
+// The Surrender button of release/v1 opens a question that takes every later click. The probe must see that the click
+// acted and must answer the question like a person, so the buttons after it are tried with the pointer free.
+test("buttons probe: a button that opens a question acts; the probe answers it with \"No\" and the next button is not under it", T, async () => {
+    const { dir, record } = await probe("buttons", { ...GREEN, startOverlay: false, confirmButton: true, helpButton: true });
+    const [surrender, help] = record.buttons;
+    assert.deepEqual([surrender.id, help.id], ["surrender_button", "help"]);
+    assert.equal(surrender.acted, true, JSON.stringify(surrender));
+    assert.ok(surrender.changed_ids.includes("surrender_prompt"), JSON.stringify(surrender));
+    assert.equal(surrender.question.answered, true, "the question is closed again");
+    assert.equal(surrender.question.answer, "No, keep playing");
+    assert.equal(help.acted, true, "the Help button was not under the open question: " + JSON.stringify(help));
+    assert.equal(record.summary.verdict, "PASS", JSON.stringify(record.summary));
+    assert.deepEqual(inputsOf(dir).map((input) => input.cmd), ["move", "click", "move", "click", "move", "click"], "surrender, the answer, help: the pointer rests before each click");
+});
+
+test("buttons probe: the question under the start overlay: the first click on the button opens it, the probe sees it and answers it", T, async () => {
+    const { record } = await probe("buttons", { ...GREEN, confirmButton: true, helpButton: true, overlayPasses: true });
+    assert.equal(record.f8_start.id, "surrender_button");
+    assert.equal(record.f8_start.acted, true, JSON.stringify(record.f8_start));
+    assert.equal(record.f8_start.question.answered, true);
+    assert.equal(record.summary.verdict, "PASS", JSON.stringify(record.summary));
+});
+
+test("buttons probe: a question that the UI record does not show is still a FAIL (the bridge row is what the probe sees)", T, async () => {
+    const { record } = await probe("buttons", { ...GREEN, startOverlay: false, confirmButton: true, confirmHidden: true });
+    assert.equal(record.buttons[0].acted, false, "no row: no change that the probe knows");
+    assert.equal(record.summary.verdict, "FAIL");
+});
+
 test("buttons probe: a button whose effect is a moved camera acts (the unit centres shift); the UI record and the pictures near it do not change", T, async () => {
     const { record } = await probe("buttons", { ...GREEN, startOverlay: false, cameraButton: true });
     const button = record.buttons.find((entry) => entry.id === "camera_button");
