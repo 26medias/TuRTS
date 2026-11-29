@@ -1,0 +1,42 @@
+container turts-deploy-proof-1795960163, published 127.0.0.1:39025->80 only
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+NAME="Ubuntu"
+1
+
+install: installing python3, curl and caddy from the distribution packages
+debconf: delaying package configuration, since apt-utils is not installed
+install: caddy 2.6.2
+install: copying the bundle to /opt/turts
+install: your earlier Caddyfile is saved as /etc/caddy/Caddyfile.before-turts
+{"level":"info","ts":1795960184.3069744,"msg":"using provided configuration","config_file":"/etc/caddy/Caddyfile.new","config_adapter":"caddyfile"}
+Error: adapting config using caddyfile: parsing caddyfile tokens for 'handle': /etc/caddy/Caddyfile.new:50 - Error during parsing: parsing caddyfile tokens for 'reverse_proxy': /etc/caddy/Caddyfile.new:48 - Error during parsing: unrecognized subdirective stream_close_delay
+install: caddy 2.6.2 refuses the Caddyfile of the bundle (the bundle needs Caddy 2.7 or newer; see README.md)
+
+FAIL  install.sh exit 0 (fresh image)
+FAIL  landing page answers through Caddy  [curl: (7) Failed to connect to turts.test port 80 after 0 ms: Couldn't connect to server]
+FAIL  games list has Holdfast and Outpost with manifest titles  [{}]
+FAIL  GET /api/health is ok through Caddy  [000
+cat: /tmp/body: No such file or directory]
+FAIL  GET /api/version has commit, engine api, protocol  [000
+cat: /tmp/body: No such file or directory]
+FAIL  an unknown token gives 404 at the auth path  [curl: (7) Failed to connect to 127.0.0.1 port 8080 after 0 ms: Couldn't connect to server]
+FAIL  the auth path is closed from outside (Caddy 404)  [curl: (7) Failed to connect to turts.test port 80 after 0 ms: Couldn't connect to server]
+FAIL  POST /api/match holdfast  [curl: (7) Failed to connect to turts.test port 80 after 0 ms: Couldn't connect to server 000
+cat: /tmp/body: No such file or directory
+]
+FAIL  POST /api/match outpost  [curl: (7) Failed to connect to turts.test port 80 after 0 ms: Couldn't connect to server 000
+cat: /tmp/body: No such file or directory
+]
+Traceback (most recent call last):
+  File "/home/julien/Data/work-dir/TuRTS/lane-deploy/scripts/host/deploy_proof.py", line 231, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/home/julien/Data/work-dir/TuRTS/lane-deploy/scripts/host/deploy_proof.py", line 160, in main
+    old = json.loads(body)
+          ^^^^^^^^^^^^^^^^
+  File "/home/julien/anaconda3/lib/python3.12/json/__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/julien/anaconda3/lib/python3.12/json/decoder.py", line 340, in decode
+    raise JSONDecodeError("Extra data", s, end)
+json.decoder.JSONDecodeError: Extra data: line 1 column 2 (char 1)

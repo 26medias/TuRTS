@@ -28,6 +28,23 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 RESULTS = []
+# Run in the container: the TCP ports that listen on an address other than loopback (IPv4 and IPv6).
+LISTEN_SCRIPT = """
+import socket, struct
+for name, size in (("/proc/net/tcp", 8), ("/proc/net/tcp6", 32)):
+    try:
+        lines = open(name).read().splitlines()[1:]
+    except OSError:
+        continue
+    for line in lines:
+        fields = line.split()
+        if fields[3] != "0A":
+            continue
+        address, port = fields[1].split(":")
+        loopback = address == "0100007F" if size == 8 else address in ("00000000000000000000000001000000", "0000000000000000FFFF00000100007F")
+        if not loopback:
+            print(name, int(port, 16))
+"""
 
 
 def check(name, ok, detail=""):
@@ -132,6 +149,14 @@ def main():
         version = json.loads(body) if code == "200" else {}
         check("GET /api/version has commit, engine api, protocol", all(k in version and version[k] != "unknown" for k in
               ("commit", "engine_api", "protocol")), body.strip())
+        code, body = box.get(base + "/api/status")
+        cpus = int(box.sh("nproc").stdout.strip())
+        tables = json.loads(body)["tables"] if code == "200" else None
+        check("without --max-matches the table count is matches-per-vcpu (2) times the CPUs", tables == min(100, 2 * cpus),
+              f"tables {tables}, CPUs {cpus}")
+        listen = run(["docker", "exec", "-i", tag, "python3", "-I", "-"], False, input=LISTEN_SCRIPT).stdout.split("\n")
+        public = sorted({int(row.split()[1]) for row in listen if row.strip()})
+        check("only port 80 listens outside 127.0.0.1 (launcher, match servers and the Caddy admin port are loopback)", public == [80], str(public))
         code, body = box.get("http://127.0.0.1:8080/__auth/m/" + "a" * 32)
         check("an unknown token gives 404 at the auth path", code == "404", code)
         code, _ = box.get(base + "/__auth/m/" + "a" * 32)
