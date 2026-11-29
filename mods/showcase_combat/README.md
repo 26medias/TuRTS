@@ -10,6 +10,6 @@ It is the modder's example for these four features (guide: `docs/modding/guide.m
 | Take control (G6) | `units/hacker.ron` (`weapon.convert`) | The Hacker stays in range of a machine for 4 seconds, and the machine changes owner. Damage to the Hacker starts the channel again (`break_on_damage`). |
 | Fields (G2) | `units/pylon.ron` (`field`) | A machine within 9 units of an own Grid Pylon does 6 more damage per hit, takes 3 less damage from each hit, and gets back 5 health each second. Select a Tank near the Pylon: the weapon line shows `(field +6)`. |
 
-Run it with two computer players (see "Run many matches fast" in the guide). The match ends when one Headquarters dies.
+Both armies start with an attack-move order toward the other Headquarters (`start_order` in `maps/arena.ron`), so the match plays with no input. Run it with two computer players (see "Run many matches fast" in the guide). The match ends when one Headquarters dies.
 
 The manifest licence is `LicenseRef-TBD`, as in the other packages of this repository. The two icons in `assets/` are the 1 by 1 pixel images of `mods/template`.

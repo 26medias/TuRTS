@@ -366,7 +366,12 @@ pub(crate) fn run_combat(world: &mut World) {
                     .collect()
             })
             .unwrap_or_default();
-        let mut applies = false;
+        let mut shot = Shot {
+            ordered_attack: ordered_attack && target.is_some() && focus == target,
+            hit: hit.unwrap_or(Err(RejectReason::UnknownUnit)),
+            on_hit,
+            applies: false,
+        };
         let fire_enabled = usable && !super::repair::active_action(world, weapon);
         let fired = transaction::transact(world, |tx| {
             tx.mark_m3();
@@ -394,23 +399,13 @@ pub(crate) fn run_combat(world: &mut World) {
                 tx.stage_weapon(weapon, state);
                 return Ok(());
             };
-            fire(
-                tx,
-                weapon,
-                target,
-                &parameters,
-                &mut state,
-                ordered_attack && focus == Some(target),
-                hit.ok_or(RejectReason::UnknownUnit)?,
-                &on_hit,
-                &mut applies,
-            )
+            fire(tx, weapon, target, &parameters, &mut state, &mut shot)
         });
         if fired.is_ok()
-            && applies
+            && shot.applies
             && let Some(target) = ready
         {
-            pending_effects.push((target, parameters.owner, on_hit));
+            pending_effects.push((target, parameters.owner, shot.on_hit));
         }
     }
     apply_pending_effects(world, pending_effects);
@@ -801,17 +796,31 @@ fn resolve_hit(
     .ok_or(RejectReason::ArithmeticOverflow)
 }
 
+/// What one shot carries besides its weapon and its target: whether an Attack order named the
+/// target, the damage that the hit resolved (or its refusal), the effects that the hit puts on the
+/// target (API 0.2.26), and whether they apply (the target survived).
+struct Shot {
+    ordered_attack: bool,
+    hit: Result<u64, RejectReason>,
+    on_hit: Vec<(turts_mod_api::StatusEffect, u32)>,
+    applies: bool,
+}
+
 fn fire(
     tx: &mut Transaction<'_>,
     weapon: u32,
     target: u32,
     parameters: &WeaponParameters,
     state: &mut WeaponState,
-    ordered_attack: bool,
-    hit: Result<u64, RejectReason>,
-    on_hit: &[(turts_mod_api::StatusEffect, u32)],
-    applies: &mut bool,
+    shot: &mut Shot,
 ) -> Result<(), RejectReason> {
+    let Shot {
+        ordered_attack,
+        hit,
+        on_hit,
+        applies,
+    } = shot;
+    let (ordered_attack, hit) = (*ordered_attack, *hit);
     let ammo_amount = if let Some((item, per_shot)) = &parameters.ammo {
         tx.inventory(Endpoint::Inventory(weapon))?;
         let mut account = tx.account(Endpoint::Inventory(weapon), item);

@@ -29,7 +29,7 @@ fn app_with_units(mobile: usize, static_units: usize, foreign: usize) -> bevy_ap
                     vision: None,
                     id: id.into(),
                     name: id.into(),
-                    movement: movement.map(|speed| turts_mod_api::MovementDef::ground(speed)),
+                    movement: movement.map(turts_mod_api::MovementDef::ground),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
