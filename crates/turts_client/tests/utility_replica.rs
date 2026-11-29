@@ -13,6 +13,7 @@ const LINE: &str = "visibility_probe:line";
 
 fn catalog_utility() -> ResolvedUtility {
     ResolvedUtility {
+        auto_join: None,
         id: ContentId::parse(LINE).unwrap(),
         name: "Line".into(),
         carries: ContentId::parse("visibility_probe:power").unwrap(),

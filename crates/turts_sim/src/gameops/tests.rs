@@ -77,7 +77,10 @@ fn scene(options: Options) -> App {
     catalog.units.insert(other.id.clone(), other);
     let worker = catalog.units.get_mut(&cid(WORKER)).unwrap();
     worker.health = Some(HealthDef { max: 100 });
-    worker.vision = Some(VisionDef { radius: 4.0 });
+    worker.vision = Some(VisionDef {
+        radius: 4.0,
+        survey: None,
+    });
     if options.armed {
         worker.weapon = Some(turts_mod_api::ResolvedWeapon {
             damage_type: None,
@@ -87,10 +90,10 @@ fn scene(options: Options) -> App {
             cooldown_ms: 100,
             damage: 1,
             ammo: None,
-            targets: TargetFilter {
-                slots: turts_mod_api::SlotRelation::Enemy,
-            },
+            targets: TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
     }
     let (file, mut map) = archive.maps().unwrap().remove(0);

@@ -1,9 +1,11 @@
 pub mod acquire;
 pub mod combat;
 pub mod construction;
+pub mod convert;
 pub mod conveyor;
 pub mod events;
 pub mod extractor;
+pub mod field;
 pub mod gather;
 pub mod income;
 pub mod inserter;
@@ -12,10 +14,14 @@ pub mod machine;
 pub mod operating;
 pub(crate) mod payment;
 pub mod power;
+pub(crate) mod powered;
 pub mod production;
 pub mod repair;
+pub(crate) mod requires;
 pub mod research;
+pub mod status;
 pub mod transaction;
+pub(crate) mod upkeep;
 pub mod views;
 pub mod views_m3;
 

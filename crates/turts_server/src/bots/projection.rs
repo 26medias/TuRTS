@@ -337,8 +337,22 @@ pub(crate) fn project(
                 JobStage::Running => WorkState::Running,
                 JobStage::OutputBlocked => WorkState::OutputBlocked,
             };
+            let supply_block = (job.stage == JobStage::Queued
+                && queue.jobs.first().is_some_and(|head| head.id == job.id))
+            .then(|| {
+                view.operating
+                    .as_ref()?
+                    .holds
+                    .iter()
+                    .find(|hold| hold.unit == queue.producer)?
+                    .resource
+                    .clone()
+            })
+            .flatten();
             if let Some(resource) = funding.and_then(|f| f.waiting_for_funds.as_ref()) {
                 state = WorkState::WaitingForFunds(resource.clone())
+            } else if let Some(resource) = supply_block {
+                state = WorkState::SupplyBlocked(resource)
             } else if view.m3.disabled.contains(&queue.producer) || exact.is_some_and(|e| e.held) {
                 state = WorkState::Paused
             }
@@ -441,6 +455,8 @@ pub(crate) fn project(
             resource: s.resource.clone(),
             provided: s.provided,
             consumed: s.consumed,
+            pending_provided: 0,
+            pending_consumed: 0,
         })
         .collect();
     let area = ObservationArea {
@@ -462,6 +478,29 @@ pub(crate) fn project(
         supply,
         start_locations: Vec::new(),
         knowledge: permissions.knowledge(slot).map(Arc::new),
+        deposits: turts_sim::survey::owner_survey(view, slot)
+            .map(|row| {
+                row.view
+                    .deposits
+                    .iter()
+                    .map(|deposit| turts_bot::DepositObservation {
+                        cell: turts_mod_api::TerrainCell {
+                            x: deposit.cell.0,
+                            y: deposit.cell.1,
+                        },
+                        layers: deposit
+                            .layers
+                            .iter()
+                            .map(|layer| turts_bot::DepositLayerObservation {
+                                material: layer.material.clone(),
+                                bottom: layer.bottom,
+                                top: layer.top,
+                            })
+                            .collect(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         area: ObservedArea {
             min: area.min,
             max: area.max,

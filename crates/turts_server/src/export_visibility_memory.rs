@@ -13,7 +13,9 @@ fn costs(rows: &Vec<turts_mod_api::Cost>) -> usize {
 }
 fn rate(row: &w::RateRecord) -> usize {
     costs(&row.charged).saturating_add(match &row.state {
-        w::RecordState::WaitingForFunds(resource) => resource.capacity(),
+        w::RecordState::WaitingForFunds(resource) | w::RecordState::SupplyBlocked(resource) => {
+            resource.capacity()
+        }
         _ => 0,
     })
 }

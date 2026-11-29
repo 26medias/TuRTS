@@ -26,7 +26,9 @@ Part 1, the first game:
 Part 2, the reference (one section for each file kind):
 
 - [manifest.ron](#manifestron), [units/](#units), [production/](#production), [orders/](#orders),
-  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron)
+  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron), [Combat mechanisms of API 0.2.26](#combat-mechanisms-of-api-0226)
+- [Logistics that a player builds](#logistics-that-a-player-builds-api-0228) (drill, belt, arm: `mods/showcase_industry`),
+  [Ground survey, props, site look and wreck](#ground-survey-props-site-look-and-wreck-api-0228)
 - [interface/](#interface) (with hints, the placement ghost, alerts and notices), [input/](#input),
   [maps/](#maps), [match.ron](#matchron), [bots/](#bots), [visuals/](#visuals), [assets/](#assets),
   [Sound and music](#sound-and-music), [effects/](#effects)
@@ -55,7 +57,7 @@ Build them as the README says in "Run a server yourself" (`cargo build --release
 in `crates/turts_client_web`). A prepared folder has `bin/turts-pack`, `bin/turts_server`, and `dist/`.
 
 The engine API version is the constant `ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`
-(0.2.20 when this guide was written). Your `manifest.ron` field `engine_api` is a range, for example
+(0.2.26 now). Your `manifest.ron` field `engine_api` is a range, for example
 `"^0.2.15"`. The packer refuses a range that admits an older API than a feature you use (see
 "Common mistakes").
 
@@ -234,6 +236,170 @@ On a scratch copy of `mods/holdfast` with this `variation` (and `engine_api: "^0
 ticks for the seeds 1 to 6 (21680, 16101, 16267, 14249, 24283, 23291), and the same seeds gave the same ticks again. With no
 `variation` every seed gave 16096. The shipped `mods/holdfast` has a `variation` (`start_delay_ms: 30000, squad_size_percent: 18, choose_ties: true`) since 2026-11-29.
 To balance a game, run many seeds (see "Run many matches fast").
+
+### What the computer can do with the stock controllers (API 0.2.29)
+
+All of this is data in `bots/opponent.ron`. The controllers are the same four. A game gives names and numbers; the engine gives
+the decision machinery and never reads a rule of a game. Every new field has a default, so a profile of an older API
+loads and plays as before. `mods/showcase_bots` shows each feature in the smallest match (read its README first). Each field needs
+`engine_api` `^0.2.29`. Every order of the computer goes through the same checks as the order of a person, and it reads only what its
+slot sees (the fog audit of the bot tests runs each tick).
+
+#### Research
+
+A recipe binding of the kind `Research` names a technology. Its actor role is a role of research stations (units with `research`).
+Its order is an order with `behaviour: Produce` and `target: Content` (a person researches with the same order; see `mods/forge/orders`).
+The goal `Research` goes in `opening` or `recovery`:
+
+    roles:   [(key: "labs", units: ["mygame:lab"], requires: [Research]), ...],
+    orders:  [(key: "research", order: "mygame:order_research", actor_role: "labs"), ...],
+    recipes: [(key: "sharper", recipe: "mygame:sharper", actor_role: "labs", order: "research", kind: Research), ...],
+    opening: [(key: "upgrade", priority: 40, action: Research(recipe: "sharper")), ...],
+
+The computer orders the technology when a station is free, the slot has not researched it, and the balance pays for it. The
+coordinator refuses an order that the balance cannot pay and the goal asks again at the next decision, so the order of
+priorities decides what the computer buys first. It asks once: when the slot has the technology the goal stays quiet, and a
+station that works is not given a second order. Research costs go through the same reservations as unit costs, so research and
+production cannot spend the same stock. The packer checks that the recipe is a technology, that the station lists it, and that a
+unit goal (`EnsureUnits`, `EnsureSupply`, a production target) does not use a `Research` binding.
+Not done: the computer does not save money for a technology (no reservation before the order). Put the research goal at a higher
+`priority` than the unit goals only if you want it to be bought first when both are affordable.
+
+#### Where the computer builds (placement rules)
+
+Without a rule, the computer asks the engine about points on rings around its builder (the nearest first) and builds on the first
+point that the engine allows. The engine decides: footprint, build area, resource nodes, other buildings, and sight are all
+checked by the same placement check that a person's order meets. A rule only chooses where to ask. Write it in the recipe binding
+of a `Construct` recipe:
+
+    (key: "barracks", recipe: "mygame:build_barracks", actor_role: "builders", order: "build", kind: Construct,
+     placement: (around: Role(role: "pylons", reach: 8.0), avoid_nodes: 4.0)),
+    (key: "tower", recipe: "mygame:build_tower", actor_role: "builders", order: "build", kind: Construct,
+     placement: (around: Role(role: "home", reach: 10.0), toward: Enemy, keep_apart: [(role: "defenses", distance: 5.0)])),
+    (key: "outpost", recipe: "mygame:build_outpost", actor_role: "builders", order: "build", kind: Construct,
+     placement: (around: Field(resources: ["mygame:crystal"], covered_by: "bases", radius: 20.0))),
+
+- `around` (default `Actor`) says where the candidate points lie. `Actor`: rings around the builder. `Role(role, reach)`: rings around each
+  own unit of the role, up to `reach` from it (use the role of the units that carry a `build_area`, and a pylon grid works: the
+  points lie inside the grid). `Field(resources, covered_by, radius)`: rings around the nearest resource nodes of those resources that
+  have something left and that no own unit of the role `covered_by` stands within `radius` of. This is the site of a second base.
+  Nodes in sight and remembered nodes both count (the slot's own knowledge).
+- `toward` (default `Nothing`) ranks the points. `Nothing`: nearest to the builder first. `Enemy`: nearest to an enemy start
+  location first (the public start locations of the map; with none, as `Nothing`). `Field(...)`: nearest to the nearest uncovered
+  field first; with no uncovered field the rule gives no site. `around: Role` and `toward: Field` together make a forward pylon.
+- `avoid_nodes`: drop a point nearer than this to a resource node that the slot sees. `keep_apart`: drop a point nearer than
+  `distance` to an own unit of `role` (use the role of the same building for a spread).
+- At most 96 points are asked about; the engine's answer for each point costs one query of the controller's quota, so a rule that
+  drops bad points early saves quota. Ties are ranked by coordinates, never by a unit identifier.
+- The packer checks that every role and resource exists, that each distance is a finite number, and that a rule is only on a `Construct`
+  recipe. The field `recipes[n].placement` needs `engine_api` `^0.2.29`.
+- *Open sites.* `open_sites_per_slot` in `match.ron` is the most unfinished building sites that a slot may have at one time (a
+  `Construct` order over it is refused). A constructor with fewer `concurrent_sites` holds the extra order until a site finishes.
+  The computer never keeps a second order for the same goal, so a held order is not a problem for it. (The economy audit does not yet
+  model the hold when it ends in the same tick as a movement: give a constructor as many `concurrent_sites` as the site cap if you
+  audit a match.)
+
+#### Conditions on a goal
+
+A goal in `opening` or `recovery` may have `when: [ ... ]`. The goal acts only when every condition holds:
+
+    (key: "expand", priority: 30, action: EnsureUnits(role: "outposts", count: 1, recipe: "outpost"),
+     when: [RoleAtLeast(role: "workers", count: 6), StockAtLeast(resource: "mygame:metal", amount: 100)]),
+
+- `RoleAtLeast(role, count)` and `RoleBelow(role, count)`: the completed own units of the role.
+- `StockAtLeast(resource, amount)`: the slot balance (a `Balance` resource) that is not reserved.
+- `FieldBelow(resources, near_role, radius, below)`: the nodes of those resources within `radius` of an own unit of `near_role`
+  hold less than `below` together (the amount that the slot sees now, or saw last). It is the rule "the home field runs dry, so expand".
+  With no unit of the role it does not hold.
+
+With a `Field` placement and a `when`, a package says when to build a second base (or a forward pylon) and where. A goal with a
+condition that does not hold proposes nothing, so it costs no quota. Needs `engine_api` `^0.2.29`.
+
+#### Workers between resources, and supply with the work in progress
+
+A `Gather` goal sends every idle unit of its role to the nearest stand of its resource. Two goals for one role would fight over
+the same idle units, so API 0.2.29 adds a target:
+
+    (key: "harvest_crystal", priority: 95, action: Gather(role: "workers", resource: "mygame:crystal", order: "gather", workers: Some(3)),
+     when: [RoleAtLeast(role: "outposts", count: 1)]),
+    (key: "harvest_ore", priority: 90, action: Gather(role: "workers", resource: "mygame:ore", order: "gather")),
+
+- `workers: Some(n)` keeps `n` units of the role on this resource. A unit counts when its current order is a gather order at a stand of
+  the resource (a stand that the slot sees). Idle units fill the gap first, the ones nearest to a stand. When too few units are idle,
+  one unit at a time moves from a resource whose goal has no target, or has more units than its target. A goal with a target at its
+  number moves nobody. So two goals with targets, or one with and one without, split one kind of worker between two resources.
+  Give the goal with a target a higher `priority` than the goal without one: the coordinator gives an idle unit to the higher one.
+- Several kinds of gatherer need no new field: one `Gather` goal for each role and resource (see `knowledge.roles`). Several resources
+  of one kind (food and fuel) are several `Gather` and `EnsureSupply` goals.
+- `EnsureSupply(..., include_pending: true)` counts the work in progress: the units in production add to what is used, the buildings
+  under construction add to what is provided. The computer then orders the next farm or pylon before the limit is reached, and it may have more
+  than one in progress. The packer needs `engine_api` `^0.2.29`. In `mods/showcase_bots` the food limit was short for 18 ticks without it and for 0 ticks with it
+  (headroom 1, seed 42, 2,600 ticks; `cargo test -p turts_server the_computer_builds_supply`).
+- Extension point: a hard supply limit or a recipe requirement (other engine work in progress) will give the controllers a reason for a
+  refusal. The controllers do not read one yet: the coordinator's refusal reasons stay the diagnostic (`RejectedProposal`).
+
+#### Army composition by counters
+
+The production controller keeps the targets of `knowledge.production`. A counter rule raises one target with what the slot has seen of the enemy:
+
+    roles: [(key: "riders", units: ["mygame:rider"]), (key: "lancers", units: ["mygame:lancer"]), ...],
+    production: [(key: "lancers", role: "lancers", count: 1, recipe: "lancer", priority: 45), ...],
+    counters: [(key: "vs_riders", seen_roles: ["riders"], per: 2, target: "lancers", add: 1, max_add: 5)],
+
+- For every `per` enemy units of the `seen_roles` that the slot has seen, the target `target` grows by `add`; the rule adds `max_add` at the most.
+  With the rule above and 6 riders seen the target `lancers` is 1 + 3 = 4. A target with no rule reads nothing and costs no query.
+- *What counts as seen.* The enemy units in the sight of the slot now, and the enemy units that the slot remembers from its own earlier sight
+  (the memory of the map with fog). A unit counts once, even if it is in both. A unit that died out of sight stays in the memory; a unit
+  that the slot never saw is not counted. A role may list the units of any package of the game (the enemy faction's unit types). This is
+  the fairness rule of the bot interface: the computer learns nothing that a person in its slot could not learn, and the bot tests check
+  the sight of its observations in every tick.
+- The coordinator's cap for the target follows the same count (the host reads the same facts), so two controllers cannot over-order it.
+- Not done: a counter rule only raises a target. It does not lower another target, and a rule does not age out old sightings. Lower the
+  authored `count` of the other targets if the army should shift, not only grow.
+- Needs `engine_api` `^0.2.29`. `mods/showcase_bots`: six enemy Riders stand in the sight of the computer; after 1,700 ticks it had 3 Lancers
+  with the rule and 1 without (`cargo test -p turts_server the_computer_trains_the_counter`).
+
+#### Retreat and the stall breaker (squads)
+
+Two optional fields of a squad rule (API 0.2.29). Without them a squad waits for `min_units` and fights on, as before.
+
+    (key: "main_army", role: "army", min_units: 24, anchor_role: "home", attack_order: "attack", move_order: "move",
+     defend_radius: 18.0, assemble_radius: 10.0, priority: 50, search_starts: true,
+     patience_secs: 480, patience_min_units: 4,
+     retreat: Some((enemy_radius: 16.0, strength_percent: 50, regroup_secs: 40)))
+
+- `retreat`: the strength of a side is the health of its armed units within `enemy_radius` of the centre of the squad (own: the squad; enemy:
+  the armed enemy units and buildings in sight). When the own strength times 100 is below the enemy strength times `strength_percent`, the squad
+  walks to its anchor with `move_order` and does not attack again before `regroup_secs` have passed. Only what the slot sees counts: an
+  enemy that the squad does not see does not make it turn back. A tower counts, so a small army does not walk into a tower alone.
+- `patience_secs`: the stall breaker. After this many seconds of waiting (from the start of the match, and from the end of each attack or
+  retreat) a squad with at least `patience_min_units` units (default 1) attacks with what it has. This ends the stall of two computer
+  players that have no stock left, each waiting for a size that it cannot reach. An attack that the patience starts is the last
+  resort: it never retreats.
+- Proof on Holdfast (a scratch copy with these two fields, `engine_api` `^0.2.29`, `start_when: MatchRunning`, bot against bot, seeds
+  (s, s + 100) for s = 1 to 64, release build, `--max-speed`, 60,000 ticks at the most): without the fields 63 of 64 matches ended
+  (no result: seed 58); with `patience_secs: 480, patience_min_units: 4` and the `retreat` above, all 64 ended (63 different end ticks,
+  9,410 to 43,698). The first try with the retreat that also stopped a patient attack left seed 45 without a result: a squad of four
+  walked into an enemy tower, turned back, waited, and did it again; that is why a patient attack does not retreat.
+  The shipped `mods/holdfast` is unchanged.
+
+#### Terrain work and logistics: not built (a design note)
+
+The computer does not dig, level, strip-mine, lay belts or route a utility. What I traced (2026-11-29):
+
+- The host already carries a terrain order: `BotTarget::TerrainWork` (`crates/turts_bot/src/types.rs:164`) goes through the verifier
+  (`crates/turts_server/src/bots/observation.rs:972`: tool, actor tools and elevation range are checked) and becomes an ordinary
+  `TerrainWork` order (`crates/turts_server/src/actors.rs:515`). No stock controller proposes it (a search of `crates/turts_bot/src/controllers` finds no use).
+- A bot can read the terrain that its slot knows (`Query::Terrain`, at most 256 cells for each query, with `Unknown`, `Remembered` and `Current` cells).
+- "Dig a passage when the path to the enemy start is blocked" needs one fact that a bot cannot read: whether B is reachable from A for a
+  movement class. Pathfinding and movement classes are engine rules. A controller that worked it out from elevations would copy the engine's rules
+  into a library (a defect, D48). The engine mechanism is a public query `Reachability(from, to, movement class)` over the terrain that the slot
+  knows, answering `Reachable`, `Blocked` or `NotObserved`, and the same for utilities. After it exists, the goal is small: `TerrainWork(role, tool, cells,
+  target_elevation)` for a declared rectangle, proposed while a `Query::Terrain` row differs from the target, and a `when` condition `PathBlocked(...)`.
+- A goal for a declared rectangle only (a trench line at fixed cells) needs no new query. It was not built in this pass because no shipped package asks for it:
+  the Humans against Machines design (section 3) needs the engineer to dig by player order.
+- Logistics (belts, arms, utilities): bots do not use utilities (`README.md`, "Underground utilities (M6)"). The design needs the same kind of engine
+  query (a connected-network fact) and an engine rule for what a computer may route. Not started.
 
 ## 7. Pack it
 
@@ -601,6 +767,186 @@ Likely mistakes and the real messages:
     template/production/train_fighter.ron: costs[0].resource: unknown reference `template:credit` (allowed: template:credits, template:ore)
     template/production/train_fighter.ron: missing field `costs` at line 5 column 1
 
+### Economy mechanisms (API 0.2.25)
+
+`mods/showcase_economy` shows each mechanism in the smallest match; its README says what to look at. Each mechanism is a capability of the
+engine for every package. The policy (which resource, how many, which building) is in your files.
+
+**A hard unit limit: `BlockStart`** (G3). A supply resource (`kind: Supply`) is "provided" by units (`provides`) and "used" by units
+(`consumes`). By default a producer that has no rule makes the unit and the slot is then short. A producer with `BlockStart` does not
+start the job instead:
+
+    producer: Some((recipes: [...], queue_capacity: 5, spawn_offsets: [...],
+        when_short: [(resource: "mygame:food", effect: BlockStart)]))
+
+The job stays first in the queue, with its payment kept, until the output fits. "Fits" means: what the slot uses, plus what the units of the
+running jobs of the other producers of the slot will use, plus the output of this job, is at most what the slot provides. Two producers
+cannot both start into the last free place. A recipe whose output uses none of that resource always starts, so a producer that also makes
+the provider cannot lock itself. Shipped RTS games do the same (StarCraft II "supply blocked", Age of Empires II population cap).
+`BlockStart` applies to `producer` only (the packer refuses it on a weapon or a constructor). It reads the live totals, so a farm that
+finishes, or a unit that dies, lets the job start on the same tick. The order between two producers that compete is their physical order
+(the same rule as for the other operating work); the unit id never decides.
+
+The player sees the job state `supply_blocked` in the job list (`ItemField::State`). The text is `states["supply_blocked"]` plus the
+resource name, for example `Not enough: Food`. The state key is new in 0.2.25. The bot interface shows the job as
+`WorkState::SupplyBlocked(resource)`. Wire protocol 15 carries `RecordState::SupplyBlocked`.
+
+**A recipe that needs a building or a technology: `requires`** (G11). A recipe lists the units or technologies that the owner needs first:
+
+    (id: "train_fighter", ..., requires: ["mygame:armory"])
+
+A unit counts when the owner has a finished one that is alive (a site does not count; a unit of another slot does not count). A
+technology counts when the owner has researched it. The server refuses a queued job (`Produce`) and a placement (`Construct`) with the
+reason `prerequisites_missing`. The build menu shows the entry disabled; its `Item(Reason)` is `reasons["prerequisites_missing"]` (default
+`Needs`) and the name of the first missing unit or technology, for example `Needs: Armory`. A job that is already queued is not checked again:
+if the Armory dies later, the queued Fighter still trains. The packer refuses an entry that is neither a unit nor a technology, the output of
+the recipe itself (the first one could never be made), and a name that appears twice. The bot interface shows the missing entries in
+`CostQuote.missing` (the answer of `Query::Affordability`) and refuses a building place (`Query::Placement`) that lacks them. The shipped
+bot controller for units does not ask first: it proposes, and the server refuses until the building exists.
+
+**Upkeep: a cost for each period while a unit lives** (G13). A unit type lists what its owner pays:
+
+    upkeep: [(resource: "mygame:credits", amount: 1, period_ms: 5000, when_short: [DisableWeapon])],
+
+`resource` is a `Balance`. The engine keeps one group for each slot, unit type and upkeep row: the number of live units, the tick of the next
+payment, and whether the last payment failed. In each period it takes `count x amount` from the slot balance in one payment (exact integers; one
+ledger write for the whole group, no write for each unit and no work for each unit on a tick). The clock of a group starts on the first tick after
+its first unit joins and restarts when the group has no unit. A unit that joins later pays from the next period of the group. When the balance
+cannot pay the whole sum, the whole group is short: its `when_short` effects apply to every unit of the group, the payment is tried again on each
+tick, and a late payment starts a new period (no backfill). No unit is chosen to pay or to fall short, so the unit id decides nothing. Effects are a
+closed list: `DisableWeapon` (the weapon neither fires nor acquires, as `WhenShort` `Disable` on a weapon) and `StopProduction` (the jobs of a
+producer do not advance and it shows a hold). The packer needs a weapon for `DisableWeapon`, a producer for `StopProduction`, a positive amount and
+period, a `Balance` resource, and one row for each resource. The movement of a unit is not slowed and no damage is done over time (not in 0.2.25).
+Shipped RTS games use a continuous flow that stalls (Supreme Commander) or a pool that blocks new units (supply); a periodic group payment is the
+cheap form that keeps exact integer accounting. At 1,000 immobile units the mean tick was 4.0 to 4.4 ms with and without upkeep; the difference
+(about plus or minus 0.25 ms) is below the noise between two runs (`cargo test --release -p turts_pack --test lane_e_econ -- --ignored --nocapture
+upkeep_cost`). The audit checks each payment (`UpkeepPaid` event): the group is due, the amount is the units times the upkeep, the balance could pay.
+
+**A building that needs a source in range: `powered_by`** (G15). A unit lists the source units that it needs:
+
+    powered_by: Some((sources: ["mygame:pylon"], range: 10.0, when_unpowered: [DisableWeapon])),
+
+The unit works only while its owner has a finished, living unit of a listed type within `range` (centre to centre). Once at the start of each
+tick the engine does one pass over the units: it collects the sources and the units that need one, and tests the distances, so a catalog with no
+`powered_by` pays nothing. The effects are the same closed list as for upkeep. A unit with no source in range stops at once, and works again on the
+tick that a source is in range again (a new Pylon, or a Pylon that is built nearer). A destroyed source counts as gone on the next tick. A source
+does not need a source itself (no chains). A site is not a unit that works, and a site of a source does not count.
+
+**Ports that join by themselves: `auto_join`** (G8). A utility type (`utilities/*.ron`, API 0.2.18) can say how close two ports must be:
+
+    (id: "power_line", ..., exposure: Operate, auto_join: Some(12.0), ...)
+
+Ports of this utility type that one owner has, and whose port points (unit position plus the port offset) are at most 12 world units apart (inclusive), are one
+network with no route order and no segment. The join is transitive: a chain of ports, each within the radius of the next, is one network. A route
+still joins ports that are farther apart, and a route and the radius together give the union. Ports of two owners never join. The unit id
+decides nothing: the networks are found by position (a sweep over the port points sorted by x), so the same units in any creation order give the same
+networks. The packer needs a finite radius above 0 and at most 64 (the largest segment length). A computer player and a new player get power or
+fuel with no line drawing; the explicit routes of `mods/utility_yard` work as before. The cost is one sort and one sweep over the ports of each
+(slot, utility) pair that has `auto_join`, once a tick, after the utility pass that already visits every port; a utility type with no `auto_join` pays nothing.
+Shipped RTS games do this with a coverage radius (StarCraft II Pylon power field, Command and Conquer power plants that power the base): the field is the join rule here.
+
+## Logistics that a player builds (API 0.2.28)
+
+What it is for: a drill, a belt and an arm are units like any other. A constructor can build them, a player lays them from an empty map,
+and the match runs them in the same way as the ones that a map places (`mods/forge`). `mods/showcase_industry` is the example: one
+builder, 200 credits, an ore vein and a target drone. The player lays a drill, an arm, a belt, a press and a turret; the turret kills the drone.
+Factorio and Satisfactory do the same: you drag a belt, turn a part with a key, and each piece has a price. A part is placed when you click, and not
+before it finds its neighbours.
+
+**What you write.**
+
+- A recipe in `production/` whose `output_unit` has `extractor`, `inserter` or `conveyor`, and a constructor that lists it in `constructor.buildings`.
+  Before API 0.2.28 the packer refused this (`construction of extractors, inserters, and conveyors is not supported in this engine build`).
+  The recipe costs and `cancel_refunds` work as for a building: each belt piece is its own site with its own cost, and a cancel gives back the
+  `running` share. Give the constructor enough `concurrent_sites` and `queue_capacity` for a long belt: a drag of 40 pieces is 40 orders.
+- `placement: Some((gap: 0.0, ...))` on the units of the line. A `gap` of exactly 0 lifts the least gap that the packer asks for (the largest
+  mobile diameter plus 0.2), so that belt pieces, arms and machines can touch. Between two buildings the larger `gap` still counts: a belt
+  beside a house keeps the gap of the house. A `gap` between 0 and the least is refused as before.
+- A drill needs `inventory` and `extractor` as always. The engine binds it to the nearest node in `extractor.interaction_range` of its edge. A
+  drill with no such node is refused (`target_invalid`) and costs nothing.
+- An arm (`inserter`) takes from the unit at `reach` behind it and gives to the unit at `reach` in front of it. A belt piece or an arm is placed with a
+  facing; with no facing the order is refused (`target_invalid`). An arm that is placed before its neighbours is not an error: it
+  looks for its two ends every fifth tick until it has both (a map arm and an arm of a destroyed neighbour do the same).
+- `engine_overrides: [(name: "rotate", bindings: [Key(code: "KeyR", mods: [])])]` in `input/bindings.ron` binds the engine action `rotate`.
+  It has no default key, because any key can clash with a key of your game. A recipe that makes a belt piece or an arm needs a game that binds it.
+
+**What the player does.** Choose a belt in the build menu, press and drag along the ground, and release: one order for each piece, along the
+longer side first, with one corner (the piece at the corner faces the second leg). `rotate` turns the next piece or arm before the click. A drill
+ghost snaps to the nearest ore node. The ghost shows the side as an arrow, and each piece of a drag in the green or red of `world.placement`.
+One drag lays at most 60 pieces (the server takes 64 orders in a burst).
+
+**How the belt joins.** A line is a chain. The piece after the last piece of a line is the cell that the last piece faces. When a piece is finished
+it joins the line that leads into it and the line that it leads into, so the order in which the sites finish does not matter. A piece that
+faces the middle of another line, or that no piece faces, is a line of its own: items do not cross from one line to another by themselves.
+Use an arm to move items from one line to another. Two belts that cross do not connect. Removing a piece (`removal`) splits the line.
+
+**API version.** A package that uses any of these needs `engine_api: "^0.2.28"`. The version table names them:
+`constructor builds a drill, an arm or a belt`, `placement.gap: 0.0` and `engine action rotate`. With `^0.2.24` the packer says
+`constructor builds a drill, an arm or a belt needs engine api 0.2.28; ^0.2.24 admits 0.2.27`.
+
+**The audit.** `--economy-log` and `turts_audit` check a match that builds a line. The audit has its own copy of the rule (a belt piece or an
+arm needs a facing; a drill needs a node in reach), and it takes the drill, arm and belt operations of a map with terrain.
+
+## Ground survey, props, site look and wreck (API 0.2.28)
+
+`mods/showcase_industry` shows each of these. They are rules or presentation that any package can use; none is built for one game.
+
+### Ground survey (`vision.survey`, G9)
+
+What it is for: a deposit below the ground that a player must find. Civilization (a geologist or prospector) and Stellaris (a survey ship) show a hidden
+resource to the owner only. The engine keeps the geology private (`terrain` with `generation`, section "maps/"); a survey moves one cell of it into
+the knowledge of one slot.
+
+```ron
+(id: "surveyor", ..., vision: Some((radius: 10.0, survey: Some((radius: 6.0, duration_ms: 3000)))), ...)
+(id: "ore_seam", ..., placed_removal: NoYield, survey_marker: Some((colour: "#ffcc33", label: "Ore seam")))
+```
+
+- A unit with `vision.survey` that **stands still** for `duration_ms` reveals the cells within `radius` of itself to **its owner's slot**. A move
+  starts the count again at the new place. A unit scans without an order, and each place once; move it to scan another place. A site does not scan.
+  `radius` is at most 64 units and `duration_ms` at most 600,000 (the packer refuses 0 and larger values: `vision.survey.radius`).
+- A terrain material with a `survey_marker` is a deposit. A surveyed cell shows each buried layer of such a material below the natural top of its column:
+  `bottom` and `top` are elevation steps of the datum, not heights above the surface, so a surface that moves does not move the deposit. A dug cell
+  shows what is left, and a filled cell does not show the fill. Layers of a material with no marker are never shown. `colour` is `#RRGGBB` and `label`
+  has 1 to 32 characters.
+- Privacy. The server sends the survey view to the slot that surveyed, and to no other slot. A client of another slot gets no record, so a modified
+  client cannot read a deposit that it did not find. The names of the materials are public (the terrain dictionary); the place of a deposit is not.
+  Discovery belongs to the slot. A team that shares knowledge is a rule for a later API.
+- The view rides the snapshot and the delta of the slot (wire protocol 15, `records.surveys`). A delta holds it only on a tick where it changed.
+- The player sees a faint square on each surveyed cell and a ring with a column in the marker colour on each deposit cell.
+- A computer player reads the same finds with the query `Query::Deposits(DepositQuery { material })` (`turts_bot`): one row for each surveyed cell
+  with at least one layer, in cell order. A slot that surveyed nothing gets an empty page. The stock bot controllers do not survey (a bot recipe is `Produce` or
+  `Construct`); a controller of your own can send a surveyor with an ordinary move order.
+- Needs `engine_api: "^0.2.28"`. The version table names `vision.survey` and `terrain material survey_marker`.
+
+### A work prop (`work_prop`, G16)
+
+What it is for: the scanner that stands on the ground while a surveyor works; a drill bit at a node while a worker gathers. It is presentation only.
+
+```ron
+(target: Unit("showcase_industry:surveyor"), shape: Capsule(radius: 0.4, height: 1.2),
+ work_prop: Some((when: Survey, prop: (shape: Cuboid(x: 0.9, y: 0.9, z: 0.5), colour: "#ffcc33"), offset: 1.1)))
+```
+
+`when` is `Survey` (the prop stands beside the unit while it scans, `offset` units along the x axis of the map) or `Gather` (the prop stands at the node
+while the unit takes from it). A prop is a plain `Capsule` or `Cuboid`; a glTF prop is not built yet. The client reads the own slot's records only, so it
+never shows a prop for a unit that it may not see.
+
+### The site look (`site`)
+
+A building under construction was the finished model with fewer health points. With `site: Some((stage: Some((shape: ..., colour: "#c9b27c")), outline: true))`
+the client draws a stage that rises from 15 percent of its height to the whole as the site progresses, and a ring in the team colour around the footprint.
+The stage and the ring go away when the site completes.
+
+### The wreck (`wreck`)
+
+`wreck: Some((prop: (shape: Cuboid(x: 1.2, y: 1.2, z: 0.3), colour: "#3a3a3a"), secs: 20))`: a unit of this visual that dies leaves the prop for `secs`
+seconds (1 to 600) at the place where it died. A wreck has no rule: it does not block a unit, it holds no resource and it is not a unit. The client
+places it when its death presentation releases the death of the unit (the same moment as the `death` effect); the server knows nothing of it.
+
+The packer checks the colours, the shapes (every size positive; a capsule taller than its two caps), `offset` (finite, at most 32) and `secs`. The version
+table names `visual.work_prop`, `visual.site` and `visual.wreck`.
+
 ## orders/
 
 What it is for: what the player can tell a unit to do. `rules.ron` says what a right-click means.
@@ -745,6 +1091,143 @@ Likely mistakes and the real messages:
     template/units/fighter.ron: armour.class: unknown armour class `template:bodyy`; did you mean `template:body`? (allowed: template:body, template:structure)
     template/combat.ron: cells[1].armour: unknown armour class `template:structur`; did you mean `template:structure`? (allowed: template:body, template:structure)
     skirmish/combat.ron: curve.k: must be a positive ratio with a denominator above 0; use curve: Ratio(k: (numerator: 50, denominator: 3))
+
+## Combat mechanisms of API 0.2.26
+
+Four engine mechanisms for combat. Each one is data: any package can write it, and no package has a private shortcut. The server decides
+every result. A match with the same seed gives the same result two times. All four need `engine_api: "^0.2.26"`.
+`mods/showcase_combat` is the smallest match that shows them all (its `README.md` says what to look at). The new fields are
+optional: a package that does not write them keeps its old rules.
+
+### Flight: `movement.layer` and `weapon.targets.layers`
+
+Shipped RTS games (StarCraft, Command & Conquer, Age of Empires) fly an air unit on a straight course, give it no collision with
+the ground, and let only some weapons hit it. The engine does the same.
+
+```ron
+movement: Some((speed: 6.0, layer: Air(height: 5.0))),     // a unit that flies
+weapon: Some((range: 12.0, cooldown_ms: 400, damage: 12, ammo: None,
+    targets: (slots: Enemy, layers: Air))),                 // a weapon that hits air units only
+```
+
+- `layer` is `Ground` (the default, the rule before 0.2.26) or `Air(height: H)`. `H` is above 0 and at most 50 world units.
+- An air unit ignores ground obstacles, terrain steps, buildings and ground units. A ground unit does not see an air unit as a body:
+  a Drone over a wall does not block a Tank, and a Tank does not block a Drone. An air unit cannot have a `terrain_class`.
+- Air units keep their own spacing: two air units never stay on top of each other (they push each other apart; a unit that meets
+  another head on passes on its right). The push never makes a unit move faster than its `speed`.
+- A group order that has only air units forms its slots with no regard for ground bodies. A group that has air and ground units forms its
+  slots as a ground group; the ground units keep every rule of the flock (the movement tests of the engine run on it).
+- A map placement checks overlap against units of the same layer only: a Drone can start over a building.
+- `layers` is `Ground` (default), `Air` or `Both`. A weapon never fires at a target in a layer that it does not list, and a unit with
+  `acquire` never picks such a target. A ground weapon cannot hit a Drone: only an `Air` or `Both` weapon can. The cursor of the client
+  uses the same rule.
+- An air unit sees and is seen by the normal rules (fog of war): its `vision` and the vision of the others work as for any unit.
+- The client draws an air unit `height` above the ground, with its health bar and its name; the selection ring stays on the ground. The server
+  has no height: it never changes a result.
+- Not covered: an air unit that hovers over a construction site still blocks it (the placement rule checks every body).
+
+Likely mistakes and the real messages:
+
+    showcase_combat/units/drone.ron: movement.layer.Air.height: must be finite, > 0 and <= 50
+    showcase_combat/units/flak.ron: unknown variant `Sky` at line 6 column 98 (allowed: Ground, Air, Both)
+    showcase_combat/manifest.ron: engine_api: `movement.layer` needs engine api 0.2.26; `^0.2.24` admits 0.2.25 (written in units/drone.ron: movement.layer)
+
+### Status effects: `weapon.on_hit`
+
+```ron
+weapon: Some((range: 6.0, cooldown_ms: 1500, damage: 1, ammo: None, targets: (slots: Enemy),
+    on_hit: [
+        (effect: Stun, duration_ms: 3000, against: ["showcase_combat:machine"]),   // machines only
+        (effect: Slow(percent: 50), duration_ms: 5000),                           // every target
+    ]))
+```
+
+The list of effects is closed:
+
+| Effect | What the target cannot do |
+| --- | --- |
+| `Stun` | Fire its weapon and move. Its orders stay; it carries on when the stun ends. |
+| `Slow(percent: P)` | It moves at `P` percent of its speed (`P` from 1 to 99). |
+| `DisableWeapon` | Fire its weapon. It moves as before. |
+
+Rules:
+
+- `against` lists armour classes or armour tags (the same names as `weapon.bonus`). Empty: every target takes the effect. A person who is not in the list
+  (a Rifleman) is not stunned by the EMP of the example, and is slowed.
+- The effect starts after the hit and lasts `duration_ms` from the tick of the hit. All hits of one tick apply at the end of the combat phase, so
+  the order of the shots in a tick changes nothing.
+- A unit has one effect of each kind. A new hit of a kind that is active **refreshes** it: the end is the later of the old end and the new end. The
+  durations do not add up. `Slow` keeps the lower percent while both are active. Different kinds are active together. A `Stun` includes a
+  `DisableWeapon`.
+- A hit that kills its target applies nothing. A target that dies takes its effects with it.
+- The server sends the effects to every player who may see the unit (protocol 15). The client draws a marker above the unit (cyan for
+  `Stun`, grey for `DisableWeapon`, orange for `Slow`) and the Activity line of the selection panel says "Stunned 3 s" (`SelectionPrimary(Activity)`).
+- The audit log has the event `StatusApplied` for each effect that a hit starts or changes.
+
+Likely mistakes and the real messages:
+
+    showcase_combat/units/sapper.ron: weapon.on_hit[1].effect.Slow.percent: must be between 1 and 99, found 0. 0 would be a stun: write Stun
+    showcase_combat/units/sapper.ron: weapon.on_hit[0].duration_ms: must be between 1 and 600000, found 0
+    showcase_combat/units/sapper.ron: weapon.on_hit[0].against[0]: unknown armour class or tag `showcase_combat:machin`; did you mean `showcase_combat:machine`? (allowed: ...)
+
+### Take control: `weapon.convert`
+
+Mind Control (StarCraft), Yuri (Red Alert 2) and the capture of Generals give the controller a time in range. The engine uses the channel of Generals
+and the lasting result of StarCraft.
+
+```ron
+weapon: Some((range: 7.0, cooldown_ms: 1000, damage: 1, ammo: None, targets: (slots: Enemy),
+    convert: Some((channel_ms: 4000, break_on_damage: true, against: ["showcase_combat:machine"]))))
+```
+
+- The weapon does not shoot (its `damage` is ignored and may be 0). It picks a target as any weapon does: `targets`, `layers`, range, fog of war,
+  and an Attack order on a unit.
+- While the same target stays legal and in range, the channel runs. After `channel_ms` the target **changes its owner** to the owner of the weapon, for good. A
+  package that wants the control to end writes a script (the operation `change_owner`).
+- The channel starts again from 0 when the target leaves range, dies or stops being legal, when the weapon is stunned or disabled, and (only when
+  `break_on_damage` is true) when the converter loses health. `against` limits the targets by armour class or tag. A converter has no `ammo` and no `on_hit`.
+- The change of owner is the same engine function as the script operation `change_owner`: supply and income rows follow the new owner; the unit stops and
+  forgets its orders; an order of the old owner that is still waiting for it is dropped; a site or a producer with queued work cannot be taken (its payments belong to the old
+  owner). Attack orders of the new owner's units against it end with the reason `TargetInvalid`.
+- Statistics: a conversion is not a loss and not a training. A converted unit that is later killed counts for its new owner.
+- The client gets the new owner in the delta (protocol 15), also for `change_owner` of a script.
+- The audit log has the event `UnitConverted`.
+
+Likely mistakes and the real messages:
+
+    showcase_combat/units/hacker.ron: weapon.convert: a converter does not hit: remove `on_hit`
+    showcase_combat/units/hacker.ron: weapon.convert.channel_ms: must be between 1 and 600000, found 0
+
+### Fields: `field`
+
+StarCraft (Pylon power, Medic), Age of Empires II (Monastery) and Command & Conquer (Gap Generator) give a bonus to the units near a building or a hero. One
+unit type can declare one field.
+
+```ron
+field: Some((
+    radius: 9.0,                                   // the centre distance, in world units (at most 100)
+    slots: Same,                                   // optional: Same (default), Ally, Enemy, Other, Any
+    affects: ["showcase_combat:machine"],          // optional: armour classes or tags; empty means every unit
+    weapon_damage: 6,                              // added to each hit of the units inside
+    armour: [(stat: Flat, add: 3)],                // Flat, Points or FlatByType("type"), as ArmourModifier
+    repair: Some((amount: 5, period_ms: 1000)),    // health back, at the ticks that are a multiple of the period
+)),
+```
+
+- The modifiers use the rules of research (`WeaponModifier`, `ArmourModifier`: [Damage and armour](damage.md)): the weapon bonus is step 1 of the damage rule and it adds
+  to the upgrades of the owner; the armour rows apply after the upgrades.
+- A unit takes the effect of one source of each source TYPE: two Pylons of the same type do not stack, a Pylon and a Beacon do.
+- The cost is one spatial query for each source in each tick, not one for each pair of units, so a match with 1,000 units stays cheap.
+  The unit id decides nothing: sources are compared by type.
+- The repair never goes over the largest health and never runs for a unit that is dead.
+- The selection panel shows the bonus: `SelectionPrimary(WeaponDetails)` says "Damage: 31 shell (field +6)" and `SelectionPrimary(Armour)` shows the armour
+  with the field rows. The client works this out from the units that it may see, with the same rule as the server (`turts_mod_api::field::reaches`).
+- The audit log has the event `FieldRepaired`.
+
+Likely mistakes and the real messages:
+
+    showcase_combat/units/pylon.ron: field: does nothing: give it weapon_damage, armour or repair
+    showcase_combat/units/pylon.ron: field.radius: must be above 0 and at most 100, found 900.0
 
 ## interface/
 
@@ -937,6 +1420,15 @@ The `world` block of `interface/hud.ron` also styles what the engine draws on th
 `size` is in pixels. With no `unit_labels`, no label shows. At most 80 labels show at one time, the ones nearest to the centre of the screen, so
 a large army never fills the screen with text. A label stands under the widgets of your HUD: a panel hides the label of a unit that stands behind it.
 `mods/holdfast` shows the name of every unit, so a player can tell a Warrior from a Swordsman at a distance.
+
+### The owner marker
+
+`owner_marker: Some((shape: Ring, size: 1.15, opacity: 0.85, thickness: 0.14))` in the `world` block (API 0.2.30) draws a ring or a disc on the ground under every
+unit that has a model, in the colour of its slot (`slot_colours`). The radius is the larger half side of the scaled model, times `size`. `shape` is `Ring` or `Disc`;
+`opacity` is 0 to 1 (default 0.6); `thickness` is the width of a ring as a fraction of the radius (default 0.18). Use it when the models have no part that takes the
+colour of the owner (`team_material`): a player tells the sides apart at a glance, for units and for buildings. Warcraft III and Command and Conquer mark the ground
+under a unit in the same way; StarCraft II and Age of Empires IV tint a mask in the model. With no `owner_marker`, nothing is drawn. The marker shows only the units
+that the client shows (a unit in the fog has none), and a shape-only unit has none.
 
 ### Alerts and notices
 
@@ -1207,6 +1699,10 @@ neutral: (units: [
 - Scripts see the owner 255 in the events (`unit_spawned`, `unit_destroyed` with `owner: 255`) and can query `game.units(#{ owner: 255 })`. `game.slots()` lists only the slots.
 - The computer treats a hostile neutral unit as an enemy of low priority: a squad attacks a neutral unit only when it stands inside the `defend_radius` of the anchor (a camp at the base), always
   after the units of a slot, and an army never marches to the last place of a neutral unit. The computer has no stance data yet: it can also attack a passive neutral unit inside that radius.
+- With the other mechanisms (merged in release v1): a hostile neutral unit takes a status effect of a weapon `on_hit` (API 0.2.26) as any unit does: a stunned neutral unit does not fire.
+  A converter (`convert`) can take a neutral unit: it becomes a normal unit of the converter's slot, with the upkeep and supply rows of the new owner. A `field` of a slot never reaches a neutral
+  unit, whatever its `slots` relation (`Enemy`, `Other` and `Any` hold for owner 255, so the engine says it in one place); the `field` of a neutral unit follows its own `slots`. A neutral unit never
+  surveys (`vision.survey`): the engine keeps no survey view for owner 255. Ranges of `powered_by` and `field` use the ground position: the height of an air unit (API 0.2.26) does not count.
 - The statistics count the kills of neutral units apart: `StatField::NeutralDestroyed` (`Value::MatchStats(NeutralDestroyed)`). They are not in `UnitsDestroyed`.
 - The engine has two player slots; the neutral owner is not a slot. `mods/showcase_factions` has a wolf and a deer.
 
@@ -1259,6 +1755,55 @@ No art file is needed. `mods/skirmish/visuals/soldier.ron` shows a model with an
 (target: Unit("template:fighter"), shape: Capsule(radius: 0.4, height: 1.8))
 ```
 
+### The model of a unit
+
+A visual can carry a 3D model (`model: Some((...))`, a binary glTF file of `assets/models` named in `assets.models`). The fields:
+
+| Field | Meaning |
+| --- | --- |
+| `asset` | The id of the model asset, `"pkg:id"`. |
+| `scale` | A number that multiplies the file. Default 1. |
+| `yaw_deg` | (API 0.2.30) Turn the model about the vertical axis, in degrees, before the facing of the unit. Default 0. |
+| `lift` | (API 0.2.30) Move the model up, in metres, after the scale. Default 0. |
+| `animations` | The clips for `idle`, `move`, `attack`, `death`, `work` and `hit`. |
+| `attachments` | (API 0.2.30) Models fixed to bones of this model. |
+| `team_material`, `turret_node`, `muzzle_node`, `lods` | A material that takes the colour of the owner, two named nodes, and lower levels of detail. |
+
+The engine looks along +Z: a unit that walks to larger y turns its +Z side to that direction. Many tools write a model with its front along +X.
+Look at the model from above and from the side, find the axis of its front, and write `yaw_deg`: front along +X needs -90, along -X needs 90,
+along +Z needs 0, along -Z needs 180. The same turn puts a static building with its front toward the camera of a camera with `yaw: 0.0`.
+
+A model that is centred on its origin has half of its height below the ground. The pack check wants the lowest point of the scaled model,
+plus `lift`, within 0.05 m of the ground (`model.pivot`). For a centred model write `lift` as half of the scaled height. A rigged figure
+that stands on its feet needs only the small lift that the check asks for.
+
+The pack check also wants the model to fit the footprint of the unit: the radius of the scaled model in the horizontal plane (half of the larger
+side in x, and half in z, as the hypotenuse) must be 0.5 to 1.5 times the footprint radius (`model.bounds`). A rigged figure is fitted with the first frame of its
+idle clip, not with the pose of the file.
+
+A clip entry is a name, or `(clip: "walk", stride: Some(2.4), fire_at: Some(0.3), hold: Some("idle"), yaw_offset_deg: 0.0, range: Some((3.5, 6.75)))`.
+`stride` is the distance, in metres of ground, that the unit covers in one cycle of the clip: the engine plays the clip by the distance that the
+unit moved, so the feet do not slide. Measure it from the file: the speed of a foot during its contact with the ground, in model units per second, times
+the length of the clip, times `scale`. `range` (API 0.2.30) plays only the part of the clip from the first second to the second, and loops inside it;
+`fire_at` is then a fraction of the part, and a `hold` clip with the same name as the attack clip uses the same part. Use it for a clip that is
+longer than the action needs (a 9 second shoot clip). `mods/hvm` has the numbers for five figures.
+
+`attachments` (API 0.2.30) fixes a static model to a bone of an animated model, for example a weapon in a hand:
+
+```ron
+attachments: [(asset: "hvm:weapon_rifle_glb", bone: "R_Hand", offset: (0.0, 0.05, 0.0), rotation_deg: (0.0, 90.0, 0.0), scale: 0.4)]
+```
+
+The offset, the rotation (degrees, applied as X, Y, Z) and the scale are in the space of the bone, in model units (a figure file is 1.0 tall, so
+0.1 is a tenth of the height). The attached model has no clips. The unit shows only when the attached models are loaded. At most 8 attachments.
+The packer refuses a bone that the model does not have and lists the bones.
+
+Likely mistakes and the real messages:
+
+    hvm/visuals/battle_tank.ron: model.pivot: LOD 0 lowest scaled point must be within 0.05 of ground; `lift` moves the model up (it is 0)
+    hvm/visuals/battle_tank.ron: model.attachments.bone: unknown name `R_Hnad`; did you mean `R_Hand`?; names: ...
+    hvm/visuals/rifle_infantry.ron: model.animations.attack.range: range must be two finite seconds, the first at least 0 and below the second
+
 Likely mistakes and the real messages:
 
     template/manifest.ron: exports.visuals: unit `template:fighter` has no visual; add a file under visuals/ for it and list the file in exports.visuals
@@ -1283,8 +1828,13 @@ The four icons of the template are 1 by 1 pixel placeholder images (the same byt
 ], fonts: [], sounds: [], cursors: [], models: [])
 ```
 
+A PNG must have 8 bits for each channel. The browser cannot show a 16 bit PNG (the client would stop), so the packer refuses it with the field and the fix: save the file with 8 bits.
+The same holds for a PNG texture inside a model. Textures cost memory: a 2048 by 2048 texture is 16 MB decoded, and the client keeps every model of the package, so a package of 40 models needs
+about 0.7 GB for the pixels. Use 1024 by 1024 textures when you can.
+
 Likely mistakes and the real messages:
 
+    template/assets/assets.ron: images[0].path: PNG has 16 bits for each channel; save it with 8 bits (the browser cannot show a 16 bit image)
     template/orders/move.ron: icon: unknown image asset `icon_order_mvoe`
     template/assets/assets.ron: images[1].path: asset file `assets/icon_order_stop.png` is missing
     skirmish/assets/assets.ron: models.path: missing model `assets/models/soldier_anim.glb`
@@ -1614,6 +2164,7 @@ that say Exit 0. A warning does not stop the pack and the archive is written, so
 | A wrong controller name in a bot | `` template/bots/opponent.ron: controllers[3].factory: unknown controller factory `engine:squad`; did you mean `engine:squads`? (allowed: engine:economy, engine:opening, engine:production, engine:squads) `` |
 
 The `engine_api` message names the first API that has the feature you wrote. Use `"^0.2.15"` or later for a package with a bot, `"^0.2.19"` or later for a package with a script, and `"^0.2.20"` for `gather_per_second_milli` or a unit with a producer and a weapon.
+Use `"^0.2.26"` for flight (`movement.layer`, `weapon.targets.layers`), status effects (`weapon.on_hit`), take control (`weapon.convert`) and fields (`field`).
 The newest API is `ENGINE_API_VERSION`.
 
 ## Checks the packer does not make

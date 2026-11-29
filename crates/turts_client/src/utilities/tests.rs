@@ -35,6 +35,7 @@ pub(crate) const ORDER: &str = "skirmish:order_route";
 
 fn utility() -> ResolvedUtility {
     ResolvedUtility {
+        auto_join: None,
         id: ContentId::parse(LINE).unwrap(),
         name: "Power line".into(),
         carries: ContentId::parse("skirmish:credits").unwrap(),

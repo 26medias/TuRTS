@@ -42,6 +42,11 @@ use crate::parse::nearest_name;
 
 /// The most that the least common multiple of the `Rate` denominators may be (design 6.4).
 const MAX_RATE_LCM: u128 = 65_536;
+/// The longest duration of a status effect, a conversion channel or a field repair period
+/// (API 0.2.26): ten minutes.
+const MAX_EFFECT_MS: u64 = 600_000;
+/// The largest radius of a field (API 0.2.26), in world units.
+const MAX_FIELD_RADIUS: f32 = 100.0;
 const PLACEHOLDERS_ALERT: [&str; 2] = ["{slot}", "{unit}"];
 const PLACEHOLDERS_FORMAT: [&str; 1] = ["{slot}"];
 
@@ -117,6 +122,48 @@ pub(crate) fn validate_presentation(archive: &PackageArchive) -> Result<(), ModE
     }
     let locals: Vec<String> = effect_ids.iter().map(|id| pack.qualified(id)).collect();
     for (file, visual) in archive.visuals_unchecked()? {
+        // API 0.2.28 (G16): the props, the site look and the wreck.
+        let mut props: Vec<(&str, &turts_mod_api::PropDef)> = Vec::new();
+        if let Some(work) = &visual.work_prop {
+            if !work.offset.is_finite() || work.offset.abs() > 32.0 {
+                return Err(pack.fail(
+                    &file,
+                    "work_prop.offset",
+                    "must be a finite distance of at most 32 units",
+                ));
+            }
+            props.push(("work_prop.prop", &work.prop));
+        }
+        if let Some(stage) = visual.site.as_ref().and_then(|site| site.stage.as_ref()) {
+            props.push(("site.stage", stage));
+        }
+        if let Some(wreck) = &visual.wreck {
+            if wreck.secs == 0 || wreck.secs > 600 {
+                return Err(pack.fail(&file, "wreck.secs", "must be between 1 and 600"));
+            }
+            props.push(("wreck.prop", &wreck.prop));
+        }
+        for (path, prop) in props {
+            pack.colour(&file, &format!("{path}.colour"), &prop.colour)?;
+            let sound = match prop.shape {
+                turts_mod_api::Shape::Capsule { radius, height } => {
+                    radius.is_finite()
+                        && height.is_finite()
+                        && radius > 0.0
+                        && height > 2.0 * radius
+                }
+                turts_mod_api::Shape::Cuboid { x, y, z } => {
+                    [x, y, z].iter().all(|side| side.is_finite() && *side > 0.0)
+                }
+            };
+            if !sound {
+                return Err(pack.fail(
+                    &file,
+                    &format!("{path}.shape"),
+                    "every size must be positive and a capsule must be taller than its caps",
+                ));
+            }
+        }
         let Some(effects) = &visual.effects else {
             continue;
         };
@@ -586,6 +633,161 @@ impl Pack {
         Ok(())
     }
 
+    // ---- API 0.2.26: status effects, take control and fields ----
+
+    /// The checks of `weapon.on_hit` and `weapon.convert`.
+    fn combat_effects(
+        &self,
+        file: &str,
+        weapon: &turts_mod_api::WeaponDef,
+        names: &[String],
+    ) -> Result<(), ModError> {
+        let range = |ms: u64| (1..=MAX_EFFECT_MS).contains(&ms);
+        for (index, row) in weapon.on_hit.iter().enumerate() {
+            let path = format!("weapon.on_hit[{index}]");
+            if !range(row.duration_ms) {
+                return Err(self.fail(
+                    file,
+                    &format!("{path}.duration_ms"),
+                    format!(
+                        "must be between 1 and {MAX_EFFECT_MS}, found {}",
+                        row.duration_ms
+                    ),
+                ));
+            }
+            if let turts_mod_api::StatusEffect::Slow { percent } = row.effect
+                && !(1..=99).contains(&percent)
+            {
+                return Err(self.fail(
+                    file,
+                    &format!("{path}.effect.Slow.percent"),
+                    format!(
+                        "must be between 1 and 99, found {percent}. 0 would be a stun: write Stun"
+                    ),
+                ));
+            }
+            for (at, against) in row.against.iter().enumerate() {
+                self.lookup(
+                    file,
+                    &format!("{path}.against[{at}]"),
+                    "armour class or tag",
+                    against,
+                    names,
+                )?;
+            }
+        }
+        if let Some(convert) = &weapon.convert {
+            if !range(convert.channel_ms) {
+                return Err(self.fail(
+                    file,
+                    "weapon.convert.channel_ms",
+                    format!(
+                        "must be between 1 and {MAX_EFFECT_MS}, found {}",
+                        convert.channel_ms
+                    ),
+                ));
+            }
+            if weapon.ammo.is_some() {
+                return Err(self.fail(
+                    file,
+                    "weapon.convert",
+                    "a converter does not shoot: remove `ammo`",
+                ));
+            }
+            if !weapon.on_hit.is_empty() {
+                return Err(self.fail(
+                    file,
+                    "weapon.convert",
+                    "a converter does not hit: remove `on_hit`",
+                ));
+            }
+            for (at, against) in convert.against.iter().enumerate() {
+                self.lookup(
+                    file,
+                    &format!("weapon.convert.against[{at}]"),
+                    "armour class or tag",
+                    against,
+                    names,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The checks of `unit.field`.
+    fn field_group(&self, file: &str, field: &turts_mod_api::FieldDef) -> Result<(), ModError> {
+        if !field.radius.is_finite() || field.radius <= 0.0 || field.radius > MAX_FIELD_RADIUS {
+            return Err(self.fail(
+                file,
+                "field.radius",
+                format!(
+                    "must be above 0 and at most {MAX_FIELD_RADIUS}, found {:?}",
+                    field.radius
+                ),
+            ));
+        }
+        let names = self.armour_names();
+        for (index, name) in field.affects.iter().enumerate() {
+            self.lookup(
+                file,
+                &format!("field.affects[{index}]"),
+                "armour class or tag",
+                name,
+                &names,
+            )?;
+        }
+        for (index, row) in field.armour.iter().enumerate() {
+            match &row.stat {
+                turts_mod_api::ArmourStat::Points
+                    if !self.combat.iter().any(|(_, table)| !table.curve.is_none()) =>
+                {
+                    return Err(self.fail(
+                        file,
+                        &format!("field.armour[{index}].stat"),
+                        "Points needs a combat curve. Add curve: Ratio(k: (numerator: 50, denominator: 3)), or use Flat",
+                    ));
+                }
+                turts_mod_api::ArmourStat::FlatByType(damage) => {
+                    self.lookup(
+                        file,
+                        &format!("field.armour[{index}].stat.FlatByType"),
+                        "damage type",
+                        damage,
+                        &self.damage_types(),
+                    )?;
+                }
+                _ => {}
+            }
+            if row.add == 0 {
+                return Err(self.fail(
+                    file,
+                    &format!("field.armour[{index}].add"),
+                    "must be positive",
+                ));
+            }
+        }
+        if let Some(repair) = &field.repair
+            && (repair.amount == 0 || !(1..=MAX_EFFECT_MS).contains(&repair.period_ms))
+        {
+            return Err(self.fail(
+                file,
+                "field.repair",
+                format!(
+                    "amount must be positive and period_ms between 1 and {MAX_EFFECT_MS}, found {} and {}",
+                    repair.amount, repair.period_ms
+                ),
+            ));
+        }
+        if field.weapon_damage == 0 && field.armour.is_empty() && field.repair.is_none() {
+            return Err(self.fail(
+                file,
+                "field",
+                "does nothing: give it weapon_damage, armour or repair",
+            ));
+        }
+        Ok(())
+    }
+
     // ---- S1: resources ----
 
     fn resources_group(&self) -> Result<(), ModError> {
@@ -658,10 +860,15 @@ impl Pack {
                     )?;
                 }
                 // T3: a weapon damage of 0 packs for the edition 0.2.3 and is refused from 0.2.4.
-                if weapon.damage == 0 {
+                // API 0.2.26: a converter does not deal damage, so its damage may be 0.
+                if weapon.damage == 0 && weapon.convert.is_none() {
                     return Err(self.fail(file, "weapon.damage", "must be positive"));
                 }
+                self.combat_effects(file, weapon, &names)?;
                 self.when_short(file, "weapon", &weapon.when_short)?;
+            }
+            if let Some(field) = &unit.field {
+                self.field_group(file, field)?;
             }
             if let Some(acquire) = &unit.acquire {
                 let Some(weapon) = &unit.weapon else {
@@ -746,7 +953,10 @@ impl Pack {
                 }
                 let (diameter, id) = &largest;
                 let least = diameter + 0.2;
-                if placement.gap < least {
+                // API 0.2.28 (G7): a `gap` of exactly 0 is a packed unit (a belt piece, an arm,
+                // a drill, a press). It lifts the least gap. Between two buildings the larger
+                // gap still applies, so a packed unit beside an ordinary building keeps its gap.
+                if placement.gap != 0.0 && placement.gap < least {
                     return Err(self.fail(
                         file,
                         "placement.gap",
@@ -832,13 +1042,15 @@ impl Pack {
                     return Err(self.fail(file, &effect, "`Disable` applies to `weapon` only"));
                 }
                 ShortEffect::Disable => {}
-                ShortEffect::BlockStart => {
+                // API 0.2.25 (G3): a producer does not start a job while the slot is short.
+                ShortEffect::BlockStart if owner != "producer" => {
                     return Err(self.fail(
                         file,
                         &effect,
-                        "`BlockStart` is reserved for a later engine API",
+                        "`BlockStart` applies to `producer` only",
                     ));
                 }
+                ShortEffect::BlockStart => {}
             }
         }
         Ok(())

@@ -235,6 +235,7 @@ fn synthetic_timing(slots: u8) -> (Timing, usize) {
                     utility: utility.clone(),
                     provided: u64::from(unit % 2) * 10,
                     consumed: u64::from(unit % 3) * 6,
+                    at: (0.0, 0.0),
                 }],
             );
         }
@@ -263,7 +264,7 @@ fn synthetic_timing(slots: u8) -> (Timing, usize) {
             tick: 0,
         },
     );
-    network::run_networks(&mut state, &live, &resource);
+    network::run_networks(&mut state, &live, &resource, &|_| None);
     let before = state.checked_segments;
     let mut samples = Vec::with_capacity(TICKS);
     for tick in 0..TICKS {
@@ -289,7 +290,7 @@ fn synthetic_timing(slots: u8) -> (Timing, usize) {
                 tick: tick as u32,
             },
         );
-        network::run_networks(&mut state, &live, &resource);
+        network::run_networks(&mut state, &live, &resource, &|_| None);
         state.swap_effective(tick as u32);
         samples.push(started.elapsed().as_nanos());
     }

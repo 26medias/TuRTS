@@ -134,6 +134,13 @@ fn input_uses(uses: &mut Uses, file: &str, input: &turts_mod_api::InputMapDef) {
                 format!("engine_overrides[{index}].name"),
             );
         }
+        if over.name == "rotate" {
+            uses.push(
+                "engine action rotate",
+                file,
+                format!("engine_overrides[{index}].name"),
+            );
+        }
         if over.name == "toggle_sound" {
             uses.push(
                 "engine action toggle_sound",
@@ -188,6 +195,18 @@ fn unit_uses(uses: &mut Uses, file: &str, unit: &UnitDef) {
         .is_some_and(|order| order.ground_rally == GroundRally::ApplyFirst)
     {
         uses.push("ground_rally: ApplyFirst", file, "spawn_order.ground_rally");
+    }
+    // API 0.2.25, G3: the `BlockStart` effect of a producer.
+    if let Some(producer) = &unit.producer {
+        for (index, row) in producer.when_short.iter().enumerate() {
+            if row.effect == turts_mod_api::ShortEffect::BlockStart {
+                uses.push(
+                    "ShortEffect::BlockStart",
+                    file,
+                    format!("producer.when_short[{index}].effect"),
+                );
+            }
+        }
     }
     // COMBO rows: a combination of fields on one unit (rows K1, K7, K8).
     if unit.health.is_some() && unit.removal.is_none() {

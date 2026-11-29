@@ -24,6 +24,7 @@ use bevy_ecs::prelude::*;
 use serde::{Deserialize, Serialize};
 use turts_mod_api::ContentId;
 
+pub(crate) use apply::convert_unit;
 pub use apply::script_fault;
 pub use filter::{AreaShape, UnitFilter};
 pub use notices::ObjectiveState;

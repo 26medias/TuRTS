@@ -354,12 +354,12 @@ fn a_real_weapon_kill_after_the_first_cot_step_keeps_its_exact_terminal_debit() 
             cooldown_ms: 50,
             damage: 1000,
             ammo: None,
-            targets: TargetFilter {
-                slots: SlotRelation::Other,
-            },
+            targets: TargetFilter::new(SlotRelation::Other),
             damage_type: None,
             bonus: vec![],
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
         let mut attack = catalog.orders[&id("order_stop")].clone();
         attack.id = "order_attack".into();

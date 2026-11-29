@@ -19,6 +19,9 @@ pub struct SpreadContext {
     static_grid: crate::grid::UniformGrid,
     max_static_radius: f32,
     reserved_index: std::collections::HashMap<u32, usize>,
+    /// Air units (API 0.2.26). They hold no reservation in the ground index: they do not block
+    /// the formation of a ground group.
+    air_units: std::collections::BTreeSet<u32>,
 }
 
 impl SpreadContext {
@@ -76,6 +79,7 @@ impl SpreadContext {
             static_points,
             max_static_radius,
             reserved_index,
+            air_units: Default::default(),
         }
     }
 
@@ -91,7 +95,15 @@ impl SpreadContext {
         self.static_units[index].is_some_and(excluded)
     }
 
+    /// Name the units of the Air layer. `reserve_unit` ignores them.
+    pub fn set_air_units(&mut self, units: impl IntoIterator<Item = u32>) {
+        self.air_units = units.into_iter().collect();
+    }
+
     pub fn reserve_unit(&mut self, unit_id: u32, footprint: ReservedFootprint) {
+        if self.air_units.contains(&unit_id) {
+            return;
+        }
         if let Some(index) = self.reserved_index.get(&unit_id).copied() {
             let old = self.reserved[index].position;
             self.reserved[index] = footprint;

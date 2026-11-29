@@ -96,6 +96,29 @@ pub struct AffordabilityQuery {
     pub production: ContentId,
 }
 
+/// API 0.2.28 (G9): the buried deposits that the own slot surveyed. The rows are the finds of the
+/// slot and nothing else: a cell that the slot did not survey is not a row, and a deposit of
+/// another slot is never one. `material` keeps the layers of one material.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepositQuery {
+    pub material: Option<ContentId>,
+}
+
+/// One layer of a surveyed deposit, in elevation steps of the datum (`[bottom, top)`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepositLayerObservation {
+    pub material: ContentId,
+    pub bottom: i32,
+    pub top: i32,
+}
+
+/// A surveyed cell with at least one deposit layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepositObservation {
+    pub cell: turts_mod_api::TerrainCell,
+    pub layers: Vec<DepositLayerObservation>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerrainQuery {
     /// Public coordinate enumeration, bounded to 256 cells before reading facts.
@@ -136,6 +159,8 @@ pub enum Query {
     Affordability(AffordabilityQuery),
     Terrain(TerrainQuery),
     StartLocations(StartLocationQuery),
+    /// API 0.2.28 (G9).
+    Deposits(DepositQuery),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryCursor {
@@ -167,6 +192,9 @@ pub enum PlacementAdvice {
 pub struct CostQuote {
     pub costs: Vec<AccountAmount>,
     pub affordable: bool,
+    /// API 0.2.25 (G11): the units and technologies of `requires` that the slot lacks.
+    #[serde(default)]
+    pub missing: Vec<ContentId>,
 }
 // Keep the single lookup row inline. Boxing would allocate for each lookup and
 // change the public query API solely to reduce this bounded enum's stack size.
@@ -185,6 +213,8 @@ pub enum QueryData {
     /// One row per submitted coordinate, including explicit Unknown entries.
     Terrain(Vec<TerrainCellObservation>),
     StartLocations(Vec<StartLocationObservation>),
+    /// API 0.2.28 (G9): the surveyed deposits of the own slot, in cell order.
+    Deposits(Vec<DepositObservation>),
 }
 /// Stale permitted facts. These are never live handles or a current-health query.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

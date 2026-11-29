@@ -1,0 +1,1 @@
+(target: Unit("hvm:farm"), shape: Cuboid(x: 8.0, y: 8.0, z: 4.8), model: Some((asset: "hvm:farm_glb", scale: 7.0327, yaw_deg: -90.0, lift: 2.493)))

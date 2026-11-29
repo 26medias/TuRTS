@@ -303,6 +303,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                 validate_operating_state(&operation.before)?;
                 validate_operating_state(&operation.after)?;
                 validate_income_operation(operation)?;
+                validate_upkeep_operation(operation)?;
 
                 if operation.before.economy.tick != operation.after.economy.tick {
                     return Err(format!(
@@ -411,6 +412,16 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                                     turts_sim::EconomyEventKind::IncomeCredited { .. }
                                 )
                             });
+                        // API 0.2.25 (G13): an upkeep payment or clock step runs after the income
+                        // clocks and before the movement, in the same set.
+                        let upkeep = if operation.events.is_empty() {
+                            upkeep_clock_only(operation)
+                        } else {
+                            operation.events.iter().all(|event| {
+                                matches!(event.kind, turts_sim::EconomyEventKind::UpkeepPaid { .. })
+                            })
+                        };
+                        let income = income || upkeep;
                         let before_movement_hold = is_income_hold_operation(operation);
                         let unchanged_before_movement = operation.before == operation.after
                             && validate_clock_continuity(
@@ -1378,13 +1389,16 @@ fn actor_command_matches(
             W::ContentAtPoint {
                 content: a,
                 point: ap,
+                facing: af,
             },
             S::ContentAtPoint {
                 content: b,
                 point: bp,
+                facing: bf,
             },
         ) => {
-            turts_mod_api::ContentId::parse(a).as_ref() == Ok(b)
+            af == bf
+                && turts_mod_api::ContentId::parse(a).as_ref() == Ok(b)
                 && ap.x.to_bits() == bp.x.to_bits()
                 && ap.y.to_bits() == bp.y.to_bits()
         }
@@ -2079,9 +2093,20 @@ fn expected_order_refusal(
         }
         (
             turts_mod_api::Behaviour::Construct,
-            turts_sim::OrderTargetSim::ContentAtPoint { content, point },
+            turts_sim::OrderTargetSim::ContentAtPoint {
+                content,
+                point,
+                facing,
+            },
         ) => {
-            return expected_construct_refusal(before, unit_id, sender_slot, content, *point);
+            return expected_construct_refusal(
+                before,
+                unit_id,
+                sender_slot,
+                content,
+                *point,
+                *facing,
+            );
         }
         (turts_mod_api::Behaviour::SetRally, turts_sim::OrderTargetSim::Point(point)) => {
             if !point.is_finite() {
@@ -2243,6 +2268,9 @@ fn expected_order_refusal(
             };
             if !recipes.contains(recipe) {
                 return Ok(Some(R::RecipeNotEnabled));
+            }
+            if requirement_missing(before, sender_slot, &recipe_definition.requires) {
+                return Ok(Some(R::PrerequisitesMissing));
             }
             let queue_len = before
                 .raw_queues
@@ -2846,12 +2874,46 @@ fn construct_placement_refusal(
     }
     Ok(None)
 }
+/// API 0.2.28 (G7), independent of `construction::directed_output_refusal`: a belt piece or an arm
+/// needs a facing, and a drill needs a node of an accepted item within its reach.
+fn construct_directed_refusal(
+    before: &AuditState,
+    catalog: &turts_sim::economy::views::CatalogAudit,
+    output: &turts_sim::economy::views::CatalogUnitAudit,
+    point: bevy::math::Vec2,
+    facing: Option<turts_mod_api::Facing>,
+) -> Option<turts_sim::RejectReason> {
+    if output.directed && facing.is_none() {
+        return Some(turts_sim::RejectReason::TargetInvalid);
+    }
+    let (Some(reach), Some((_, accepts))) = (output.extractor_reach, &output.inventory) else {
+        return None;
+    };
+    let nearest = before
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let radius = catalog.nodes.iter().find(|row| row.id == node.content_id)?;
+            let dx = point.x - node.pos.x;
+            let dy = point.y - node.pos.y;
+            let distance = dx * dx + dy * dy;
+            let limit = output.radius + radius.radius + reach;
+            (distance <= limit * limit).then_some((distance, node.id, radius.item.clone()))
+        })
+        .min_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
+    match nearest {
+        Some((_, _, item)) if accepts.contains(&item) => None,
+        _ => Some(turts_sim::RejectReason::TargetInvalid),
+    }
+}
+
 fn expected_construct_refusal(
     before: &AuditState,
     unit: u32,
     owner: u8,
     recipe: &turts_mod_api::ContentId,
     point: bevy::math::Vec2,
+    facing: Option<turts_mod_api::Facing>,
 ) -> Result<Option<turts_sim::RejectReason>, String> {
     use turts_sim::RejectReason as R;
     if !point.is_finite() {
@@ -2878,6 +2940,12 @@ fn expected_construct_refusal(
     else {
         return Ok(Some(R::UnknownRecipe));
     };
+    if let Some(reason) = construct_directed_refusal(before, catalog, output, point, facing) {
+        return Ok(Some(reason));
+    }
+    if requirement_missing(before, owner, &recipe.requires) {
+        return Ok(Some(R::PrerequisitesMissing));
+    }
     if let Some(reason) = construct_placement_refusal(before, unit, owner, output, point)? {
         return Ok(Some(reason));
     }
@@ -2949,11 +3017,17 @@ fn validate_construct_operation(
     seq: u32,
 ) -> Result<(), String> {
     use turts_mod_api::PaymentPolicy;
-    let turts_sim::OrderTargetSim::ContentAtPoint { content, point } = &order.target else {
+    let turts_sim::OrderTargetSim::ContentAtPoint {
+        content,
+        point,
+        facing,
+    } = &order.target
+    else {
         return Err("accepted Construct has no content/point target".into());
     };
     let before = &operation.before;
-    if let Some(reason) = expected_construct_refusal(before, unit, owner, content, *point)? {
+    if let Some(reason) = expected_construct_refusal(before, unit, owner, content, *point, *facing)?
+    {
         return Err(format!(
             "accepted Construct violates independent admission: {reason:?}"
         ));
@@ -2988,6 +3062,7 @@ fn validate_construct_operation(
                 origin,
                 recipe: content.clone(),
                 point: *point,
+                facing: *facing,
             });
     } else {
         let catalog = before.catalog.as_ref().ok_or("Construct catalog missing")?;
@@ -3061,7 +3136,7 @@ fn validate_construct_operation(
         };
         // Site's private charged rows use their public serde encoding. Every
         // value comes from immutable costs and the original constructor endpoint.
-        let site=serde_json::from_value(serde_json::json!({"origin":origin,"constructor":unit,"owner_slot":owner,"recipe":content,"job":next_job,"done":0,"total":total,"charged":charged,"funding":(recipe.payment==PaymentPolicy::ChargeOverTime).then(turts_sim::economy::production::FundingState::default),"constructor_when_short":if before.raw_operating.is_some() {capability.when_short.clone()}else{vec![]}})).map_err(|error|format!("encode independently modeled Construct site: {error}"))?;
+        let site=serde_json::from_value(serde_json::json!({"origin":origin,"constructor":unit,"owner_slot":owner,"recipe":content,"job":next_job,"done":0,"total":total,"facing":facing,"charged":charged,"funding":(recipe.payment==PaymentPolicy::ChargeOverTime).then(turts_sim::economy::production::FundingState::default),"constructor_when_short":if before.raw_operating.is_some() {capability.when_short.clone()}else{vec![]}})).map_err(|error|format!("encode independently modeled Construct site: {error}"))?;
         expected.economy.construction.sites.insert(next_unit, site);
         expected
             .allocators
@@ -3091,7 +3166,7 @@ fn validate_construct_operation(
             unit_id: next_unit,
             content_id: output.id.to_string(),
             owner_slot: owner,
-            facing: None,
+            facing: *facing,
             pos: *point,
         });
         if output.health_max.is_none()
@@ -3180,6 +3255,40 @@ fn validate_construct_operation(
         ));
     }
     Ok(())
+}
+/// API 0.2.25 (G11), derived from the audited state and not from the engine helper: a required
+/// technology counts when the slot researched it; a required unit counts when the slot owns a
+/// finished one (not a site) with health above 0.
+fn requirement_missing(
+    before: &AuditState,
+    owner: u8,
+    requires: &[turts_mod_api::ContentId],
+) -> bool {
+    let Some(catalog) = &before.catalog else {
+        return false;
+    };
+    requires.iter().any(|required| {
+        if catalog.technologies.iter().any(|row| row.id == *required) {
+            return !before
+                .research
+                .iter()
+                .any(|entry| entry.slot == owner && entry.technology == *required);
+        }
+        let name = required.to_string();
+        !before.raw_units.iter().any(|raw| {
+            raw.owner_slot == owner
+                && before
+                    .unit_types
+                    .iter()
+                    .any(|kind| kind.type_id == raw.unit_type && kind.content_id == name)
+                && !before.economy.construction.sites.contains_key(&raw.unit_id)
+                && before
+                    .raw_healths
+                    .iter()
+                    .find(|health| health.unit == raw.unit_id)
+                    .is_none_or(|health| health.current > 0)
+        })
+    })
 }
 fn construct_capability_rate(
     before: &AuditState,
@@ -4268,9 +4377,17 @@ fn validate_automatic_order_operation(
         }
         store_audited_unit_orders(&mut expected, unit_id, orders_after);
         if !operation.events.is_empty() || expected != operation.after {
+            let differences = match (
+                serde_json::to_value(&expected),
+                serde_json::to_value(&operation.after),
+            ) {
+                (Ok(left), Ok(right)) => format!("{:?}", audit_differences(&left, &right, "")),
+                _ => String::from("the states cannot be encoded"),
+            };
             return Err(format!(
-                "automatic Orders operation {} changed state beyond the independently modeled Attack Unit transition",
-                operation.operation_id
+                "automatic Orders operation {} changed state beyond the independently modeled Attack Unit transition (events {}, differing paths {differences})",
+                operation.operation_id,
+                operation.events.len()
             ));
         }
         return Ok(());
@@ -9265,6 +9382,23 @@ fn audit_attack_point_target_in_range(state: &AuditState, unit_id: u32) -> Resul
     };
     let origin = bevy::math::Vec2::new(actor.pos.x, actor.pos.y);
     Ok(state.raw_units.iter().any(|candidate| {
+        // API 0.2.26: the weapon hits only the layers that it declares.
+        let candidate_air = state
+            .unit_types
+            .iter()
+            .find(|kind| kind.type_id == candidate.unit_type)
+            .and_then(|kind| {
+                state
+                    .catalog
+                    .as_ref()?
+                    .units
+                    .iter()
+                    .find(|unit| unit.id.to_string() == kind.content_id)
+            })
+            .is_some_and(|unit| unit.air);
+        if !weapon.weapon_layers.hits(candidate_air) {
+            return false;
+        }
         let reach = weapon.weapon_range_mode.centre_reach(
             range,
             audit_unit_radius(state, unit_id),
@@ -9322,8 +9456,16 @@ fn validate_clock_continuity(
     if &advanced == current {
         Ok(())
     } else {
+        let differences = match (
+            serde_json::to_value(&advanced),
+            serde_json::to_value(current),
+        ) {
+            (Ok(left), Ok(right)) => format!("{:?}", audit_differences(&left, &right, "")),
+            _ => String::from("the states cannot be encoded"),
+        };
         Err(format!(
-            "{label} before snapshot is discontinuous from the prior modeled state"
+            "{label} before snapshot is discontinuous from the prior modeled state (tick {} then {}): {differences}",
+            previous.economy.tick, current.economy.tick
         ))
     }
 }
@@ -9375,10 +9517,80 @@ fn remove_operating_contribution(state: &mut AuditState, unit: u32) -> Result<()
 /// The first phase of the new tick freezes live totals. A removal during the
 /// previous tick must not change that previous tick's effects.
 fn advance_operating_snapshot(state: &mut AuditState) {
+    // M6 and API 0.2.25: the effective utility rows of the new tick, derived independently.
+    crate::utilities::advance(state);
     if let Some(operating) = &mut state.raw_operating {
         operating.effects.clone_from(&operating.live_supply);
         if let Some(view) = &mut state.economy.operating {
             view.supply.clone_from(&operating.effects);
+        }
+    }
+    refresh_operating_rates(state);
+}
+
+/// The rate of a producer or a constructor follows the frozen supply of its slot (`when_short`).
+/// A supply that turns short or turns whole at a tick (a unit that a bot or a person trains over
+/// a limit) changes the rates of the producers of that slot at the next freeze, so the model
+/// must move them together with `view.supply`. Rows that the model cannot decide stay as they are.
+fn refresh_operating_rates(state: &mut AuditState) {
+    let Some(catalog) = state.catalog.as_ref() else {
+        return;
+    };
+    let Some(view) = state.economy.operating.as_ref() else {
+        return;
+    };
+    let mut refreshed = Vec::new();
+    for (index, row) in view.rates.iter().enumerate() {
+        let Some(unit) = state
+            .economy
+            .units
+            .iter()
+            .find(|unit| unit.unit_id == row.unit)
+        else {
+            continue;
+        };
+        let Some(definition) = catalog
+            .units
+            .iter()
+            .find(|definition| definition.id.to_string() == unit.content_id)
+        else {
+            continue;
+        };
+        let producer_rules = definition.producer_when_short.as_slice();
+        let constructor_rules = definition
+            .constructor
+            .as_ref()
+            .map_or(&[][..], |capability| capability.when_short.as_slice());
+        // A rule on a resource that a utility carries (API 0.2.25, M6) is short for the network of
+        // the unit, not for the slot: the slot totals say nothing about it, so the rate stays as
+        // the audited state holds it (release v1 merge: the supply refresh of API 0.2.29 must not
+        // reset a power-limited producer to the full rate).
+        let on_network = |rules: &[turts_mod_api::WhenShort]| {
+            rules.iter().any(|rule| {
+                catalog
+                    .utilities
+                    .iter()
+                    .any(|utility| utility.carries.to_string() == rule.resource)
+            })
+        };
+        let producer = if on_network(producer_rules) {
+            Ok(row.producer)
+        } else {
+            construct_capability_rate(state, unit.owner_slot, producer_rules)
+        };
+        let constructor = if on_network(constructor_rules) {
+            Ok(row.constructor)
+        } else {
+            construct_capability_rate(state, unit.owner_slot, constructor_rules)
+        };
+        if let (Ok(producer), Ok(constructor)) = (producer, constructor) {
+            refreshed.push((index, producer, constructor));
+        }
+    }
+    if let Some(view) = &mut state.economy.operating {
+        for (index, producer, constructor) in refreshed {
+            view.rates[index].producer = producer;
+            view.rates[index].constructor = constructor;
         }
     }
 }
@@ -9405,10 +9617,23 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
         .catalog
         .as_ref()
         .ok_or("operating state has no catalog")?;
+    // API 0.2.18: a Network supply resource never enters the slot totals; the utility pass counts it.
+    let is_network = |resource: &ContentId| {
+        catalog.resource_kinds.iter().any(|(id, kind)| {
+            id == resource
+                && matches!(
+                    kind,
+                    ResourceKind::Supply {
+                        scope: turts_mod_api::SupplyScope::Network,
+                        ..
+                    }
+                )
+        })
+    };
     let mut supply = BTreeMap::<(u8, ContentId), (u64, u64)>::new();
     for slot in 0..state.claims.len() {
         for (resource, kind) in &catalog.resource_kinds {
-            if matches!(kind, ResourceKind::Supply { .. }) {
+            if matches!(kind, ResourceKind::Supply { .. }) && !is_network(resource) {
                 supply.insert((slot as u8, resource.clone()), (0, 0));
             }
         }
@@ -9416,6 +9641,7 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
     let mut income = BTreeMap::<(u8, ContentId), u64>::new();
     let mut active = Vec::new();
     let mut income_sources = BTreeSet::new();
+    let mut upkeep_groups = BTreeMap::<(u8, ContentId, u8), u32>::new();
     for unit in &state.raw_units {
         if state
             .raw_healths
@@ -9441,6 +9667,9 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
             for row in source {
                 let id = ContentId::parse(&row.resource)
                     .map_err(|_| "operating supply reference is invalid")?;
+                if is_network(&id) {
+                    continue;
+                }
                 let entry = rows.entry(id).or_default();
                 if provided {
                     entry.0 = row.amount;
@@ -9507,7 +9736,19 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
                 );
             }
         }
-        if !rows.is_empty() || payload.is_some() {
+        // API 0.2.25 (G13): derive the upkeep groups from the units and the catalog.
+        let upkeep_rows = definition
+            .upkeep
+            .iter()
+            .enumerate()
+            .map(|(index, _)| (definition.id.clone(), index as u8))
+            .collect::<Vec<_>>();
+        for (unit_type, index) in &upkeep_rows {
+            *upkeep_groups
+                .entry((unit.owner_slot, unit_type.clone(), *index))
+                .or_default() += 1;
+        }
+        if !rows.is_empty() || payload.is_some() || !upkeep_rows.is_empty() {
             active.push(OperatingContributionAudit {
                 unit: unit.unit_id,
                 slot: unit.owner_slot,
@@ -9516,6 +9757,7 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
                     .map(|(id, (provided, consumed))| (id, provided, consumed))
                     .collect(),
                 income: payload,
+                upkeep: upkeep_rows,
             });
         }
     }
@@ -9547,6 +9789,14 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
         .into_iter()
         .map(|((slot, resource), amount)| (slot, resource, amount))
         .collect::<Vec<_>>();
+    let live_groups = operating
+        .live_upkeep
+        .iter()
+        .map(|row| ((row.slot, row.unit.clone(), row.index), row.count))
+        .collect::<BTreeMap<_, _>>();
+    if live_groups != upkeep_groups {
+        return Err("upkeep groups differ from the units that pay upkeep".into());
+    }
     if active != operating.active
         || supply != operating.live_supply
         || income != operating.live_income
@@ -9561,6 +9811,135 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
         .any(|clock| !income_sources.contains(&clock.unit))
     {
         return Err("income clock belongs to an inactive source".into());
+    }
+    Ok(())
+}
+
+/// True when the only change of the operation is in the upkeep groups (a clock start or a short mark).
+fn upkeep_clock_only(operation: &OperationAudit) -> bool {
+    let (Some(before), Some(after)) = (
+        &operation.before.raw_operating,
+        &operation.after.raw_operating,
+    ) else {
+        return false;
+    };
+    if before.live_upkeep == after.live_upkeep {
+        return false;
+    }
+    let mut expected = operation.before.clone();
+    if let Some(state) = &mut expected.raw_operating {
+        state.live_upkeep = after.live_upkeep.clone();
+    }
+    expected == operation.after
+}
+
+/// API 0.2.25 (G13): one upkeep payment, derived from the audited state before it. The group must
+/// be due, the event must name the whole group (`units` and `amount = units x upkeep`), the slot
+/// must be able to pay, and the only changes are the event, the balance, and the clock of the group
+/// (a new period from this tick, no backfill, not short).
+fn validate_upkeep_operation(operation: &OperationAudit) -> Result<(), String> {
+    use turts_sim::EconomyEventKind;
+    let Some(event) = operation
+        .events
+        .iter()
+        .find(|event| matches!(event.kind, EconomyEventKind::UpkeepPaid { .. }))
+    else {
+        return Ok(());
+    };
+    let EconomyEventKind::UpkeepPaid {
+        unit,
+        resource,
+        units,
+        amount,
+    } = &event.kind
+    else {
+        unreachable!()
+    };
+    if operation.events.len() != 1 {
+        return Err("an upkeep payment is one event".into());
+    }
+    let before = &operation.before;
+    let now = u64::from(before.economy.tick);
+    let hz = before.tick_hz.ok_or("upkeep has no tick rate")?;
+    let catalog = before.catalog.as_ref().ok_or("upkeep has no catalog")?;
+    let definition = catalog
+        .units
+        .iter()
+        .find(|definition| definition.id == *unit)
+        .ok_or("upkeep unit has no catalog definition")?;
+    let operating = before
+        .raw_operating
+        .as_ref()
+        .ok_or("upkeep has no operating state")?;
+    let matches_row = |index: usize| {
+        definition
+            .upkeep
+            .get(index)
+            .filter(|row| row.resource == resource.to_string())
+    };
+    let group = operating
+        .live_upkeep
+        .iter()
+        .find(|group| {
+            group.slot == event.owner_slot
+                && group.unit == *unit
+                && matches_row(usize::from(group.index)).is_some()
+        })
+        .ok_or("upkeep payment has no group")?;
+    let row = matches_row(usize::from(group.index)).ok_or("upkeep row is missing")?;
+    if group.next_due.is_none_or(|due| due > now) {
+        return Err("upkeep paid before the group was due".into());
+    }
+    let expected_units = group.count;
+    let expected_amount = u64::from(expected_units)
+        .checked_mul(row.amount)
+        .ok_or("upkeep sum overflows")?;
+    if *units != expected_units || *amount != expected_amount {
+        return Err("upkeep payment differs from the units of the group times the upkeep".into());
+    }
+    let period = (u64::from(row.period_ms) * u64::from(hz))
+        .div_ceil(1000)
+        .max(1);
+    let mut expected = before.clone();
+    if Some(event.ordinal) != expected.next_event_ordinal
+        || event.tick != before.economy.tick
+        || event.ordinal.checked_add(1).is_none()
+    {
+        return Err("upkeep event has the wrong ordinal or tick".into());
+    }
+    expected.append_order_event(event.clone());
+    let account = expected
+        .economy
+        .balances
+        .iter_mut()
+        .find(|account| account.slot == event.owner_slot && account.resource == *resource)
+        .ok_or("upkeep balance is missing")?;
+    let available = account
+        .on_hand
+        .checked_sub(account.reserved)
+        .ok_or("upkeep balance reserve exceeds the stock")?;
+    if available < *amount {
+        return Err("upkeep paid from a balance that could not pay it".into());
+    }
+    account.on_hand -= *amount;
+    let index = group.index;
+    let slot = group.slot;
+    let target = expected
+        .raw_operating
+        .as_mut()
+        .and_then(|state| {
+            state
+                .live_upkeep
+                .iter_mut()
+                .find(|row| row.slot == slot && row.unit == *unit && row.index == index)
+        })
+        .ok_or("upkeep group vanished")?;
+    target.next_due = Some(now + period);
+    target.starved = false;
+    if expected != operation.after {
+        return Err(
+            "upkeep payment changed state outside its checked debit, event and clock".into(),
+        );
     }
     Ok(())
 }
@@ -9929,10 +10308,12 @@ fn validate_movement_transition(previous: &AuditState, current: &AuditState) -> 
     }
 
     let mut expected = previous.clone();
-    if expected.economy.tick != current.economy.tick {
+    let advancing = expected.economy.tick != current.economy.tick;
+    // The new tick is set first: the utility rows of the new tick carry it as their change tick.
+    expected.economy.tick = current.economy.tick;
+    if advancing {
         advance_operating_snapshot(&mut expected);
     }
-    expected.economy.tick = current.economy.tick;
     let scheduler_initialized = expected.movement_dispatch.tick.is_some()
         || expected.pending_movement_orders.next_slot != 0
         || expected.pending_movement_orders.next_pool_id != 0
@@ -10129,10 +10510,11 @@ fn validate_tick_state(
     movement_pending: bool,
 ) -> Result<(), String> {
     let mut expected = previous.clone();
-    if expected.economy.tick != tick {
+    let advancing = expected.economy.tick != tick;
+    expected.economy.tick = tick;
+    if advancing {
         advance_operating_snapshot(&mut expected);
     }
-    expected.economy.tick = tick;
     expected.economy.construction.completed.clear();
     expected.pending_events.clear();
     expected.next_event_ordinal = Some(0);
@@ -10449,6 +10831,7 @@ mod tests {
                         order_definitions: vec![],
                         technologies: vec![],
                         item_recipes: vec![],
+                        utilities: vec![],
                     });
             if !catalog
                 .order_definitions
@@ -10664,6 +11047,8 @@ mod tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -10672,7 +11057,7 @@ mod tests {
                     id: "walker".into(),
                     name: "Walker".into(),
                     footprint: Footprint::Circle { radius },
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -10696,6 +11081,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -10722,6 +11108,8 @@ mod tests {
         catalog.units.insert(
             unit_id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -10741,7 +11129,7 @@ mod tests {
                 id: unit_id,
                 name: "Walker".into(),
                 footprint: Footprint::Circle { radius },
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -10755,6 +11143,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         catalog.orders.insert(
@@ -10973,6 +11362,8 @@ mod tests {
             .register_unit_type(
                 &PackageId::parse("fixture").unwrap(),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -10980,7 +11371,7 @@ mod tests {
                     vision: None,
                     id: "walker".into(),
                     name: "Walker".into(),
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -11005,6 +11396,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -11079,6 +11471,8 @@ mod tests {
             .register_unit_type(
                 &PackageId::parse("fixture").unwrap(),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -11086,7 +11480,7 @@ mod tests {
                     vision: None,
                     id: "walker".into(),
                     name: "Walker".into(),
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -11111,6 +11505,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -11201,6 +11596,8 @@ mod tests {
             units: BTreeMap::from([(
                 worker.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -11220,7 +11617,7 @@ mod tests {
                     id: worker.clone(),
                     name: "Worker".into(),
                     footprint: Footprint::Circle { radius: 0.5 },
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: Some(ResolvedInventory {
                         capacity: 2,
                         accepts: vec![item.clone()],
@@ -11243,6 +11640,7 @@ mod tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::from([(
@@ -11284,6 +11682,8 @@ mod tests {
         catalog.units.insert(
             depot.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -11325,6 +11725,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         let map = MapDef {
@@ -11466,6 +11867,8 @@ mod tests {
             resource_kinds: vec![],
             nodes: vec![],
             units: vec![CatalogUnitAudit {
+                directed: false,
+                extractor_reach: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -11476,6 +11879,7 @@ mod tests {
                 provides: Vec::new(),
                 consumes: Vec::new(),
                 income: None,
+                upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
                 acquire: None,
@@ -11498,8 +11902,11 @@ mod tests {
                 drop_off: vec![],
                 producer: Some((vec![recipe_id.clone()], 4, vec![])),
                 research: None,
+                air: false,
+                weapon_layers: turts_mod_api::TargetLayers::Ground,
             }],
             recipes: vec![CatalogRecipeAudit {
+                requires: Vec::new(),
                 id: recipe_id.clone(),
                 output_unit: output_id,
                 duration_ms: 1000,
@@ -11524,6 +11931,7 @@ mod tests {
             order_definitions: vec![],
             technologies: vec![],
             item_recipes: vec![],
+            utilities: vec![],
         });
         state.compiled_durations = vec![DurationAudit {
             recipe: recipe_id.clone(),
@@ -11913,6 +12321,8 @@ mod tests {
             units: BTreeMap::from([(
                 worker.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -11932,7 +12342,7 @@ mod tests {
                     id: worker.clone(),
                     name: "Worker".into(),
                     footprint: Footprint::Circle { radius: 0.5 },
-                    movement: Some(MovementDef { speed: 3.0 }),
+                    movement: Some(MovementDef::ground(3.0)),
                     inventory: Some(ResolvedInventory {
                         capacity: 10,
                         accepts: vec![iron.clone()],
@@ -11955,6 +12365,7 @@ mod tests {
                         by_command: true,
                         contents: ContentsPolicy::Destroy,
                     }),
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::new(),
@@ -12153,6 +12564,8 @@ mod tests {
             units: BTreeMap::from([(
                 machine.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -12194,6 +12607,7 @@ mod tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::new(),
@@ -12450,6 +12864,8 @@ mod tests {
             units: BTreeMap::from([(
                 producer.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -12489,12 +12905,14 @@ mod tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::new(),
             production: BTreeMap::from([(
                 recipe.clone(),
                 ResolvedProduction {
+                    requires: Vec::new(),
                     id: recipe.clone(),
                     name: "Recipe".into(),
                     output_unit: producer.clone(),
@@ -12698,6 +13116,8 @@ mod tests {
             units: BTreeMap::from([(
                 drill.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -12737,6 +13157,7 @@ mod tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::from([(
@@ -12875,6 +13296,8 @@ mod tests {
             units: BTreeMap::from([(
                 lab.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -12911,6 +13334,7 @@ mod tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::new(),
@@ -13307,6 +13731,7 @@ mod tests {
             }],
             technologies: vec![],
             item_recipes: vec![],
+            utilities: vec![],
         });
         before.unit_orders = vec![turts_sim::economy::views::RawUnitOrdersAudit {
             unit_id: 1,
@@ -13384,6 +13809,8 @@ mod tests {
                 radius: 2.0,
             }],
             units: vec![CatalogUnitAudit {
+                directed: false,
+                extractor_reach: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -13394,6 +13821,7 @@ mod tests {
                 provides: Vec::new(),
                 consumes: Vec::new(),
                 income: None,
+                upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
                 acquire: None,
@@ -13422,6 +13850,8 @@ mod tests {
                 drop_off: vec![],
                 producer: None,
                 research: None,
+                air: false,
+                weapon_layers: turts_mod_api::TargetLayers::Ground,
             }],
             recipes: vec![],
             order_definitions: vec![turts_sim::economy::views::CatalogOrderAudit {
@@ -13447,6 +13877,7 @@ mod tests {
             }],
             technologies: vec![],
             item_recipes: vec![],
+            utilities: vec![],
         });
         before.nodes = vec![NodeView {
             id: node_id,
@@ -14133,6 +14564,8 @@ mod tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -14141,7 +14574,7 @@ mod tests {
                     id: "walker".into(),
                     name: "Walker".into(),
                     footprint: Footprint::Circle { radius: 0.5 },
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -14165,6 +14598,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -14192,6 +14626,8 @@ mod tests {
         catalog.units.insert(
             unit_content.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -14211,7 +14647,7 @@ mod tests {
                 id: unit_content,
                 name: "Walker".into(),
                 footprint: Footprint::Circle { radius: 0.5 },
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -14225,6 +14661,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         for (id, behaviour, target) in [
@@ -14507,6 +14944,8 @@ mod tests {
             .register_unit_type(
                 &PackageId::parse("fixture").unwrap(),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -14515,7 +14954,7 @@ mod tests {
                     id: "walker".into(),
                     name: "Walker".into(),
                     footprint: Footprint::Circle { radius: 0.5 },
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -14539,6 +14978,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -14607,6 +15047,8 @@ mod tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -14615,7 +15057,7 @@ mod tests {
                     id: "walker".into(),
                     name: "Walker".into(),
                     footprint: Footprint::Circle { radius: 0.5 },
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -14639,6 +15081,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -14666,6 +15109,8 @@ mod tests {
         catalog.units.insert(
             unit_id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -14685,7 +15130,7 @@ mod tests {
                 id: unit_id,
                 name: "Walker".into(),
                 footprint: Footprint::Circle { radius: 0.5 },
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -14699,6 +15144,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         catalog.orders.insert(
@@ -17889,6 +18335,8 @@ mod tests {
                 radius: 0.5,
             });
             let catalog_unit = turts_sim::economy::views::CatalogUnitAudit {
+                directed: false,
+                extractor_reach: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -17899,6 +18347,7 @@ mod tests {
                 provides: Vec::new(),
                 consumes: Vec::new(),
                 income: None,
+                upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
                 acquire: None,
@@ -17921,6 +18370,8 @@ mod tests {
                 drop_off: vec![],
                 producer: None,
                 research: None,
+                air: false,
+                weapon_layers: turts_mod_api::TargetLayers::Ground,
             };
             let catalog = state.catalog.as_mut().unwrap();
             catalog.units.push(catalog_unit);
@@ -18770,6 +19221,8 @@ mod tests {
         catalog.units.insert(
             unit_id.clone(),
             turts_mod_api::ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -18789,7 +19242,7 @@ mod tests {
                 id: unit_id.clone(),
                 name: "Walker".into(),
                 footprint: Footprint::Circle { radius: 0.5 },
-                movement: Some(MovementDef { speed: 3.0 }),
+                movement: Some(MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -18803,6 +19256,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         catalog.orders.insert(
@@ -18904,6 +19358,8 @@ mod tests {
                 radius: 2.0,
             }],
             units: vec![turts_sim::economy::views::CatalogUnitAudit {
+                directed: false,
+                extractor_reach: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -18914,6 +19370,7 @@ mod tests {
                 provides: Vec::new(),
                 consumes: Vec::new(),
                 income: None,
+                upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
                 acquire: None,
@@ -18942,11 +19399,14 @@ mod tests {
                 drop_off: vec![],
                 producer: None,
                 research: None,
+                air: false,
+                weapon_layers: turts_mod_api::TargetLayers::Ground,
             }],
             recipes: vec![],
             order_definitions: vec![],
             technologies: vec![],
             item_recipes: vec![],
+            utilities: vec![],
         });
         gather_before
             .nodes
@@ -19696,6 +20156,8 @@ mod tests {
             .register_unit_type(
                 &PackageId("test".into()),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -19703,7 +20165,7 @@ mod tests {
                     vision: None,
                     id: "walker".into(),
                     name: "Walker".into(),
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -19728,6 +20190,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -19754,6 +20217,8 @@ mod tests {
         catalog.units.insert(
             unit_id.clone(),
             turts_mod_api::ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -19773,7 +20238,7 @@ mod tests {
                 id: unit_id,
                 name: "Walker".into(),
                 footprint: Footprint::Circle { radius: 0.5 },
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -19787,6 +20252,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         catalog.orders.insert(

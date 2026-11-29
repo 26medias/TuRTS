@@ -155,6 +155,8 @@ mod tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_cargo: None,
                     terrain_foundation: None,
@@ -197,6 +199,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -230,6 +233,8 @@ mod tests {
         catalog.units.insert(
             unit_id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -268,6 +273,7 @@ mod tests {
                     by_command,
                     contents: ContentsPolicy::Destroy,
                 }),
+                field: None,
             },
         );
         app.world_mut().insert_resource(types);

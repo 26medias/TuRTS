@@ -93,8 +93,8 @@ fn mod_actions_come_first_then_camera_and_selection_then_groups() {
         .map(|(label, _)| label.as_str())
         .collect::<Vec<_>>();
     // 52 rows before M6; the engine actions `utility_view`, `utility_deeper` and
-    // `utility_shallower` add three rows.
-    assert_eq!(labels.len(), 55, "{labels:?}");
+    // `utility_shallower` add three rows, and API 0.2.28 adds `rotate`.
+    assert_eq!(labels.len(), 56, "{labels:?}");
     for label in ["Utility view", "Utility deeper", "Utility shallower"] {
         assert!(labels.contains(&label), "{labels:?}");
     }

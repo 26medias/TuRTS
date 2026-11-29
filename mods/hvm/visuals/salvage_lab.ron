@@ -1,0 +1,1 @@
+(target: Unit("hvm:salvage_lab"), shape: Cuboid(x: 8.0, y: 8.0, z: 4.8), model: Some((asset: "hvm:salvage_lab_glb", scale: 8.699, yaw_deg: -90.0, lift: 4.341)))

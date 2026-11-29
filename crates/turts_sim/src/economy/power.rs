@@ -43,6 +43,8 @@ struct Contribution {
     slot: u8,
     supply: BTreeMap<ContentId, SupplyTotal>,
     income: Option<(ContentId, u64)>,
+    /// G13: the upkeep groups that the unit joins, as (unit type, row index).
+    upkeep: Vec<(ContentId, u8)>,
 }
 
 impl Contribution {
@@ -84,11 +86,17 @@ impl Contribution {
                 income.amount,
             ));
         }
+        contribution.upkeep = unit
+            .upkeep
+            .iter()
+            .enumerate()
+            .map(|(index, _)| (unit.id.clone(), index as u8))
+            .collect();
         Ok(contribution)
     }
 
     fn is_empty(&self) -> bool {
-        self.supply.is_empty() && self.income.is_none()
+        self.supply.is_empty() && self.income.is_none() && self.upkeep.is_empty()
     }
 }
 
@@ -117,6 +125,8 @@ pub(crate) struct OperatingResources {
     pub(crate) effects: BTreeMap<AccountKey, SupplyTotal>,
     live_supply: BTreeMap<AccountKey, SupplyTotal>,
     live_income: BTreeMap<AccountKey, u64>,
+    /// G13: one group for each (slot, unit type, upkeep row). Counts follow creation and removal.
+    pub(crate) live_upkeep: BTreeMap<super::upkeep::GroupKey, super::upkeep::UpkeepGroup>,
     active: BTreeMap<u32, Contribution>,
     slot_count: u8,
     /// M6: Supply resources with `SupplyScope::Network`. They have no slot row.
@@ -130,7 +140,11 @@ pub(crate) fn has_operating_resources(catalog: &ContentCatalog) -> bool {
         .values()
         .any(|resource| matches!(resource.kind, ResourceKind::Supply { .. }))
         || catalog.units.values().any(|unit| {
-            !unit.provides.is_empty() || !unit.consumes.is_empty() || unit.income.is_some()
+            !unit.provides.is_empty()
+                || !unit.consumes.is_empty()
+                || unit.income.is_some()
+                || !unit.upkeep.is_empty()
+                || unit.powered_by.is_some()
         })
         || catalog
             .production
@@ -294,6 +308,12 @@ impl OperatingResources {
         if let Some((key, next)) = activation.income {
             self.live_income.insert(key, next);
         }
+        for (unit_type, index) in &activation.contribution.upkeep {
+            self.live_upkeep
+                .entry((activation.contribution.slot, unit_type.clone(), *index))
+                .or_default()
+                .count += 1;
+        }
         self.active.insert(unit, activation.contribution);
     }
 
@@ -317,6 +337,16 @@ impl OperatingResources {
         {
             assert!(*total >= amount);
             *total -= amount;
+        }
+        for (unit_type, index) in contribution.upkeep {
+            let key = (contribution.slot, unit_type, index);
+            if let Some(group) = self.live_upkeep.get_mut(&key) {
+                group.count = group.count.saturating_sub(1);
+                if group.count == 0 {
+                    // The clock starts afresh when a unit joins again.
+                    self.live_upkeep.remove(&key);
+                }
+            }
         }
     }
 
@@ -484,6 +514,8 @@ pub(crate) fn run_supply(world: &mut World) {
     }
     // M6: the network state swap does not depend on the slot totals.
     crate::utilities::begin_tick(world);
+    // G15: which units that need a source have none in range on this tick.
+    super::powered::refresh(world);
 }
 
 /// Complete zero-inclusive effect records, sorted by slot and qualified resource.
@@ -527,6 +559,20 @@ pub(crate) fn audit_state(world: &World) -> Option<super::views::OperatingAudit>
             .iter()
             .map(|((slot, resource), amount)| (*slot, resource.clone(), *amount))
             .collect(),
+        live_upkeep: state
+            .live_upkeep
+            .iter()
+            .map(
+                |((slot, unit, index), group)| super::views::UpkeepGroupAudit {
+                    slot: *slot,
+                    unit: unit.clone(),
+                    index: *index,
+                    count: group.count,
+                    next_due: group.next_due,
+                    starved: group.starved,
+                },
+            )
+            .collect(),
         active: state
             .active
             .iter()
@@ -540,6 +586,7 @@ pub(crate) fn audit_state(world: &World) -> Option<super::views::OperatingAudit>
                         .map(|(id, total)| (id.clone(), total.provided, total.consumed))
                         .collect(),
                     income: contribution.income.clone(),
+                    upkeep: contribution.upkeep.clone(),
                 },
             )
             .collect(),
@@ -563,7 +610,7 @@ pub(crate) fn definition(world: &World, unit: u32) -> Option<&ResolvedUnit> {
     world.get_resource::<InstalledCatalog>()?.0.units.get(&id)
 }
 
-fn slot_of(world: &World, unit: u32) -> Option<u8> {
+pub(crate) fn slot_of(world: &World, unit: u32) -> Option<u8> {
     world
         .get::<Owner>(unit_entity(world, unit)?)
         .map(|owner| owner.0.0)
@@ -600,14 +647,16 @@ pub(crate) fn weapon_enabled(world: &World, unit: u32) -> bool {
     let Some(slot) = slot_of(world, unit) else {
         return true;
     };
-    definition(world, unit)
-        .and_then(|definition| definition.weapon.as_ref())
-        .is_none_or(|weapon| {
-            !weapon.when_short.iter().any(|entry| {
-                entry.effect == ShortEffect::Disable
-                    && shortage(world, Some(unit), slot, &entry.resource)
-            })
+    let Some(def) = definition(world, unit) else {
+        return true;
+    };
+    def.weapon.as_ref().is_none_or(|weapon| {
+        !weapon.when_short.iter().any(|entry| {
+            entry.effect == ShortEffect::Disable
+                && shortage(world, Some(unit), slot, &entry.resource)
         })
+    }) && !super::upkeep::short_with(world, slot, def, turts_mod_api::LossEffect::DisableWeapon)
+        && !super::powered::lacks_source_with(world, unit, turts_mod_api::LossEffect::DisableWeapon)
 }
 
 pub(crate) fn full_rate() -> Ratio {
@@ -699,6 +748,101 @@ pub(crate) fn rate_for(world: &World, unit: u32, capability: WorkCapability) -> 
     rate_for_rules_of(world, Some(unit), slot, entries.unwrap_or_default())
 }
 
+/// G3 (API 0.2.25): the supply resource whose `BlockStart` rule stops `producer` from starting
+/// a job of `recipe` now. Mechanism: a hard limit. The start is refused when the output would
+/// push the slot over what it provides, counting the units that already running jobs of the
+/// slot will make. A recipe whose output does not use the resource is never blocked, so a
+/// producer that also makes the provider (a farm) cannot lock itself.
+///
+/// It reads the live totals (the admission totals of the tick), not the tick snapshot, so two
+/// producers of one slot cannot both start into the last free place. The order between producers
+/// is the physical source order of `run_production`; the unit id never decides.
+pub(crate) fn start_blocked(world: &World, producer: u32, recipe: &ContentId) -> Option<ContentId> {
+    let state = world.get_resource::<OperatingResources>()?;
+    let definition = definition(world, producer)?;
+    let rules = &definition.producer.as_ref()?.when_short;
+    if !rules
+        .iter()
+        .any(|rule| rule.effect == ShortEffect::BlockStart)
+    {
+        return None;
+    }
+    let slot = slot_of(world, producer)?;
+    let catalog = &world.get_resource::<InstalledCatalog>()?.0;
+    let output = catalog
+        .production
+        .get(recipe)
+        .and_then(|row| catalog.units.get(&row.output_unit))?;
+    let uses = |unit: &ResolvedUnit, resource: &ContentId| -> u64 {
+        unit.consumes
+            .iter()
+            .filter(|row| ContentId::parse(&row.resource).ok().as_ref() == Some(resource))
+            .map(|row| row.amount)
+            .sum()
+    };
+    for rule in rules
+        .iter()
+        .filter(|rule| rule.effect == ShortEffect::BlockStart)
+    {
+        let Ok(resource) = ContentId::parse(&rule.resource) else {
+            continue;
+        };
+        let added = uses(output, &resource);
+        if added == 0 {
+            continue;
+        }
+        if state.network_resources.contains(&resource) {
+            if crate::utilities::network_short(world, producer, &resource) {
+                return Some(resource);
+            }
+            continue;
+        }
+        let Some(total) = state.live_supply.get(&(slot, resource.clone())) else {
+            continue;
+        };
+        let pending = pending_use(world, slot, producer, &resource);
+        let after = u128::from(total.consumed) + u128::from(pending) + u128::from(added);
+        if after > u128::from(total.provided) {
+            return Some(resource);
+        }
+    }
+    None
+}
+
+/// The use of `resource` by the units that the running jobs of `slot` will make. Another
+/// producer counts when its head job runs or waits for an exit: it has taken a place.
+fn pending_use(world: &World, slot: u8, except: u32, resource: &ContentId) -> u64 {
+    use super::production::{JobStage, ProductionQueues};
+    let Some(queues) = world.get_resource::<ProductionQueues>() else {
+        return 0;
+    };
+    let Some(catalog) = world.get_resource::<InstalledCatalog>().map(|c| &c.0) else {
+        return 0;
+    };
+    queues
+        .0
+        .iter()
+        .filter(|(id, _)| **id != except)
+        .filter_map(|(id, queue)| {
+            let job = queue.first()?;
+            (job.stage != JobStage::Queued && slot_of(world, *id) == Some(slot)).then_some(job)
+        })
+        .filter_map(|job| {
+            let output = catalog
+                .units
+                .get(&catalog.production.get(&job.recipe)?.output_unit)?;
+            Some(
+                output
+                    .consumes
+                    .iter()
+                    .filter(|row| ContentId::parse(&row.resource).ok().as_ref() == Some(resource))
+                    .map(|row| row.amount)
+                    .sum::<u64>(),
+            )
+        })
+        .sum()
+}
+
 /// Compatibility accessor for existing producer callers. Constructor callers use `rate_for`.
 pub(crate) fn rate_factor(world: &World, unit: u32) -> Ratio {
     rate_for(world, unit, WorkCapability::Producer)
@@ -755,6 +899,8 @@ mod tests {
     }
     fn unit(name: &str) -> ResolvedUnit {
         ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -787,6 +933,7 @@ mod tests {
             provides: vec![],
             consumes: vec![],
             income: None,
+            field: None,
         }
     }
     fn catalog(units: Vec<ResolvedUnit>) -> ContentCatalog {
@@ -932,6 +1079,7 @@ mod tests {
         world.resource_mut::<ConstructionState>().sites.insert(
             3,
             super::super::construction::Site {
+                facing: None,
                 origin: None,
 
                 funding: None,
@@ -1055,13 +1203,13 @@ mod tests {
             cooldown_ms: 1000,
             damage: 10,
             ammo: None,
-            targets: TargetFilter {
-                slots: turts_mod_api::SlotRelation::Enemy,
-            },
+            targets: TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
             when_short: vec![WhenShort {
                 resource: "test:power".into(),
                 effect: ShortEffect::Disable,
             }],
+            convert: None,
+            on_hit: Vec::new(),
         });
         let mut provider = unit("test:provider");
         provider.provides = vec![amount("test:power", 10), amount("test:capacity", 10)];

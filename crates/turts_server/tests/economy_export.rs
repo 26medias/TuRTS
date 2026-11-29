@@ -83,6 +83,7 @@ fn fixture() -> WorldView {
         terrain: None,
         notices: None,
         connections: None,
+        surveys: None,
         utilities: None,
         operating: None,
 
@@ -159,6 +160,7 @@ fn fixture() -> WorldView {
                 },
             ],
         },
+        statuses: None,
     }
 }
 fn decode_snapshot(slot: u8, view: &WorldView) -> wire::Snapshot {

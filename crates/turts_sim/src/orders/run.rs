@@ -602,6 +602,9 @@ fn attack_point_has_target_in_range(
             let relation_matches =
                 crate::rules_adapter::holds_own_team(weapon.targets.slots, owner, target_owner);
             relation_matches
+                && weapon
+                    .targets
+                    .hits_layer(crate::unit_index::is_air(world, target))
                 && index.positions.get(&target).is_some_and(|position| {
                     let reach = weapon.range_mode.centre_reach(
                         weapon.range,

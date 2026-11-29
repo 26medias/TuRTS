@@ -521,6 +521,8 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
             .collect::<Vec<_>>(),
         [
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -566,8 +568,11 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -576,7 +581,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 id: "worker".into(),
                 name: "Carrier".into(),
                 footprint: Footprint::Circle { radius: 0.5 },
-                movement: Some(MovementDef { speed: 3.0 }),
+                movement: Some(MovementDef::ground(3.0)),
                 inventory: Some(InventoryDef {
                     capacity: 10,
                     accepts: vec!["cedar:wood".into()],
@@ -609,6 +614,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         ]
     );
@@ -634,6 +640,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
             .map(|(_, value)| value)
             .collect::<Vec<_>>(),
         [ProductionDef {
+            requires: Vec::new(),
             id: "hire".into(),
             name: "Hire Carrier".into(),
             output_unit: "cedar:worker".into(),
@@ -680,6 +687,9 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 },
                 effects: None,
                 model: None,
+                work_prop: None,
+                site: None,
+                wreck: None,
             },
             VisualDef {
                 target: VisualTarget::Unit("cedar:worker".into()),
@@ -689,6 +699,9 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 },
                 effects: None,
                 model: None,
+                work_prop: None,
+                site: None,
+                wreck: None,
             },
             VisualDef {
                 target: VisualTarget::Node("cedar:grove".into()),
@@ -699,6 +712,9 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 },
                 effects: None,
                 model: None,
+                work_prop: None,
+                site: None,
+                wreck: None,
             },
         ]
     );

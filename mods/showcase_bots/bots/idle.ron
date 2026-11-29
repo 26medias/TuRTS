@@ -1,0 +1,3 @@
+(id: "idle", name: "Idle side", decision_ms: 1000, start_when: MatchRunning,
+ controllers: [(key: "squads", factory: "engine:squads", config: Null, quota: (queries: 1, candidates: 8, rows: 8, proposals: 1))],
+ knowledge: ())

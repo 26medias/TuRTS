@@ -1,0 +1,15 @@
+(
+    id: "drill",
+    name: "Bore Drill",
+    footprint: Circle(radius: 1.2),
+    movement: None,
+    inventory: Some((capacity: 4, accepts: ["showcase_industry:ore"])),
+    gatherer: None,
+    drop_off: None,
+    producer: None,
+    extractor: Some((per_second: 2, interaction_range: 1.0)),
+    health: Some((max: 80)),
+    placement: Some((gap: 0.0, node_clearance: 0.0, in_build_area: false, site_health: (numerator: 1, denominator: 4))),
+    terrain_foundation: Some(ForbidEdit),
+    removal: Some((by_command: true, contents: Destroy)),
+)

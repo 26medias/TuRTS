@@ -7,6 +7,8 @@ pub mod economy;
 pub mod messages;
 pub mod notices;
 pub mod records;
+pub mod survey;
+pub use survey::*;
 pub mod terrain;
 pub use terrain::*;
 pub mod utilities;
@@ -20,4 +22,7 @@ pub use messages::*;
 pub use notices::*;
 
 /// The version of the wire protocol. The client sends it in `Hello` and the server checks it.
-pub const NET_PROTOCOL_VERSION: u32 = 14;
+/// Protocol 15 is the merged wire shape of lane E (release/v1). It holds the lobby options and the
+/// neutral owner (API 0.2.27), `RecordState::SupplyBlocked` (API 0.2.25, G3), and the status and
+/// owner-change records of API 0.2.26, and the facing of a construction order and the survey view (API 0.2.28, G7, G9). The merge took one number so that no two wire shapes share 14.
+pub const NET_PROTOCOL_VERSION: u32 = 15;

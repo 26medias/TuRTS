@@ -382,6 +382,7 @@ impl PermittedBaseline {
                     &old.records.utilities,
                     &new.records.utilities,
                 ),
+                surveys: super::export_surveys::changed(&old.records.surveys, &new.records.surveys),
                 notices: super::export_notices::changed(&old.records.notices, &new.records.notices),
                 repairs: changed(&old.records.repairs, &new.records.repairs, |row| {
                     row.repairer.0
@@ -435,6 +436,8 @@ impl PermittedBaseline {
                 } else {
                     None
                 },
+                owner_changes: Default::default(),
+                statuses: Default::default(),
             },
         };
         // Completed snapshots omit dead units. Keep their final committed health update in

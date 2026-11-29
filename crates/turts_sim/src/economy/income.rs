@@ -184,6 +184,12 @@ struct DueIncome {
 
 /// After commands, before per-tick payment. One account receives its whole batch or nothing.
 pub(crate) fn run_income(world: &mut World) {
+    run_income_clocks(world);
+    // G13: the upkeep groups pay after the income clocks, in the same set.
+    super::upkeep::run_upkeep(world);
+}
+
+fn run_income_clocks(world: &mut World) {
     let Some(state) = world.get_resource::<IncomeState>() else {
         return;
     };
@@ -568,6 +574,7 @@ mod tests {
         world.resource_mut::<ConstructionState>().sites.insert(
             1,
             super::super::construction::Site {
+                facing: None,
                 origin: None,
 
                 funding: None,

@@ -6,6 +6,44 @@ use turts_mod_api::{
     MAX_VARIATION_DELAY_MS, MAX_VARIATION_PERCENT, ModError, PackageId,
 };
 
+/// The features of API 0.2.29 that a bot profile uses and that a raw-file walk cannot see,
+/// because the file reader drops the name of an enum variant (`version_table.rs`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BotFeatures {
+    /// A recipe of the kind `Research`, or the goal `Research`.
+    pub research: bool,
+    /// A `Gather` goal with `workers`.
+    pub gather_workers: bool,
+    /// An `EnsureSupply` goal with `include_pending: true`.
+    pub supply_pending: bool,
+}
+
+impl BotFeatures {
+    pub(crate) fn of(bots: &[(String, BotDef)]) -> Self {
+        let mut features = Self::default();
+        for (_, bot) in bots {
+            let k = &bot.knowledge;
+            features.research |= k.recipes.iter().any(|r| r.kind == BotRecipeKind::Research)
+                || k.opening
+                    .iter()
+                    .chain(&k.recovery)
+                    .any(|g| matches!(g.action, BotGoalAction::Research { .. }));
+            for goal in k.opening.iter().chain(&k.recovery) {
+                match &goal.action {
+                    BotGoalAction::Gather { workers, .. } => {
+                        features.gather_workers |= workers.is_some()
+                    }
+                    BotGoalAction::EnsureSupply {
+                        include_pending, ..
+                    } => features.supply_pending |= *include_pending,
+                    _ => {}
+                }
+            }
+        }
+        features
+    }
+}
+
 const MAX_CONFIG_DEPTH: usize = 16;
 const MAX_CONFIG_ITEMS: usize = 4096;
 const MAX_CONFIG_BYTES: usize = 65536;
@@ -169,9 +207,13 @@ fn validate_bot(
                 turts_mod_api::Behaviour::UnloadCargo => Some(Capability::CargoUnloader),
                 _ => None,
             };
-            if (!order.units.is_empty() && !order.units.contains(unit))
-                || required.is_some_and(|cap| !has_capability(def, cap))
-            {
+            // A research station orders its technologies with a `Produce` order (API 0.2.29).
+            let capable = required.is_none_or(|cap| {
+                has_capability(def, cap)
+                    || (order.behaviour == turts_mod_api::Behaviour::Produce
+                        && has_capability(def, Capability::Research))
+            });
+            if (!order.units.is_empty() && !order.units.contains(unit)) || !capable {
                 return Err(fail(
                     &format!("{path}.actor_role"),
                     "role cannot issue this order",
@@ -210,12 +252,23 @@ fn validate_bot(
             ));
         }
         let id = reference(origin, file, &format!("{path}.recipe"), &binding.recipe)?;
-        if !catalog.production.contains_key(&id) {
+        if binding.kind == BotRecipeKind::Research {
+            if !catalog.technologies.contains_key(&id) {
+                return Err(fail(
+                    &format!("{path}.recipe"),
+                    "unknown technology; a recipe of the kind Research names a technology",
+                ));
+            }
+        } else if !catalog.production.contains_key(&id) {
             return Err(fail(&format!("{path}.recipe"), "unknown production recipe"));
         }
         for unit in &role.units {
             let def = &catalog.units[&ContentId::parse(unit).expect("validated reference")];
             let eligible = match binding.kind {
+                BotRecipeKind::Research => def
+                    .research
+                    .as_ref()
+                    .is_some_and(|r| r.technologies.contains(&id)),
                 BotRecipeKind::Produce => def
                     .producer
                     .as_ref()
@@ -233,7 +286,7 @@ fn validate_bot(
             }
         }
         let expected = match binding.kind {
-            BotRecipeKind::Produce => turts_mod_api::Behaviour::Produce,
+            BotRecipeKind::Produce | BotRecipeKind::Research => turts_mod_api::Behaviour::Produce,
             BotRecipeKind::Construct => turts_mod_api::Behaviour::Construct,
         };
         if catalog.orders[&ContentId::parse(&order.order).expect("validated order")].behaviour
@@ -244,6 +297,23 @@ fn validate_bot(
                 "order behaviour does not match recipe kind",
             ));
         }
+        if !binding.placement.is_default() {
+            let placement_path = format!("{path}.placement");
+            if binding.kind != BotRecipeKind::Construct {
+                return Err(fail(
+                    &placement_path,
+                    "a placement rule needs a recipe of the kind Construct",
+                ));
+            }
+            validate_placement(
+                origin,
+                file,
+                &placement_path,
+                &binding.placement,
+                &roles,
+                catalog,
+            )?;
+        }
         recipes.insert(binding.key.as_str(), binding);
     }
     let check_output = |path: &str, role: &str, recipe: &str| -> Result<(), ModError> {
@@ -253,6 +323,12 @@ fn validate_bot(
         let recipe = recipes
             .get(recipe)
             .ok_or_else(|| fail(&format!("{path}.recipe"), "unknown recipe binding"))?;
+        if recipe.kind == BotRecipeKind::Research {
+            return Err(fail(
+                &format!("{path}.recipe"),
+                "a recipe of the kind Research makes no unit; use the goal Research",
+            ));
+        }
         let output = &catalog.production
             [&ContentId::parse(&recipe.recipe).expect("validated recipe")]
             .output_unit;
@@ -269,6 +345,16 @@ fn validate_bot(
         for (i, goal) in goals.iter().enumerate() {
             let path = format!("knowledge.{group}[{i}]");
             key(origin, file, &format!("{path}.key"), &goal.key, &mut seen)?;
+            for (j, condition) in goal.when.iter().enumerate() {
+                validate_condition(
+                    origin,
+                    file,
+                    &format!("{path}.when[{j}]"),
+                    condition,
+                    &roles,
+                    catalog,
+                )?;
+            }
             match &goal.action {
                 BotGoalAction::EnsureUnits {
                     role,
@@ -284,7 +370,11 @@ fn validate_bot(
                     role,
                     resource,
                     order,
+                    workers,
                 } => {
+                    if *workers == Some(0) {
+                        return Err(fail(&format!("{path}.workers"), "must be positive"));
+                    }
                     let r = roles.get(role.as_str()).ok_or_else(|| {
                         unknown_role(origin, file, &format!("{path}.role"), role, &roles)
                     })?;
@@ -319,11 +409,23 @@ fn validate_bot(
                         }
                     }
                 }
+                BotGoalAction::Research { recipe } => {
+                    let binding = recipes
+                        .get(recipe.as_str())
+                        .ok_or_else(|| fail(&format!("{path}.recipe"), "unknown recipe binding"))?;
+                    if binding.kind != BotRecipeKind::Research {
+                        return Err(fail(
+                            &format!("{path}.recipe"),
+                            "the goal Research needs a recipe binding of the kind Research",
+                        ));
+                    }
+                }
                 BotGoalAction::EnsureSupply {
                     resource,
                     amount,
                     provider_role,
                     recipe,
+                    ..
                 } => {
                     if *amount == 0 {
                         return Err(fail(&format!("{path}.amount"), "must be positive"));
@@ -357,6 +459,47 @@ fn validate_bot(
         }
         check_output(&path, &target.role, &target.recipe)?;
     }
+    let mut counter_keys = BTreeSet::new();
+    for (i, counter) in k.counters.iter().enumerate() {
+        let path = format!("knowledge.counters[{i}]");
+        key(
+            origin,
+            file,
+            &format!("{path}.key"),
+            &counter.key,
+            &mut counter_keys,
+        )?;
+        if counter.seen_roles.is_empty() {
+            return Err(fail(&format!("{path}.seen_roles"), "must not be empty"));
+        }
+        for name in &counter.seen_roles {
+            if !roles.contains_key(name.as_str()) {
+                return Err(unknown_role(
+                    origin,
+                    file,
+                    &format!("{path}.seen_roles"),
+                    name,
+                    &roles,
+                ));
+            }
+        }
+        if !k
+            .production
+            .iter()
+            .any(|target| target.key == counter.target)
+        {
+            return Err(fail(
+                &format!("{path}.target"),
+                "unknown production target; name the key of a target in knowledge.production",
+            ));
+        }
+        if counter.per == 0 || counter.add == 0 || counter.max_add < counter.add {
+            return Err(fail(
+                &path,
+                "requires per and add above 0, and max_add of at least add",
+            ));
+        }
+    }
     for (i, squad) in k.squads.iter().enumerate() {
         let path = format!("knowledge.squads[{i}]");
         key(origin, file, &format!("{path}.key"), &squad.key, &mut seen)?;
@@ -385,6 +528,24 @@ fn validate_bot(
                 "requires positive units and finite nonnegative radii",
             ));
         }
+        if let Some(retreat) = &squad.retreat
+            && (!retreat.enemy_radius.is_finite()
+                || retreat.enemy_radius <= 0.0
+                || retreat.strength_percent == 0
+                || retreat.strength_percent > 1000
+                || retreat.regroup_secs == 0)
+        {
+            return Err(fail(
+                &format!("{path}.retreat"),
+                "requires a finite enemy_radius above 0, strength_percent from 1 to 1000, and regroup_secs above 0",
+            ));
+        }
+        if squad.patience_secs > 0 && squad.patience_min_units == 0 {
+            return Err(fail(
+                &format!("{path}.patience_min_units"),
+                "must be at least 1 when patience_secs is set",
+            ));
+        }
         for (key, behavior) in [
             (&squad.attack_order, turts_mod_api::Behaviour::Attack),
             (&squad.move_order, turts_mod_api::Behaviour::Move),
@@ -399,6 +560,205 @@ fn validate_bot(
                 return Err(fail(
                     &path,
                     "squad order has incompatible role or behaviour",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn finite_positive(origin: &PackageId, file: &str, path: &str, value: f32) -> Result<(), ModError> {
+    if !value.is_finite() || value <= 0.0 {
+        return Err(error(origin, file, path, "must be a finite number above 0"));
+    }
+    Ok(())
+}
+
+fn known_resources(
+    origin: &PackageId,
+    file: &str,
+    path: &str,
+    resources: &[String],
+    catalog: &ContentCatalog,
+) -> Result<(), ModError> {
+    if resources.is_empty() {
+        return Err(error(origin, file, path, "must not be empty"));
+    }
+    for (i, resource) in resources.iter().enumerate() {
+        let id = reference(origin, file, &format!("{path}[{i}]"), resource)?;
+        if !catalog.resources.contains_key(&id) {
+            return Err(error(
+                origin,
+                file,
+                &format!("{path}[{i}]"),
+                "unknown resource",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The rules of a placement (API 0.2.29): every role and resource resolves, every distance is a
+/// finite number.
+fn validate_placement(
+    origin: &PackageId,
+    file: &str,
+    path: &str,
+    rule: &turts_mod_api::BotPlacement,
+    roles: &BTreeMap<&str, &turts_mod_api::BotRole>,
+    catalog: &ContentCatalog,
+) -> Result<(), ModError> {
+    use turts_mod_api::{BotPlaceAround, BotToward};
+    let role = |field: &str, name: &str| -> Result<(), ModError> {
+        if roles.contains_key(name) {
+            Ok(())
+        } else {
+            Err(unknown_role(
+                origin,
+                file,
+                &format!("{path}.{field}"),
+                name,
+                roles,
+            ))
+        }
+    };
+    match &rule.around {
+        BotPlaceAround::Actor => {}
+        BotPlaceAround::Role { role: name, reach } => {
+            role("around.role", name)?;
+            finite_positive(origin, file, &format!("{path}.around.reach"), *reach)?;
+        }
+        BotPlaceAround::Field {
+            resources,
+            covered_by,
+            radius,
+        } => {
+            known_resources(
+                origin,
+                file,
+                &format!("{path}.around.resources"),
+                resources,
+                catalog,
+            )?;
+            role("around.covered_by", covered_by)?;
+            finite_positive(origin, file, &format!("{path}.around.radius"), *radius)?;
+        }
+    }
+    if let BotToward::Field {
+        resources,
+        covered_by,
+        radius,
+    } = &rule.toward
+    {
+        known_resources(
+            origin,
+            file,
+            &format!("{path}.toward.resources"),
+            resources,
+            catalog,
+        )?;
+        role("toward.covered_by", covered_by)?;
+        finite_positive(origin, file, &format!("{path}.toward.radius"), *radius)?;
+    }
+    if !rule.avoid_nodes.is_finite() || rule.avoid_nodes < 0.0 {
+        return Err(error(
+            origin,
+            file,
+            &format!("{path}.avoid_nodes"),
+            "must be a finite number, 0 or more",
+        ));
+    }
+    for (i, keep) in rule.keep_apart.iter().enumerate() {
+        role(&format!("keep_apart[{i}].role"), &keep.role)?;
+        finite_positive(
+            origin,
+            file,
+            &format!("{path}.keep_apart[{i}].distance"),
+            keep.distance,
+        )?;
+    }
+    Ok(())
+}
+
+/// The conditions of a goal (API 0.2.29).
+fn validate_condition(
+    origin: &PackageId,
+    file: &str,
+    path: &str,
+    condition: &turts_mod_api::BotCondition,
+    roles: &BTreeMap<&str, &turts_mod_api::BotRole>,
+    catalog: &ContentCatalog,
+) -> Result<(), ModError> {
+    use turts_mod_api::BotCondition;
+    let role = |field: &str, name: &str| -> Result<(), ModError> {
+        if roles.contains_key(name) {
+            Ok(())
+        } else {
+            Err(unknown_role(
+                origin,
+                file,
+                &format!("{path}.{field}"),
+                name,
+                roles,
+            ))
+        }
+    };
+    match condition {
+        BotCondition::RoleAtLeast { role: name, count }
+        | BotCondition::RoleBelow { role: name, count } => {
+            role("role", name)?;
+            if *count == 0 {
+                return Err(error(
+                    origin,
+                    file,
+                    &format!("{path}.count"),
+                    "must be positive",
+                ));
+            }
+        }
+        BotCondition::StockAtLeast { resource, amount } => {
+            let id = reference(origin, file, &format!("{path}.resource"), resource)?;
+            if !matches!(
+                catalog.resources.get(&id),
+                Some(resource) if matches!(resource.kind, turts_mod_api::ResourceKind::Balance)
+            ) {
+                return Err(error(
+                    origin,
+                    file,
+                    &format!("{path}.resource"),
+                    "a stock condition needs a Balance resource",
+                ));
+            }
+            if *amount == 0 {
+                return Err(error(
+                    origin,
+                    file,
+                    &format!("{path}.amount"),
+                    "must be positive",
+                ));
+            }
+        }
+        BotCondition::FieldBelow {
+            resources,
+            near_role,
+            radius,
+            below,
+        } => {
+            known_resources(
+                origin,
+                file,
+                &format!("{path}.resources"),
+                resources,
+                catalog,
+            )?;
+            role("near_role", near_role)?;
+            finite_positive(origin, file, &format!("{path}.radius"), *radius)?;
+            if *below == 0 {
+                return Err(error(
+                    origin,
+                    file,
+                    &format!("{path}.below"),
+                    "must be positive",
                 ));
             }
         }

@@ -110,6 +110,16 @@ It hides another player's armour because that player's upgrades are private.
 A hit below the modified base damage uses `hit_reduced` when the visual declares it.
 Protocol 7 adds the reduced-hit flag and the owner-only armour order. Older peers cannot join.
 
+## Fields (API 0.2.26)
+
+A unit type can give a bonus to the units near it (`field`: see "Combat mechanisms of API 0.2.26" in the guide). The bonus joins the order
+of operations above without a new step:
+
+- `weapon_damage` of the fields that reach the attacker adds to the modifier of step 1, with the `WeaponModifier` of the owner's research.
+- `armour` rows of the fields that reach the target change its armour after its upgrades, with the rule of `ArmourModifier`
+  (`Flat`, `Points`, `FlatByType`). The selection panel shows both changes.
+- A unit takes the field of one source of each source type. Two fields of one type do not add up.
+
 ## Range and automatic engagement
 
 `Centre` keeps the old centre-distance rule. `Surface` includes both footprints.

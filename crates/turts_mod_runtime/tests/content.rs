@@ -26,6 +26,8 @@ fn valid_worker() -> SourceDef<UnitDef> {
     source(
         "units/worker.ron",
         UnitDef {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -34,7 +36,7 @@ fn valid_worker() -> SourceDef<UnitDef> {
             id: "worker".into(),
             name: "Worker".into(),
             footprint: Footprint::Circle { radius: 0.5 },
-            movement: Some(MovementDef { speed: 1.0 }),
+            movement: Some(MovementDef::ground(1.0)),
             inventory: Some(InventoryDef {
                 capacity: 2,
                 accepts: vec!["cedar:wood".into()],
@@ -67,6 +69,7 @@ fn valid_worker() -> SourceDef<UnitDef> {
             placement: None,
             build_area: None,
             repairer: None,
+            field: None,
         },
     )
 }
@@ -111,6 +114,7 @@ fn construction_definitions_reach_the_resolved_catalog() {
     let recipe = source(
         "production/hire.ron",
         ProductionDef {
+            requires: Vec::new(),
             id: "hire".into(),
             name: "Build".into(),
             hotkey: None,
@@ -156,18 +160,20 @@ fn construction_definitions_reach_the_resolved_catalog() {
     });
     let mut recipe = recipe;
     recipe.value.output_unit = "cedar:tower".into();
-    let refusal = validate(
+    // API 0.2.28 (G7): a constructor can build a drill, an arm or a belt piece. The catalog
+    // resolves it; the version table row gates the use by the engine API.
+    let catalog = validate(
         vec![builder, tower],
         vec![resource("wood", ResourceKind::Item)],
         vec![],
         vec![recipe],
     )
-    .unwrap_err();
+    .expect("a constructor that builds a drill resolves");
     assert!(
-        refusal
-            .to_string()
-            .contains("construction of extractors, inserters, and conveyors is not supported"),
-        "{refusal}"
+        catalog
+            .units
+            .get(&ContentId::parse("cedar:tower").unwrap())
+            .is_some_and(|unit| unit.extractor.is_some())
     );
 }
 
@@ -239,6 +245,8 @@ fn public_validate_content_preserves_m3_unit_capabilities() {
     let turret = source(
         "units/turret.ron",
         UnitDef {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -275,11 +283,11 @@ fn public_validate_content_preserves_m3_unit_capabilities() {
                     item: "cedar:shell".into(),
                     per_shot: 1,
                 }),
-                targets: TargetFilter {
-                    slots: SlotRelation::Other,
-                },
+                targets: TargetFilter::new(SlotRelation::Other),
                 damage_type: None,
                 when_short: Vec::new(),
+                convert: None,
+                on_hit: Vec::new(),
             }),
             removal: Some(RemovalDef {
                 by_command: false,
@@ -295,6 +303,7 @@ fn public_validate_content_preserves_m3_unit_capabilities() {
             placement: None,
             build_area: None,
             repairer: None,
+            field: None,
         },
     );
     let catalog = validate_content(
@@ -394,6 +403,8 @@ fn duplicate_keys_and_cross_kind_ids_reject() {
         vec![source(
             "units/wood.ron",
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -426,6 +437,7 @@ fn duplicate_keys_and_cross_kind_ids_reject() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )],
         vec![resource("wood", ResourceKind::Item)],
@@ -492,6 +504,8 @@ fn capability_and_recipe_matrix() {
     let static_unit = source(
         "units/worker.ron",
         UnitDef {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -524,6 +538,7 @@ fn capability_and_recipe_matrix() {
             placement: None,
             build_area: None,
             repairer: None,
+            field: None,
         },
     );
     assert!(validate(vec![static_unit.clone()], vec![spaced], vec![], vec![]).is_ok());
@@ -531,6 +546,8 @@ fn capability_and_recipe_matrix() {
     let empty_accepts = source(
         "units/worker.ron",
         UnitDef {
+            upkeep: Vec::new(),
+            powered_by: None,
             inventory: Some(InventoryDef {
                 capacity: 1,
                 accepts: vec![],
@@ -543,6 +560,8 @@ fn capability_and_recipe_matrix() {
     let bad_radius = source(
         "units/worker.ron",
         UnitDef {
+            upkeep: Vec::new(),
+            powered_by: None,
             footprint: Footprint::Circle { radius: f32::NAN },
             ..static_unit.value.clone()
         },
@@ -551,6 +570,8 @@ fn capability_and_recipe_matrix() {
     let radius_at_bound = source(
         "units/worker.ron",
         UnitDef {
+            upkeep: Vec::new(),
+            powered_by: None,
             footprint: Footprint::Circle { radius: 50.0 },
             ..static_unit.value.clone()
         },
@@ -559,6 +580,8 @@ fn capability_and_recipe_matrix() {
     let radius_above_bound = source(
         "units/worker.ron",
         UnitDef {
+            upkeep: Vec::new(),
+            powered_by: None,
             footprint: Footprint::Circle { radius: 50.01 },
             ..static_unit.value.clone()
         },
@@ -570,7 +593,9 @@ fn capability_and_recipe_matrix() {
     let speed_at_bound = source(
         "units/worker.ron",
         UnitDef {
-            movement: Some(MovementDef { speed: 100.0 }),
+            upkeep: Vec::new(),
+            powered_by: None,
+            movement: Some(MovementDef::ground(100.0)),
             ..static_unit.value.clone()
         },
     );
@@ -578,7 +603,9 @@ fn capability_and_recipe_matrix() {
     let speed_above_bound = source(
         "units/worker.ron",
         UnitDef {
-            movement: Some(MovementDef { speed: 100.01 }),
+            upkeep: Vec::new(),
+            powered_by: None,
+            movement: Some(MovementDef::ground(100.01)),
             ..static_unit.value.clone()
         },
     );
@@ -622,6 +649,8 @@ fn capability_and_recipe_matrix() {
     assert_eq!(error.file.as_deref(), Some("units/worker.ron"));
 
     let producer = UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -662,13 +691,17 @@ fn capability_and_recipe_matrix() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     let worker = UnitDef {
-        movement: Some(MovementDef { speed: 1.0 }),
+        upkeep: Vec::new(),
+        powered_by: None,
+        movement: Some(MovementDef::ground(1.0)),
         inventory: None,
         ..static_unit.value.clone()
     };
     let make_recipe = |costs| ProductionDef {
+        requires: Vec::new(),
         id: "hire".into(),
         name: "Hire".into(),
         output_unit: "cedar:worker".into(),
@@ -745,6 +778,8 @@ fn capability_and_recipe_matrix() {
         .is_err()
     );
     let static_worker = UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -777,6 +812,7 @@ fn capability_and_recipe_matrix() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     let error = validate(
         vec![source("units/worker.ron", static_worker)],
@@ -811,6 +847,8 @@ fn capability_and_recipe_matrix() {
 #[test]
 fn late_producer_cost_errors_keep_definition_file_and_both_indexes() {
     let yard = UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -851,8 +889,11 @@ fn late_producer_cost_errors_keep_definition_file_and_both_indexes() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     let worker = UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -861,7 +902,7 @@ fn late_producer_cost_errors_keep_definition_file_and_both_indexes() {
         id: "worker".into(),
         name: "Worker".into(),
         footprint: Footprint::Circle { radius: 1.0 },
-        movement: Some(MovementDef { speed: 1.0 }),
+        movement: Some(MovementDef::ground(1.0)),
         inventory: None,
         gatherer: None,
         drop_off: None,
@@ -885,8 +926,10 @@ fn late_producer_cost_errors_keep_definition_file_and_both_indexes() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     let no_costs = |id: &str| ProductionDef {
+        requires: Vec::new(),
         id: id.into(),
         name: id.into(),
         output_unit: "cedar:worker".into(),

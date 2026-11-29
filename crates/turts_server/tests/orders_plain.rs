@@ -26,6 +26,8 @@ fn app_with_walker() -> bevy_app::App {
         .register_unit_type(
             &package,
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_foundation: None,
                 terrain_tools: Vec::new(),
@@ -33,7 +35,7 @@ fn app_with_walker() -> bevy_app::App {
                 vision: None,
                 id: "walker".into(),
                 name: "Walker".into(),
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -58,6 +60,7 @@ fn app_with_walker() -> bevy_app::App {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )
         .unwrap();

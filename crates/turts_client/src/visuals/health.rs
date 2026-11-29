@@ -105,7 +105,12 @@ pub(super) fn sync_health_bars(
         }
         let position = world_to_scene(unit.pos)
             + Vec3::Y
-                * (2.2 + crate::terrain::render::live_height(terrain, unit.unit_id).unwrap_or(0.));
+                * (2.2
+                    + crate::terrain::render::live_height(terrain, unit.unit_id).unwrap_or(0.)
+                    + def
+                        .movement
+                        .as_ref()
+                        .map_or(0.0, |movement| movement.layer.height()));
         let mut size =
             world_units_for_pixels(camera, camera_transform, position, assets.health_bar_size);
         size.x = health_bar_width(size.x, assets.health_bar_scale_to_footprint, &def.footprint);

@@ -5,7 +5,7 @@ use crate::{Owner, Position, UnitId, UnitType, bootstrap::InstalledCatalog, regi
 use bevy_ecs::{prelude::Entity, world::World};
 use bevy_math::Vec2;
 use std::collections::BTreeMap;
-use turts_mod_api::{AcquireDef, ContentId, SlotRelation, WeaponRangeMode};
+use turts_mod_api::{AcquireDef, ContentId, TargetFilter, WeaponRangeMode};
 
 #[derive(Clone, Copy)]
 struct Actor {
@@ -16,9 +16,11 @@ struct Actor {
     radius: f32,
     alive: bool,
     sight: Option<[bool; turts_mod_api::SLOT_COUNT as usize]>,
-    capability: Option<(AcquireDef, f32, WeaponRangeMode, SlotRelation)>,
+    capability: Option<(AcquireDef, f32, WeaponRangeMode, TargetFilter)>,
     /// The stance of the unit type when it is a neutral type (API 0.2.27, G10).
     stance: Option<turts_mod_api::NeutralStance>,
+    /// The unit moves in the Air layer (API 0.2.26).
+    air: bool,
 }
 
 /// Build one spatial index from this tick's positions. Explicit player orders always take priority.
@@ -52,15 +54,10 @@ pub(crate) fn run_acquire(world: &mut World) {
                 .zip(definition.weapon.as_ref())
                 .filter(|_| definition.movement.is_some())
                 .map(|(acquire, weapon)| {
-                    (
-                        acquire,
-                        weapon.range,
-                        weapon.range_mode,
-                        weapon.targets.slots,
-                    )
+                    (acquire, weapon.range, weapon.range_mode, weapon.targets)
                 });
             let stance = neutral_rules.and_then(|rules| rules.stance_of(&kind.content_id));
-            Some((kind.radius, capability, stance))
+            Some((kind.radius, capability, stance, kind.is_air()))
         })
         .collect::<Vec<_>>();
     let sight = crate::visibility::active_basis_shared(world);
@@ -68,7 +65,7 @@ pub(crate) fn run_acquire(world: &mut World) {
         .iter_entities()
         .filter_map(|entity| {
             let id = entity.get::<UnitId>()?.0;
-            let (radius, capability, stance) = type_info
+            let (radius, capability, stance, air) = type_info
                 .get(entity.get::<UnitType>()?.0.0 as usize)
                 .copied()
                 .flatten()?;
@@ -90,6 +87,7 @@ pub(crate) fn run_acquire(world: &mut World) {
                 }),
                 capability,
                 stance,
+                air,
             })
         })
         .collect::<Vec<_>>();
@@ -129,7 +127,7 @@ pub(crate) fn run_acquire(world: &mut World) {
             .then_with(|| left.position.y.total_cmp(&right.position.y))
     });
     for actor in sources {
-        let Some((acquire, range, mode, relation)) = actor.capability else {
+        let Some((acquire, range, mode, filter)) = actor.capability else {
             continue;
         };
         let (has_current, has_queue, acquired) =
@@ -163,6 +161,7 @@ pub(crate) fn run_acquire(world: &mut World) {
             continue;
         }
         if !super::power::weapon_enabled(world, actor.id)
+            || super::status::weapon_blocked(world, actor.id)
             || super::repair::active_action(world, actor.id)
         {
             if acquired.is_some() {
@@ -188,7 +187,8 @@ pub(crate) fn run_acquire(world: &mut World) {
         let valid = |target: &Actor| {
             target.alive
                 && target.id != actor.id
-                && crate::rules_adapter::holds_own_team(relation, actor.owner, target.owner)
+                && crate::rules_adapter::holds_own_team(filter.slots, actor.owner, target.owner)
+                && filter.hits_layer(target.air)
                 // A neutral owner has no fog (it has no sight to cover); a slot sees by its own sight.
                 && (crate::neutral::is_neutral_owner(actor.owner)
                     || target.sight.as_ref().is_none_or(|slots| {

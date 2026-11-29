@@ -514,11 +514,26 @@ fn drive_inner(world: &mut World, host: &mut BotHost, execution: &mut BotExecuti
             .into_iter()
             .flat_map(|op| op.supply.iter())
             .filter(|s| s.slot == bot.actor.slot)
-            .map(|s| SupplyObservation {
-                resource: s.resource.clone(),
-                provided: s.provided,
-                consumed: s.consumed,
+            .map(|s| {
+                // API 0.2.29: the work in progress, from the same facts as the verifier.
+                let (pending_provided, pending_consumed) =
+                    observation::pending_supply(&current, &s.resource).unwrap_or((0, 0));
+                SupplyObservation {
+                    resource: s.resource.clone(),
+                    provided: s.provided,
+                    consumed: s.consumed,
+                    pending_provided,
+                    pending_consumed,
+                }
             })
+            .collect::<Vec<_>>();
+        // API 0.2.29: the technologies that this slot finished. Each is a public fact of the slot.
+        let researched = view
+            .m3
+            .research
+            .iter()
+            .filter(|row| row.slot == bot.actor.slot)
+            .map(|row| row.technology.clone())
             .collect::<Vec<_>>();
         let Some(lease) = bot.lease.as_mut() else {
             diagnose(bot, "candidate observation basis is missing".into());
@@ -541,6 +556,7 @@ fn drive_inner(world: &mut World, host: &mut BotHost, execution: &mut BotExecuti
                 reconciliation: &batch,
                 role_counts: &counts,
                 supply: &supply,
+                researched: &researched,
             };
             let mut buffer = ProposalBuffer::new(
                 &controller.key,
@@ -692,6 +708,9 @@ mod tests {
 mod scenarios;
 
 #[cfg(test)]
+mod scenarios_showcase;
+
+#[cfg(test)]
 pub(crate) mod replay;
 
 #[cfg(test)]
@@ -702,6 +721,9 @@ mod terrain_benchmark;
 #[cfg(test)]
 mod visibility_benchmark;
 
+#[cfg(test)]
+#[path = "../survey_wire_tests.rs"]
+mod survey_wire_tests;
 #[cfg(test)]
 #[path = "../terrain_wire_tests.rs"]
 mod terrain_wire_tests;

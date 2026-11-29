@@ -28,6 +28,8 @@ fn app_with_units_on(
         .register_unit_type(
             &origin,
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -35,7 +37,7 @@ fn app_with_units_on(
                 vision: None,
                 id: "walker".into(),
                 name: "Walker".into(),
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -60,6 +62,7 @@ fn app_with_units_on(
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )
         .unwrap();
@@ -534,6 +537,8 @@ fn merged_unit_follow_keeps_each_members_radius_inset_origin() {
         .register_unit_type(
             &PackageId(ORIGIN.to_owned()),
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -541,7 +546,7 @@ fn merged_unit_follow_keeps_each_members_radius_inset_origin() {
                 vision: None,
                 id: "large-walker".into(),
                 name: "Large Walker".into(),
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -566,6 +571,7 @@ fn merged_unit_follow_keeps_each_members_radius_inset_origin() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )
         .unwrap();
@@ -3650,7 +3656,10 @@ fn arrival_yield_fog_fixture(enemy: Vec2, visible: bool, actor: Vec2) -> (Option
         .unwrap();
         let mut definition = catalog.units.values().next().unwrap().clone();
         definition.id = turts_mod_api::ContentId::parse("fixture_pkg:walker").unwrap();
-        definition.vision = Some(turts_mod_api::VisionDef { radius: 64.0 });
+        definition.vision = Some(turts_mod_api::VisionDef {
+            radius: 64.0,
+            survey: None,
+        });
         definition.health = None;
         catalog.units.insert(definition.id.clone(), definition);
         app.insert_resource(turts_sim::bootstrap::InstalledCatalog(catalog));

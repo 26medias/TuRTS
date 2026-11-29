@@ -1,0 +1,53 @@
+{
+ "rifle_infantry": {
+  "stride": 2.439,
+  "shoot_range": [
+   3.5,
+   6.75
+  ],
+  "fire_at": 0.03,
+  "hold_same": true,
+  "attachments": [
+   "(asset: \"hvm:weapon_rifle_glb\", bone: \"R_Hand\", offset: (0.068, 0.029, -0.024), rotation_deg: (48.4, -32.0, -87.9), scale: 0.42)"
+  ]
+ },
+ "maser_trooper": {
+  "stride": 2.568,
+  "shoot_range": [
+   3.5,
+   6.75
+  ],
+  "fire_at": 0.03,
+  "hold_same": true,
+  "attachments": [
+   "(asset: \"hvm:weapon_maser_glb\", bone: \"R_Hand\", offset: (0.066, 0.035, -0.040), rotation_deg: (44.1, -21.8, -94.1), scale: 0.46)"
+  ]
+ },
+ "emp_sapper": {
+  "stride": 2.516,
+  "shoot_range": [
+   3.5,
+   6.75
+  ],
+  "fire_at": 0.03,
+  "hold_same": true,
+  "attachments": [
+   "(asset: \"hvm:weapon_emp_glb\", bone: \"R_Hand\", offset: (0.060, 0.027, -0.010), rotation_deg: (54.7, -36.8, -76.4), scale: 0.36)"
+  ]
+ },
+ "surveyor": {
+  "stride": 2.247
+ },
+ "humanoid_robot": {
+  "stride": 3.261,
+  "shoot_range": [
+   3.5,
+   6.75
+  ],
+  "fire_at": 0.03,
+  "hold_same": true,
+  "attachments": [
+   "(asset: \"hvm:weapon_machine_rifle_glb\", bone: \"R_Hand\", offset: (-0.007, 0.028, -0.075), rotation_deg: (43.0, 24.8, -141.0), scale: 0.44)"
+  ]
+ }
+}

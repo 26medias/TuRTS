@@ -100,9 +100,7 @@ fn archive(engine_api: &str, case: &Case) -> PackageArchive {
                 rate_per_second: 1,
                 reach: 1.,
                 cost: vec![],
-                targets: turts_mod_api::TargetFilter {
-                    slots: turts_mod_api::SlotRelation::Same,
-                },
+                targets: turts_mod_api::TargetFilter::new(turts_mod_api::SlotRelation::Same),
                 classes: vec![],
                 auto_range: None,
             });
@@ -1122,10 +1120,10 @@ fn a_package_with_no_new_feature_is_accepted_at_both_requirements() {
 
 /// The current release preserves the historical releases used by feature-floor fixtures.
 #[test]
-fn the_engine_api_retains_historical_releases_and_adds_0_2_24() {
-    assert_eq!(ENGINE_API_VERSION, "0.2.27");
-    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.27"));
-    assert_eq!(RELEASED_ENGINE_APIS.len(), 27);
+fn the_engine_api_retains_historical_releases_and_adds_0_2_30() {
+    assert_eq!(ENGINE_API_VERSION, "0.2.30");
+    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.30"));
+    assert_eq!(RELEASED_ENGINE_APIS.len(), 32);
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
     assert_eq!(RELEASED_ENGINE_APIS[18], "0.2.17");
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
@@ -1221,5 +1219,318 @@ fn the_result_table_features_need_api_0_2_24() {
         );
         load(&archive("^0.2.24", &case))
             .unwrap_or_else(|error| panic!("{feature} at ^0.2.24: {error}"));
+    }
+}
+
+// ---- API 0.2.25 (lane E economy): BlockStart (G3) and `requires` (G11) ----
+
+/// A feature of API 0.2.25: `^0.2.24` is refused with the row and the version, `^0.2.25` packs.
+/// Red when a row of the version table or a detector in `variants.rs` is missing.
+fn check_0_2_25(case: &Case) {
+    let error = refusal(&archive("^0.2.24", case), case.feature).to_string();
+    assert_eq!(
+        error,
+        format!(
+            "cedar/manifest.ron: engine_api: `{}` needs engine api 0.2.25; `^0.2.24` admits 0.2.24 (written in {}: {})",
+            case.feature, case.file, case.path
+        )
+    );
+    load(&archive("^0.2.25", case))
+        .unwrap_or_else(|error| panic!("{} at ^0.2.25: {error}", case.feature));
+}
+
+const POWER_RESOURCE: (&str, &str, &str) = (
+    MANIFEST,
+    r#"resources: ["resources/wood.ron"],"#,
+    r#"resources: ["resources/wood.ron", "resources/power.ron"],"#,
+);
+const POWER_FILE: (&str, &str) = (
+    "resources/power.ron",
+    r#"(id: "power", name: "Power", unit_name: "amps", kind: Supply(scope: Slot, counts: Completed))"#,
+);
+
+#[test]
+fn g3_block_start_needs_api_0_2_25() {
+    check_0_2_25(&Case {
+        feature: "ShortEffect::BlockStart",
+        owner: "",
+        file: DEPOT,
+        path: "producer.when_short[0].effect",
+        edits: &[
+            POWER_RESOURCE,
+            (
+                DEPOT,
+                DEPOT_TAIL,
+                r#"(x: 0.0, y: -4.0)], when_short: [(resource: "cedar:power", effect: BlockStart)])),"#,
+            ),
+        ],
+        adds: &[POWER_FILE],
+    });
+}
+
+#[test]
+fn g11_requires_needs_api_0_2_25() {
+    check_0_2_25(&Case {
+        feature: "production.requires",
+        owner: "",
+        file: HIRE,
+        path: "requires",
+        edits: &[(
+            HIRE,
+            HIRE_TAIL,
+            r#"payment: ReserveThenCharge, requires: ["cedar:depot"],"#,
+        )],
+        adds: &[],
+    });
+}
+
+/// G11. A `requires` entry must be a unit or a technology, must not be the output of the recipe
+/// (the first one could never be made) and must be named once. Red when `validate_requires` is
+/// missing: each package packs.
+#[test]
+fn g11_requires_is_checked() {
+    let cases: [(&str, &str); 3] = [
+        (
+            r#"requires: ["cedar:nothing"],"#,
+            "requires[0]: `cedar:nothing` is neither a unit nor a technology",
+        ),
+        (
+            r#"requires: ["cedar:worker"],"#,
+            "requires[0]: `cedar:worker` is the output of the recipe: it could never be made",
+        ),
+        (
+            r#"requires: ["cedar:depot", "cedar:depot"],"#,
+            "requires[1]: second entry for `cedar:depot`",
+        ),
+    ];
+    for (requires, message) in cases {
+        let edits: &'static [Edit] = Box::leak(Box::new([(
+            HIRE,
+            HIRE_TAIL,
+            leak(format!("payment: ReserveThenCharge, {requires}")),
+        )]));
+        let case = Case {
+            feature: "production.requires",
+            owner: "",
+            file: HIRE,
+            path: "requires",
+            edits,
+            adds: &[],
+        };
+        let error = refusal(&archive("^0.2.25", &case), requires).to_string();
+        assert!(error.contains(message), "{requires}: {error}");
+    }
+}
+
+const CREDITS_RESOURCE: (&str, &str, &str) = (
+    MANIFEST,
+    r#"resources: ["resources/wood.ron"],"#,
+    r#"resources: ["resources/wood.ron", "resources/credits.ron"],"#,
+);
+const CREDITS_FILE: (&str, &str) = (
+    "resources/credits.ron",
+    r#"(id: "credits", name: "Credits", unit_name: "credit", kind: Balance)"#,
+);
+const WORKER_GATHERER: &str = "gatherer: Some((items: [\"cedar:wood\"], gather_per_second: 5,\n        unload_per_second: 10, interaction_range: 0.5)),";
+const UPKEEP_ROW: &str = r#"upkeep: [(resource: "cedar:credits", amount: 1, period_ms: 1000, when_short: [DisableWeapon])],"#;
+const ARMED: &str = "drop_off: None, producer: None, weapon: Some((range: 1.0, cooldown_ms: 1, damage: 1, ammo: None, targets: (slots: Other))),";
+
+#[test]
+fn g13_upkeep_needs_api_0_2_25() {
+    let edits: &'static [Edit] = Box::leak(Box::new([
+        CREDITS_RESOURCE,
+        (WORKER, WORKER_TAIL, leak(format!("{ARMED} {UPKEEP_ROW}"))),
+        (WORKER, WORKER_GATHERER, "gatherer: None,"),
+    ]));
+    check_0_2_25(&Case {
+        feature: "upkeep",
+        owner: "",
+        file: WORKER,
+        path: "upkeep",
+        edits,
+        adds: &[CREDITS_FILE],
+    });
+}
+
+#[test]
+fn g15_powered_by_needs_api_0_2_25() {
+    check_0_2_25(&Case {
+        feature: "powered_by",
+        owner: "",
+        file: DEPOT,
+        path: "powered_by",
+        edits: &[(
+            DEPOT,
+            DEPOT_TAIL,
+            r#"(x: 0.0, y: -4.0)])), powered_by: Some((sources: ["cedar:worker"], range: 5.0, when_unpowered: [StopProduction])),"#,
+        )],
+        adds: &[],
+    });
+}
+
+/// G13 and G15. The packer refuses an upkeep or a source rule that cannot work. Red when the checks
+/// of `operating_validation` are missing: each package packs.
+#[test]
+fn g13_g15_rules_are_checked() {
+    let armed = leak(format!("{ARMED} "));
+    let upkeep = |row: &str| leak(format!("{armed}upkeep: [{row}],"));
+    let row = |body: &str| format!(r#"(resource: "cedar:credits", {body})"#);
+    let cases: Vec<(&str, &'static str, &str)> = vec![
+        (
+            WORKER,
+            upkeep(&row(
+                "amount: 0, period_ms: 1000, when_short: [DisableWeapon]",
+            )),
+            "upkeep[0]: amount and period_ms must be positive",
+        ),
+        (
+            WORKER,
+            upkeep(&row("amount: 1, period_ms: 1000, when_short: []")),
+            "upkeep[0].when_short: name at least one effect",
+        ),
+        (
+            WORKER,
+            upkeep(&row(
+                "amount: 1, period_ms: 1000, when_short: [StopProduction]",
+            )),
+            "upkeep[0].when_short[0]: StopProduction needs a producer on the same unit",
+        ),
+        (
+            WORKER,
+            upkeep(&row(
+                "amount: 1, period_ms: 1000, when_short: [DisableWeapon, DisableWeapon]",
+            )),
+            "upkeep[0].when_short[1]: second entry for DisableWeapon",
+        ),
+        (
+            WORKER,
+            leak(format!(
+                "{armed}upkeep: [(resource: \"cedar:wood\", amount: 1, period_ms: 1000, when_short: [DisableWeapon])],"
+            )),
+            "upkeep[0].resource: `cedar:wood` must be a Balance resource",
+        ),
+    ];
+    for (file, replacement, message) in cases {
+        let edits: &'static [Edit] = Box::leak(Box::new([
+            CREDITS_RESOURCE,
+            (file, WORKER_TAIL, replacement),
+            (WORKER, WORKER_GATHERER, "gatherer: None,"),
+        ]));
+        let case = Case {
+            feature: "upkeep",
+            owner: "",
+            file,
+            path: "upkeep",
+            edits,
+            adds: &[CREDITS_FILE],
+        };
+        let error = refusal(&archive("^0.2.25", &case), message).to_string();
+        assert!(error.contains(message), "{message}: {error}");
+    }
+    let powered = |body: &str| -> &'static str {
+        leak(format!("(x: 0.0, y: -4.0)])), powered_by: Some(({body})),"))
+    };
+    let cases: Vec<(&'static str, &str)> = vec![
+        (
+            powered(r#"sources: [], range: 5.0, when_unpowered: [StopProduction]"#),
+            "powered_by.sources: name at least one unit",
+        ),
+        (
+            powered(r#"sources: ["cedar:nothing"], range: 5.0, when_unpowered: [StopProduction]"#),
+            "powered_by.sources[0]: unknown unit `cedar:nothing`",
+        ),
+        (
+            powered(r#"sources: ["cedar:worker"], range: 0.0, when_unpowered: [StopProduction]"#),
+            "powered_by.range: must be finite and positive",
+        ),
+        (
+            powered(r#"sources: ["cedar:worker"], range: 5.0, when_unpowered: []"#),
+            "powered_by.when_unpowered: name at least one effect",
+        ),
+        (
+            powered(r#"sources: ["cedar:worker"], range: 5.0, when_unpowered: [DisableWeapon]"#),
+            "powered_by.when_unpowered[0]: DisableWeapon needs a weapon on the same unit",
+        ),
+    ];
+    for (replacement, message) in cases {
+        let edits: &'static [Edit] = Box::leak(Box::new([(DEPOT, DEPOT_TAIL, replacement)]));
+        let case = Case {
+            feature: "powered_by",
+            owner: "",
+            file: DEPOT,
+            path: "powered_by",
+            edits,
+            adds: &[],
+        };
+        let error = refusal(&archive("^0.2.25", &case), message).to_string();
+        assert!(error.contains(message), "{message}: {error}");
+    }
+}
+
+// ---- API 0.2.30: the placement of a model, the models fixed to bones, the clip range, the owner marker ----
+
+/// Each new field of API 0.2.30 needs it: a package that says `^0.2.29` is refused with the field, the
+/// version and the file, and the package packs at `^0.2.30`. Red when a row of the version table is
+/// missing (the package then packs at `^0.2.29`).
+#[test]
+fn the_model_placement_and_owner_marker_fields_need_api_0_2_30() {
+    const MODEL_ANCHOR: &str = "shape:";
+    let cases: [(&str, &str, &str, &str, &str); 5] = [
+        (
+            "model.yaw_deg",
+            VISUAL,
+            MODEL_ANCHOR,
+            r#"model: Some((asset: "cedar:x", yaw_deg: 90.0)), shape:"#,
+            "model.yaw_deg",
+        ),
+        (
+            "model.lift",
+            VISUAL,
+            MODEL_ANCHOR,
+            r#"model: Some((asset: "cedar:x", lift: 1.5)), shape:"#,
+            "model.lift",
+        ),
+        (
+            "model.attachments",
+            VISUAL,
+            MODEL_ANCHOR,
+            r#"model: Some((asset: "cedar:x", attachments: [])), shape:"#,
+            "model.attachments",
+        ),
+        (
+            "model.animations.attack.range",
+            VISUAL,
+            MODEL_ANCHOR,
+            r#"model: Some((asset: "cedar:x", animations: Some((attack: Some((clip: "a", range: Some((0.0, 1.0)))))))), shape:"#,
+            "model.animations.attack.range",
+        ),
+        (
+            "world.owner_marker",
+            HUD,
+            WORLD_END,
+            r##"health: "#00ff00"), owner_marker: None),"##,
+            "world.owner_marker",
+        ),
+    ];
+    for (feature, file, anchor, new, path) in cases {
+        let edits: &'static [Edit] = Box::leak(Box::new([(file, anchor, new)]));
+        let case = Case {
+            feature,
+            owner: "",
+            file,
+            path,
+            edits,
+            adds: &[],
+        };
+        let error = refusal(&archive("^0.2.29", &case), feature).to_string();
+        assert_eq!(
+            error,
+            format!(
+                "cedar/manifest.ron: engine_api: `{feature}` needs engine api 0.2.30; `^0.2.29` admits 0.2.29 (written in {file}: {path})"
+            ),
+            "{feature}"
+        );
+        load(&archive("^0.2.30", &case))
+            .unwrap_or_else(|error| panic!("{feature} at ^0.2.30: {error}"));
     }
 }

@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 use turts_net_protocol::NET_PROTOCOL_VERSION;
 use turts_net_protocol::messages::*;
 use turts_net_protocol::notices::{NoticeMessage, NoticeObjective, ObjectiveState, SlotNotices};
+use turts_net_protocol::survey::{SurveyCell, SurveyDepositRecord, SurveyLayerRecord, SurveyView};
 
 fn round_trip<T>(value: T)
 where
@@ -17,8 +18,8 @@ where
 }
 
 #[test]
-fn the_protocol_version_is_14() {
-    assert_eq!(NET_PROTOCOL_VERSION, 14);
+fn the_protocol_version_is_15() {
+    assert_eq!(NET_PROTOCOL_VERSION, 15);
 }
 
 #[test]
@@ -154,6 +155,18 @@ fn the_record_list_round_trips() {
     };
     let records = DeltaRecords {
         utilities: Default::default(),
+        surveys: Some(SurveyView {
+            surveyed: vec![SurveyCell { x: 3, y: 4 }],
+            deposits: vec![SurveyDepositRecord {
+                cell: SurveyCell { x: 3, y: 4 },
+                layers: vec![SurveyLayerRecord {
+                    material: "showcase:ore_seam".into(),
+                    bottom: -4,
+                    top: -2,
+                }],
+            }],
+            working: vec![UnitId(9)],
+        }),
         notices: Some(SlotNotices {
             messages: vec![NoticeMessage {
                 serial: 3,
@@ -211,6 +224,8 @@ fn the_record_list_round_trips() {
             },
         ],
         match_state: Some(MatchState::default()),
+        owner_changes: Default::default(),
+        statuses: Default::default(),
     };
     round_trip(records);
     round_trip(RallyTarget::Unit(UnitId(3)));
@@ -218,6 +233,7 @@ fn the_record_list_round_trips() {
     round_trip(OrderTarget::ContentAtPoint {
         content: "frontier:depot".into(),
         point: Pos { x: 4.0, y: 5.0 },
+        facing: Some(turts_mod_api::Facing::NegY),
     });
 }
 
@@ -283,6 +299,43 @@ fn the_script_reasons_and_the_notices_round_trip() {
     }
     round_trip(SnapshotRecords {
         notices: Some(SlotNotices::default()),
+        ..SnapshotRecords::default()
+    });
+}
+
+/// Protocol 14: the status records and the owner changes round-trip, and the kinds keep their index.
+#[test]
+fn the_protocol_14_records_round_trip() {
+    for (kind, index) in [
+        (StatusKind::Stun, 0u8),
+        (StatusKind::Slow { percent: 50 }, 1),
+        (StatusKind::DisableWeapon, 2),
+    ] {
+        assert_eq!(postcard::to_vec::<_, 16>(&kind).unwrap()[0], index);
+        round_trip(StatusRecord {
+            unit: UnitId(7),
+            effect: kind,
+            until_tick: 120,
+        });
+    }
+    round_trip(DeltaRecords {
+        statuses: Some(vec![StatusRecord {
+            unit: UnitId(3),
+            effect: StatusKind::Slow { percent: 25 },
+            until_tick: 99,
+        }]),
+        owner_changes: vec![OwnerChange {
+            unit: UnitId(4),
+            owner: SlotId(1),
+        }],
+        ..DeltaRecords::default()
+    });
+    round_trip(SnapshotRecords {
+        statuses: vec![StatusRecord {
+            unit: UnitId(3),
+            effect: StatusKind::Stun,
+            until_tick: 5,
+        }],
         ..SnapshotRecords::default()
     });
 }

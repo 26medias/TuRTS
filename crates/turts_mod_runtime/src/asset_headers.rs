@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 pub struct PngHeader {
     pub width: u32,
     pub height: u32,
+    /// Bits of each channel (the byte after the height in IHDR): 1, 2, 4, 8 or 16.
+    pub bit_depth: u8,
 }
 
 pub fn png_header(bytes: &[u8]) -> Option<PngHeader> {
@@ -17,7 +19,12 @@ pub fn png_header(bytes: &[u8]) -> Option<PngHeader> {
     }
     let width = u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?);
     let height = u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?);
-    (width > 0 && height > 0).then_some(PngHeader { width, height })
+    let bit_depth = *bytes.get(24)?;
+    (width > 0 && height > 0).then_some(PngHeader {
+        width,
+        height,
+        bit_depth,
+    })
 }
 pub fn font_header(bytes: &[u8]) -> bool {
     matches!(bytes.get(..4), Some([0, 1, 0, 0]) | Some(b"OTTO"))
@@ -171,10 +178,14 @@ mod tests {
             png_header(&png(2048, 1024)),
             Some(super::PngHeader {
                 width: 2048,
-                height: 1024
+                height: 1024,
+                bit_depth: 8
             })
         );
         assert_eq!(png_header(b"not a png"), None);
+        let mut deep = png(4, 4);
+        deep[24] = 16;
+        assert_eq!(png_header(&deep).map(|h| h.bit_depth), Some(16));
     }
 
     #[test]

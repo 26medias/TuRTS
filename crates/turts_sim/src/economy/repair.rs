@@ -766,6 +766,8 @@ mod tests {
     }
     fn unit(local: &str) -> ResolvedUnit {
         ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -797,11 +799,12 @@ mod tests {
             provides: vec![],
             consumes: vec![],
             income: None,
+            field: None,
         }
     }
     fn app(placements: &[(u32, &str, u8, Vec2)], funds: u64) -> bevy_app::App {
         let mut source = unit("repairer");
-        source.movement = Some(MovementDef { speed: 4.0 });
+        source.movement = Some(MovementDef::ground(4.0));
         source.repairer = Some(RepairerDef {
             rate_per_second: 20,
             reach: 3.0,
@@ -810,9 +813,7 @@ mod tests {
                 amount: 1,
                 per_health: 1,
             }],
-            targets: TargetFilter {
-                slots: SlotRelation::Same,
-            },
+            targets: TargetFilter::new(SlotRelation::Same),
             classes: vec![],
             auto_range: Some(12.0),
         });
@@ -1175,13 +1176,13 @@ mod tests {
                 cooldown_ms: 1000,
                 damage: 1,
                 ammo: None,
-                targets: TargetFilter {
-                    slots: SlotRelation::Other,
-                },
+                targets: TargetFilter::new(SlotRelation::Other),
                 when_short: vec![WhenShort {
                     resource: id("power").to_string(),
                     effect: ShortEffect::Disable,
                 }],
+                convert: None,
+                on_hit: Vec::new(),
             });
         }
         super::super::power::initialize(app.world_mut()).unwrap();
@@ -1222,10 +1223,10 @@ mod tests {
             cooldown_ms: 1,
             damage: 1,
             ammo: None,
-            targets: TargetFilter {
-                slots: SlotRelation::Other,
-            },
+            targets: TargetFilter::new(SlotRelation::Other),
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
         let mut weapons = super::super::combat::Weapons::default();
         weapons.0.insert(1, Default::default());

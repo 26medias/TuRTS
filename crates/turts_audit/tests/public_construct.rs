@@ -169,6 +169,7 @@ fn stream_case(
                     OrderTargetSim::ContentAtPoint {
                         content: id("build"),
                         point: turts_sim::Vec2::new(20.0, 20.0),
+                        facing: None,
                     }
                 },
                 queue: QueueMode::Replace,

@@ -1,0 +1,33 @@
+(
+    id: "yard",
+    size: (x: 64.0, y: 32.0),
+    placements: [
+        (unit: "showcase_industry:builder", owner_slot: 0, pos: (x: 8.0, y: 12.0), contents: []),
+        (unit: "showcase_industry:drone", owner_slot: 1, pos: (x: 35.0, y: 22.0), contents: []),
+        (unit: "showcase_industry:surveyor", owner_slot: 0, pos: (x: 46.0, y: 8.0), contents: []),
+        (unit: "showcase_industry:surveyor", owner_slot: 1, pos: (x: 54.0, y: 24.0), contents: []),
+    ],
+    nodes: [
+        (node: "showcase_industry:ore_vein", pos: (x: 10.5, y: 16.0), remaining: 400),
+    ],
+    slot_economy: [
+        (slot: 0, balances: [(balance: "showcase_industry:credits", amount: 200)]),
+    ],
+    terrain: Some((
+        length_scale: 1000,
+        cell_width: 1000,
+        elevation_step: 250,
+        columns: 64,
+        rows: 32,
+        chunk_width: 8,
+        initial_elevation: 0,
+        initial_heights: [],
+        floor: -8,
+        ceiling: 8,
+        generation: Version1(bands: [
+            (bottom: -8, top: -4, choices: [(material: "showcase_industry:bedrock", weight: 1)]),
+            (bottom: -4, top: -2, choices: [(material: "showcase_industry:ore_seam", weight: 1), (material: "showcase_industry:bedrock", weight: 2)]),
+            (bottom: -2, top: 0, choices: [(material: "showcase_industry:clay", weight: 1)]),
+        ]),
+    )),
+)

@@ -1,0 +1,9 @@
+(
+    id: "tower", name: "Guard tower", vision: Some((radius: 14.0)), footprint: Circle(radius: 1.0),
+    movement: None, inventory: None, gatherer: None, drop_off: None, producer: None,
+    health: Some((max: 400)), armour: Some((class: "showcase_bots:structure", flat: 0)),
+    acquire: Some((range: 9.0, leash: 0.0)),
+    weapon: Some((range: 9.0, range_mode: TargetSurface, cooldown_ms: 900, damage: 14, damage_type: Some("showcase_bots:pierce"), ammo: None, targets: (slots: Enemy))),
+    placement: Some((gap: 1.5, node_clearance: 1.5, in_build_area: true, site_health: (numerator: 1, denominator: 4))),
+    removal: Some((by_command: true, contents: Destroy)),
+)

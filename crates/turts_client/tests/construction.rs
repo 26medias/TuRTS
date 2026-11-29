@@ -25,6 +25,8 @@ fn balance(app: &App) -> u64 {
 fn fixture(policy: PaymentPolicy, mutate: impl FnOnce(&mut ContentCatalog, &mut MapDef)) -> App {
     let mut app = turts_sim::headless_app(20);
     let tower = ResolvedUnit {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -71,6 +73,7 @@ fn fixture(policy: PaymentPolicy, mutate: impl FnOnce(&mut ContentCatalog, &mut 
         health: Some(HealthDef { max: 100 }),
         weapon: None,
         removal: None,
+        field: None,
     };
     let mut base = tower.clone();
     base.id = cid("base");
@@ -86,7 +89,7 @@ fn fixture(policy: PaymentPolicy, mutate: impl FnOnce(&mut ContentCatalog, &mut 
     base.build_area = Some(15.0);
     let mut soldier = tower.clone();
     soldier.id = cid("soldier");
-    soldier.movement = Some(MovementDef { speed: 3.0 });
+    soldier.movement = Some(MovementDef::ground(3.0));
     soldier.producer = None;
     soldier.placement = None;
     soldier.build_area = None;
@@ -100,6 +103,7 @@ fn fixture(policy: PaymentPolicy, mutate: impl FnOnce(&mut ContentCatalog, &mut 
         },
     };
     let recipe = |id: &str, output: &str, amount| ResolvedProduction {
+        requires: Vec::new(),
         id: cid(id),
         name: id.into(),
         output_unit: cid(output),
@@ -346,9 +350,9 @@ fn a_completed_building_with_a_queued_job_can_be_destroyed() {
                 cooldown_ms: 50,
                 damage: 200,
                 ammo: None,
-                targets: TargetFilter {
-                    slots: SlotRelation::Other,
-                },
+                targets: TargetFilter::new(SlotRelation::Other),
+                convert: None,
+                on_hit: Vec::new(),
             });
             catalog.units.insert(enemy.id.clone(), enemy);
             // Enemy starts far away. Move it into range only after the building starts training.
@@ -573,6 +577,7 @@ fn two_sites_and_one_held(duration: u64) -> App {
                 OrderTargetSim::ContentAtPoint {
                     content: cid("build_tower"),
                     point: Vec2::new(x, 10.0),
+                    facing: None,
                 },
             ));
     }

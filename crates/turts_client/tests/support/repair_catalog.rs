@@ -30,9 +30,7 @@ pub fn catalog() -> ContentCatalog {
                     amount: 1,
                     per_health: 3,
                 }],
-                targets: TargetFilter {
-                    slots: SlotRelation::Same,
-                },
+                targets: TargetFilter::new(SlotRelation::Same),
                 classes: vec![],
                 auto_range: None,
             });

@@ -49,6 +49,8 @@ pub(crate) struct ParsedMcContent {
     /// A unit has a weapon and movement. API 0.2.2 and older refuse it ("weapons must be
     /// static"). `PackageArchive::content` sets it from the resolved catalog.
     pub(crate) mobile_weapon_present: bool,
+    /// The bot features of API 0.2.29 that need the parsed value (`archive.rs` sets them).
+    pub(crate) bot_features: crate::bots::BotFeatures,
 }
 
 struct ImageInfo {
@@ -151,6 +153,7 @@ pub(crate) fn validate_mc(archive: &PackageArchive) -> Result<ParsedMcContent, M
                 &format!("images[{index}].path"),
                 header.width,
                 header.height,
+                header.bit_depth,
             )?;
             let decoded = decoded_bytes(header.width, header.height).ok_or_else(|| {
                 error(
@@ -909,6 +912,7 @@ pub fn check_locked_set_caps(archives: &[&PackageArchive]) -> Result<(), ModErro
                     &format!("images[{index}].path"),
                     header.width,
                     header.height,
+                    header.bit_depth,
                 )?;
                 let decoded = decoded_bytes(header.width, header.height).ok_or_else(|| {
                     error(
@@ -1786,6 +1790,8 @@ const ENGINE_ACTION_NAMES: &[&str] = &[
     "utility_view",
     "utility_deeper",
     "utility_shallower",
+    // API 0.2.28 (G7): turns an arm or a belt piece before it is placed.
+    "rotate",
 ];
 
 fn is_engine_action(name: &str) -> bool {
@@ -1876,7 +1882,19 @@ fn check_dimensions(
     field: &str,
     width: u32,
     height: u32,
+    bit_depth: u8,
 ) -> Result<(), ModError> {
+    if bit_depth > 8 {
+        // wgpu has no 16 bit format on WebGPU: the browser client panics on such a file.
+        return Err(error(
+            package,
+            file,
+            field,
+            format!(
+                "PNG has {bit_depth} bits for each channel; save it with 8 bits (the browser cannot show a 16 bit image)"
+            ),
+        ));
+    }
     if width > MAX_IMAGE_DIMENSION {
         return Err(error(
             package,

@@ -227,7 +227,7 @@ fn a_field_typo_is_refused() {
             "movenment: Some((speed: 8.0))",
         )],
         "zeta/units/runner.ron: unknown field `movenment` at line 1 column 64; did you mean `movement`? \
-         (allowed: terrain_class, terrain_cargo, terrain_foundation, terrain_tools, vision, id, name, footprint, movement, inventory, gatherer, drop_off, producer, output_inventory, extractor, conveyor, inserter, machine, research, health, weapon, removal, armour, acquire, provides, consumes, income, spawn_order, constructor, placement, build_area, repairer)",
+         (allowed: terrain_class, terrain_cargo, terrain_foundation, terrain_tools, vision, id, name, footprint, movement, inventory, gatherer, drop_off, producer, output_inventory, extractor, conveyor, inserter, machine, research, health, weapon, removal, armour, acquire, provides, consumes, income, upkeep, powered_by, spawn_order, constructor, placement, build_area, repairer, field)",
     );
 }
 
@@ -972,6 +972,25 @@ fn hud3_png_over_2048_pixels_is_refused_from_ihdr() {
         &dir,
         "zeta/assets/main.ron: images[0].path: PNG width 2049 exceeds the 2048 pixel limit",
     );
+}
+
+/// A PNG with 16 bits for each channel packs without this check and then panics the browser client
+/// (wgpu: "Format Rgba16Unorm has no WebGPU equivalent"). Red when the packer accepts it.
+#[test]
+fn a_png_with_16_bits_for_each_channel_is_refused() {
+    let dir = hud3_edited_dir("png_16_bit", &[]);
+    let mut deep = hud3_png(4, 4, 32);
+    deep[24] = 16;
+    fs::write(dir.join("assets/icon.png"), deep).unwrap();
+    refuse_hud3_dir(
+        "png_16_bit",
+        &dir,
+        "zeta/assets/main.ron: images[0].path: PNG has 16 bits for each channel; save it with 8 bits (the browser cannot show a 16 bit image)",
+    );
+    // The control: the same file with 8 bits packs.
+    let ok = hud3_edited_dir("png_8_bit", &[]);
+    fs::write(ok.join("assets/icon.png"), hud3_png(4, 4, 32)).unwrap();
+    assert_eq!(pack_stderr(&ok), (Some(0), String::new()));
 }
 
 #[test]

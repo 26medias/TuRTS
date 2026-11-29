@@ -1,7 +1,7 @@
 //! Placement reads only the committed replica and the accepted catalog.
 
 use crate::{content::ClientContent, replica::Replica};
-use turts_interaction::placement::{Facts, Recipe};
+use turts_interaction::placement::{Facts, Lay, Recipe};
 use turts_mod_api::{ContentId, Footprint};
 use turts_rules::placement::{BuildSource, Circle, Obstacle, ObstacleKind, Point, QueueFill};
 
@@ -34,6 +34,19 @@ pub(in crate::core_adapter) fn build(
         facts.recipes.insert(
             id.to_string(),
             Recipe {
+                lay: if output.conveyor.is_some() {
+                    Lay::Line {
+                        pitch: radius * 2.0,
+                    }
+                } else if output.inserter.is_some() {
+                    Lay::Facing
+                } else if let Some(extractor) = &output.extractor {
+                    Lay::Drill {
+                        reach: extractor.interaction_range,
+                    }
+                } else {
+                    Lay::Point
+                },
                 radius,
                 gap: placement.gap,
                 node_clearance: placement.node_clearance,

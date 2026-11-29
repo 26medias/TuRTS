@@ -59,6 +59,18 @@ impl VisibilityDef {
 #[serde(deny_unknown_fields)]
 pub struct VisionDef {
     pub radius: f32,
+    /// API 0.2.28 (G9): the unit surveys the buried geology of the ground around it, for its owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<SurveyDef>,
+}
+
+/// API 0.2.28 (G9): a ground survey. A unit that stands still for `duration_ms` reveals the buried
+/// columns within `radius` of itself to its owner's slot, and to no other slot.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SurveyDef {
+    pub radius: f32,
+    pub duration_ms: u64,
 }
 
 /// Validated map-local grid. The final row/column clips to `size`.

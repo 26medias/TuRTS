@@ -141,8 +141,9 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
   resolver. It is never the root of a match (`a library cannot be the root of a match`; QA0
   design rule LR7). A Game that declares a dependency is refused on the server path with
   `dependency <id> <requirement> is not provided` (design rule LR3) until the server serves
-  libraries at MP2 (K5). `ENGINE_API_VERSION` is 0.2.24 (`crates/turts_mod_api/src/lib.rs`) and `NET_PROTOCOL_VERSION` is 13
-  (`crates/turts_net_protocol/src/lib.rs`). `turts-pack` compiles the script files of `exports.scripts` (Rune, native only; API 0.2.19) and
+  libraries at MP2 (K5). `ENGINE_API_VERSION` is 0.2.30 (`crates/turts_mod_api/src/lib.rs`) and `NET_PROTOCOL_VERSION` is 15
+  (`crates/turts_net_protocol/src/lib.rs`; one number for the merged wire shape of lane E: lobby options, `RecordState::SupplyBlocked`,
+  status and owner-change records, the facing of a construction order and the survey view). `turts-pack` compiles the script files of `exports.scripts` (Rune, native only; API 0.2.19) and
   reports each error with the file and the line, exit 2; it runs nothing. It prints a warning (exit 0) for a `.ron` file that no
   `exports` list names and for an order or recipe that no HUD widget can show, and it refuses a bad HUD colour, a `Format` text with a wrong placeholder
   and an unknown bot controller factory. The version table
@@ -169,7 +170,8 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
     `match_outcomes` (a record for each slot), and `match_statistics` (`null` while the match runs; at the end the `MatchResult` record
     that the server sends to every client: the outcome and the statistics of each slot, and `duration_ticks`). `--economy-log` is large: about 1 GB for 86 seconds.
   - `--computer-slot SLOT`: the computer plays SLOT with the one public bot profile of the package. `--bot SLOT,PROFILE,SEED`:
-    a named profile and seed; repeat it for each slot.
+    a named profile and seed; repeat it for each slot. `--slot-option SLOT,OPTION,CHOICE` (API 0.2.27): the lobby choice of a slot, as
+    `match.ron` declares it; repeat it; `turts_client --solo` takes it too and passes it on.
   - `--script-log P`: test hook. One JSON line for each call of the package script (`init` or `on_events`): identity `Script`, tick,
     call, events and the operations that the call queued. The stats file also has `match_seed` and a `script` object (calls, faults,
     disabled, pending events, the newest errors, `replay_error`). A compile error in a script stops the start with the file and the line.

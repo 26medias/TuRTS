@@ -249,7 +249,10 @@ fn scene_with(
     enemy.health = Some(HealthDef { max: 100 });
     catalog.units.insert(enemy.id.clone(), enemy);
     let source = catalog.units.get_mut(&id("worker")).unwrap();
-    source.vision = Some(VisionDef { radius: 4.0 });
+    source.vision = Some(VisionDef {
+        radius: 4.0,
+        survey: None,
+    });
     source.health = Some(HealthDef { max: 100 });
     if armed {
         source.weapon = Some(ResolvedWeapon {
@@ -260,10 +263,10 @@ fn scene_with(
             cooldown_ms: 100,
             damage: 1,
             ammo: None,
-            targets: TargetFilter {
-                slots: turts_mod_api::SlotRelation::Enemy,
-            },
+            targets: TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
     }
     let (file, mut map) = archive.maps().unwrap().remove(0);
@@ -317,10 +320,10 @@ fn a_hostile_neutral_unit_fires_in_a_map_with_fog_and_a_passive_one_does_not() {
                 cooldown_ms: 100,
                 damage: 1,
                 ammo: None,
-                targets: TargetFilter {
-                    slots: turts_mod_api::SlotRelation::Enemy,
-                },
+                targets: TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
                 when_short: vec![],
+                on_hit: Vec::new(),
+                convert: None,
             });
             other.acquire = Some(AcquireDef {
                 range: 30.0,
@@ -488,7 +491,10 @@ fn final_source_death_keeps_authorized_shot_handles_and_last_seen_memory() {
     let mut app = scene_with(true, |catalog, map| {
         map.placements[0].pos = p(22.0, 8.0);
         let enemy = catalog.units.get_mut(&id("other")).unwrap();
-        enemy.vision = Some(VisionDef { radius: 40.0 });
+        enemy.vision = Some(VisionDef {
+            radius: 40.0,
+            survey: None,
+        });
         enemy.weapon = Some(ResolvedWeapon {
             damage_type: None,
             bonus: vec![],
@@ -497,10 +503,10 @@ fn final_source_death_keeps_authorized_shot_handles_and_last_seen_memory() {
             cooldown_ms: 100,
             damage: 200,
             ammo: None,
-            targets: TargetFilter {
-                slots: turts_mod_api::SlotRelation::Enemy,
-            },
+            targets: TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
     });
     run(&mut app, 1);
@@ -618,6 +624,7 @@ fn an_unfinished_site_contributes_sight_only_after_actual_completion() {
         catalog.production.insert(
             id("build_watch"),
             ResolvedProduction {
+                requires: Vec::new(),
                 id: id("build_watch"),
                 name: "Watch".into(),
                 output_unit: id("watch"),
@@ -710,7 +717,10 @@ fn autonomous_extraction_waits_for_permitted_node_knowledge() {
             per_second: 20,
             interaction_range: 3.0,
         });
-        catalog.units.get_mut(&id("other")).unwrap().vision = Some(VisionDef { radius: 4.0 });
+        catalog.units.get_mut(&id("other")).unwrap().vision = Some(VisionDef {
+            radius: 4.0,
+            survey: None,
+        });
         map.placements[1].owner_slot = 0;
         map.nodes.push(turts_mod_api::NodePlacement {
             node: "cedar:grove".into(),
@@ -1168,9 +1178,7 @@ fn repair_scene(automatic: bool, target: WorldPos) -> bevy_app::App {
             rate_per_second: 20,
             reach: 40.0,
             cost: vec![],
-            targets: TargetFilter {
-                slots: turts_mod_api::SlotRelation::Any,
-            },
+            targets: TargetFilter::new(turts_mod_api::SlotRelation::Any),
             classes: vec![],
             auto_range: automatic.then_some(40.0),
         });

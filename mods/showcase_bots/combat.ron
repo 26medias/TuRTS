@@ -1,0 +1,9 @@
+(
+    damage_types: ["pierce", "lance"], armour_classes: ["body", "mounted", "structure"], minimum: 1,
+    cells: [
+        (damage: "showcase_bots:pierce", armour: "showcase_bots:mounted", ratio: (numerator: 1, denominator: 2)),
+        (damage: "showcase_bots:pierce", armour: "showcase_bots:structure", ratio: (numerator: 1, denominator: 2)),
+        (damage: "showcase_bots:lance", armour: "showcase_bots:mounted", ratio: (numerator: 3, denominator: 1)),
+        (damage: "showcase_bots:lance", armour: "showcase_bots:structure", ratio: (numerator: 1, denominator: 2)),
+    ],
+)

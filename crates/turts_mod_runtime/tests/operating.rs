@@ -93,15 +93,15 @@ impl Fixture {
             cooldown_ms: 1000,
             damage: 10,
             ammo: None,
-            targets: TargetFilter {
-                slots: SlotRelation::Enemy,
-            },
+            targets: TargetFilter::new(SlotRelation::Enemy),
             damage_type: None,
             bonus: Vec::new(),
             when_short: vec![WhenShort {
                 resource: "cedar:power".into(),
                 effect: ShortEffect::Disable,
             }],
+            convert: None,
+            on_hit: Vec::new(),
         });
         let mut relay = depot.clone();
         relay.id = "relay".into();
@@ -335,7 +335,7 @@ fn operating_capability_effects_refuse_invalid_rates_and_unsupported_combination
                 denominator: 2,
             }),
         ),
-        ("producer", ShortEffect::BlockStart),
+        ("constructor", ShortEffect::BlockStart),
         ("weapon", ShortEffect::BlockStart),
         (
             "producer",

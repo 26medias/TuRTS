@@ -236,6 +236,8 @@ fn installed_logger_tracks_real_failed_then_appended_move_to_completion() {
         .register_unit_type(
             &package,
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_foundation: None,
                 terrain_tools: Vec::new(),
@@ -243,7 +245,7 @@ fn installed_logger_tracks_real_failed_then_appended_move_to_completion() {
                 vision: None,
                 id: "walker".into(),
                 name: "walker".into(),
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -268,6 +270,7 @@ fn installed_logger_tracks_real_failed_then_appended_move_to_completion() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )
         .unwrap();

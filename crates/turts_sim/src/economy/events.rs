@@ -73,6 +73,13 @@ pub enum EconomyEventKind {
         balance: ContentId,
         credited: u64,
     },
+    /// API 0.2.25 (G13): one payment of the upkeep of a group (`units` units of type `unit`).
+    UpkeepPaid {
+        unit: ContentId,
+        resource: ContentId,
+        units: u32,
+        amount: u64,
+    },
     ProductionQueued {
         producer: u32,
         job: u64,
@@ -123,6 +130,27 @@ pub enum EconomyEventKind {
     EnabledChanged {
         unit: u32,
         enabled: bool,
+    },
+    /// API 0.2.26 (status effects): a hit put `effect` on `target`; the effect lasts to the tick
+    /// `until_tick` (the last tick). The owner slot of the event is the owner of the weapon.
+    StatusApplied {
+        target: u32,
+        effect: turts_mod_api::StatusEffect,
+        until_tick: u32,
+    },
+    /// API 0.2.26 (fields): a field gave `amount` health to `unit`.
+    FieldRepaired {
+        unit: u32,
+        amount: u64,
+    },
+    /// API 0.2.26 (take control): a weapon with `convert` finished its channel and `unit` changed
+    /// its owner from `from` to `to`. `by` is the unit of the weapon. The owner slot of the event
+    /// is `from`.
+    UnitConverted {
+        unit: u32,
+        from: u8,
+        to: u8,
+        by: u32,
     },
     /// A game operation (`gameops`) credited a slot balance. The audit replays it
     /// (`turts_audit/src/script.rs`). The owner slot of the event is the slot.
@@ -215,6 +243,9 @@ pub enum RecordStateRow {
     WaitingForFunds(ContentId),
     OutputBlocked,
     Held,
+    /// G3 (API 0.2.25): the next job waits because a `BlockStart` rule of this supply resource
+    /// stops it ("Not enough food").
+    SupplyBlocked(ContentId),
 }
 
 /// One rate record of a site or a production job (design 6.8). `unit` is the site, or the
@@ -313,6 +344,9 @@ pub struct CommittedTick {
     pub supply: Vec<SupplyRow>,
     /// The effects of this tick. Empty in lane 0 (`L-FX-WIRE`).
     pub effects: Vec<EffectRow>,
+    /// Protocol 14: the units that changed their owner in this tick, with the new owner slot, in
+    /// the order of the changes (a conversion or the script operation `change_owner`).
+    pub owner_changes: Vec<(u32, u8)>,
 }
 
 pub fn committed_tick(world: &bevy_ecs::world::World) -> &CommittedTick {
@@ -340,6 +374,11 @@ impl Default for NextEventOrdinal {
 
 #[derive(Resource, Debug, Clone, Default, PartialEq)]
 pub struct SpawnedThisTick(pub Vec<UnitState>);
+
+/// The units that changed their owner in this tick, with the new owner slot (protocol 14). The
+/// publish step of the tick takes it.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnerChangesThisTick(pub Vec<(u32, u8)>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopReason {

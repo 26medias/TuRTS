@@ -4,7 +4,7 @@ use super::*;
 use turts_mod_runtime::{archive::PackageArchive, pack::pack_dir};
 use turts_sim::{SlotId, Slots};
 
-fn archive_lockfile_hash(archive: &PackageArchive) -> String {
+pub(super) fn archive_lockfile_hash(archive: &PackageArchive) -> String {
     let package_file = format!("{}-{}.tar", archive.manifest.id, archive.manifest.version);
     let bytes = turts_mod_runtime::lock::write_lockfile(&turts_mod_api::Lockfile {
         packages: vec![
@@ -160,7 +160,7 @@ fn live_archive_edited(
     live_archive_seeded(archive, profile, 42, edit)
 }
 /// Like `live_archive_edited`, with the seed of the bot.
-fn live_archive_seeded(
+pub(super) fn live_archive_seeded(
     archive: &PackageArchive,
     profile: &str,
     seed: u64,
@@ -875,7 +875,7 @@ fn holdfast_idle_player(search_starts: bool) -> App {
 
 /// Every unit row that the bot can read must lie in its own sight. The reach is the largest sight
 /// radius of an own unit, plus two cells for the grid. A unit of the player 92 units away fails it.
-fn assert_no_hidden_unit_in_observation(app: &App, tick: u32) {
+pub(super) fn assert_no_hidden_unit_in_observation(app: &App, tick: u32) {
     let host = app.world().resource::<BotHost>();
     let Some(lease) = host.bots[0].lease.as_ref() else {
         return;

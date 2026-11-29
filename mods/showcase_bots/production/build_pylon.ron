@@ -1,0 +1,1 @@
+(id: "build_pylon", name: "Pylon", output_unit: "showcase_bots:pylon", duration_ms: 8000, costs: [(resource: "showcase_bots:metal", amount: 30, source: SlotBalance)], payment: ChargeOnQueue, cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)))

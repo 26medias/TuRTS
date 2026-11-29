@@ -108,7 +108,10 @@ fn unit_sight_is_resolved_without_inventing_other_capabilities() {
     .unwrap();
     for radius in [1.0, f32::MAX] {
         let mut unit = unit.clone();
-        unit.vision = Some(VisionDef { radius });
+        unit.vision = Some(VisionDef {
+            radius,
+            survey: None,
+        });
         let catalog = validate_content(
             &origin(),
             vec![],
@@ -121,12 +124,21 @@ fn unit_sight_is_resolved_without_inventing_other_capabilities() {
         )
         .unwrap();
         let resolved = catalog.units.values().next().unwrap();
-        assert_eq!(resolved.vision, Some(VisionDef { radius }));
+        assert_eq!(
+            resolved.vision,
+            Some(VisionDef {
+                radius,
+                survey: None
+            })
+        );
         assert!(resolved.health.is_none() && resolved.movement.is_none());
     }
     for radius in [0.0, -1.0, f32::NAN, f32::INFINITY] {
         let mut unit = unit.clone();
-        unit.vision = Some(VisionDef { radius });
+        unit.vision = Some(VisionDef {
+            radius,
+            survey: None,
+        });
         let error = validate_content(
             &origin(),
             vec![],

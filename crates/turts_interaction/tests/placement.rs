@@ -19,6 +19,7 @@ fn world() -> TestWorld {
     world.placement.recipes.insert(
         "forge:tower_recipe".into(),
         Recipe {
+            lay: Default::default(),
             radius: 1.0,
             gap: 1.0,
             node_clearance: 1.0,
@@ -103,6 +104,7 @@ fn preview_and_placement_use_the_same_point_and_do_not_change_selection() {
     let OrderTarget::ContentAtPoint {
         content,
         point: sent_point,
+        ..
     } = &orders[0].target
     else {
         panic!("construction lost its target");

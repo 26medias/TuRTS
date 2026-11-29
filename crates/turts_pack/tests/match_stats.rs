@@ -194,6 +194,7 @@ fn the_counters_after_a_scripted_sequence_equal_the_hand_count() {
         OrderTargetSim::ContentAtPoint {
             content: turts_mod_api::ContentId::parse("holdfast:build_tower").unwrap(),
             point: turts_sim::Vec2::new(8.0, 48.0),
+            facing: None,
         },
     );
     assign_gather(app.world_mut(), SlotId(0), villager, tree.id).expect("the gather order");

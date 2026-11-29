@@ -407,6 +407,8 @@ struct WriteSet {
     extractors: BTreeMap<u32, Option<ExtractorState>>,
     weapons: BTreeMap<u32, Option<WeaponState>>,
     healths: BTreeMap<u32, Option<u64>>,
+    /// API 0.2.26: the status effects of units that a hit changed.
+    statuses: BTreeMap<u32, super::status::StatusSet>,
     orders: BTreeMap<u32, Option<crate::economy::GatherOrder>>,
     research: BTreeMap<(u8, ContentId), Option<()>>,
     disabled: BTreeMap<u32, Option<()>>,
@@ -1377,6 +1379,10 @@ impl Transaction<'_> {
             if order_capable {
                 crate::orders::writer::insert_default_unit_orders(&mut entity);
             }
+            // API 0.2.28 (G7): a site that a player turned keeps its side (belt piece, arm).
+            if let Some(facing) = spawn.state.facing {
+                entity.insert(crate::world::UnitFacing(facing));
+            }
             if let Some(inventory) = spawn.inventory {
                 world
                     .resource_mut::<EconomyLedger>()
@@ -1414,6 +1420,8 @@ impl Transaction<'_> {
         }
         for removal in writes.removed {
             super::repair::remove_unit(world, removal.unit);
+            super::status::remove_unit(world, removal.unit);
+            super::convert::forget_channel(world, removal.unit);
             crate::terrain::work::order_changed(world, removal.unit);
             crate::terrain::cargo::order_changed(world, removal.unit);
             if let Some(mut identities) =
@@ -3235,6 +3243,8 @@ mod operating_transaction_tests {
 
     fn fixture() -> (bevy_app::App, ResolvedUnit) {
         let definition = ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -3282,6 +3292,7 @@ mod operating_transaction_tests {
                 amount: 7,
                 period_ms: 500,
             }),
+            field: None,
         };
         let resources = [
             (
@@ -3688,12 +3699,12 @@ mod operating_transaction_tests {
             cooldown_ms: 1000,
             damage: 100,
             ammo: None,
-            targets: turts_mod_api::TargetFilter {
-                slots: turts_mod_api::SlotRelation::Enemy,
-            },
+            targets: turts_mod_api::TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
             damage_type: None,
             bonus: Vec::new(),
             when_short: Vec::new(),
+            convert: None,
+            on_hit: Vec::new(),
         });
         world
             .resource_mut::<InstalledCatalog>()

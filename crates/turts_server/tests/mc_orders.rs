@@ -73,6 +73,8 @@ fn audit_catalog() -> ContentCatalog {
             let content_id = ContentId::parse(id).unwrap();
             let shooter = id == "audit:shooter";
             let unit = ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_foundation: None,
                 terrain_tools: Vec::new(),
@@ -92,7 +94,7 @@ fn audit_catalog() -> ContentCatalog {
                 id: content_id.clone(),
                 name: id.into(),
                 footprint: Footprint::Circle { radius: 0.25 },
-                movement: shooter.then_some(MovementDef { speed: 10.0 }),
+                movement: shooter.then_some(MovementDef::ground(10.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -114,14 +116,15 @@ fn audit_catalog() -> ContentCatalog {
                     cooldown_ms: 0,
                     damage: 1,
                     ammo: None,
-                    targets: TargetFilter {
-                        slots: SlotRelation::Other,
-                    },
+                    targets: TargetFilter::new(SlotRelation::Other),
+                    convert: None,
+                    on_hit: Vec::new(),
                 }),
                 removal: Some(RemovalDef {
                     by_command: true,
                     contents: turts_mod_api::ContentsPolicy::Destroy,
                 }),
+                field: None,
             };
             (content_id, unit)
         })

@@ -48,6 +48,8 @@ pub struct PresentationContent {
     pub effect_visuals: BTreeMap<String, turts_mod_api::VisualEffectRefs>,
     pub models: BTreeMap<String, std::sync::Arc<[u8]>>,
     pub model_visuals: BTreeMap<String, turts_mod_api::ModelDef>,
+    /// API 0.2.28: the work prop, the site look and the wreck of each unit, by qualified id.
+    pub props: BTreeMap<String, UnitProps>,
     pub model_bounds: BTreeMap<String, ([f32; 3], [f32; 3])>,
     pub ground: Option<turts_mod_api::GroundDef>,
     /// Selected map needs the ground shader's authoritative visibility mask.
@@ -64,6 +66,14 @@ pub struct PresentationContent {
     pub music: BTreeMap<String, std::sync::Arc<[u8]>>,
     pub cursor_assets: BTreeMap<String, (String, (u16, u16))>,
     pub cursors: BTreeMap<String, (String, (u16, u16))>,
+}
+
+/// The props of one visual (API 0.2.28): client presentation only.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UnitProps {
+    pub work_prop: Option<turts_mod_api::WorkPropDef>,
+    pub site: Option<turts_mod_api::SiteLookDef>,
+    pub wreck: Option<turts_mod_api::WreckDef>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -165,14 +175,9 @@ pub fn build_acquired_with_root(
     let presentation = presentation_from_archives(archives, verified_root_mod.as_ref())?;
     for (id, model) in &presentation.model_visuals {
         if let Some((min, max)) = presentation.model_bounds.get(&model.asset) {
-            content.model_pick_shapes.insert(
-                id.clone(),
-                Shape::Cuboid {
-                    x: 2.0 * min[0].abs().max(max[0].abs()) * model.scale,
-                    y: 2.0 * min[2].abs().max(max[2].abs()) * model.scale,
-                    z: max[1] * model.scale,
-                },
-            );
+            content
+                .model_pick_shapes
+                .insert(id.clone(), model_pick_shape(model, min, max));
         }
     }
     let visuals = content.shapes.clone();
@@ -204,6 +209,24 @@ pub fn build_acquired_with_root(
     })
 }
 
+/// The box that a click on a model hits: the horizontal extent after the turn (`yaw_deg`) and the
+/// top of the model above the ground (`lift` included). API 0.2.30 moved the model; the old box
+/// assumed that the model stands on its own origin.
+pub(crate) fn model_pick_shape(
+    model: &turts_mod_api::ModelDef,
+    min: &[f32; 3],
+    max: &[f32; 3],
+) -> Shape {
+    let half_x = min[0].abs().max(max[0].abs()) * model.scale;
+    let half_z = min[2].abs().max(max[2].abs()) * model.scale;
+    let (sin, cos) = model.yaw_deg.to_radians().sin_cos();
+    Shape::Cuboid {
+        x: 2.0 * (cos.abs() * half_x + sin.abs() * half_z),
+        y: 2.0 * (sin.abs() * half_x + cos.abs() * half_z),
+        z: max[1] * model.scale + model.lift,
+    }
+}
+
 fn presentation_from_archives(
     archives: &[PackageArchive],
     root: Option<&VerifiedRootMod>,
@@ -221,6 +244,16 @@ fn presentation_from_archives(
             let target = match visual.target {
                 turts_mod_api::VisualTarget::Unit(id) | turts_mod_api::VisualTarget::Node(id) => id,
             };
+            if visual.work_prop.is_some() || visual.site.is_some() || visual.wreck.is_some() {
+                presentation.props.insert(
+                    target.clone(),
+                    UnitProps {
+                        work_prop: visual.work_prop.clone(),
+                        site: visual.site.clone(),
+                        wreck: visual.wreck.clone(),
+                    },
+                );
+            }
             if let Some(model) = visual.model {
                 presentation.model_visuals.insert(target.clone(), model);
             }
@@ -440,6 +473,29 @@ mod presentation_tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use turts_mod_runtime::pack::pack_dir;
+
+    /// API 0.2.30. Red when a click box ignores `lift` (the box would be 3 m too low for a centred
+    /// model) or ignores `yaw_deg` (the long side of a tank that is turned 90 degrees would stay on X).
+    #[test]
+    fn the_click_box_of_a_model_follows_its_yaw_and_lift() {
+        let mut model: turts_mod_api::ModelDef =
+            ron::from_str(r#"(asset: "p:tank", scale: 6.0, yaw_deg: -90.0, lift: 1.8)"#).unwrap();
+        let (min, max) = ([-0.5, -0.3, -0.25], [0.5, 0.3, 0.25]);
+        let Shape::Cuboid { x, y, z } = model_pick_shape(&model, &min, &max) else {
+            panic!("a box");
+        };
+        assert!(
+            (x - 3.0).abs() < 1e-4 && (y - 6.0).abs() < 1e-4,
+            "turned: {x} {y}"
+        );
+        assert!((z - 3.6).abs() < 1e-4, "top of the model: {z}");
+        model.yaw_deg = 0.0;
+        model.lift = 0.0;
+        let Shape::Cuboid { x, y, z } = model_pick_shape(&model, &min, &max) else {
+            panic!("a box");
+        };
+        assert!((x - 6.0).abs() < 1e-4 && (y - 3.0).abs() < 1e-4 && (z - 1.8).abs() < 1e-4);
+    }
 
     #[test]
     fn accepted_payloads_survive_owner_drop_and_metadata_clones_share_bytes_only() {

@@ -386,6 +386,8 @@ fn dynamic_list_values_refresh_without_replacing_button_entities() {
     content.catalog.units.insert(
         id.clone(),
         turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -418,6 +420,7 @@ fn dynamic_list_values_refresh_without_replacing_button_entities() {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         },
     );
     let initial_content = content.clone();
@@ -689,6 +692,8 @@ fn grid_item_tooltips_inherit_context_and_template_tooltips_override_it() {
     content.catalog.units.insert(
         worker_id.clone(),
         turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -707,7 +712,7 @@ fn grid_item_tooltips_inherit_context_and_template_tooltips_override_it() {
             id: worker_id.clone(),
             name: "Worker".into(),
             footprint: turts_mod_api::Footprint::Circle { radius: 1.0 },
-            movement: Some(turts_mod_api::MovementDef { speed: 2.0 }),
+            movement: Some(turts_mod_api::MovementDef::ground(2.0)),
             inventory: None,
             gatherer: None,
             drop_off: None,
@@ -721,6 +726,7 @@ fn grid_item_tooltips_inherit_context_and_template_tooltips_override_it() {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         },
     );
     let move_id = turts_mod_api::ContentId::parse("test:move").unwrap();
@@ -3378,6 +3384,7 @@ fn the_hint_line_follows_the_steps_of_the_holdfast_list_and_goes_away_with_the_l
             OrderTarget::ContentAtPoint {
                 content: "holdfast:build_barracks".into(),
                 point: Pos { x: 9.0, y: 9.0 },
+                facing: None,
             },
         ),
     );

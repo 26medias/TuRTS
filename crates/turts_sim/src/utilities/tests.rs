@@ -16,6 +16,8 @@ pub(super) fn cid(local: &str) -> ContentId {
 
 pub(super) fn unit_def(local: &str) -> ResolvedUnit {
     ResolvedUnit {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -47,6 +49,7 @@ pub(super) fn unit_def(local: &str) -> ResolvedUnit {
         income: None,
         armour: None,
         acquire: None,
+        field: None,
     }
 }
 
@@ -66,6 +69,8 @@ pub(super) struct Opts {
     pub(super) consume: u64,
     pub(super) with_enemy: bool,
     pub(super) size: u32,
+    /// G8: the join radius of the power line type.
+    pub(super) auto_join: Option<f32>,
 }
 
 impl Opts {
@@ -83,13 +88,14 @@ impl Opts {
             consume: 6,
             with_enemy: false,
             size: SIZE,
+            auto_join: None,
         }
     }
 }
 
 pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
     let mut builder = unit_def("builder");
-    builder.movement = Some(MovementDef { speed: 2.0 });
+    builder.movement = Some(MovementDef::ground(2.0));
     builder.terrain_tools = vec![cid("dig"), cid("fill")];
     builder.terrain_cargo = Some(TerrainCargoDef {
         unload_per_second: 20,
@@ -129,13 +135,13 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
         cooldown_ms: 50,
         damage: 1,
         ammo: None,
-        targets: TargetFilter {
-            slots: SlotRelation::Other,
-        },
+        targets: TargetFilter::new(SlotRelation::Other),
         when_short: vec![WhenShort {
             resource: "t:power".into(),
             effect: ShortEffect::Disable,
         }],
+        convert: None,
+        on_hit: Vec::new(),
     });
     let mut enemy = unit_def("enemy");
     enemy.weapon = Some(ResolvedWeapon {
@@ -146,16 +152,19 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
         cooldown_ms: 50,
         damage: 100,
         ammo: None,
-        targets: TargetFilter {
-            slots: SlotRelation::Other,
-        },
+        targets: TargetFilter::new(SlotRelation::Other),
         when_short: vec![],
+        convert: None,
+        on_hit: Vec::new(),
     });
     let mut units = vec![builder, generator, workshop, enemy];
     if opts.vision {
         for unit in &mut units {
             if unit.id == cid("builder") {
-                unit.vision = Some(VisionDef { radius: 3.0 });
+                unit.vision = Some(VisionDef {
+                    radius: 3.0,
+                    survey: None,
+                });
             }
         }
     }
@@ -201,6 +210,7 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
         },
     };
     let line = ResolvedUtility {
+        auto_join: opts.auto_join,
         id: cid("power_line"),
         name: "Power line".into(),
         carries: cid("power"),
@@ -222,6 +232,7 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
         appearance: appearance.clone(),
     };
     let pipe = ResolvedUtility {
+        auto_join: None,
         id: cid("pipe"),
         name: "Pipe".into(),
         carries: cid("flow"),
@@ -288,6 +299,7 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
                 },
             ],
             placed_removal: TerrainPlacedRemoval::NoYield,
+            survey_marker: None,
         },
     );
     for (name, operation) in [
@@ -1888,4 +1900,66 @@ fn ut4_a_split_route_to_an_end_of_the_same_segment_is_a_duplicate_pair() {
     // A split joined to a different junction is a new connection.
     yard.ok_route(split(2, 7.0, 5.0), UtilityEndpoint::Node(1));
     assert_eq!(yard.credits(0), credits - 1);
+}
+
+/// G8 (API 0.2.25). Ports of one owner inside the join radius are one network with no route, in a
+/// chain; a port outside the radius is alone; a port of another owner never joins. Without
+/// `auto_join` every unit is alone (the control). Red when the join is missing: the first assert
+/// finds 4 networks for slot 0 where 2 are expected.
+#[test]
+fn g8_ports_inside_the_radius_join_with_no_route() {
+    let build = |auto_join: Option<f32>| {
+        let mut opts = Opts::new(UtilityExposure::Disconnect);
+        opts.auto_join = auto_join;
+        opts.size = 24;
+        opts.units = vec![
+            ("builder", 0, 8.0, 8.0),
+            ("builder", 1, 8.0, 15.0),
+            ("generator", 0, 2.0, 8.0),
+            ("workshop", 0, 6.0, 8.0),
+            ("workshop", 0, 10.0, 8.0),
+            ("workshop", 0, 16.0, 8.0),
+            // Another owner, close to the units of slot 0: it never joins them.
+            ("generator", 1, 6.0, 10.0),
+        ];
+        let mut yard = Yard::build(opts);
+        yard.ticks(3);
+        yard
+    };
+    let mut joined = build(Some(5.0));
+    let rows = normalized(&mut joined);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let chain = rows.iter().find(|row| row.0.len() == 3).expect("the chain");
+    assert_eq!(
+        (chain.1, chain.2, chain.3),
+        (10, 12, true),
+        "one generator, two workshops"
+    );
+    let alone = rows
+        .iter()
+        .find(|row| row.0.len() == 1)
+        .expect("the far workshop");
+    assert_eq!((alone.1, alone.2, alone.3), (0, 6, true));
+    // The control: no `auto_join`, four networks.
+    let mut plain = build(None);
+    assert_eq!(normalized(&mut plain).len(), 4);
+    // The same radius, the units in the other order: the same networks (no unit id decides).
+    let mut reversed = {
+        let mut opts = Opts::new(UtilityExposure::Disconnect);
+        opts.auto_join = Some(5.0);
+        opts.size = 24;
+        opts.units = vec![
+            ("generator", 1, 6.0, 10.0),
+            ("workshop", 0, 16.0, 8.0),
+            ("workshop", 0, 10.0, 8.0),
+            ("workshop", 0, 6.0, 8.0),
+            ("generator", 0, 2.0, 8.0),
+            ("builder", 1, 8.0, 15.0),
+            ("builder", 0, 8.0, 8.0),
+        ];
+        let mut yard = Yard::build(opts);
+        yard.ticks(3);
+        yard
+    };
+    assert_eq!(normalized(&mut reversed), rows);
 }

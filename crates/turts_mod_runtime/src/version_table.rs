@@ -121,6 +121,21 @@ fn is_library(manifest: &Manifest, _: &ParsedMcContent) -> bool {
     manifest.kind == turts_mod_api::PackageKind::Library
 }
 
+/// VAR: a bot recipe of the kind `Research`, or the bot goal `Research` (API 0.2.29).
+fn bot_research(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.bot_features.research
+}
+
+/// VAR: a `Gather` goal with a worker target (API 0.2.29).
+fn bot_gather_workers(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.bot_features.gather_workers
+}
+
+/// VAR: an `EnsureSupply` goal that counts the work in progress (API 0.2.29).
+fn bot_supply_pending(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.bot_features.supply_pending
+}
+
 /// COMBO: a unit with a weapon and movement.
 fn mobile_weapon_present(_: &Manifest, content: &ParsedMcContent) -> bool {
     content.mobile_weapon_present
@@ -199,6 +214,35 @@ fn gather_milli(_: &Manifest, content: &ParsedMcContent) -> bool {
             .is_some_and(|gatherer| gatherer.gather_per_second_milli.is_some())
     })
 }
+/// API 0.2.28 (G7): a constructor builds a drill, an arm or a belt piece. The packer refused it
+/// before. The recipe names the output unit, so the row reads the unit that the recipe makes.
+fn constructor_builds_logistics(_: &Manifest, content: &ParsedMcContent) -> bool {
+    let local = |reference: &str| reference.rsplit(':').next().unwrap_or(reference).to_owned();
+    content.units.iter().any(|(_, builder)| {
+        builder.constructor.as_ref().is_some_and(|constructor| {
+            constructor.buildings.iter().any(|recipe| {
+                let recipe = local(recipe);
+                content.production.iter().any(|(_, production)| {
+                    production.id == recipe
+                        && content.units.iter().any(|(_, output)| {
+                            output.id == local(&production.output_unit)
+                                && (output.extractor.is_some()
+                                    || output.inserter.is_some()
+                                    || output.conveyor.is_some())
+                        })
+                })
+            })
+        })
+    })
+}
+/// API 0.2.28 (G7): a unit with `placement.gap: 0.0` (a packed unit). The packer refused any gap
+/// below the least gap before.
+fn packed_placement(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content
+        .units
+        .iter()
+        .any(|(_, unit)| unit.placement.is_some_and(|placement| placement.gap == 0.0))
+}
 fn armour_modifier(_: &Manifest, content: &ParsedMcContent) -> bool {
     content.technologies.iter().any(|(_, technology)| {
         technology
@@ -261,6 +305,14 @@ const fn variant_0_2_24(name: &'static str) -> VersionTableRow {
     }
 }
 
+const fn variant_0_2_25(name: &'static str) -> VersionTableRow {
+    VersionTableRow {
+        name,
+        detect: Detect::Variant(name),
+        since_api: "0.2.25",
+    }
+}
+
 const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
     VersionTableRow {
         name,
@@ -273,6 +325,67 @@ const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
 /// detection kind that its design row names, and nowhere else. The order is the order of the
 /// first refusal when one package has several problems.
 pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
+    // API 0.2.29: the stall breaker and the retreat of a squad rule (plain fields: RAW rows).
+    raw(
+        "knowledge.squads.patience_secs",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "squads", "patience_secs"],
+    ),
+    raw(
+        "knowledge.squads.patience_min_units",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "squads", "patience_min_units"],
+    ),
+    raw(
+        "knowledge.squads.retreat",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "squads", "retreat"],
+    ),
+    // API 0.2.29: counter rules of a bot profile (a plain field: a RAW row).
+    raw(
+        "knowledge.counters",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "counters"],
+    ),
+    // API 0.2.29: placement rules and goal conditions of a bot profile (plain fields: RAW rows).
+    raw(
+        "knowledge.recipes.placement",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "recipes", "placement"],
+    ),
+    raw(
+        "knowledge.opening.when",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "opening", "when"],
+    ),
+    raw(
+        "knowledge.recovery.when",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "recovery", "when"],
+    ),
+    VersionTableRow {
+        name: "bot goal Gather workers",
+        detect: Detect::Parsed(bot_gather_workers),
+        since_api: "0.2.29",
+    },
+    VersionTableRow {
+        name: "bot goal EnsureSupply include_pending",
+        detect: Detect::Parsed(bot_supply_pending),
+        since_api: "0.2.29",
+    },
+    // API 0.2.29: the computer researches (a recipe kind and a goal of a bot profile).
+    VersionTableRow {
+        name: "bot recipe kind Research",
+        detect: Detect::Parsed(bot_research),
+        since_api: "0.2.29",
+    },
     // API 0.2.21: the lifetimes of a notice line and of an alert row.
     raw(
         "notice_secs",
@@ -326,6 +439,25 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     variant_0_2_24("Predicate::SlotAway"),
     variant_0_2_24("StatField::StructuresDestroyed"),
     variant_0_2_24("StatField::Spent"),
+    // API 0.2.25 (lane E economy): G3 a producer that does not start a job while short.
+    variant_0_2_25("ShortEffect::BlockStart"),
+    // G8: ports of one owner inside a radius join one network with no route.
+    raw(
+        "utilities.auto_join",
+        "0.2.25",
+        RawGroup::Utilities,
+        &["auto_join"],
+    ),
+    // G13: the upkeep of a unit. G15: a unit that needs a source in range.
+    raw("upkeep", "0.2.25", RawGroup::Units, &["upkeep"]),
+    raw("powered_by", "0.2.25", RawGroup::Units, &["powered_by"]),
+    // G11: a recipe that needs a unit or a technology.
+    raw(
+        "production.requires",
+        "0.2.25",
+        RawGroup::Production,
+        &["requires"],
+    ),
     raw(
         "exports.utilities",
         "0.2.18",
@@ -1075,10 +1207,138 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Maps,
         &["placements", "facing"],
     ),
+    // API 0.2.26: combat mechanisms (flight, status effects, take control, fields).
+    raw(
+        "movement.layer",
+        "0.2.26",
+        RawGroup::Units,
+        &["movement", "layer"],
+    ),
+    raw(
+        "weapon.targets.layers",
+        "0.2.26",
+        RawGroup::Units,
+        &["weapon", "targets", "layers"],
+    ),
+    raw(
+        "weapon.on_hit",
+        "0.2.26",
+        RawGroup::Units,
+        &["weapon", "on_hit"],
+    ),
+    raw(
+        "weapon.convert",
+        "0.2.26",
+        RawGroup::Units,
+        &["weapon", "convert"],
+    ),
+    raw("field", "0.2.26", RawGroup::Units, &["field"]),
     // API 0.2.22: the title of a package, in the manifest. It is the last row on purpose: the
     // order is the order of the first refusal, and a package that writes a `title` below 0.2.22
     // and also uses an older feature is refused for the older feature first, as before.
     raw("title", "0.2.22", RawGroup::Manifest, &["title"]),
+    // API 0.2.28 (G16 and the site and wreck looks): client-only props of a visual.
+    raw(
+        "visual.work_prop",
+        "0.2.28",
+        RawGroup::Visuals,
+        &["work_prop"],
+    ),
+    raw("visual.site", "0.2.28", RawGroup::Visuals, &["site"]),
+    raw("visual.wreck", "0.2.28", RawGroup::Visuals, &["wreck"]),
+    // API 0.2.28 (G9): a ground survey (`vision.survey`) and the marker of a surveyed deposit.
+    raw(
+        "vision.survey",
+        "0.2.28",
+        RawGroup::Units,
+        &["vision", "survey"],
+    ),
+    raw(
+        "terrain material survey_marker",
+        "0.2.28",
+        RawGroup::TerrainMaterials,
+        &["survey_marker"],
+    ),
+    // API 0.2.28 (G7): the engine action that turns an arm or a belt piece before it is placed.
+    VersionTableRow {
+        name: "engine action rotate",
+        detect: Detect::Variant("engine action rotate"),
+        since_api: "0.2.28",
+    },
+    // API 0.2.28 (G7): a packed unit (`placement.gap: 0.0`).
+    VersionTableRow {
+        name: "placement.gap: 0.0",
+        detect: Detect::Parsed(packed_placement),
+        since_api: "0.2.28",
+    },
+    // API 0.2.28 (G7): a constructor that builds a drill, an arm or a belt piece.
+    VersionTableRow {
+        name: "constructor builds a drill, an arm or a belt",
+        detect: Detect::Parsed(constructor_builds_logistics),
+        since_api: "0.2.28",
+    },
+    // API 0.2.30: the placement of a model (yaw and lift), the models fixed to bones, the part of a
+    // clip that plays, and the owner marker on the ground. Last on purpose, as the title row.
+    raw(
+        "model.yaw_deg",
+        "0.2.30",
+        RawGroup::Visuals,
+        &["model", "yaw_deg"],
+    ),
+    raw(
+        "model.lift",
+        "0.2.30",
+        RawGroup::Visuals,
+        &["model", "lift"],
+    ),
+    raw(
+        "model.attachments",
+        "0.2.30",
+        RawGroup::Visuals,
+        &["model", "attachments"],
+    ),
+    raw(
+        "model.animations.idle.range",
+        "0.2.30",
+        RawGroup::Visuals,
+        &["model", "animations", "idle", "range"],
+    ),
+    raw(
+        "model.animations.move.range",
+        "0.2.30",
+        RawGroup::Visuals,
+        &["model", "animations", "move", "range"],
+    ),
+    raw(
+        "model.animations.attack.range",
+        "0.2.30",
+        RawGroup::Visuals,
+        &["model", "animations", "attack", "range"],
+    ),
+    raw(
+        "model.animations.death.range",
+        "0.2.30",
+        RawGroup::Visuals,
+        &["model", "animations", "death", "range"],
+    ),
+    raw(
+        "model.animations.work.range",
+        "0.2.30",
+        RawGroup::Visuals,
+        &["model", "animations", "work", "range"],
+    ),
+    raw(
+        "model.animations.hit.range",
+        "0.2.30",
+        RawGroup::Visuals,
+        &["model", "animations", "hit", "range"],
+    ),
+    raw(
+        "world.owner_marker",
+        "0.2.30",
+        RawGroup::Interface,
+        &["world", "owner_marker"],
+    ),
 ];
 
 impl Detect {
@@ -1480,6 +1740,37 @@ mod tests {
         check_version_table(&manifest, None, &raw, single).unwrap();
     }
 
+    /// Red when a row of API 0.2.26 is missing or has an older `since_api`: a package that writes
+    /// flight, a status effect, a conversion or a field would load under `^0.2.24`, and an engine
+    /// of that API would refuse it with an unknown-field error and no hint.
+    #[test]
+    fn the_combat_fields_require_api_0_2_26() {
+        use super::support::raw_for;
+        for name in [
+            "movement.layer",
+            "weapon.targets.layers",
+            "weapon.on_hit",
+            "weapon.convert",
+            "field",
+        ] {
+            let row = VERSION_TABLE
+                .iter()
+                .find(|row| row.name == name)
+                .unwrap_or_else(|| panic!("a row for {name}"));
+            let single = std::slice::from_ref(row);
+            let (manifest, raw) = raw_for(row, "^0.2.24", true);
+            let error = check_version_table(&manifest, None, &raw, single).unwrap_err();
+            assert!(
+                error.to_string().contains("needs engine api 0.2.26"),
+                "{name}: {error}"
+            );
+            let (manifest, raw) = raw_for(row, "^0.2.26", true);
+            check_version_table(&manifest, None, &raw, single).unwrap();
+            let (manifest, raw) = raw_for(row, "^0.2.24", false);
+            check_version_table(&manifest, None, &raw, single).unwrap();
+        }
+    }
+
     #[test]
     fn operating_raw_fields_require_the_first_supported_engine() {
         use super::support::raw_for;
@@ -1615,6 +1906,8 @@ pub(crate) mod support {
             RawGroup::Match => "match",
             RawGroup::VisualEffects => "visual_effects",
             RawGroup::Bots => "bots",
+            RawGroup::Utilities => "utilities",
+            RawGroup::TerrainMaterials => "terrain_materials",
         }
     }
 

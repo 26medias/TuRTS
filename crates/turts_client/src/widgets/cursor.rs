@@ -518,7 +518,15 @@ fn actor_target_kinds(
                         .get(&id)
                         .and_then(|target| ContentId::parse(&target.content_id).ok())
                         .and_then(|id| content.catalog.units.get(&id))
-                        .is_some()
+                        // API 0.2.26: the weapon must be able to hit the layer of the target.
+                        .is_some_and(|target| {
+                            weapon.targets.hits_layer(
+                                target
+                                    .movement
+                                    .as_ref()
+                                    .is_some_and(|movement| movement.is_air()),
+                            )
+                        })
             });
             if weapon_target {
                 vec![
@@ -785,6 +793,15 @@ fn order_unit_target_relation(
                 .and_then(|unit| unit.weapon.as_ref())
                 .is_some_and(|weapon| {
                     crate::relation::holds_own_team(weapon.targets.slots, slot, target_owner)
+                        && weapon.targets.hits_layer(
+                            replica
+                                .units
+                                .get(&target_id)
+                                .and_then(|target| ContentId::parse(&target.content_id).ok())
+                                .and_then(|id| content.catalog.units.get(&id))
+                                .and_then(|target| target.movement.as_ref())
+                                .is_some_and(|movement| movement.is_air()),
+                        )
                 })
         })
 }
@@ -1192,7 +1209,7 @@ mod tests {
         );
         let mut mover = resolved_gatherer(mover_id.clone(), ore);
         mover.gatherer = None;
-        mover.movement = Some(turts_mod_api::MovementDef { speed: 1.0 });
+        mover.movement = Some(turts_mod_api::MovementDef::ground(1.0));
         content.catalog.units.insert(mover_id.clone(), mover);
         for (id, name, behaviour, target, units) in [
             (
@@ -1278,6 +1295,8 @@ mod tests {
 
     fn resolved_gatherer(id: ContentId, item: ContentId) -> turts_mod_api::ResolvedUnit {
         turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -1316,6 +1335,7 @@ mod tests {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         }
     }
 
@@ -1412,6 +1432,8 @@ mod tests {
     #[allow(clippy::field_reassign_with_default)]
     fn the_cursor_feed_reports_place_while_a_ghost_is_valid() {
         let ghost = |valid| turts_interaction::placement::Ghost {
+            facing: None,
+            line: Vec::new(),
             content: "test:tower".into(),
             point: Vec2::new(5.0, 5.0),
             height: 0.0,

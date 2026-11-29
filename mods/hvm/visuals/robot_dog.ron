@@ -1,0 +1,1 @@
+(target: Unit("hvm:robot_dog"), shape: Cuboid(x: 1.8, y: 1.8, z: 1.1), model: Some((asset: "hvm:robot_dog_glb", scale: 1.8945, yaw_deg: 180.0, lift: 0.945)))

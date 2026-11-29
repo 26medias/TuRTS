@@ -12,7 +12,9 @@ mod labels;
 mod markers;
 mod materials;
 mod order_markers;
+mod owner;
 mod placement;
+mod props;
 mod queued;
 mod rings;
 mod session;
@@ -100,6 +102,11 @@ struct VisualAssets {
     bar_materials: bars::BarMaterials,
     /// The name labels over units (`world.unit_labels`). `None`: no labels.
     label_look: Option<labels::LabelLook>,
+    /// The owner marker on the ground (`world.owner_marker`, API 0.2.30): the shared mesh, one
+    /// material for each slot, and the radius of each content id that has a model.
+    owner_mesh: Option<Handle<Mesh>>,
+    owner_materials: Vec<Handle<StandardMaterial>>,
+    owner_radii: HashMap<String, f32>,
 }
 
 #[derive(SystemParam)]
@@ -134,6 +141,7 @@ enum VisualKind {
     Selected,
     RingUnderlay,
     Hover,
+    OwnerMarker,
     Range,
     HealthBackground,
     Blocked,
@@ -202,7 +210,12 @@ impl Plugin for VisualsPlugin {
         }
         app.insert_gizmo_config(OrderMarkerGizmoConfigGroup, order_marker_gizmo_config());
         app.add_plugins(MaterialPlugin::<RingOverlayMaterial>::default());
-        app.init_resource::<VisualAssets>()
+        app.init_resource::<props::PropState>()
+            .add_systems(
+                Update,
+                props::sync_props.after(crate::present::update_presented),
+            )
+            .init_resource::<VisualAssets>()
             .init_resource::<HealthDisplay>()
             .init_resource::<VisualState>()
             .add_systems(
@@ -315,6 +328,13 @@ fn prepare_assets(
                 .unwrap_or_default(),
         );
         assets.bar_materials = bars::BarMaterials::create(&assets.bar_styles, &mut ring_materials);
+        if let Some(style) = world.and_then(|style| style.owner_marker) {
+            let (mesh, slots) =
+                owner::create_assets(style, &palette.0, &mut materials, &mut meshes);
+            assets.owner_mesh = Some(mesh);
+            assets.owner_materials = slots;
+            assets.owner_radii = owner::marker_radii(&acquired.0.presentation, style.size);
+        }
         create_shared_meshes(&mut assets, &mut meshes);
         assets.ring_overlay_materials = ring_overlay_materials;
         assets.neutral_ring_overlays = neutral_ring_overlays;
@@ -444,6 +464,14 @@ fn draw_world_visuals(
         &assets,
         local_slot,
         &visuals,
+    );
+
+    owner::draw_owner_markers(
+        &mut desired,
+        &presented,
+        replica,
+        &assets,
+        visuals.generation,
     );
 
     let mut health_fractions = HashMap::new();

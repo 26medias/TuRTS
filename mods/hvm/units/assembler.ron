@@ -1,0 +1,1 @@
+(id: "assembler", name: "Assembler", vision: Some((radius: 20.0)), footprint: Circle(radius: 5.0), movement: None, inventory: None, gatherer: None, drop_off: None, producer: None, health: Some((max: 1200)), armour: Some((class: "hvm:structure", flat: 0)), removal: Some((by_command: true, contents: Destroy)),)

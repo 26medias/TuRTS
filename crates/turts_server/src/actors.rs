@@ -511,6 +511,7 @@ fn wire_command(command: &EmittedCommand) -> PlayerCommand {
                 BotTarget::ContentAtPoint { content, point: at } => OrderTarget::ContentAtPoint {
                     content: content.to_string(),
                     point: point(at),
+                    facing: None,
                 },
                 BotTarget::TerrainWork {
                     tool,

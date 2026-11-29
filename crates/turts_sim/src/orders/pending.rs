@@ -766,6 +766,38 @@ fn refresh_spread_reservation(world: &mut World, unit_id: u32, entity: bevy_ecs:
     }
 }
 
+/// The spread index of a group of air units: the bodies of the air units and no ground obstacle
+/// (API 0.2.26).
+fn air_spread_context(world: &World) -> crate::movement::SpreadContext {
+    let types = world.resource::<crate::registry::UnitTypes>();
+    let mut reserved = Vec::new();
+    let mut max_radius = 0.0_f32;
+    for entity in world.iter_entities() {
+        let (Some(id), Some(position), Some(unit_type)) = (
+            entity.get::<crate::world::UnitId>(),
+            entity.get::<crate::world::Position>(),
+            entity.get::<crate::world::UnitType>(),
+        ) else {
+            continue;
+        };
+        let Some(unit) = types.get(unit_type.0).filter(|unit| unit.is_air()) else {
+            continue;
+        };
+        max_radius = max_radius.max(unit.radius);
+        reserved.push((
+            Some(id.0),
+            crate::movement::ReservedFootprint {
+                position: position.0,
+                radius: unit.radius,
+            },
+        ));
+    }
+    let bounds = world
+        .get_resource::<crate::world::MapBounds>()
+        .map_or(Vec2::new(64.0, 64.0), |bounds| bounds.size);
+    crate::movement::SpreadContext::new(reserved, Vec::new(), bounds, max_radius)
+}
+
 pub(super) fn dispatch_pending_movement(world: &mut World) {
     use crate::movement::{
         MoveProgress, MovementActivity, MovementPools, ReservedFootprint, SpreadContext,
@@ -805,6 +837,7 @@ pub(super) fn dispatch_pending_movement(world: &mut World) {
         let mut reserved = Vec::new();
         let mut static_footprints = Vec::new();
         let mut static_units = Vec::new();
+        let mut air_ids = Vec::new();
         let mut max_unit_radius = 0.0_f32;
         for entity in world.iter_entities() {
             let (Some(id), Some(position), Some(unit_type)) = (
@@ -817,6 +850,11 @@ pub(super) fn dispatch_pending_movement(world: &mut World) {
             let Some(unit) = types.get(unit_type.0) else {
                 continue;
             };
+            // API 0.2.26: an air unit is not a body of the ground index.
+            if unit.is_air() {
+                air_ids.push(id.0);
+                continue;
+            }
             max_unit_radius = max_unit_radius.max(unit.radius);
             if unit.movement.is_none() {
                 static_footprints.push(StaticFootprint {
@@ -839,6 +877,7 @@ pub(super) fn dispatch_pending_movement(world: &mut World) {
             .map_or(Vec2::new(64.0, 64.0), |bounds| bounds.size);
         let mut context = SpreadContext::new(reserved, static_footprints, bounds, max_unit_radius);
         context.set_static_units(static_units);
+        context.set_air_units(air_ids);
         index_cache.context = Some(context);
         index_cache.tick = Some(tick);
         #[cfg(test)]
@@ -1123,10 +1162,17 @@ pub(super) fn dispatch_pending_movement(world: &mut World) {
                 }));
             }
             let input: Vec<_> = members.iter().map(|(_, member)| *member).collect();
+            // API 0.2.26: a group of air units only keeps its own spacing: ground obstacles and
+            // ground units do not move its slots.
+            let air_context = (!members.is_empty()
+                && members
+                    .iter()
+                    .all(|(_, member)| crate::unit_index::is_air(world, member.id)))
+            .then(|| air_spread_context(world));
             let (mut pool, assignments) = spread_destinations_with_context(
                 &input,
                 request.point,
-                &spread_context,
+                air_context.as_ref().unwrap_or(&spread_context),
                 &moving_ids,
             );
             if members.len() != request.unit_ids.len()

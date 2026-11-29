@@ -15,6 +15,8 @@ fn extractor_runs_in_fixed_extract_set() {
     let drill_id = ContentId::parse("probe:drill").unwrap();
     let node_id = ContentId::parse("probe:deposit").unwrap();
     let drill = ResolvedUnit {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -54,6 +56,7 @@ fn extractor_runs_in_fixed_extract_set() {
         health: None,
         weapon: None,
         removal: None,
+        field: None,
     };
     let catalog = ContentCatalog {
         utilities: Default::default(),

@@ -104,6 +104,8 @@ pub fn alert_state() -> (ReplicaState, AcquiredPackages) {
     content.catalog.units.insert(
         station_id.clone(),
         ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -142,6 +144,7 @@ pub fn alert_state() -> (ReplicaState, AcquiredPackages) {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         },
     );
 

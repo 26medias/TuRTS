@@ -211,11 +211,14 @@ fn parse_ron_rewrites_errors_without_type_names() {
             "provides".to_string(),
             "consumes".to_string(),
             "income".to_string(),
+            "upkeep".to_string(),
+            "powered_by".to_string(),
             "spawn_order".to_string(),
             "constructor".to_string(),
             "placement".to_string(),
             "build_area".to_string(),
-            "repairer".to_string()
+            "repairer".to_string(),
+            "field".to_string()
         ])
     );
     assert!(!error.message.contains("UnitDef"), "{}", error.message);

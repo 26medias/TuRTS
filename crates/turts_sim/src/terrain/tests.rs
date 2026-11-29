@@ -239,6 +239,7 @@ impl Fixture {
                     },
                 ],
                 placed_removal: TerrainPlacedRemoval::NoYield,
+                survey_marker: None,
             },
         );
         for (name, operation) in [
@@ -713,7 +714,7 @@ fn wall(catalog: &mut ContentCatalog, map: &mut MapDef, gap: bool) {
     bands[0].top = 40;
     map.placements[0].pos = WorldPos { x: 1.5, y: 4.5 };
     map.placements[1].pos = WorldPos { x: 6.5, y: 6.5 };
-    catalog.units.get_mut(&id("harvester")).unwrap().movement = Some(MovementDef { speed: 100.0 });
+    catalog.units.get_mut(&id("harvester")).unwrap().movement = Some(MovementDef::ground(100.0));
 }
 #[test]
 fn fast_real_move_cannot_jump_a_one_cell_cliff_and_keeps_its_order() {
@@ -958,7 +959,10 @@ fn source_death_fixture(rate: u64, work_density: u32) -> Fixture {
         let mut scout = catalog.units[&id("rifleman")].clone();
         scout.id = id("sight_scout");
         scout.name = "Scout".into();
-        scout.vision = Some(VisionDef { radius: 6.0 });
+        scout.vision = Some(VisionDef {
+            radius: 6.0,
+            survey: None,
+        });
         scout.health = Some(HealthDef { max: 100 });
         scout.removal = Some(RemovalDef {
             by_command: true,
@@ -968,7 +972,10 @@ fn source_death_fixture(rate: u64, work_density: u32) -> Fixture {
         let mut enemy = catalog.units[&id("harvester")].clone();
         enemy.id = id("enemy_tool");
         enemy.name = "Enemy tool".into();
-        enemy.vision = Some(VisionDef { radius: 6.0 });
+        enemy.vision = Some(VisionDef {
+            radius: 6.0,
+            survey: None,
+        });
         enemy.movement = None;
         enemy.terrain_foundation = Some(TerrainFoundation::ForbidEdit);
         enemy.weapon = Some(ResolvedWeapon {
@@ -979,10 +986,10 @@ fn source_death_fixture(rate: u64, work_density: u32) -> Fixture {
             cooldown_ms: 50,
             damage: 100,
             ammo: None,
-            targets: TargetFilter {
-                slots: SlotRelation::Other,
-            },
+            targets: TargetFilter::new(SlotRelation::Other),
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
         catalog.units.insert(enemy.id.clone(), enemy);
         for (unit, owner, x, y) in [("sight_scout", 0, 1.5, 2.5), ("enemy_tool", 1, 2.5, 2.5)] {
@@ -1141,7 +1148,10 @@ fn paired_unseen_ridge_worlds_plan_and_report_equally_until_physical_contact() {
             let mut enemy = catalog.units[&id("harvester")].clone();
             enemy.id = id("private_worker");
             enemy.name = "Private worker".into();
-            enemy.vision = Some(VisionDef { radius: 6.0 });
+            enemy.vision = Some(VisionDef {
+                radius: 6.0,
+                survey: None,
+            });
             catalog.units.insert(enemy.id.clone(), enemy);
             map.placements.push(Placement {
                 unit: id("private_worker").to_string(),

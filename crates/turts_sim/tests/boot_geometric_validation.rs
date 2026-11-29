@@ -42,6 +42,8 @@ impl GeometricField {
 
 fn plain_unit(id: &str) -> ResolvedUnit {
     ResolvedUnit {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -78,6 +80,7 @@ fn plain_unit(id: &str) -> ResolvedUnit {
         health: None,
         weapon: None,
         removal: None,
+        field: None,
     }
 }
 
@@ -85,6 +88,8 @@ fn catalog(field: GeometricField, value: f32) -> ContentCatalog {
     let id = ContentId::parse(field.id()).unwrap();
     let ore = ContentId::parse("probe:ore").unwrap();
     let unit = ResolvedUnit {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -136,11 +141,12 @@ fn catalog(field: GeometricField, value: f32) -> ContentCatalog {
             cooldown_ms: 250,
             damage: 1,
             ammo: None,
-            targets: TargetFilter {
-                slots: SlotRelation::Other,
-            },
+            targets: TargetFilter::new(SlotRelation::Other),
+            convert: None,
+            on_hit: Vec::new(),
         }),
         removal: None,
+        field: None,
     };
     let mut units = BTreeMap::from([(id.clone(), unit)]);
     if matches!(field, GeometricField::Inserter) {

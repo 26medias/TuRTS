@@ -1,0 +1,13 @@
+(
+    id: "barracks", name: "Barracks", footprint: Circle(radius: 1.5),
+    movement: None, inventory: None, gatherer: None, drop_off: None,
+    producer: Some((recipes: ["showcase_economy:train_fighter"], queue_capacity: 8,
+        spawn_offsets: [(x: 3.5, y: 0.0), (x: 0.0, y: 3.5), (x: 0.0, y: -3.5), (x: -3.5, y: 0.0)],
+        // G8: the Barracks needs power from the network that joined by itself; short of power it works at 1/4.
+        when_short: [(resource: "showcase_economy:food", effect: BlockStart),
+            (resource: "showcase_economy:power", effect: Rate((numerator: 1, denominator: 4)))])),
+    consumes: [(resource: "showcase_economy:power", amount: 4)],
+    health: Some((max: 400)),
+    armour: Some((class: "showcase_economy:structure", flat: 0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)

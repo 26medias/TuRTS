@@ -90,6 +90,9 @@ pub enum WorkState {
     Queued,
     Running,
     WaitingForFunds(ContentId),
+    /// API 0.2.25 (G3): a `BlockStart` rule of this supply resource holds the job. The bot reads it
+    /// as "wait, or build the provider": a farm, a pylon.
+    SupplyBlocked(ContentId),
     Paused,
     OutputBlocked,
     Finished,

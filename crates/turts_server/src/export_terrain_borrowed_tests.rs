@@ -9,7 +9,10 @@ fn fixture(fog: bool) -> bevy_app::App {
     let (file, mut map) = archive.maps().unwrap().remove(0);
     map.placements.retain(|p| p.unit == "quarry:walker");
     for unit in catalog.units.values_mut() {
-        unit.vision = Some(VisionDef { radius: 9.0 });
+        unit.vision = Some(VisionDef {
+            radius: 9.0,
+            survey: None,
+        });
     }
     if !fog {
         map.visibility = None;

@@ -20,6 +20,8 @@ fn other_of(origin: &str) -> &'static str {
 
 fn unit_def(id: &str, speed: f32, radius: f32) -> UnitDef {
     UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -27,7 +29,7 @@ fn unit_def(id: &str, speed: f32, radius: f32) -> UnitDef {
         vision: None,
         id: id.to_string(),
         name: "Test unit".to_string(),
-        movement: Some(turts_mod_api::MovementDef { speed }),
+        movement: Some(turts_mod_api::MovementDef::ground(speed)),
         inventory: None,
         gatherer: None,
         drop_off: None,
@@ -52,6 +54,7 @@ fn unit_def(id: &str, speed: f32, radius: f32) -> UnitDef {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     }
 }
 

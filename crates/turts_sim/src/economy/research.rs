@@ -510,6 +510,8 @@ mod tests {
         let second_technology = cid("research_fixture:second");
         let turret = cid("research_fixture:turret");
         let station = |id: ContentId, name: &str| ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -548,6 +550,7 @@ mod tests {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         };
         let mut catalog = ContentCatalog {
             utilities: Default::default(),
@@ -575,6 +578,8 @@ mod tests {
                 (
                     turret.clone(),
                     ResolvedUnit {
+                        upkeep: Vec::new(),
+                        powered_by: None,
                         terrain_class: None,
                         terrain_cargo: None,
                         terrain_foundation: None,
@@ -607,6 +612,7 @@ mod tests {
                         health: None,
                         weapon: None,
                         removal: None,
+                        field: None,
                     },
                 ),
             ]),
@@ -1090,7 +1096,7 @@ mod tests {
             let refund = catalog.technologies[&cid("research_fixture:first")].cancel_refunds;
             let definition = catalog.units.get_mut(&lab).unwrap();
             definition.inventory.as_mut().unwrap().capacity = 20;
-            definition.movement = Some(turts_mod_api::MovementDef { speed: 1. });
+            definition.movement = Some(turts_mod_api::MovementDef::ground(1.));
             definition.armour = Some(turts_mod_api::ArmourDef {
                 class: "research_fixture:heavy".into(),
                 flat: 2,
@@ -1114,6 +1120,7 @@ mod tests {
             catalog.production.insert(
                 train.clone(),
                 turts_mod_api::ResolvedProduction {
+                    requires: Vec::new(),
                     id: train.clone(),
                     name: "Train lab".into(),
                     output_unit: lab.clone(),

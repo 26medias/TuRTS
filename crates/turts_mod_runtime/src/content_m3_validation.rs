@@ -7,10 +7,44 @@ use turts_mod_api::{ContentId, Manifest, ModError, PackageId};
 
 use crate::content::{check_finite_positive, error};
 
+/// API 0.2.25, G11: each `requires` entry of a recipe is a unit or a technology of the merged
+/// catalog, is not the output of the recipe itself (the first one could never be made), and is
+/// named once.
+fn validate_requires(manifest: &Manifest, catalog: &ContentCatalog) -> Result<(), ModError> {
+    for recipe in catalog.production.values() {
+        let file = catalog
+            .source_files
+            .get(&recipe.id)
+            .map_or("content", String::as_str);
+        let mut seen = BTreeSet::new();
+        for (index, required) in recipe.requires.iter().enumerate() {
+            let path = format!("requires[{index}]");
+            let fail =
+                |message: String| ModError::new(&manifest.id, &path, message).with_file(file);
+            if !catalog.units.contains_key(required) && !catalog.technologies.contains_key(required)
+            {
+                return Err(fail(format!(
+                    "`{required}` is neither a unit nor a technology"
+                )));
+            }
+            if *required == recipe.output_unit {
+                return Err(fail(format!(
+                    "`{required}` is the output of the recipe: it could never be made"
+                )));
+            }
+            if !seen.insert(required) {
+                return Err(fail(format!("second entry for `{required}`")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Portable rules for API 0.2.1. Keep this separate from reference resolution so the
 /// frozen public catalog validator continues to serve API 0.2 callers.
 pub(crate) fn validate_m3(manifest: &Manifest, catalog: &ContentCatalog) -> Result<(), ModError> {
     crate::operating_validation::validate(manifest, catalog)?;
+    validate_requires(manifest, catalog)?;
     let origin = PackageId(manifest.id.clone());
     for unit in catalog.units.values() {
         let file = catalog
@@ -441,7 +475,15 @@ pub(crate) fn validate_m3(manifest: &Manifest, catalog: &ContentCatalog) -> Resu
                 "production output unit does not exist",
             )
         })?;
-        if output.inserter.is_some() {
+        // API 0.2.28 (G7): a constructor gives the facing of an arm (the order carries it), so an
+        // arm is a construction output. A producer has no facing to give.
+        if output.inserter.is_some()
+            && !catalog.units.values().any(|unit| {
+                unit.constructor
+                    .as_ref()
+                    .is_some_and(|constructor| constructor.buildings.contains(&production.id))
+            })
+        {
             let file = catalog
                 .source_files
                 .get(&production.id)
@@ -451,7 +493,7 @@ pub(crate) fn validate_m3(manifest: &Manifest, catalog: &ContentCatalog) -> Resu
                 &origin,
                 file,
                 "output_unit",
-                "production output cannot declare an inserter because it has no facing field",
+                "production output cannot declare an inserter because a producer has no facing to give; a constructor can build it",
             ));
         }
     }
