@@ -69,7 +69,8 @@
         gap_ring: Some((colour: "#ff9f40", width: 1.0)),
         rally: Some((colour: "#7fe0ff", width: 2.0)),
         progress_bar: Some((width: 44, height: 6, background: "#000000", fill: "#4fd3ff")),
-        cargo_bar: Some((width: 30, height: 4, background: "#000000", fill: "#f2d27a"))),
+        cargo_bar: Some((width: 30, height: 4, background: "#000000", fill: "#f2d27a")),
+        unit_labels: Some((show: Always, own_only: false, colour: "#ffffff", size: 11))),
     alerts: [
         (id:"base_attacked",trigger:OwnUnitDamaged,units:["holdfast:base","holdfast:barracks","holdfast:tower"],offscreen_only:true,sound: Some("voice_alert_attack"),text:"Your base is under attack (J)",minimap_ping:true,cooldown:8.0,priority:10,coalesce_radius:24.0),
         (id:"units_attacked",trigger:OwnUnitDamaged,units:["holdfast:worker","holdfast:soldier","holdfast:swordsman","holdfast:warrior"],offscreen_only:true,sound:None,text:"Your units are under attack (J)",minimap_ping:true,cooldown:8.0,priority:9,coalesce_radius:24.0),

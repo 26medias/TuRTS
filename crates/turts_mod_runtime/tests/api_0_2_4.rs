@@ -715,7 +715,7 @@ raw_case!(
 raw_case!(
     h24_unit_labels,
     "world.unit_labels",
-    "UI-LABEL",
+    "",
     HUD,
     "world.unit_labels",
     &[(

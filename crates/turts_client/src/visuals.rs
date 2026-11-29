@@ -8,6 +8,7 @@ mod bars;
 mod blocked;
 mod health;
 mod hover;
+mod labels;
 mod markers;
 mod materials;
 mod order_markers;
@@ -95,6 +96,8 @@ struct VisualAssets {
     /// The progress bar and the load bar (`world.progress_bar`, `world.cargo_bar`).
     bar_styles: bars::BarStyles,
     bar_materials: bars::BarMaterials,
+    /// The name labels over units (`world.unit_labels`). `None`: no labels.
+    label_look: Option<labels::LabelLook>,
 }
 
 #[derive(SystemParam)]
@@ -202,7 +205,12 @@ impl Plugin for VisualsPlugin {
             .init_resource::<VisualState>()
             .add_systems(
                 Update,
-                (prepare_assets, draw_world_visuals, bars::draw_world_bars)
+                (
+                    prepare_assets,
+                    draw_world_visuals,
+                    bars::draw_world_bars,
+                    labels::draw_unit_labels,
+                )
                     .chain()
                     .after(crate::render::sync_units)
                     .after(crate::present::update_presented)
@@ -293,6 +301,15 @@ fn prepare_assets(
         assets.placement_style = placement::Style::from_world(world);
         assets.rally_style = queued::RallyStyle::from_world(world);
         assets.bar_styles = bars::BarStyles::from_world(world);
+        assets.label_look = labels::LabelLook::from_world(
+            world,
+            acquired
+                .0
+                .presentation
+                .interface_package
+                .as_deref()
+                .unwrap_or_default(),
+        );
         assets.bar_materials = bars::BarMaterials::create(&assets.bar_styles, &mut materials);
         create_shared_meshes(&mut assets, &mut meshes);
         assets.ring_overlay_materials = ring_overlay_materials;

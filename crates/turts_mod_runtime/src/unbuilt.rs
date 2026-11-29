@@ -99,8 +99,7 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // `world.placement`, `world.build_area_ring`, `world.gap_ring`, `Predicate::Placing`.
     // `world.progress_bar` is built (`turts_client::visuals::bars`).
     // `cursors.place` is built (`turts_client::widgets::cursor`).
-    // UI-LABEL: `world.unit_labels` (H24, errata E10, E22).
-    line("world.unit_labels", "UI-LABEL"),
+    // `world.unit_labels` (H24) is built (`turts_client::visuals::labels`).
     // UI-HUD: `role` (H19), `card` (O10), `Value::Supply`, the list sources `ConstructionQueue`,
     // `Sites`, `SelectionTypes`, `Predicate::SupplyShort`, `ItemHas`, the item fields `Role`,
     // `State`, `Paid`, `Refund`, `Badge`. Built (lane hud): `hotkey` (O8) and `Source::Notices`.

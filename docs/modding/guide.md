@@ -856,6 +856,15 @@ The `world` block of `interface/hud.ron` also styles what the engine draws on th
   and an `inventory`, while it carries something. Full is `inventory.capacity`. The bar stands one step below the health bar. With no `cargo_bar`,
   no bar shows.
 
+### Unit name labels
+
+`unit_labels: Some((show: Always, own_only: false, colour: "#ffffff", font: None, size: 11))` in the `world` block (API 0.2.4) writes the `name` of a unit over it.
+`show` is `Always` or `Selected` (only the selected units); `own_only: true` leaves out the units of other slots (the default is `false`); `font` is an id of
+`assets.fonts` (`None`: the engine font, which has the characters U+0020 to U+007E only: write the names of the units in plain ASCII, or ship a font);
+`size` is in pixels. With no `unit_labels`, no label shows. At most 80 labels show at one time, the ones nearest to the centre of the screen, so
+a large army never fills the screen with text. A label stands under the widgets of your HUD: a panel hides the label of a unit that stands behind it.
+`mods/holdfast` shows the name of every unit, so a player can tell a Warrior from a Swordsman at a distance.
+
 ### Alerts and notices
 
 An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.
