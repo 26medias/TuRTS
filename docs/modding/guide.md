@@ -344,6 +344,19 @@ The producer lists the recipe in its `producer.recipes`. A cost can name more th
 )
 ```
 
+A recipe can have a key: `hotkey: Some("key_train_fighter")`. The text is the name of an action of `input/bindings.ron`.
+When the player selects a producer that has the recipe, the key trains the unit (the same order as the button). When the
+player selects a constructor that has the recipe, the key starts the placement of the building (the same as the button). The key works
+for the first unit of the selection, and the server still checks the cost: a key for a unit that the slot cannot pay shows the
+text `reasons["insufficient_balance"]`. A button with `hotkey_label: true` shows the key, for example `Crossbowman [X]`.
+Each recipe has its own action, so the default keys are unique, as for every action. A recipe with no `hotkey` keeps only its button.
+Shipped RTS games use one of two ways: a fixed key for each button place (StarCraft II grid keys), or a key for each unit
+(Age of Empires II). The engine uses a key for each recipe, because the mod then keeps the same key when it moves the button.
+
+```ron
+(id: "train_soldier", name: "Crossbowman", output_unit: "holdfast:soldier", duration_ms: 10000, hotkey: Some("key_train_soldier"), ...)
+```
+
 Likely mistakes and the real messages:
 
     template/production/train_fighter.ron: output_unit: unknown reference `template:figther` (allowed: template:barracks, template:fighter, template:hq, template:worker)

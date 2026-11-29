@@ -298,6 +298,7 @@ struct FrameWorld {
     nodes: Vec<NodeView>,
     own_slot: SlotId,
     orders: Vec<OrderDef>,
+    recipe_hotkeys: BTreeMap<String, String>,
     rules: OrderRulesDef,
     input: InputMapDef,
     priority: Vec<String>,
@@ -578,6 +579,9 @@ impl WorldView for FrameWorld {
     }
     fn orders(&self) -> &[OrderDef] {
         &self.orders
+    }
+    fn recipe_hotkeys(&self) -> &BTreeMap<String, String> {
+        &self.recipe_hotkeys
     }
     fn order_rules(&self) -> &OrderRulesDef {
         &self.rules
@@ -922,6 +926,7 @@ fn frame_world(
                 definition
             })
             .collect(),
+        recipe_hotkeys: content.recipe_hotkeys.clone(),
         rules: content.order_rules.clone(),
         input: content.input_map.clone(),
         priority: content.selection_priority.clone(),

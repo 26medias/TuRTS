@@ -481,7 +481,7 @@ raw_case!(
 raw_case!(
     o8_hotkey,
     "hotkey",
-    "UI-HUD",
+    "",
     HIRE,
     "hotkey",
     &[(HIRE, HIRE_TAIL, "payment: ReserveThenCharge, hotkey: None,")]

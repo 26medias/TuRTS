@@ -112,12 +112,10 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("Predicate::Placing", "UI-PLACE"),
     // UI-LABEL: `world.unit_labels` (H24, errata E10, E22).
     line("world.unit_labels", "UI-LABEL"),
-    // UI-HUD: `role` (H19), `hotkey` (O8), `card` (O10), `Value::Supply`, the list sources
-    // `ConstructionQueue`, `Sites`, `SelectionTypes`, `Notices` (in `Source` only: orchestrator
-    // ruling M3), `Predicate::SupplyShort`, `ItemHas`, the item fields `Role`, `State`, `Paid`,
-    // `Refund`, `Badge`.
+    // UI-HUD: `role` (H19), `card` (O10), `Value::Supply`, the list sources `ConstructionQueue`,
+    // `Sites`, `SelectionTypes`, `Predicate::SupplyShort`, `ItemHas`, the item fields `Role`,
+    // `State`, `Paid`, `Refund`, `Badge`. Built (lane hud): `hotkey` (O8) and `Source::Notices`.
     line("role", "UI-HUD"),
-    line("hotkey", "UI-HUD"),
     line("card", "UI-HUD"),
     line("Source::SelectionTypes", "UI-HUD"),
     line("Predicate::ItemHas", "UI-HUD"),

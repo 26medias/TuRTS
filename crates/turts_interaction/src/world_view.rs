@@ -177,6 +177,14 @@ pub trait WorldView {
             std::sync::LazyLock::new(utility::Facts::default);
         &EMPTY
     }
+    /// API 0.2.4, row O8: the input action of each production recipe that has a `hotkey` (the
+    /// qualified recipe id, then the action name). The action starts the recipe of the primary
+    /// selected unit: a train order for a producer, the placement mode for a constructor.
+    fn recipe_hotkeys(&self) -> &BTreeMap<String, String> {
+        static EMPTY: std::sync::LazyLock<BTreeMap<String, String>> =
+            std::sync::LazyLock::new(BTreeMap::new);
+        &EMPTY
+    }
     /// The world data of the hint conditions (`UI-HINT` fills `hints::Facts`).
     fn hint_facts(&self) -> &hints::Facts {
         static EMPTY: std::sync::LazyLock<hints::Facts> =

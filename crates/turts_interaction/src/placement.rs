@@ -232,15 +232,26 @@ pub fn on_input(
     _now_ms: u64,
     effects: &mut Vec<Effect>,
 ) {
+    start(core, input, world, effects);
+}
+
+/// Start the placement mode for a recipe. The button of the build menu and the `hotkey` of a
+/// recipe both end here, so they cannot differ. It returns true when the mode started.
+pub(super) fn start(
+    core: &mut Core,
+    input: &Input,
+    world: &dyn WorldView,
+    effects: &mut Vec<Effect>,
+) -> bool {
     if core.ui_capture.is_some() {
-        return;
+        return false;
     }
     let Some(unit) = world
         .units()
         .iter()
         .find(|unit| unit.id.0 == input.constructor && unit.owner_slot == world.own_slot())
     else {
-        return;
+        return false;
     };
     let facts = world.placement_facts();
     if !facts
@@ -249,14 +260,14 @@ pub fn on_input(
         .is_some_and(|recipes| recipes.contains(&input.content))
         || !facts.recipes.contains_key(&input.content)
     {
-        return;
+        return false;
     }
     let Some(order) = world.orders().iter().find(|order| {
         order.behaviour == Behaviour::Construct
             && order.target == TargetKind::ContentAtPoint
             && (order.units.is_empty() || order.units.contains(&unit.content_id))
     }) else {
-        return;
+        return false;
     };
     core.placement = State {
         taking_input: true,
@@ -270,6 +281,7 @@ pub fn on_input(
     effects.push(Effect::Cursor {
         context: order.cursor.clone().unwrap_or_else(|| "default".into()),
     });
+    true
 }
 
 pub fn update(
