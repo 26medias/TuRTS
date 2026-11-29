@@ -351,7 +351,7 @@ ticks (one second), at the end tick of the match, and at the tick of `--run-tick
 
 What the record holds: a header (hash of the package, tick rate, match id, teams, the owner of each slot), one line for each tick with
 an input (slot claims, forfeits of the host, the operations of the script, the commands of players and bots) and the checks. A check holds
-the SHA-256 of the full audited state, the end tick and the outcome of each slot. Orders that the engine gives (start orders, spawn
+the SHA-256 of the full audited state and of the match statistics, the end tick and the outcome of each slot. Orders that the engine gives (start orders, spawn
 orders, the order of a rally on a resource node) are not in the record: the replay derives them from the package and the state. The record
 holds the commands of every player: it is private test evidence. A package with terrain needs the same `terrain_seed_file` in both runs.
 The replay refuses a record of another package (hash) or another tick rate.
@@ -469,7 +469,9 @@ The template has a script, so it asks for the capability `scripts.server`; it ha
 `capabilities: []` and no `scripts` key. A game without a `title` keeps the older `engine_api` that it had.
 
 The match host (`scripts/host/turts_host.py`) takes the title of a game from `--game NAME TITLE DESCRIPTION PACKAGE.tar`; with an empty TITLE it reads
-the `title` of the package.
+the `title` of the package. `--games-file FILE` reads the same facts from a JSON file (`{"games": [{"name", "title", "description", "package"}]}`, the package
+path relative to the file). The server bundle (`scripts/host/package-host.sh`) carries the release games; to add your game to a bundle, add its name to `RELEASE_GAMES` in
+`scripts/package_lib.sh` and a line `name<TAB>one-line description` to `scripts/host/games.tsv`. No schema field changes: a package needs nothing new for the host.
 
 Likely mistakes and the real messages:
 
@@ -737,6 +739,38 @@ The template HUD has three parts that the game needs for play. The packer warns 
 - A `List(source: BuildMenu, ...)` with `action: Item(Action)`. This is how the player trains a unit.
 - A box with `visible: [MatchOver]` and `Text(text: Bind(Outcome), ...)`. This shows Victory or Defeat.
 
+**The result table and the match statistics** (`Value::MatchStats` API 0.2.4; the rest API 0.2.24; `mods/holdfast` and `mods/outpost` have a table).
+Every strategy game shows, for each player at the end, units trained, units lost, units killed, buildings built and lost, and the resources
+gathered and spent. The server counts them exactly (production completed, a unit destroyed with its killer, construction completed, a delivery
+credited, a cost paid) and sends the numbers of ALL slots once, after the end tick, with the result. During the match a client gets no number
+of any slot: the values below read `null` and the list has no rows until the match is over.
+
+- `List(source: MatchSlots, ...)` (API 0.2.24) has one row for each slot that has a result, in slot order. A row has the label of the slot
+  ("Player 1") in `Name`, the outcome (`Victory`, `Defeat`, `Draw`) in `State`, the reason in `Body`, and the slot number from 1 in `Count`.
+- `MatchStats(field)` is a number. Outside a list row it is the statistic of your own slot. Inside a row of `MatchSlots` it is the statistic
+  of the slot of that row, so one row layout shows every player. The fields are `UnitsTrained` (a production job that finished with a
+  unit that moves; the units of the map do not count), `UnitsLost` and `StructuresLost` (destroyed by damage; a removal by a script or a
+  cancelled site is not a loss), `UnitsDestroyed` and `StructuresDestroyed` (API 0.2.24: destroyed enemy units and structures; friendly fire
+  counts for no one), `StructuresCompleted` (a finished site, or a production job that finished with a unit that does not move),
+  `Gathered("pkg:credits")` (what the deliveries of gatherers credited to this `Balance` resource; free income, refunds and the credits
+  of a script do not count) and `Spent("pkg:credits")` (API 0.2.24: what training, construction and research took from the balance; a refund does
+  not reduce it). The resource must be a `Balance` of the package.
+- `MatchClock` is the match time in seconds.
+
+```ron
+(id: "stat_table", at: Some((anchor: TopLeft, offset: (0.0, 170.0), pivot: None)), size: (w: Px(640.0), h: Px(56.0)),
+    widget: List(source: MatchSlots, direction: Vertical, gap: 4, max_items: 2, item: (id: "stat_row", size: (w: Fill, h: Px(24.0)),
+        widget: Box(fill: None, border: None, children: [
+            (id: "stat_name", at: Some((anchor: TopLeft, offset: (16.0, 2.0), pivot: None)), size: (w: Px(96.0), h: Px(20.0)), widget: Text(text: Item(Name), font: None, size: 15, colour: "#ffffff", align: Left, wrap: false)),
+            (id: "stat_trained", at: Some((anchor: TopLeft, offset: (116.0, 2.0), pivot: None)), size: (w: Px(60.0), h: Px(20.0)), widget: Text(text: Format("{0}", [MatchStats(UnitsTrained)]), font: None, size: 15, colour: "#ffffff", align: Centre, wrap: false)),
+        ])))),
+```
+
+**An opponent who is away** (API 0.2.4 `Connection`; `Predicate::SlotAway` API 0.2.24). In a match of two or more humans the server tells each client when another
+human lost the connection and when the host will defeat that slot. `SlotAway` is true while a human is away and the host has not yet defeated the slot
+(always false in a match against the computer). `Bind(Connection)` is the whole seconds that are left, `null` when nobody is away. `mods/holdfast` shows
+`Text(text: Format("Your opponent is away. The match ends in {0} s if they do not come back.", [Connection]), ...)` in a box with `visible: [SlotAway, Not(MatchOver)]`.
+
 **Give up, and the result texts** (API 0.2.4; `mods/holdfast` has both):
 
 - A button to give up. A `Button(..., action: Input("leave_match"), ...)` asks the player "Surrender? Yes / No". A "Yes" sends the
@@ -754,6 +788,10 @@ One button from `mods/template/interface/hud.ron`:
         (id: "hud_order_gather_button", at: Some((anchor: TopLeft, offset: (16.0, 118.0), pivot: None)), size: (w: Px(128.0), h: Px(28.0)), visible: [PrimaryOwned, PrimaryHas(Gatherer)],
             widget: Button(icon: None, label: Some(Literal("Gather")), action: Order("template:order_gather"), hotkey_label: true)),
 ```
+
+A `Button` label has the size 14 and the font of `tooltip_style`. API 0.2.4 adds two optional fields at the end of the `Button(...)`:
+`font: Some("my_font")` (an id of `assets.fonts`) and `size: Some(16)` (pixels). `mods/holdfast` writes `font: None, size: Some(15)` on the order buttons. The packer
+refuses a `font` that is not an asset (the message starts with `unknown font asset`).
 
 Likely mistakes and the real messages:
 
@@ -825,6 +863,48 @@ has not seen yet (fog of war): the client cannot check it, so it refuses the cli
 in `reasons`, the engine words are used ("Something is in the way", "You cannot see that spot well enough to build there").
 The checks use the rules of the server, never the mesh that the player sees.
 
+### Cursors
+
+`cursors: {"attack": "cursor_attack", ...}` in `interface/hud.ron` maps a context to a cursor of `assets/assets.ron` (`cursors: [(id: "cursor_attack", image: "cursor_attack", hotspot: (16, 16))]`; the image is a PNG of `images`). The pointer changes with the context:
+
+| Context | The pointer shows it when |
+| --- | --- |
+| `default` | nothing else holds; it is also the fallback for a context with no cursor |
+| `select` | the pointer is over an own unit and no own unit is selected |
+| `move`, `attack`, `gather`, `repair`, `rally` | an own unit is selected and the smart rule of `orders/rules.ron` for this target gives a `Move`, `Attack`, `Gather`, `Repair` or `SetRally` order |
+| `place` | the placement ghost follows the pointer and the spot is accepted by the client's checks |
+| `forbidden` | no order fits the target, or the ghost is on a spot that the client refuses (only when the package writes a `place` cursor) |
+
+A package that writes no `place` cursor keeps the cursor it had before while it places a building. `mods/holdfast` has seven cursors (the files are in `assets/cursors/`).
+Age of Empires II, Warcraft III and StarCraft II also change the pointer for each of these contexts.
+
+### Lines and bars in the world
+
+The `world` block of `interface/hud.ron` also styles what the engine draws on the map. Every field is optional; with none, the engine style stays.
+
+- `rally: Some((colour: "#7fe0ff", width: 2.0))` (API 0.2.4): the line from a selected producer to its rally point, with a flag on the point.
+  The line shows only for an own producer that is selected and has a rally point (right-click the ground with the producer selected). `width` is in pixels, about:
+  a line wider than 1 is drawn as up to four lines side by side. With no `rally`, the line is amber and one pixel wide.
+  StarCraft II, Age of Empires II and Warcraft III also show the rally line of the selected producer only.
+- `health_bar: (width: 40, height: 5, background: "#000000", health: "#00ff00", scale_to_footprint: true)` (API 0.2.4, `scale_to_footprint` is new): the health bar is as wide
+  as the footprint of the unit (twice the `radius`) instead of `width` pixels, so a castle has a wide bar and a villager a short one. `false` (the default) keeps `width`.
+- `progress_bar: Some((width: 44, height: 6, background: "#000000", fill: "#4fd3ff"))` (API 0.2.4): a bar over a building that is under construction
+  (each own site, always) and over a selected own producer while a job runs (the first running job of its queue). The bar is full when the work is done.
+  `width` and `height` are in pixels. The bar stands one step above the health bar. With no `progress_bar`, no bar shows. A site of another slot
+  never shows a bar: the server sends the progress of the own slot only.
+- `cargo_bar: Some((width: 30, height: 4, background: "#000000", fill: "#f2d27a"))` (API 0.2.4): a bar over each own unit that has a `gatherer`
+  and an `inventory`, while it carries something. Full is `inventory.capacity`. The bar stands one step above the health bar. With no `cargo_bar`,
+  no bar shows.
+
+### Unit name labels
+
+`unit_labels: Some((show: Always, own_only: false, colour: "#ffffff", font: None, size: 11))` in the `world` block (API 0.2.4) writes the `name` of a unit over it.
+`show` is `Always` or `Selected` (only the selected units); `own_only: true` leaves out the units of other slots (the default is `false`); `font` is an id of
+`assets.fonts` (`None`: the engine font, which has the characters U+0020 to U+007E only: write the names of the units in plain ASCII, or ship a font);
+`size` is in pixels. With no `unit_labels`, no label shows. At most 80 labels show at one time, the ones nearest to the centre of the screen, so
+a large army never fills the screen with text. A label stands under the widgets of your HUD: a panel hides the label of a unit that stands behind it.
+`mods/holdfast` shows the name of every unit, so a player can tell a Warrior from a Swordsman at a distance.
+
 ### Alerts and notices
 
 An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.
@@ -840,6 +920,24 @@ read the state of your slot are:
   The line shows the text of the rule. The notice line also shows `reasons["insufficient_balance"]`.
 - `ProductionComplete` with `sound_when: QueueEmpty`: the line shows for each unit; the sound plays only when the producer has no
   job left. The default is `sound_when: Always`.
+- `SlotDisconnected` and `SlotReconnected`: another human player of the match lost the connection, or came back. The server tells
+  the clients about a lost connection only in a match of two or more humans, so a match against the computer raises neither. The event is for
+  the whole slot (no unit, `{unit}` is empty). Write `SlotDisconnected` with `kind: State` and `clear_after: Some(2.0)` to keep the line
+  on the list for as long as the opponent is away; with `kind: Event` it comes once. `mods/holdfast/interface/hud.ron` has both rules
+  (`opponent_away`, `opponent_back`).
+
+**Text and kind of an alert (API 0.2.4).**
+
+- `{unit}` in `text` is the `name` of the unit of the event, for example `text: "{unit} is idle."` shows `Villager is idle.` An event of the whole slot (a short supply) has
+  no unit, and `{unit}` is empty there. (`{slot}` is not built.)
+- `kind: Event` (the default) is one line each time the trigger fires, with the `cooldown`. `kind: State` is for a trigger that holds for a time
+  (`SupplyShort`, `InsufficientFunds`, `GathererWaiting`, `GathererIdle`, `SlotDisconnected`, `InserterWaiting`, `OutOfAmmo`, `OutputBlocked`, `ExtractorFull`; the packer refuses `State` for another trigger):
+  the line and its sound come once, when the trigger starts for a unit; the line stays while the trigger holds for that unit and does not repeat; the line leaves
+  `clear_after` seconds after the trigger ended (`clear_after: Some(3.0)`; it needs `kind: State`; with none, the line leaves with the end of the trigger).
+  A state that already holds in the first replica of a player (a reload) is a start.
+- `focus: Some(["pkg:castle", "pkg:worker"])` sends the camera of a click on the line to an own, finished unit of the first listed type that the slot has
+  (the unit nearest to the place of the event). With no unit of any listed type, the camera goes to the place of the event, as with no `focus`.
+  Every event of the rule then has the place of that unit, so the units of one rule collapse to one line. Each name must be a unit of the package.
 
 A rule makes one line for each event unit, unless the units are closer than `coalesce_radius`: write a large radius (for example 400.0) when one line for all units is enough. A line leaves the alert list after 20 seconds.
 The list shows the newest line first (the order of the chat and event lists of StarCraft II and Age of Empires II), and only `max_items` of them
@@ -944,12 +1042,16 @@ Likely mistakes and the real messages:
 What it is for: how the match ends. See also [Lobby start policies](../mod-api/lobby.md).
 
 Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`. Without `victory` the engine never ends the match.
-`victory: Some(LastTeamStanding(defeat: [...]))` takes the clause `KeyUnitsLost(units: [...])`. (The schema has a second clause, `DisconnectedFor(secs: N)`;
-it is not built, see below.) Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
-A player who surrenders (see "orders/"), or who is away from a match of two humans for longer than the host's grace time
-(`disconnect_grace_secs` of `server.ron`, default 45 seconds), is Defeated for the reason `Surrendered` or `Disconnected`; the
-units of that slot no longer keep the team alive. The last team standing wins. `DisconnectedFor(secs: N)` in the package is not built:
-the packer refuses it as unbuilt, and the grace time of the host is the rule that runs.
+`victory: Some(LastTeamStanding(defeat: [...]))` takes the clause `KeyUnitsLost(units: [...])` and the clause `DisconnectedFor(secs: N)`
+(see below). Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
+A player who surrenders (see "orders/"), or who is away from a match of two humans for longer than the grace time,
+is Defeated for the reason `Surrendered` or `Disconnected`; the units of that slot no longer keep the team alive. The last team standing wins.
+The grace time is the `secs` of the clause `DisconnectedFor(secs: N)` (API 0.2.4; N above 0; at most one clause) when the host's `server.ron` does not write
+`disconnect_grace_secs`. The host operator wins: when `server.ron` writes `disconnect_grace_secs`, that value is used and the clause is ignored. When neither is
+written, the time is 45 seconds. A reload inside the time takes the slot back.
+The slot stays with its player (the result is Defeat, the slot is not given away). A match with one human and bots never forfeits a human
+for being away. Age of Empires II and StarCraft II also let the rules of the match, and not the engine, decide when a player who left is lost.
+`mods/holdfast/match.ron` has `DisconnectedFor(secs: 60)`.
 `victory: Some(Scripted(defeat: [...]))` (API 0.2.19) takes the same clauses and needs `exports.scripts`: a script
 decides the outcomes (see "scripts/", "How a script ends the match"). An empty list has no built-in defeat and no built-in end.
 `mods/outpost/match.ron` has two groups: lose your Headquarters or your Signal beacon and you lose.

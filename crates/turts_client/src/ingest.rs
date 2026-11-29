@@ -14,7 +14,8 @@ use lightyear::prelude::*;
 use lightyear::transport::channel::ChannelKind;
 use turts_net_lightyear::ReliableChannel;
 use turts_net_protocol::{
-    CommandAck, CommandRejectReason, OrderResult, Pos, ResyncRequest, Snapshot, Welcome, WorldDelta,
+    CommandAck, CommandRejectReason, MatchResult, OrderResult, Pos, ResyncRequest, Snapshot,
+    Welcome, WorldDelta,
 };
 
 use crate::replica::{
@@ -80,6 +81,28 @@ pub struct ReplicaState {
     pub config: ReplicaConfig,
     /// From `--reorder-grace-ticks` (test hook). `None`: the catch-up limit of one server frame.
     pub reorder_grace_override: Option<u32>,
+    /// The `MatchResult` of the match (protocol 13): the outcome and the statistics of every slot.
+    /// The server sends it once after the final `Snapshot`. It lives here, not in the replica, so a
+    /// resync cannot drop it; `ingest_match_result` copies it into the replica for the HUD sources.
+    pub match_result: Option<turts_net_protocol::MatchResult>,
+    /// How many `MatchResult` messages arrived (a test reads it: the server sends one).
+    pub match_results_received: u32,
+    /// The tick of the replica when the first `MatchResult` arrived (the wire check of row RES1).
+    pub match_result_first_seen_tick: Option<u32>,
+    /// The changes of the away state of the other humans, in order (a test hook for the report):
+    /// when the other human went away, with the seconds that were left, and when it came back.
+    pub connection_log: Vec<ConnectionLogEntry>,
+}
+
+/// One change of the away state that the client saw (the `--out` report holds the list).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ConnectionLogEntry {
+    /// The applied tick of the replica when the client saw the change.
+    pub tick: u32,
+    /// True: another human is away now. False: nobody is away now.
+    pub away: bool,
+    /// The seconds before the forfeit when the change was seen (`Value::Connection`).
+    pub seconds_left: Option<u32>,
 }
 
 /// A strictly validated browser-only ingest control. It changes the existing replica hooks;
@@ -915,6 +938,55 @@ fn request_resync(
     counters.count_reason(reason);
     counters.max_outstanding_requests = counters.max_outstanding_requests.max(1);
     Some(Outgoing::ResyncRequest)
+}
+
+/// Reads `MatchResult` (protocol 13) and gives it to the HUD sources through the replica. The
+/// message is sent once after the final `Snapshot`; a later one replaces the record (a rejoin gets
+/// it again).
+pub fn ingest_match_result(
+    mut results: Query<(Entity, &mut MessageReceiver<MatchResult>)>,
+    mut state: ResMut<ReplicaState>,
+    attempt: Option<Res<crate::rejoin::RejoinController>>,
+    time: Res<Time<Real>>,
+) {
+    let real_now_secs = time.elapsed_secs_f64();
+    for (entity, mut receiver) in &mut results {
+        if !is_current_attempt_at(attempt.as_deref(), entity, real_now_secs) {
+            receiver.receive().for_each(drop);
+            continue;
+        }
+        for result in receiver.receive() {
+            state.match_results_received = state.match_results_received.saturating_add(1);
+            if state.match_result_first_seen_tick.is_none() {
+                state.match_result_first_seen_tick = state
+                    .replica
+                    .as_ref()
+                    .map(crate::replica::Replica::applied_tick);
+            }
+            state.match_result = Some(result);
+        }
+    }
+    let ReplicaState {
+        replica,
+        match_result,
+        connection_log,
+        ..
+    } = &mut *state;
+    if let Some(replica) = replica {
+        if replica.match_result != *match_result {
+            replica.match_result.clone_from(match_result);
+        }
+        let away = !replica.away_slots().is_empty();
+        if connection_log.last().is_some_and(|last| last.away) != away
+            && (away || !connection_log.is_empty())
+        {
+            connection_log.push(ConnectionLogEntry {
+                tick: replica.applied_tick(),
+                away,
+                seconds_left: replica.away_seconds_left(),
+            });
+        }
+    }
 }
 
 /// Reads the messages of this frame and feeds the replica. `Welcome` is read first, in the same

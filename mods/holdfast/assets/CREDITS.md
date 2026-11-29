@@ -11,6 +11,7 @@ Credit is not required. We give it.
 | `base.glb` | "Castle Fortress", https://poly.pizza/m/3r6gq3ow6O | Quaternius | CC0 1.0 |
 | `trees.glb` | "Pine Trees", https://poly.pizza/m/oYtDty0fR6 | Quaternius | CC0 1.0 |
 | `ground_grass.png` | Made for this project by a script (tiling noise) | TuRTS | CC0 1.0 |
+| `cursors/cursor_*.png` (7 pointer images: default, move, attack, gather, forbidden, place, rally) | Drawn for this project by a script (32 by 32 shapes) | TuRTS | CC0 1.0 |
 
 Changes made to the models (script: `source/prep.py`, run with Blender in background mode):
 scale to the game footprint, pivot at ground level, parts removed (unused weapons and shields),

@@ -165,6 +165,7 @@ fn base_app(content: Option<crate::content::ClientContent>, welcome: bool) -> Ap
         config: Default::default(),
         match_start: None,
         reorder_grace_override: None,
+        ..Default::default()
     };
     let acquired = Acquired {
         lockfile_hash: String::new(),

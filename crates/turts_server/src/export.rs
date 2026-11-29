@@ -43,6 +43,11 @@ pub fn delta_for_with_permissions(
 
 use turts_net_protocol::messages as wire;
 use turts_net_protocol::messages;
+
+/// The public outcome table as wire records (the statistics message builds its slot rows from it).
+pub(crate) fn outcome_state(outcomes: &turts_sim::outcome::MatchOutcomes) -> wire::MatchState {
+    export_match::state(outcomes)
+}
 #[path = "export_effects.rs"]
 mod export_effects;
 #[path = "export_jobs.rs"]
@@ -264,12 +269,7 @@ fn snapshot_projected_reusing(
                 .collect(),
             // Every Snapshot carries `Some` (design 6.7.13, ruling for `L0-STORE`): the empty state
             // is the lane-0 value for "no match state yet"; `L-MATCH-SIM` fills it from the sim.
-            match_state: Some(
-                view.match_outcomes
-                    .as_ref()
-                    .map(export_match::state)
-                    .unwrap_or_default(),
-            ),
+            match_state: Some(export_match::snapshot_state(view)),
             jobs: export_jobs::queue_job_records(
                 &owned_queues(&view.economy.queues, slot),
                 view.tick,
@@ -411,7 +411,7 @@ fn delta_projected(batch: &CommittedTick, view: &WorldView, slot: SlotId) -> wir
                 .map(|(unit, _)| messages::UnitId(*unit))
                 .collect(),
             effects: export_effects::effects(batch, slot),
-            match_state: export_match::match_state(batch),
+            match_state: export_match::match_state(batch, view),
         },
     }
 }

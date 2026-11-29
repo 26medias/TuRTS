@@ -104,6 +104,7 @@ fn app_for(replica: Replica) -> bevy::app::App {
         config: Default::default(),
         match_start: None,
         reorder_grace_override: None,
+        ..Default::default()
     };
     feedback_app(state, acquired)
 }

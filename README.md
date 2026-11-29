@@ -83,6 +83,11 @@ open the link that the page gives in a second browser tab: each tab is one playe
 `--game` to list more games. The host answers on this computer only until you give it a domain name and run it behind
 Caddy.
 
+To put the host on a server with a domain name, make the server bundle and run one install script there:
+`bash scripts/host/package-host.sh /tmp/turts-host`, copy `/tmp/turts-host.tar.gz` to a fresh Debian or Ubuntu server,
+and run `./install.sh play.example.org` as root. The steps, the update, the Caddy version and the proof are in
+[scripts/host/README.md](scripts/host/README.md) ("Deploy on a server in three commands").
+
 ### The desktop folder: no server, no web address
 
 The native client plays alone against the computer. It starts the headless server as a child process on 127.0.0.1,
@@ -217,7 +222,7 @@ script runs on the server only. Its design is
 
 Release 1 is the aim. The full project specification is the larger target:
 [RTS-Engine-Project-Specifications.md](RTS-Engine-Project-Specifications.md) (version 0.9). The engine API version is
-0.2.20 and the wire protocol version is 12 (`ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`,
+0.2.24 and the wire protocol version is 13 (`ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`,
 `NET_PROTOCOL_VERSION` in `crates/turts_net_protocol/src/lib.rs`).
 
 | Part of release 1 | State | What is in the code |

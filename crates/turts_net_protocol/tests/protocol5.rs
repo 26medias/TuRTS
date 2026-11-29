@@ -18,7 +18,7 @@ where
 
 #[test]
 fn the_protocol_version_is_12() {
-    assert_eq!(NET_PROTOCOL_VERSION, 12);
+    assert_eq!(NET_PROTOCOL_VERSION, 13);
 }
 
 #[test]
@@ -86,6 +86,7 @@ fn the_lobby_and_match_records_round_trip() {
             slot: SlotId(0),
             connected: false,
             since_tick: 40,
+            forfeit_tick: Some(940),
         }],
         outcomes: vec![
             Some(SlotOutcome {
@@ -112,9 +113,14 @@ fn the_lobby_and_match_records_round_trip() {
             units_destroyed: 4,
             structures_completed: 2,
             structures_lost: 0,
+            structures_destroyed: 1,
             gathered: vec![GatheredStat {
                 resource: "frontier:ore".into(),
                 amount: 900,
+            }],
+            spent: vec![GatheredStat {
+                resource: "frontier:ore".into(),
+                amount: 700,
             }],
         }],
         duration_ticks: 100,

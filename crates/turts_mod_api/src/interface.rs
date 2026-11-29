@@ -320,9 +320,15 @@ pub enum Value {
     Format(String, Vec<Value>),
     /// API 0.2.4, row H7: the supply of a slot, provided or consumed.
     Supply(ContentRef, SupplySide),
+    /// API 0.2.4, row H7: the seconds that are left before the host defeats the away human player,
+    /// as a whole number (`null` when nobody is away, or the slot is already defeated). Show it only
+    /// with `Predicate::SlotAway`.
     Connection,
     Outcome,
     OutcomeReason,
+    /// API 0.2.4, row H7: one statistic of the match, `null` until the match is over. Outside a list
+    /// row it is the statistic of the own slot. Inside a row of `Source::MatchSlots` it is the
+    /// statistic of the slot of that row.
     MatchStats(StatField),
     MatchClock,
     Hint,
@@ -351,8 +357,13 @@ pub enum StatField {
     UnitsDestroyed,
     StructuresCompleted,
     StructuresLost,
-    /// A `Balance` resource.
+    /// A `Balance` resource: what the deliveries of gatherers credited to the slot.
     Gathered(ContentRef),
+    /// API 0.2.24: the structures of the other teams that the slot destroyed.
+    StructuresDestroyed,
+    /// API 0.2.24: a `Balance` resource: what the paid work of the slot took from the balance
+    /// (training, construction, research). Refunds do not reduce it.
+    Spent(ContentRef),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -440,6 +451,12 @@ pub enum Source {
     /// first `set_objective`. Each row has the text in `Name`, `Title` and `Body`, and the state
     /// (`Active`, `Done` or `Failed`) in `State`.
     Objectives,
+    /// API 0.2.24: one row for each slot that has a result, in slot order. It has no rows until the
+    /// match is over and the server has sent the result. A row has the label of the slot ("Player 1")
+    /// in `Name` and `Title`, the outcome (`Victory`, `Defeat` or `Draw`) in `State`, the reason in
+    /// `Body`, and the slot number from 1 in `Count`. Inside a row, `Value::MatchStats` gives the
+    /// statistic of the slot of that row. Use it to lay out a result table.
+    MatchSlots,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -465,6 +482,10 @@ pub enum Predicate {
     /// API 0.2.19: the own slot ended by a script (`end_match` or `set_outcome`) with this reason
     /// key, for example `OutcomeScriptKeyIs("hill_held")`.
     OutcomeScriptKeyIs(String),
+    /// API 0.2.24: another human player of the match is away (the server lost the connection and
+    /// has not forfeited the slot). It is false in a match against the computer. `Value::Connection`
+    /// gives the seconds that are left.
+    SlotAway,
     Placing,
     HintShown,
     /// API 0.2.4, row H25: true when `Value::SoundState` reads `Sound: on`. Use it to style the

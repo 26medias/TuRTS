@@ -498,6 +498,7 @@ mod tests {
             config: Default::default(),
             match_start: None,
             reorder_grace_override: None,
+            ..Default::default()
         };
         let mut app = App::new();
         app.insert_resource(ClientOpts(options))

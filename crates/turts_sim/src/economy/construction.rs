@@ -390,6 +390,10 @@ fn place(
             health.max, ratio, 0, total,
         ));
     }
+    // A site that pays at placement takes its whole cost in this transaction, which writes no cost
+    // event: the match statistics count it here, after the commit (`match_stats::note_spent`).
+    let paid_at_placement =
+        (recipe.payment != PaymentPolicy::ChargeOverTime).then(|| lines.clone());
     let job = transaction::transact(world, |tx| {
         let job = tx.allocate_job_id()?;
         match recipe.payment {
@@ -449,6 +453,9 @@ fn place(
         });
         Ok(job)
     })?;
+    if let Some(paid) = &paid_at_placement {
+        crate::match_stats::note_spent(world, paid);
+    }
     if let Some(origin) = origin {
         crate::receipts::capture_origin_work(world, origin, job);
     }

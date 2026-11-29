@@ -255,6 +255,7 @@ pub(super) fn predicate_matches(
         }
         Predicate::Placing => sources::place::predicate_placing(context),
         Predicate::HintShown => sources::hint::predicate_hint_shown(context),
+        Predicate::SlotAway => sources::connection::predicate_slot_away(context),
     }
 }
 

@@ -183,7 +183,16 @@ fn choose_cursor(world: &World, queries: &mut CursorQueries) -> Option<CursorCho
         .and_then(|id| ContentId::parse(id).ok());
 
     let hover = current_hover(world, queries, replica, content, presented, engine_position);
-    let (context, override_asset) = if let Some(order_id) = pending_order.as_ref() {
+    let ghost = world
+        .get_resource::<CoreRuntime>()
+        .and_then(|runtime| runtime.placement_ghost.as_ref());
+    let (context, override_asset) = if let Some(context) = placement_context(
+        ghost.map(|ghost| ghost.valid),
+        presentation.cursors.contains_key("place")
+            || super::assets::primitive_cursor(presentation, "place").is_some(),
+    ) {
+        (context.to_string(), None)
+    } else if let Some(order_id) = pending_order.as_ref() {
         let order = content.catalog.orders.get(order_id);
         let valid = order.is_some_and(|order| {
             order_target_valid(order, hover, selection, replica, content, slot)
@@ -228,6 +237,19 @@ fn choose_cursor(world: &World, queries: &mut CursorQueries) -> Option<CursorCho
         lock_requested,
         lock_active,
     })
+}
+
+/// The cursor context while the placement ghost follows the pointer (design 6.10 row H2, `place`).
+/// `ghost_valid` is `None` when no ghost is on the screen. A mod that writes no `place` cursor
+/// keeps the contexts it had before: the answer is `None`. With a `place` cursor, a spot that the
+/// client accepts shows `place` and a spot that it refuses shows `forbidden` (Age of Empires II and
+/// StarCraft II also change the pointer over a spot where the building cannot stand).
+fn placement_context(ghost_valid: Option<bool>, has_place_cursor: bool) -> Option<&'static str> {
+    match (ghost_valid, has_place_cursor) {
+        (Some(true), true) => Some("place"),
+        (Some(false), true) => Some("forbidden"),
+        _ => None,
+    }
 }
 
 #[derive(Component)]
@@ -459,6 +481,7 @@ fn hover_context(
                 turts_mod_api::Behaviour::Attack => "attack".into(),
                 turts_mod_api::Behaviour::Gather => "gather".into(),
                 turts_mod_api::Behaviour::Repair => "repair".into(),
+                turts_mod_api::Behaviour::SetRally => "rally".into(),
                 _ => "default".into(),
             };
         }
@@ -1301,6 +1324,179 @@ mod tests {
             CursorIcon::Custom(CustomCursor::Image(image)) => (image.handle.id(), image.hotspot),
             other => panic!("expected applied custom cursor, found {other:?}"),
         }
+    }
+
+    /// Red while `hover_context` maps the `SetRally` behaviour to `default`: a selected producer
+    /// over the ground then shows the plain cursor and `cursors.rally` never shows.
+    #[test]
+    fn a_selected_producer_over_the_ground_shows_the_rally_context() {
+        use turts_mod_api::{Behaviour, Capability, SmartTarget};
+
+        let barracks_id = ContentId::parse("test:barracks").unwrap();
+        let rally_id = ContentId::parse("test:rally").unwrap();
+        let mut content = ClientContent::default();
+        let mut barracks =
+            resolved_gatherer(barracks_id.clone(), ContentId::parse("test:ore").unwrap());
+        barracks.gatherer = None;
+        barracks.producer = Some(turts_mod_api::ResolvedProducer {
+            recipes: Vec::new(),
+            queue_capacity: 1,
+            spawn_offsets: Vec::new(),
+            when_short: Vec::new(),
+        });
+        content.catalog.units.insert(barracks_id.clone(), barracks);
+        content.catalog.orders.insert(
+            rally_id.clone(),
+            OrderDef {
+                id: rally_id.to_string(),
+                name: "Rally".into(),
+                behaviour: Behaviour::SetRally,
+                target: TargetKind::Point,
+                fire: None,
+                engage: None,
+                icon: String::new(),
+                hotkey: String::new(),
+                cursor: None,
+                card: None,
+                units: vec![barracks_id.to_string()],
+                description: String::new(),
+            },
+        );
+        content.order_rules.smart = vec![turts_mod_api::SmartOrder {
+            target: SmartTarget::Ground,
+            needs: Capability::Producer,
+            order: rally_id.to_string(),
+        }];
+        let mut replica = Replica::new(20);
+        replica.units.insert(
+            1,
+            crate::replica::UnitReplica {
+                content_id: barracks_id.to_string(),
+                owner_slot: 0,
+                facing: None,
+                samples: Default::default(),
+            },
+        );
+        assert_eq!(
+            hover_context(Hover::Ground, &[1], &replica, &content, 0),
+            "rally"
+        );
+    }
+
+    /// The choice of the cursor context while the ghost follows the pointer. Red when the `place`
+    /// cursor of the package is ignored, when a refused spot shows `place`, and when a package with
+    /// no `place` cursor changes the context it had before.
+    #[test]
+    fn the_placement_ghost_chooses_the_place_or_the_forbidden_cursor() {
+        assert_eq!(placement_context(Some(true), true), Some("place"));
+        assert_eq!(placement_context(Some(false), true), Some("forbidden"));
+        assert_eq!(
+            placement_context(None, true),
+            None,
+            "no ghost: the other rules"
+        );
+        assert_eq!(
+            placement_context(Some(true), false),
+            None,
+            "no place cursor"
+        );
+        assert_eq!(
+            placement_context(Some(false), false),
+            None,
+            "no place cursor"
+        );
+    }
+
+    /// The same, through `update_cursor`: the context that the feed reports.
+    #[test]
+    #[allow(clippy::field_reassign_with_default)]
+    fn the_cursor_feed_reports_place_while_a_ghost_is_valid() {
+        let ghost = |valid| turts_interaction::placement::Ghost {
+            content: "test:tower".into(),
+            point: Vec2::new(5.0, 5.0),
+            height: 0.0,
+            radius: 1.0,
+            valid,
+            reason: None,
+            gap: 0.0,
+            areas: Vec::new(),
+        };
+        let context_with = |keys: &[&str], ghost: Option<turts_interaction::placement::Ghost>| {
+            let mut presentation = PresentationContent::default();
+            presentation.images.insert(
+                "muster:icon".into(),
+                PresentationImage {
+                    bytes: include_bytes!("../../../../mods/muster/assets/images/cursor_move.png")
+                        .to_vec()
+                        .into(),
+                    nine_slice: None,
+                },
+            );
+            for key in keys {
+                presentation
+                    .cursor_assets
+                    .insert(format!("muster:{key}"), ("muster:icon".into(), (0, 0)));
+                presentation
+                    .cursors
+                    .insert((*key).into(), ("muster:icon".into(), (0, 0)));
+            }
+            let mut image_assets = Assets::<Image>::default();
+            let mut font_assets = Assets::<Font>::default();
+            let widget_assets = super::super::assets::load_presentation_assets(
+                &presentation,
+                &mut image_assets,
+                &mut font_assets,
+                None,
+            )
+            .unwrap();
+            let content = ClientContent::default();
+            let mut world = World::new();
+            world.insert_resource(AcquiredPackages(Acquired {
+                lockfile_hash: "test".into(),
+                visuals: Default::default(),
+                map_size: (1.0, 1.0),
+                unit_names: Default::default(),
+                content: content.clone(),
+                presentation,
+                verified_root_mod: None,
+            }));
+            world.insert_resource(ReplicaState {
+                replica: Some(Replica::new(20)),
+                welcome: Some(WelcomeInfo {
+                    slot: 0,
+                    tick: 0,
+                    tick_hz: 20,
+                    match_id: 0,
+                }),
+                content: Some(content),
+                ..Default::default()
+            });
+            world.insert_resource(Presented::default());
+            world.insert_resource(widget_assets);
+            world.insert_resource(image_assets);
+            world.insert_resource(CursorFeed::default());
+            let mut runtime = CoreRuntime::default();
+            runtime.placement_ghost = ghost;
+            world.insert_resource(runtime);
+            world.spawn((PrimaryWindow, Window::default()));
+            update_cursor(&mut world);
+            world.resource::<CursorFeed>().context.clone()
+        };
+        let keys = ["default", "place", "forbidden"];
+        assert_eq!(context_with(&keys, None).as_deref(), Some("default"));
+        assert_eq!(
+            context_with(&keys, Some(ghost(true))).as_deref(),
+            Some("place")
+        );
+        assert_eq!(
+            context_with(&keys, Some(ghost(false))).as_deref(),
+            Some("forbidden")
+        );
+        assert_eq!(
+            context_with(&["default", "forbidden"], Some(ghost(true))).as_deref(),
+            Some("default"),
+            "a package with no place cursor keeps its contexts"
+        );
     }
 }
 

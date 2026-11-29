@@ -1,5 +1,5 @@
 (
- id: "holdfast", title: "Holdfast", version: "0.1.0", kind: Game, engine_api: "^0.2.23", dependencies: {},
+ id: "holdfast", title: "Holdfast", version: "0.1.0", kind: Game, engine_api: "^0.2.24", dependencies: {},
  exports: (
   bots: ["bots/opponent.ron"],
   units: ["units/base.ron", "units/barracks.ron", "units/worker.ron", "units/soldier.ron", "units/swordsman.ron", "units/warrior.ron", "units/tower.ron"],

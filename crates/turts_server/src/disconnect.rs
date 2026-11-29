@@ -13,7 +13,8 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use turts_sim::outcome::{OutcomeReason, forfeit};
+use turts_sim::connections::{ConnectionRow, MatchConnections};
+use turts_sim::outcome::{MatchOutcomes, OutcomeReason, forfeit};
 use turts_sim::{SimSet, Slots, Tick as SimTick};
 
 use crate::session::{ReservedParticipantIds, Session};
@@ -34,7 +35,26 @@ impl DisconnectGrace {
     }
 }
 
-pub fn install(app: &mut App, secs: u32, tick_hz: u16) {
+/// The grace time in seconds. The host operator wins: the `disconnect_grace_secs` of `server.ron`
+/// is used when it is written. When it is not, the clause `DisconnectedFor(secs: N)` of the package
+/// match file (the world resource `DisconnectedForSecs`) is used. When neither is written, the
+/// default is `DEFAULT_DISCONNECT_GRACE_SECS`. Industry: a host that runs a game sets its own rules
+/// of conduct (a dedicated server of StarCraft II or Age of Empires takes the rule of the host, and
+/// the map gives only a default), so the operator can lower a time that a mod wrote too long.
+pub fn effective_grace_secs(host: Option<u32>, package: Option<u32>) -> u32 {
+    host.or(package)
+        .unwrap_or(crate::config::DEFAULT_DISCONNECT_GRACE_SECS)
+}
+
+/// `host_secs` is the `disconnect_grace_secs` of `server.ron`, `None` when it does not write the
+/// field (see `effective_grace_secs`).
+pub fn install(app: &mut App, host_secs: Option<u32>, tick_hz: u16) {
+    let package = app
+        .world()
+        .get_resource::<turts_sim::outcome::DisconnectedForSecs>()
+        .map(|package| package.0);
+    let secs = effective_grace_secs(host_secs, package);
+    app.init_resource::<MatchConnections>();
     app.insert_resource(DisconnectGrace::new(secs, tick_hz));
     app.add_systems(
         FixedPreUpdate,
@@ -68,10 +88,25 @@ pub fn watch_connections(world: &mut World) {
         .iter(world)
         .map(|session| session.slot.0)
         .collect();
+    let decided: Vec<u8> = world
+        .get_resource::<MatchOutcomes>()
+        .map(|outcomes| {
+            outcomes
+                .slots
+                .iter()
+                .enumerate()
+                .filter(|(_, result)| result.is_some())
+                .map(|(slot, _)| slot as u8)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut grace = world.resource_mut::<DisconnectGrace>();
     // One human alone (the rest are bots, or nobody has joined yet): there is no opponent to win.
     if humans.len() < 2 {
         grace.absent_since.clear();
+        world
+            .resource_mut::<MatchConnections>()
+            .set(Vec::new(), tick);
         return;
     }
     grace
@@ -79,23 +114,65 @@ pub fn watch_connections(world: &mut World) {
         .retain(|slot, _| !connected.contains(slot));
     let limit = grace.ticks;
     let mut expired = Vec::new();
-    for slot in humans.iter().filter(|slot| !connected.contains(slot)) {
+    let mut rows = Vec::new();
+    // The rows keep `since_tick` of the last change: the tick the human went away, or came back.
+    let previous: Vec<ConnectionRow> = world.resource::<MatchConnections>().rows.clone();
+    let mut grace = world.resource_mut::<DisconnectGrace>();
+    for slot in &humans {
+        if connected.contains(slot) {
+            let since = previous
+                .iter()
+                .find(|row| row.slot == *slot && row.connected)
+                .map_or(tick, |row| row.since_tick);
+            rows.push(ConnectionRow {
+                slot: *slot,
+                connected: true,
+                since_tick: since,
+                forfeit_tick: None,
+            });
+            continue;
+        }
         let since = *grace.absent_since.entry(*slot).or_insert(tick);
-        if tick.saturating_sub(since) >= limit {
+        // A slot that has a result is not forfeited again, and its row keeps its `since_tick`.
+        if !decided.contains(slot) && tick.saturating_sub(since) >= limit {
             expired.push(*slot);
         }
+        rows.push(ConnectionRow {
+            slot: *slot,
+            connected: false,
+            since_tick: since,
+            forfeit_tick: (!decided.contains(slot)).then(|| since.saturating_add(limit)),
+        });
     }
+    world.resource_mut::<MatchConnections>().set(rows, tick);
     for slot in expired {
         if forfeit(world, slot, OutcomeReason::Disconnected) {
+            // The row of the forfeited slot has no forfeit tick any more.
+            let mut connections = world.resource_mut::<MatchConnections>();
+            let rows: Vec<ConnectionRow> = connections
+                .rows
+                .iter()
+                .map(|row| ConnectionRow {
+                    forfeit_tick: if row.slot == slot {
+                        None
+                    } else {
+                        row.forfeit_tick
+                    },
+                    ..*row
+                })
+                .collect();
+            connections.set(rows, tick);
             // The match record keeps the forfeit: it is a write of the host that no command holds.
             crate::matchrecord::note_forfeit(world, slot, OutcomeReason::Disconnected);
             eprintln!(
                 "turts_server: slot {slot} did not come back in time: Defeated (disconnected)"
             );
+        } else {
+            // No forfeit was possible (no victory rule): count the grace time again.
+            world
+                .resource_mut::<DisconnectGrace>()
+                .absent_since
+                .remove(&slot);
         }
-        world
-            .resource_mut::<DisconnectGrace>()
-            .absent_since
-            .remove(&slot);
     }
 }

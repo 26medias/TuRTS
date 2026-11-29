@@ -241,6 +241,14 @@ const fn variant_0_2_19(name: &'static str) -> VersionTableRow {
     }
 }
 
+const fn variant_0_2_24(name: &'static str) -> VersionTableRow {
+    VersionTableRow {
+        name,
+        detect: Detect::Variant(name),
+        since_api: "0.2.24",
+    }
+}
+
 const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
     VersionTableRow {
         name,
@@ -290,6 +298,12 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     variant_0_2_19("Source::Messages"),
     variant_0_2_19("Source::Objectives"),
     variant_0_2_19("Predicate::OutcomeScriptKeyIs"),
+    // API 0.2.24: the result table (a list of the slots that have a result, and two more
+    // statistics), and the predicate for an away opponent.
+    variant_0_2_24("Source::MatchSlots"),
+    variant_0_2_24("Predicate::SlotAway"),
+    variant_0_2_24("StatField::StructuresDestroyed"),
+    variant_0_2_24("StatField::Spent"),
     raw(
         "exports.utilities",
         "0.2.18",

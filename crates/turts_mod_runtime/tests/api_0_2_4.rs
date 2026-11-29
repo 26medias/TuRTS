@@ -589,43 +589,56 @@ raw_case!(
 raw_case!(
     h2_cursor_place,
     "cursors.place",
-    "UI-PLACE",
+    "",
     HUD,
     "cursors.place",
-    &[(
-        HUD,
-        "    cursors: {},",
-        r#"    cursors: {"place": "icon_order_move"},"#
-    )]
+    &[
+        (HUD, "    cursors: {},", r#"    cursors: {"place": "cur"},"#),
+        (
+            ASSETS,
+            "cursors: [])",
+            r#"cursors: [(id: "cur", image: "icon_order_move", hotspot: (0, 0))])"#
+        )
+    ]
 );
 raw_case!(
     h2_cursor_repair,
     "cursors.repair",
-    "UI2-HUD",
+    "",
     HUD,
     "cursors.repair",
-    &[(
-        HUD,
-        "    cursors: {},",
-        r#"    cursors: {"repair": "icon_order_move"},"#
-    )]
+    &[
+        (
+            HUD,
+            "    cursors: {},",
+            r#"    cursors: {"repair": "cur"},"#
+        ),
+        (
+            ASSETS,
+            "cursors: [])",
+            r#"cursors: [(id: "cur", image: "icon_order_move", hotspot: (0, 0))])"#
+        )
+    ]
 );
 raw_case!(
     h2_cursor_rally,
     "cursors.rally",
-    "UI2-HUD",
+    "",
     HUD,
     "cursors.rally",
-    &[(
-        HUD,
-        "    cursors: {},",
-        r#"    cursors: {"rally": "icon_order_move"},"#
-    )]
+    &[
+        (HUD, "    cursors: {},", r#"    cursors: {"rally": "cur"},"#),
+        (
+            ASSETS,
+            "cursors: [])",
+            r#"cursors: [(id: "cur", image: "icon_order_move", hotspot: (0, 0))])"#
+        )
+    ]
 );
 raw_case!(
     h6_alert_kind,
     "alerts.kind",
-    "UI-ALERT",
+    "",
     HUD,
     "alerts.kind",
     &[(
@@ -634,6 +647,34 @@ raw_case!(
         r#"    alerts: [(id: "a", trigger: OwnUnitDamaged, kind: Event, sound: None, text: "t", minimap_ping: false, cooldown: 1.0, priority: 0, coalesce_radius: 0.0)],
 "#
     )]
+);
+raw_case!(
+    h11_world_rally,
+    "world.rally",
+    "",
+    HUD,
+    "world.rally",
+    &[(HUD, WORLD_END, r##"health: "#00ff00"), rally: None),"##)]
+);
+raw_case!(
+    h11_world_progress_bar,
+    "world.progress_bar",
+    "",
+    HUD,
+    "world.progress_bar",
+    &[(
+        HUD,
+        WORLD_END,
+        r##"health: "#00ff00"), progress_bar: None),"##
+    )]
+);
+raw_case!(
+    h11_world_cargo_bar,
+    "world.cargo_bar",
+    "",
+    HUD,
+    "world.cargo_bar",
+    &[(HUD, WORLD_END, r##"health: "#00ff00"), cargo_bar: None),"##)]
 );
 raw_case!(
     h11_world_placement,
@@ -658,7 +699,7 @@ raw_case!(
 raw_case!(
     h12_scale_to_footprint,
     "world.health_bar.scale_to_footprint",
-    "UI2-HUD",
+    "",
     HUD,
     "world.health_bar.scale_to_footprint",
     &[(
@@ -670,7 +711,7 @@ raw_case!(
 raw_case!(
     h24_unit_labels,
     "world.unit_labels",
-    "UI-LABEL",
+    "",
     HUD,
     "world.unit_labels",
     &[(
@@ -880,7 +921,13 @@ trigger_case!(
     h4_slot_disconnected,
     "SlotDisconnected",
     "AlertTrigger::SlotDisconnected",
-    "UI2-CONN"
+    ""
+);
+trigger_case!(
+    h4_slot_reconnected,
+    "SlotReconnected",
+    "AlertTrigger::SlotReconnected",
+    ""
 );
 
 /// H7 to H10: new widget variants, in the text of a widget.
@@ -897,15 +944,11 @@ fn h7_value_variants_in_a_text_widget() {
             "Value::Supply",
             "UI-HUD",
         ),
-        ("Bind(Connection)", "Value::Connection", "UI2-CONN"),
+        ("Bind(Connection)", "Value::Connection", ""),
         ("Bind(Outcome)", "Value::Outcome", ""),
         ("Bind(OutcomeReason)", "Value::OutcomeReason", ""),
         ("Bind(MatchClock)", "Value::MatchClock", ""),
-        (
-            "Bind(MatchStats(UnitsTrained))",
-            "Value::MatchStats",
-            "UI2-RESULT",
-        ),
+        ("Bind(MatchStats(UnitsTrained))", "Value::MatchStats", ""),
         ("Bind(Hint)", "Value::Hint", ""),
         (
             "Bind(SelectionPrimary(Activity))",
@@ -1023,7 +1066,7 @@ fn h13_button_font_and_size_are_a_use_but_a_text_font_is_not() {
         let edit: &'static [Edit] = Box::leak(Box::new([(HUD, old, leak(new))]));
         check(&Case {
             feature,
-            owner: "UI2-MC",
+            owner: "",
             file: HUD,
             path,
             edits: edit,
@@ -1044,7 +1087,7 @@ fn h17_placeholder_is_a_use_in_the_edition_0_2_4_only() {
     );
     let case = Case {
         feature: "placeholder {unit}",
-        owner: "UI-ALERT",
+        owner: "",
         file: HUD,
         path: "alerts[0].text",
         edits: Box::leak(Box::new([edit])),
@@ -1053,10 +1096,9 @@ fn h17_placeholder_is_a_use_in_the_edition_0_2_4_only() {
     archive("^0.2.3", &case)
         .content()
         .expect("edition 0.2.3: `{unit}` is text, not a placeholder");
-    assert_eq!(
-        refusal(&archive("^0.2.4", &case), "placeholder").to_string(),
-        "cedar/interface/hud.ron: alerts[0].text: `placeholder {unit}` is not built in this engine build; leave it out until an engine build supports it"
-    );
+    archive("^0.2.4", &case)
+        .content()
+        .expect("edition 0.2.4: `{unit}` is built");
 }
 
 // ---- The control and the bump ----
@@ -1080,10 +1122,10 @@ fn a_package_with_no_new_feature_is_accepted_at_both_requirements() {
 
 /// The current release preserves the historical releases used by feature-floor fixtures.
 #[test]
-fn the_engine_api_retains_historical_releases_and_adds_0_2_23() {
-    assert_eq!(ENGINE_API_VERSION, "0.2.23");
-    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.23"));
-    assert_eq!(RELEASED_ENGINE_APIS.len(), 25);
+fn the_engine_api_retains_historical_releases_and_adds_0_2_24() {
+    assert_eq!(ENGINE_API_VERSION, "0.2.24");
+    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.24"));
+    assert_eq!(RELEASED_ENGINE_APIS.len(), 26);
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
     assert_eq!(RELEASED_ENGINE_APIS[18], "0.2.17");
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
@@ -1120,4 +1162,64 @@ fn the_order_rules_reader_keeps_the_rally_list() {
         .order_rules()
         .unwrap();
     assert_eq!(plain[0].1.rally, None);
+}
+
+// ---- API 0.2.24: the result table, the away predicate and two statistics ----
+
+/// The four new names of API 0.2.24 each need it: a package that says `^0.2.23` is refused with the
+/// feature and the version, and a package that says `^0.2.24` packs. Red when a row of the version
+/// table or a detector in `variants.rs` is missing (the package packs at `^0.2.23`).
+#[test]
+fn the_result_table_features_need_api_0_2_24() {
+    let credits: Edit = (
+        MANIFEST,
+        r#"resources: ["resources/wood.ron"],"#,
+        r#"resources: ["resources/wood.ron", "resources/credits.ron"],"#,
+    );
+    let credits_file: (&'static str, &'static str) = (
+        "resources/credits.ron",
+        r#"(id: "credits", name: "Credits", unit_name: "credit", kind: Balance)"#,
+    );
+    let list = r##"List(source: MatchSlots, direction: Vertical, gap: 2, max_items: 2, item: (id: "r", size: (w: Fill, h: Px(10.0)), widget: Text(text: Item(Name), font: None, size: 12, colour: "#ffffff", align: Left, wrap: false)))"##;
+    let list_widget = format!(
+        r##"{ROOT}        (id: "t_new", at: Some((anchor: TopLeft, offset: (0.0, 0.0), pivot: None)), size: (w: Px(10.0), h: Px(10.0)), widget: {list}),
+"##
+    );
+    let away_widget = format!(
+        r##"{ROOT}        (id: "t_new", at: Some((anchor: TopLeft, offset: (0.0, 0.0), pivot: None)), size: (w: Px(10.0), h: Px(10.0)), visible: [SlotAway], widget: Text(text: Bind(Connection), font: None, size: 12, colour: "#ffffff", align: Left, wrap: false)),
+"##
+    );
+    let cases: [(&str, String); 4] = [
+        ("Source::MatchSlots", list_widget),
+        ("Predicate::SlotAway", away_widget),
+        (
+            "StatField::StructuresDestroyed",
+            text_widget("Bind(MatchStats(StructuresDestroyed))"),
+        ),
+        (
+            "StatField::Spent",
+            text_widget(r#"Bind(MatchStats(Spent("cedar:credits")))"#),
+        ),
+    ];
+    for (feature, widget) in cases {
+        let edits: &'static [Edit] = Box::leak(Box::new([(HUD, ROOT, leak(widget)), credits]));
+        let adds: &'static [(&str, &str)] = Box::leak(Box::new([credits_file]));
+        let case = Case {
+            feature,
+            owner: "",
+            file: HUD,
+            path: "",
+            edits,
+            adds,
+        };
+        let error = refusal(&archive("^0.2.23", &case), feature).to_string();
+        assert!(
+            error.contains(&format!(
+                "`{feature}` needs engine api 0.2.24; `^0.2.23` admits 0.2.23"
+            )),
+            "{feature}: {error}"
+        );
+        load(&archive("^0.2.24", &case))
+            .unwrap_or_else(|error| panic!("{feature} at ^0.2.24: {error}"));
+    }
 }

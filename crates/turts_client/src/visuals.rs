@@ -4,9 +4,11 @@
 //! are written only when geometry or presentation state changes. The meshes are shared across all
 //! units; owner colours come from the same palette material handles as the unit bodies.
 
+mod bars;
 mod blocked;
 mod health;
 mod hover;
+mod labels;
 mod markers;
 mod materials;
 mod order_markers;
@@ -86,9 +88,18 @@ struct VisualAssets {
     tooltip_size: u16,
     tooltip_font: Option<String>,
     health_bar_size: Vec2,
+    /// `world.health_bar.scale_to_footprint`: the bar is as wide as the footprint.
+    health_bar_scale_to_footprint: bool,
     /// The colours of the placement ghost and its rings (`world.placement`, `world.build_area_ring`,
     /// `world.gap_ring`).
     placement_style: placement::Style,
+    /// The line to a rally point (`world.rally`).
+    rally_style: queued::RallyStyle,
+    /// The progress bar and the load bar (`world.progress_bar`, `world.cargo_bar`).
+    bar_styles: bars::BarStyles,
+    bar_materials: bars::BarMaterials,
+    /// The name labels over units (`world.unit_labels`). `None`: no labels.
+    label_look: Option<labels::LabelLook>,
 }
 
 #[derive(SystemParam)]
@@ -196,7 +207,12 @@ impl Plugin for VisualsPlugin {
             .init_resource::<VisualState>()
             .add_systems(
                 Update,
-                (prepare_assets, draw_world_visuals)
+                (
+                    prepare_assets,
+                    draw_world_visuals,
+                    bars::draw_world_bars,
+                    labels::draw_unit_labels,
+                )
                     .chain()
                     .after(crate::render::sync_units)
                     .after(crate::present::update_presented)
@@ -284,7 +300,21 @@ fn prepare_assets(
                 f32::from(style.health_bar.height),
             )
         });
+        assets.health_bar_scale_to_footprint =
+            world.is_some_and(|style| style.health_bar.scale_to_footprint);
         assets.placement_style = placement::Style::from_world(world);
+        assets.rally_style = queued::RallyStyle::from_world(world);
+        assets.bar_styles = bars::BarStyles::from_world(world);
+        assets.label_look = labels::LabelLook::from_world(
+            world,
+            acquired
+                .0
+                .presentation
+                .interface_package
+                .as_deref()
+                .unwrap_or_default(),
+        );
+        assets.bar_materials = bars::BarMaterials::create(&assets.bar_styles, &mut ring_materials);
         create_shared_meshes(&mut assets, &mut meshes);
         assets.ring_overlay_materials = ring_overlay_materials;
         assets.neutral_ring_overlays = neutral_ring_overlays;
@@ -462,6 +492,7 @@ fn draw_world_visuals(
         replica,
         &presented_by_id,
         local_slot,
+        &assets.rally_style,
     );
 
     // The concerns of the later tasks (L0-CORE): each draws into `desired`, after the last present

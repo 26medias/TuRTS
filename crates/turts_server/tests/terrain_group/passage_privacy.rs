@@ -107,7 +107,7 @@ fn fog_world(with_enemy: bool) -> (bevy::app::App, PathBuf) {
         ws_listen: "127.0.0.1:0".into(),
         public_url: "http://127.0.0.1:7000".into(),
         tick_hz: 20,
-        disconnect_grace_secs: 45,
+        disconnect_grace_secs: Some(45),
         script_spawns_per_tick: None,
         script_units_max: None,
         static_dir: None,

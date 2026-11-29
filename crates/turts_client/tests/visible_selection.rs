@@ -57,6 +57,7 @@ fn fixture(unit_content: &str) -> App {
             config: Default::default(),
             match_start: None,
             reorder_grace_override: None,
+            ..Default::default()
         })
         .insert_resource(AcquiredPackages(acquired))
         .insert_resource(Presented {

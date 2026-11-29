@@ -1031,5 +1031,139 @@ class IdleFlood(HttpCase):
         self.assertTrue(slow.recv(1024).startswith(b"HTTP/1.1 400"), "the slow body is read and answered")
 
 
+class Deploy(HttpCase):
+    """The facts that an operator needs on a server: health, version, capacity, and the games file."""
+
+    def write_version(self, **fields):
+        (self.tmp / "version.json").write_text(json.dumps(fields))
+        self.config.version = th.read_version(self.tmp)
+
+    def test_version_endpoint_gives_the_bundle_facts(self):
+        # Red if GET /api/version does not exist (404), or it names no commit, API version or protocol.
+        self.write_version(commit="abc1234", engine_api="0.2.23", protocol=12, built_utc="2026-11-29T00:00:00Z")
+        status, headers, body = self.request("/api/version")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"commit": "abc1234", "engine_api": "0.2.23", "protocol": 12,
+                                            "built_utc": "2026-11-29T00:00:00Z"})
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(json.loads(self.request("/api/status")[2])["version"]["commit"], "abc1234")
+
+    def test_version_without_a_file_or_with_a_bad_file_says_unknown_and_never_echoes_other_fields(self):
+        # Red if a missing file is a crash or a 500, or a field that is not in the list (a path, a secret) reaches the answer.
+        self.assertEqual(th.read_version(self.tmp)["commit"], "unknown")
+        self.write_version(commit="x" * 200, engine_api=["0.2"], protocol=True, secret="do-not-show")
+        value = json.loads(self.request("/api/version")[2])
+        self.assertEqual(value, {"commit": "unknown", "engine_api": "unknown", "protocol": "unknown",
+                                 "built_utc": "unknown"})
+        (self.tmp / "version.json").write_text("not json")
+        self.assertEqual(th.read_version(self.tmp)["protocol"], "unknown")
+
+    def test_health_is_200_when_the_bundle_is_whole_and_503_when_a_file_is_gone(self):
+        # Red if /api/health does not exist, or it says ok while the server executable or the client is missing.
+        status, _, body = self.request("/api/health")
+        self.assertEqual((status, json.loads(body)), (200, {"ok": True}))
+        (self.tmp / "dist/index.html").unlink()
+        status, _, body = self.request("/api/health")
+        self.assertEqual(status, 503)
+        self.assertEqual(json.loads(body), {"ok": False, "problem": "missing browser client"})
+        self.assertNotIn(str(self.tmp), body.decode(), "no path of this computer in the answer")
+
+    def test_capacity_follows_the_cpus_and_an_explicit_number_wins(self):
+        # Red if the default ignores the CPUs, rounds to 0, or --max-matches does not win.
+        self.assertEqual(th.capacity_from_cpus(1.5, 4), 6)
+        self.assertEqual(th.capacity_from_cpus(0.1, 2), 1)
+        original = th.usable_cpus
+        th.usable_cpus = lambda: 3
+        self.addCleanup(setattr, th, "usable_cpus", original)
+        base = ["--prepared", str(self.tmp)]
+        self.assertEqual(th.parse_args(base + ["--matches-per-vcpu", "2"]).max_matches, 6)
+        self.assertEqual(th.parse_args(base + ["--matches-per-vcpu", "2", "--max-matches", "5"]).max_matches, 5)
+        self.assertEqual(th.parse_args(base + ["--matches-per-vcpu", "2", "--port-count", "4"]).max_matches, 4)
+
+    def test_games_file_adds_games_with_the_title_of_the_manifest(self):
+        # Red if --games-file is unknown, a relative package path is read from the wrong folder, or an empty
+        # title does not take the manifest title.
+        import tarfile
+        (self.tmp / "games").mkdir()
+        with tarfile.open(self.tmp / "games/one.tar", "w") as archive:
+            data = b'(id: "one", title: "Game One", version: "0.1.0")'
+            info = tarfile.TarInfo("manifest.ron")
+            info.size = len(data)
+            archive.addfile(info, __import__("io").BytesIO(data))
+        (self.tmp / "games/games.json").write_text(json.dumps(
+            {"games": [{"name": "one", "title": "", "description": "First.", "package": "one.tar"}]}))
+        args = th.parse_args(["--prepared", str(self.tmp), "--games-file", str(self.tmp / "games/games.json")])
+        self.assertEqual([g.public() for g in args.games],
+                         [{"name": "one", "title": "Game One", "description": "First."}])
+        self.assertEqual(args.games[0].package, (self.tmp / "games/one.tar").resolve())
+
+
+class Bundle(unittest.TestCase):
+    """scripts/host/package-host.sh --no-build with fake binaries: the layout of the bundle and its facts."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="turts-bundle-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        release = self.tmp / "target/release"
+        release.mkdir(parents=True)
+        for name, body in (("turts_server", "#!/bin/sh\nexit 0\n"), ("turts-pack", '#!/bin/sh\necho fake-package > "$1.tar"\n')):
+            (release / name).write_text(body)
+            (release / name).chmod(0o755)
+        (self.tmp / "dist").mkdir()
+        (self.tmp / "dist/index.html").write_text("<html></html>")
+        (self.tmp / "dist/app.wasm").write_bytes(b"wasm" * 5000)
+        self.out = self.tmp / "bundle"
+        self.env = {**os.environ, "CARGO_TARGET_DIR": str(self.tmp / "target"), "TURTS_CLIENT_DIST": str(self.tmp / "dist")}
+
+    def package(self, out=None):
+        return subprocess.run(["bash", str(ROOT / "scripts/host/package-host.sh"), str(out or self.out), "--no-build"],
+                              env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+
+    def test_the_bundle_has_every_file_and_the_facts_of_the_source(self):
+        # Red if a file of the bundle is missing, the games file lacks a release game or a description, version.json
+        # does not carry the engine API and protocol versions of the source, or SHA256SUMS does not match the files.
+        done = self.package()
+        self.assertEqual(done.returncode, 0, done.stdout)
+        for name in ("bin/turts_server", "bin/turts-pack", "dist/index.html", "dist/app.wasm.gz", "games/holdfast.tar",
+                     "games/outpost.tar", "games/games.json", "host/turts_host.py", "host/landing.html", "Caddyfile",
+                     "turts-host.service", "install.sh", "uninstall.sh", "README.md", "version.json", "SHA256SUMS"):
+            self.assertTrue((self.out / name).exists(), name)
+        for name in ("install.sh", "uninstall.sh", "bin/turts_server", "bin/turts-pack"):
+            self.assertTrue(os.access(self.out / name, os.X_OK), name)
+        games = json.loads((self.out / "games/games.json").read_text())["games"]
+        self.assertEqual([g["name"] for g in games], ["holdfast", "outpost"])
+        self.assertTrue(all(g["title"] == "" and 0 < len(g["description"]) <= 200 and g["package"] == g["name"] + ".tar"
+                            for g in games))
+        version = json.loads((self.out / "version.json").read_text())
+        api = re.search(r'ENGINE_API_VERSION: &str = "([^"]+)"', (ROOT / "crates/turts_mod_api/src/lib.rs").read_text()).group(1)
+        protocol = int(re.search(r"NET_PROTOCOL_VERSION: u32 = (\d+)", (ROOT / "crates/turts_net_protocol/src/lib.rs").read_text()).group(1))
+        self.assertEqual((version["engine_api"], version["protocol"]), (api, protocol))
+        self.assertTrue(re.match(r"^[0-9a-f]{12}(-dirty)?$", version["commit"]) or version["commit"] == "unknown", version["commit"])
+        check = subprocess.run(["sha256sum", "--check", "--quiet", "SHA256SUMS"], cwd=self.out, capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertTrue(Path(str(self.out) + ".tar.gz").is_file())
+        listing = subprocess.run(["tar", "tzf", str(self.out) + ".tar.gz"], capture_output=True, text=True).stdout
+        self.assertIn("bundle/install.sh", listing)
+        self.assertEqual([p for g in ("holdfast", "outpost") for p in (ROOT / "mods" / g).glob("*.tar")], [], "no .tar is left in mods/")
+        self.assertEqual(list((ROOT / "mods").glob("*.tar")), [], "no .tar is left in mods/")
+
+    def test_the_games_file_is_read_by_the_launcher_and_a_non_empty_folder_is_refused(self):
+        # Red if games.json is a shape that --games-file cannot read, or an existing non-empty OUT is overwritten.
+        self.assertEqual(self.package().returncode, 0)
+        args = th.parse_args(["--prepared", str(self.out), "--games-file", str(self.out / "games/games.json")])
+        self.assertEqual([g.name for g in args.games], ["holdfast", "outpost"])
+        self.assertEqual(args.games[0].package, (self.out / "games/holdfast.tar").resolve())
+        again = self.package()
+        self.assertEqual(again.returncode, 2, again.stdout)
+        self.assertIn("not empty", again.stdout)
+
+    def test_a_missing_binary_stops_the_script_with_a_message(self):
+        # Red if the script goes on with no server binary (a bundle that cannot start a match).
+        (self.tmp / "target/release/turts_server").unlink()
+        done = self.package()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("turts_server is missing", done.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

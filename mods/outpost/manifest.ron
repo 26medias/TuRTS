@@ -3,7 +3,7 @@
     title: "Outpost",
     version: "0.1.0",
     kind: Game,
-    engine_api: "^0.2.23",
+    engine_api: "^0.2.24",
     dependencies: {},
     exports: (
         units: ["units/hq.ron", "units/worker.ron", "units/barracks.ron", "units/lancer.ron", "units/archer.ron", "units/rider.ron", "units/beacon.ron"],

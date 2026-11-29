@@ -686,10 +686,36 @@ pub fn report_json(world: &World) -> Value {
         "health_trace": state.replica.as_ref().map(|replica| health_trace_json(&replica.health_trace)).unwrap_or_default(),
         "research_completed_tick": world.get_resource::<crate::scenario::ProduceHook>().and_then(|hook| hook.research_completed_tick),
         "replicated_world": replicated_world,
+        "match": match_json(state),
         "snapshots_applied": counters.snapshots_applied,
         "deltas_received": counters.deltas_received,
         "held_snapshots": world.get_resource::<crate::ingest::IngestHooks>().map_or(0, |hooks| hooks.held.len()),
         "debug": debug,
+    })
+}
+
+/// The public match state of the report: the outcome of each slot, the connection rows, what the
+/// client saw of the away state, and the `MatchResult` with the statistics (protocol 13). A test of a
+/// match that one human leaves reads it: the away state first, then the outcome with the numbers.
+fn match_json(state: &ReplicaState) -> Value {
+    let Some(replica) = state.replica.as_ref() else {
+        return Value::Null;
+    };
+    let match_state = replica.match_state();
+    json!({
+        "own_outcome": replica.own_outcome().map(|outcome| json!({
+            "outcome": format!("{:?}", outcome.outcome),
+            "reason": format!("{:?}", outcome.reason),
+            "tick": outcome.tick,
+        })),
+        "outcomes": match_state.outcomes,
+        "connections": match_state.connections,
+        "away_seconds_left": replica.away_seconds_left(),
+        "connection_log": state.connection_log,
+        "match_result": state.match_result,
+        "match_results_received": state.match_results_received,
+        "match_result_first_seen_tick": state.match_result_first_seen_tick,
+        "applied_tick": replica.applied_tick(),
     })
 }
 

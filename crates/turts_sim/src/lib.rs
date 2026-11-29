@@ -4,6 +4,7 @@ pub(crate) mod boot_m3;
 pub mod bootstrap;
 pub mod command;
 mod command_m3;
+pub mod connections;
 pub mod economy;
 pub mod gameops;
 pub mod grid;
@@ -11,6 +12,7 @@ pub mod harness;
 pub mod ids;
 pub mod map;
 pub mod match_config;
+pub mod match_stats;
 pub mod movement;
 pub mod orders;
 pub mod outcome;
@@ -67,6 +69,7 @@ pub use harness::headless_app;
 pub use ids::{IdAllocators, JobId, NodeId};
 pub use map::load_map;
 pub use match_config::{MatchConfig, MatchSetting, match_started};
+pub use match_stats::{MatchStatistics, SlotStatistics};
 pub use orders::{
     Order, OrderCommand, OrderFailure, OrderPolicyAudit, OrderTargetSim,
     OrderUnitCapabilitiesAudit, QueueMode, SpawnOrders, UnitOrders, UnitOutcomes,
