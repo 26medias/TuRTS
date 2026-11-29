@@ -19,6 +19,7 @@ mod net;
 mod orderlog;
 mod orders;
 mod outbound;
+mod parent_watch;
 mod permissions;
 mod room;
 mod script_hook;
@@ -199,6 +200,9 @@ fn run() -> Result<(), String> {
     ticklog::install(&mut app, &cli);
     stats::install(&mut app, &cli)?;
     synthetic::install(&mut app, &cli);
+    if cli.exit_when_stdin_closes {
+        parent_watch::install(&mut app);
+    }
     initialize_completed_world(app.world_mut());
     if let Some(path) = cli.economy_log.as_ref() {
         app.world_mut().resource_mut::<AuditTrail>().enable();

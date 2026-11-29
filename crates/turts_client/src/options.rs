@@ -4,6 +4,16 @@ use std::path::PathBuf;
 
 use crate::scenario::DropWorldChange;
 
+/// Solo play (`--solo`): the client starts the headless server as a child process on the loopback
+/// interface and joins it. See `crate::solo`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SoloOptions {
+    /// A package archive (`.tar` from `turts-pack`) or a package directory.
+    pub package: PathBuf,
+    /// The slot that the computer plays. The player takes the first free slot.
+    pub computer_slot: u8,
+}
+
 /// What a client run needs and the test hooks of the native binary (plan R3).
 #[derive(Clone, Debug)]
 pub struct ClientOptions {
@@ -12,6 +22,14 @@ pub struct ClientOptions {
     /// WebSocket address of the server.
     pub ws_url: String,
     pub headless: bool,
+    /// `--solo`: start a local server for one package and join it. `server_url` and `ws_url`
+    /// stay empty until the server is up.
+    pub solo: Option<SoloOptions>,
+    /// `--server-bin`: the server executable for solo play. Default: `turts_server` next to the
+    /// client executable.
+    pub server_bin: Option<PathBuf>,
+    /// No options at all: the client starts in the game menu (`crate::solo_menu`).
+    pub menu: bool,
     /// Maximum retained delta batches while waiting for resync.
     pub resync_buffer_batches: usize,
     /// Test hook: the reorder grace in ticks. `None` uses the catch-up limit of the server frame
@@ -67,6 +85,9 @@ impl Default for ClientOptions {
             server_url: String::new(),
             ws_url: String::new(),
             headless: false,
+            solo: None,
+            server_bin: None,
+            menu: false,
             resync_buffer_batches: 256,
             reorder_grace_ticks: None,
             player_id: None,
@@ -94,18 +115,40 @@ impl Default for ClientOptions {
     }
 }
 
+/// The options of a client that starts with no command line at all: the game menu.
+pub fn menu_options() -> ClientOptions {
+    ClientOptions {
+        menu: true,
+        ..ClientOptions::default()
+    }
+}
+
 /// The text of `turts_client --help`: every option and test hook, and the exit codes. A test
 /// reads the `parse_cli` source and checks that each flag appears here.
 pub const USAGE: &str = "\
-usage: turts_client --server URL --ws URL [options]
+usage: turts_client                      (a window with the game menu; see Solo play)
+       turts_client --solo PACKAGE [options]
+       turts_client --server URL --ws URL [options]
        turts_client --help
 
 Join the match of a server and present it. This is the native client. The browser client
 reads ?server=URL&ws=URL from the page address instead.
 
-Required:
+Server play. Required, and not allowed with --solo:
   --server URL    Base URL of the server HTTP endpoints, for example http://127.0.0.1:7000.
   --ws URL        WebSocket address of the server, for example ws://127.0.0.1:7001.
+
+Solo play. No web address and no running server are needed. --solo and --server/--ws exclude each
+other. The client starts turts_server as a child process on 127.0.0.1 with free ports, in a private
+temporary folder, waits until it answers, joins it, and stops it at exit. When the client dies for
+any reason, the server sees the end of its standard input and stops by itself. With no option at
+all the client opens a window with a menu of the games in the folder games/ next to the executable.
+  --solo PACKAGE  The game: a package archive (.tar from turts-pack) or a package directory.
+  --computer-slot N
+                  The slot that the computer plays (default 1). The package must export a
+                  public computer profile. The player takes the first free slot.
+  --server-bin PATH
+                  The server executable (default: turts_server next to this executable).
 
 Options:
   --headless      Run with no window and no rendering.
@@ -178,6 +221,8 @@ pub fn wants_help(args: &[String]) -> bool {
 /// that names the flag.
 pub fn parse_cli(args: &[String]) -> Result<ClientOptions, String> {
     let mut options = ClientOptions::default();
+    let mut computer_slot = None;
+    let mut solo_package = None;
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
         let mut value = || {
@@ -189,6 +234,9 @@ pub fn parse_cli(args: &[String]) -> Result<ClientOptions, String> {
             "--server" => options.server_url = value()?.to_string(),
             "--ws" => options.ws_url = value()?.to_string(),
             "--headless" => options.headless = true,
+            "--solo" => solo_package = Some(PathBuf::from(value()?)),
+            "--computer-slot" => computer_slot = Some(number::<u8>(flag, value()?)?),
+            "--server-bin" => options.server_bin = Some(PathBuf::from(value()?)),
             "--resync-buffer-batches" => {
                 options.resync_buffer_batches = positive_bound(flag, value()?)?;
             }
@@ -253,11 +301,27 @@ pub fn parse_cli(args: &[String]) -> Result<ClientOptions, String> {
             "--hold-resync-snapshot-count requires --hold-resync-snapshots above zero".into(),
         );
     }
-    if options.server_url.is_empty() {
-        return Err("--server is required".to_string());
-    }
-    if options.ws_url.is_empty() {
-        return Err("--ws is required".to_string());
+    if let Some(package) = solo_package {
+        if !options.server_url.is_empty() || !options.ws_url.is_empty() {
+            return Err("--solo cannot be used with --server or --ws".to_string());
+        }
+        options.solo = Some(SoloOptions {
+            package,
+            computer_slot: computer_slot.unwrap_or(1),
+        });
+    } else {
+        if computer_slot.is_some() {
+            return Err("--computer-slot requires --solo".to_string());
+        }
+        if options.server_bin.is_some() {
+            return Err("--server-bin requires --solo".to_string());
+        }
+        if options.server_url.is_empty() {
+            return Err("--server is required (or use --solo PACKAGE)".to_string());
+        }
+        if options.ws_url.is_empty() {
+            return Err("--ws is required".to_string());
+        }
     }
     if options.actions.is_some() && !options.headless {
         return Err("--actions requires --headless".to_string());

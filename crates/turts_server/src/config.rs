@@ -94,6 +94,13 @@ Options:
                   when a bot plays every slot (--bot SLOT,PROFILE,SEED for each slot), so that
                   no player can join; otherwise the server refuses to start. Use it with
                   --exit-at-match-end to run many matches fast. Off by default.
+  --exit-when-stdin-closes
+                  Exit with code 0 when standard input reaches its end (the pipe has no writer
+                  left). A program that starts this server as a child process (the solo play of
+                  turts_client --solo) keeps the write end of a pipe open. When that program
+                  dies, for any reason, the operating system closes the pipe and the server
+                  stops by itself, so no server stays behind. Do not use it with a terminal
+                  or with a standard input that is already closed. Off by default.
   --help, -h      Print this text and exit with 0.
 
 Exit codes:
@@ -239,7 +246,8 @@ pub fn read_config(path: &Path) -> Result<HostConfig, String> {
 
 /// The command line: `turts_server <server.ron> [--tick-log P] [--stats P]
 /// [--synthetic-units N] [--run-ticks N] [--economy-log PATH] [--command-script PATH]
-/// [--order-log PATH] [--send-trace PATH] [--exit-at-match-end] [--max-speed]`.
+/// [--order-log PATH] [--send-trace PATH] [--exit-at-match-end] [--max-speed]
+/// [--exit-when-stdin-closes]`.
 #[allow(dead_code)] // Tasks 7b and 7c read the options that Task 7a does not.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cli {
@@ -258,6 +266,8 @@ pub struct Cli {
     pub exit_at_match_end: bool,
     /// `--max-speed`: no wall-clock pacing. Allowed only when a bot plays every slot.
     pub max_speed: bool,
+    /// `--exit-when-stdin-closes`: exit with code 0 when standard input ends (a parent that died).
+    pub exit_when_stdin_closes: bool,
 }
 
 /// Parse the arguments after the program name.
@@ -277,6 +287,7 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
         send_trace: None,
         exit_at_match_end: false,
         max_speed: false,
+        exit_when_stdin_closes: false,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -305,6 +316,7 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
             "--send-trace" => cli.send_trace = Some(PathBuf::from(value(arg)?)),
             "--exit-at-match-end" => cli.exit_at_match_end = true,
             "--max-speed" => cli.max_speed = true,
+            "--exit-when-stdin-closes" => cli.exit_when_stdin_closes = true,
             option if option.starts_with("--") => {
                 return Err(format!("unknown option `{option}`\n{USAGE}"));
             }

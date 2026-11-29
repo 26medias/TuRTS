@@ -36,6 +36,7 @@ use crate::{ClientOpts, PlayerId};
 /// Where the client is in the join.
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub enum Phase {
+    Menu, // native game menu (no options at all): no game is chosen yet
     FetchAdvertisement,
     FetchLockfile,
     FetchPackages { left: usize },

@@ -15,10 +15,11 @@ pub(super) fn sync_focus_overlay(
     overlays: Query<Entity, With<FocusOverlay>>,
     mut commands: Commands,
 ) {
-    // The lobby is already an interactive start screen. Do not darken its colour choices.
+    // The lobby and the game menu are already interactive start screens. Do not darken their
+    // choices.
     if phase
         .as_deref()
-        .is_some_and(|phase| matches!(phase, Phase::Lobby))
+        .is_some_and(|phase| matches!(phase, Phase::Lobby | Phase::Menu))
     {
         for entity in &overlays {
             commands.entity(entity).despawn();

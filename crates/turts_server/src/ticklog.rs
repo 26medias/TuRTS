@@ -116,6 +116,7 @@ mod tests {
             run_ticks: None,
             exit_at_match_end: false,
             max_speed: false,
+            exit_when_stdin_closes: false,
         }
     }
 

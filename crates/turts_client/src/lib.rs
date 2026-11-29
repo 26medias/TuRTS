@@ -56,6 +56,10 @@ pub mod widgets;
 
 #[cfg(not(target_family = "wasm"))]
 mod live_view;
+#[cfg(not(target_family = "wasm"))]
+pub mod solo;
+#[cfg(not(target_family = "wasm"))]
+pub mod solo_menu;
 
 use std::time::Duration;
 
@@ -112,7 +116,11 @@ impl Plugin for ClientPlugin {
         #[cfg(not(target_family = "wasm"))]
         let publish_live_report = opts.live_report.is_some();
         app.insert_resource(PlayerId(opts.player_id.unwrap_or_else(random_player_id)))
-            .insert_resource(Phase::FetchAdvertisement)
+            .insert_resource(if opts.menu {
+                Phase::Menu
+            } else {
+                Phase::FetchAdvertisement
+            })
             .insert_resource(IngestHooks {
                 drop_offsets: opts.drop_delta_offsets.clone(),
                 drop_arrival_delta: opts.drop_arrival_delta,
@@ -329,6 +337,8 @@ fn window_plugin() -> WindowPlugin {
 pub fn build_app(opts: ClientOptions) -> App {
     let mut app = App::new();
     let headless = opts.headless;
+    #[cfg(not(target_family = "wasm"))]
+    let menu = opts.menu && !headless;
     if headless {
         app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(
             Duration::from_secs_f64(1.0 / 60.0),
@@ -355,6 +365,10 @@ pub fn build_app(opts: ClientOptions) -> App {
         client_shell::ClientShellPlugin,
         persist::PersistPlugin,
     ));
+    #[cfg(not(target_family = "wasm"))]
+    if menu {
+        app.add_plugins(solo_menu::SoloMenuPlugin);
+    }
     if !headless {
         app.add_plugins((
             UnitRenderPlugin,

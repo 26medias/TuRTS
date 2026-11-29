@@ -1,0 +1,545 @@
+//! The first screen of the native client when it starts with no options: a menu of the games in
+//! the folder `games/` next to the executable. This is the "start one program and play alone
+//! against the computer" form (spec D41, solo play).
+//!
+//! How shipped games do it: the main menu lists the games and "Play" starts a local server for the
+//! session (see `crate::solo`). The window, the UI and the game screens are the ones the client
+//! already has: the menu is one more screen of `client_screens.rs` (the `Menu` kind, shown while
+//! `Phase::Menu`). A press on "Play against the computer" starts the server on a thread, so the
+//! window stays alive. When the server answers, the menu sets the server addresses of
+//! `ClientOpts` and the phase becomes `FetchAdvertisement`: from there the join is the normal one.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use bevy::prelude::*;
+use bevy::ui_widgets::{Activate, Button as UiButton};
+use turts_mod_api::PackageKind;
+use turts_mod_runtime::archive::PackageArchive;
+
+use crate::ClientOpts;
+use crate::join::Phase;
+use crate::options::SoloOptions;
+use crate::solo::SoloServer;
+use crate::ui_shared::UiPresentationSet;
+use crate::widgets::primitives::AuthoredWidgetId;
+
+/// One game of the folder: the archive and the name from its manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameEntry {
+    pub path: PathBuf,
+    pub id: String,
+    pub version: String,
+}
+
+/// The `.tar` files of `dir` that are game packages, by package id. A file that is not a valid
+/// package, or that is a library (it cannot be the root of a match), is not listed; its name and
+/// the reason are the second value, for the log.
+pub fn scan_games(dir: &Path) -> (Vec<GameEntry>, Vec<String>) {
+    let mut games = Vec::new();
+    let mut skipped = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (games, skipped);
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "tar"))
+        .collect();
+    paths.sort();
+    for path in paths {
+        let parsed = std::fs::read(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| PackageArchive::parse(&bytes).map_err(|error| error.to_string()));
+        match parsed {
+            Ok(archive) if archive.manifest.kind == PackageKind::Game => games.push(GameEntry {
+                path,
+                id: archive.manifest.id.clone(),
+                version: archive.manifest.version.clone(),
+            }),
+            Ok(_) => skipped.push(format!(
+                "{}: a library cannot be the root of a match",
+                path.display()
+            )),
+            Err(error) => skipped.push(format!("{}: {error}", path.display())),
+        }
+    }
+    games.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.version.cmp(&b.version)));
+    (games, skipped)
+}
+
+/// The `games/` folder next to the running executable.
+pub fn games_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("games")))
+        .unwrap_or_else(|| PathBuf::from("games"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuState {
+    Choose,
+    /// The server of the named game starts.
+    Starting(String),
+    Error(String),
+}
+
+/// The menu data. Everything the screen shows comes from here.
+#[derive(Resource)]
+pub struct SoloMenu {
+    pub games_dir: PathBuf,
+    pub games: Vec<GameEntry>,
+    pub state: MenuState,
+    starting: Option<Mutex<Receiver<Result<SoloServer, String>>>>,
+}
+
+impl SoloMenu {
+    pub fn new(games_dir: PathBuf) -> Self {
+        let (games, skipped) = scan_games(&games_dir);
+        for line in skipped {
+            eprintln!("turts_client: skipped {line}");
+        }
+        Self {
+            games_dir,
+            games,
+            state: MenuState::Choose,
+            starting: None,
+        }
+    }
+}
+
+/// The running solo server. The resource drops with the app, and the drop stops the process.
+#[derive(Resource)]
+pub struct SoloGuard(#[allow(dead_code)] SoloServer);
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuAction {
+    Play(usize),
+    Quit,
+}
+
+/// The column of the menu panel that `rebuild_list` fills.
+#[derive(Component)]
+pub(crate) struct MenuList;
+
+pub struct SoloMenuPlugin;
+
+impl Plugin for SoloMenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(SoloMenu::new(games_dir()))
+            .add_observer(on_menu_button)
+            .add_systems(
+                Update,
+                (poll_start, rebuild_list).chain().before(UiPresentationSet),
+            );
+    }
+}
+
+/// The menu panel under the product screen camera: a heading and an empty list.
+pub(crate) fn spawn_menu_shell(commands: &mut Commands, camera: Entity) -> Entity {
+    commands
+        .spawn((
+            crate::ui_shared::UiCaptureRoot,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            ZIndex(i32::MAX - 2),
+            bevy::ui::FocusPolicy::Block,
+            BackgroundColor(Color::srgb(0.04, 0.05, 0.07)),
+            AuthoredWidgetId("shell.menu.root".to_owned()),
+            UiTargetCamera(camera),
+        ))
+        .with_children(|screen| {
+            screen
+                .spawn((
+                    Node {
+                        width: Val::Px(560.0),
+                        max_width: Val::Percent(90.0),
+                        padding: UiRect::all(Val::Px(28.0)),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: Val::Px(14.0),
+                        border_radius: BorderRadius::all(Val::Px(10.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.075, 0.09, 0.12)),
+                    BorderColor::all(Color::srgb(0.28, 0.38, 0.48)),
+                ))
+                .with_children(|panel| {
+                    panel.spawn((
+                        Text::new("TuRTS"),
+                        TextFont {
+                            font_size: FontSize::Px(40.0),
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                        AuthoredWidgetId("shell.menu.heading".to_owned()),
+                    ));
+                    panel.spawn((
+                        MenuList,
+                        Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
+                            row_gap: Val::Px(12.0),
+                            ..default()
+                        },
+                    ));
+                });
+        })
+        .id()
+}
+
+fn label(text: impl Into<String>, size: f32, colour: Color) -> impl Bundle {
+    (
+        Text::new(text),
+        TextFont {
+            font_size: FontSize::Px(size),
+            ..default()
+        },
+        TextColor(colour),
+    )
+}
+
+fn button(action: MenuAction, id: String, text: &str, enabled: bool) -> impl Bundle {
+    (
+        UiButton,
+        action,
+        Node {
+            min_width: Val::Px(260.0),
+            min_height: Val::Px(42.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
+            ..default()
+        },
+        BackgroundColor(if enabled {
+            Color::srgb(0.16, 0.42, 0.58)
+        } else {
+            Color::srgb(0.2, 0.23, 0.27)
+        }),
+        AuthoredWidgetId(id),
+        children![label(text, 16.0, Color::WHITE)],
+    )
+}
+
+/// Fill the list again when the menu data changes, and once for a new list entity.
+fn rebuild_list(
+    menu: Res<SoloMenu>,
+    lists: Query<(Entity, Option<&Children>, Ref<MenuList>)>,
+    mut commands: Commands,
+) {
+    for (list, children, marker) in &lists {
+        if !menu.is_changed() && !marker.is_added() {
+            continue;
+        }
+        for child in children.into_iter().flatten() {
+            commands.entity(*child).despawn();
+        }
+        let enabled = !matches!(menu.state, MenuState::Starting(_));
+        commands.entity(list).with_children(|list| {
+            if menu.games.is_empty() {
+                list.spawn(label(
+                    format!("No game found in {}", menu.games_dir.display()),
+                    17.0,
+                    Color::srgb(1.0, 0.72, 0.56),
+                ));
+                list.spawn(label(
+                    "Put a game package (a .tar file from turts-pack) in that folder.",
+                    14.0,
+                    Color::srgb(0.7, 0.75, 0.82),
+                ));
+            }
+            for (index, game) in menu.games.iter().enumerate() {
+                list.spawn(label(
+                    format!("{} {}", game.id, game.version),
+                    20.0,
+                    Color::srgb(0.82, 0.86, 0.91),
+                ));
+                list.spawn(button(
+                    MenuAction::Play(index),
+                    format!("shell.menu.play.{}", game.id),
+                    "Play against the computer",
+                    enabled,
+                ));
+            }
+            match &menu.state {
+                MenuState::Choose => {}
+                MenuState::Starting(name) => {
+                    list.spawn((
+                        label(
+                            format!("Starting {name}..."),
+                            16.0,
+                            Color::srgb(0.7, 0.85, 1.0),
+                        ),
+                        AuthoredWidgetId("shell.menu.status".to_owned()),
+                    ));
+                }
+                MenuState::Error(message) => {
+                    list.spawn((
+                        label(message.clone(), 14.0, Color::srgb(1.0, 0.72, 0.56)),
+                        AuthoredWidgetId("shell.menu.status".to_owned()),
+                    ));
+                }
+            }
+            list.spawn(button(
+                MenuAction::Quit,
+                "shell.menu.quit".to_owned(),
+                "Quit",
+                true,
+            ));
+        });
+    }
+}
+
+fn on_menu_button(
+    trigger: On<Activate>,
+    buttons: Query<&MenuAction>,
+    mut menu: ResMut<SoloMenu>,
+    opts: Res<ClientOpts>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Ok(action) = buttons.get(trigger.entity) else {
+        return;
+    };
+    match *action {
+        MenuAction::Quit => {
+            exit.write(AppExit::Success);
+        }
+        MenuAction::Play(index) => {
+            if matches!(menu.state, MenuState::Starting(_)) {
+                return;
+            }
+            let Some(game) = menu.games.get(index).cloned() else {
+                return;
+            };
+            let solo = SoloOptions {
+                package: game.path,
+                computer_slot: 1,
+            };
+            let server_bin = opts.0.server_bin.clone();
+            let (sender, receiver) = channel();
+            std::thread::spawn(move || {
+                // A send to a menu that is gone drops the server, and the drop stops it.
+                let _ = sender.send(SoloServer::start(&solo, server_bin.as_deref()));
+            });
+            menu.starting = Some(Mutex::new(receiver));
+            menu.state = MenuState::Starting(format!("{} {}", game.id, game.version));
+        }
+    }
+}
+
+/// When the server thread has an answer: join the server, or show the error.
+fn poll_start(
+    mut menu: ResMut<SoloMenu>,
+    mut opts: ResMut<ClientOpts>,
+    mut phase: ResMut<Phase>,
+    mut commands: Commands,
+) {
+    let Some(receiver) = menu.starting.as_ref() else {
+        return;
+    };
+    let answer = match receiver.lock().expect("the receiver lock").try_recv() {
+        Ok(answer) => answer,
+        Err(TryRecvError::Empty) => return,
+        Err(TryRecvError::Disconnected) => Err("the server start stopped without an answer".into()),
+    };
+    menu.starting = None;
+    match answer {
+        Ok(server) => {
+            eprintln!(
+                "turts_client: solo server pid {} at {} {}",
+                server.pid(),
+                server.http_url,
+                server.ws_url
+            );
+            opts.0.server_url = server.http_url.clone();
+            opts.0.ws_url = server.ws_url.clone();
+            commands.insert_resource(SoloGuard(server));
+            menu.state = MenuState::Choose;
+            *phase = Phase::FetchAdvertisement;
+        }
+        Err(error) => menu.state = MenuState::Error(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::CommandSendStatus;
+    use crate::join::Acquisition;
+    use turts_mod_runtime::pack::pack_dir;
+
+    fn mods(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../mods")
+            .join(name)
+    }
+
+    fn games_folder(tag: &str, packages: &[&str]) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("turts_solo_menu_{}_{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in packages {
+            std::fs::write(
+                dir.join(format!("{name}.tar")),
+                pack_dir(&mods(name)).unwrap(),
+            )
+            .unwrap();
+        }
+        dir
+    }
+
+    fn menu_app(dir: PathBuf, server_bin: &str) -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(crate::client_shell::ClientShellPlugin)
+            .insert_resource(Phase::Menu)
+            .insert_resource(ClientOpts(crate::options::ClientOptions {
+                menu: true,
+                server_bin: Some(PathBuf::from(server_bin)),
+                ..Default::default()
+            }))
+            .init_resource::<Acquisition>()
+            .init_resource::<CommandSendStatus>()
+            .init_resource::<crate::debug_feed::UiSnapshotFeed>()
+            .init_resource::<crate::core_adapter::CoreEffects>()
+            .init_resource::<crate::core_adapter::CorePreferences>()
+            .insert_resource(crate::volume_settings::VolumeSettings::default())
+            .insert_resource(SoloMenu::new(dir))
+            .add_observer(on_menu_button)
+            .add_systems(
+                Update,
+                (poll_start, rebuild_list).chain().before(UiPresentationSet),
+            );
+        app
+    }
+
+    fn texts(app: &mut App) -> Vec<String> {
+        let world = app.world_mut();
+        let mut query = world.query::<&Text>();
+        query.iter(world).map(|text| text.0.clone()).collect()
+    }
+
+    fn button_entity(app: &mut App, id: &str) -> Entity {
+        let world = app.world_mut();
+        let mut query = world.query::<(Entity, &AuthoredWidgetId)>();
+        query
+            .iter(world)
+            .find(|(_, widget)| widget.0 == id)
+            .unwrap_or_else(|| panic!("no widget {id}"))
+            .0
+    }
+
+    #[test]
+    fn the_folder_scan_lists_games_by_manifest_name_and_skips_files_that_are_not_games() {
+        let dir = games_folder("scan", &["holdfast", "outpost"]);
+        std::fs::write(dir.join("broken.tar"), b"not a tar").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        let (games, skipped) = scan_games(&dir);
+        let ids: Vec<&str> = games.iter().map(|game| game.id.as_str()).collect();
+        assert_eq!(ids, ["holdfast", "outpost"]);
+        assert_eq!(games[0].version, "0.1.0");
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        assert!(skipped[0].contains("broken.tar"), "{skipped:?}");
+        let (none, _) = scan_games(&dir.join("absent"));
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn the_menu_screen_lists_each_game_with_play_and_quit() {
+        let dir = games_folder("screen", &["holdfast", "outpost"]);
+        let mut app = menu_app(dir, "/nonexistent/turts_server");
+        for _ in 0..4 {
+            app.update();
+        }
+        let content = texts(&mut app);
+        assert!(content.contains(&"TuRTS".to_owned()), "{content:?}");
+        assert!(
+            content.contains(&"holdfast 0.1.0".to_owned()),
+            "{content:?}"
+        );
+        assert!(content.contains(&"outpost 0.1.0".to_owned()), "{content:?}");
+        assert_eq!(
+            content
+                .iter()
+                .filter(|text| *text == "Play against the computer")
+                .count(),
+            2
+        );
+        assert!(content.contains(&"Quit".to_owned()));
+        button_entity(&mut app, "shell.menu.play.holdfast");
+    }
+
+    #[test]
+    fn an_empty_folder_says_where_games_go() {
+        let dir = games_folder("empty", &[]);
+        let mut app = menu_app(dir.clone(), "/nonexistent/turts_server");
+        for _ in 0..4 {
+            app.update();
+        }
+        let content = texts(&mut app);
+        assert!(
+            content
+                .iter()
+                .any(|text| text.starts_with("No game found in ") && text.contains("_empty")),
+            "{content:?}"
+        );
+        assert!(content.contains(&"Quit".to_owned()));
+    }
+
+    /// Play with no server executable: the menu shows the reason and stays on the menu.
+    #[test]
+    fn a_play_press_with_no_server_executable_shows_the_error_and_keeps_the_menu() {
+        let dir = games_folder("noserver", &["holdfast"]);
+        let mut app = menu_app(dir, "/nonexistent/turts_server");
+        for _ in 0..4 {
+            app.update();
+        }
+        let play = button_entity(&mut app, "shell.menu.play.holdfast");
+        app.world_mut().trigger(Activate { entity: play });
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !matches!(
+            app.world().resource::<SoloMenu>().state,
+            MenuState::Error(_)
+        ) {
+            assert!(std::time::Instant::now() < end, "no error in 5 s");
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        app.update();
+        app.update();
+        let content = texts(&mut app);
+        assert!(
+            content
+                .iter()
+                .any(|text| text.contains("/nonexistent/turts_server")),
+            "{content:?}"
+        );
+        assert_eq!(*app.world().resource::<Phase>(), Phase::Menu);
+        assert!(app.world().resource::<ClientOpts>().0.server_url.is_empty());
+    }
+
+    #[test]
+    fn the_quit_button_ends_the_app() {
+        let dir = games_folder("quit", &["holdfast"]);
+        let mut app = menu_app(dir, "/nonexistent/turts_server");
+        for _ in 0..4 {
+            app.update();
+        }
+        let quit = button_entity(&mut app, "shell.menu.quit");
+        app.world_mut().trigger(Activate { entity: quit });
+        app.update();
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
+    }
+}

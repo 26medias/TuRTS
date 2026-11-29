@@ -81,7 +81,13 @@ fn actions_option_requires_headless_mode() {
 
 #[test]
 fn a_command_line_error_points_to_help() {
-    for args in [&[][..], &["--bogus"][..], &["--server"][..]] {
+    // No arguments at all open the game menu (a window), so that case is not a command line error.
+    for args in [
+        &["--bogus"][..],
+        &["--server"][..],
+        &["--headless"][..],
+        &["--solo"][..],
+    ] {
         let output = client(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
