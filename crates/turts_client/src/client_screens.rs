@@ -12,6 +12,8 @@ use bevy::ui_widgets::{Activate, Button as UiButton};
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 enum ProductScreenKind {
+    /// The game menu of a native client with no options (`solo_menu.rs`).
+    Menu,
     Load,
     Rejection,
     ConnectionLost,
@@ -154,6 +156,7 @@ fn sync_product_screen(
         Some(ProductScreenKind::ConnectionLost)
     } else {
         match phase.as_deref() {
+            Some(Phase::Menu) => Some(ProductScreenKind::Menu),
             Some(Phase::Failed(_)) => Some(ProductScreenKind::Rejection),
             Some(Phase::Joined { .. } | Phase::Lobby) | None => None,
             Some(_) => Some(ProductScreenKind::Load),
@@ -212,6 +215,16 @@ fn sync_product_screen(
         return;
     };
     let screen_copy = match kind {
+        ProductScreenKind::Menu => {
+            // The menu fills its own list (`solo_menu::rebuild_list`); it has no screen copy.
+            #[cfg(not(target_family = "wasm"))]
+            if !screens.iter().any(|(_, existing, _)| *existing == kind) {
+                let root = crate::solo_menu::spawn_menu_shell(&mut commands, camera);
+                commands.entity(root).insert(kind);
+            }
+            set_screen_camera(camera, &mut cameras, true);
+            return;
+        }
         ProductScreenKind::Load => load_copy(
             phase.as_deref().expect("a load screen has a join phase"),
             acquisition.as_deref(),
@@ -357,7 +370,9 @@ fn load_copy(
                 ratio(verified, total)
             }),
         ),
-        Phase::Joined { .. } | Phase::Failed(_) | Phase::Lobby => (String::new(), None),
+        Phase::Menu | Phase::Joined { .. } | Phase::Failed(_) | Phase::Lobby => {
+            (String::new(), None)
+        }
     };
     ScreenCopy {
         heading: "Loading game".to_owned(),
@@ -590,6 +605,7 @@ fn spawn_screen(
 
 fn screen_id(kind: ProductScreenKind) -> &'static str {
     match kind {
+        ProductScreenKind::Menu => "menu",
         ProductScreenKind::Load => "load",
         ProductScreenKind::Rejection => "rejection",
         ProductScreenKind::ConnectionLost => "connection_lost",

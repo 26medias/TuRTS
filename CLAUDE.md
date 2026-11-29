@@ -145,7 +145,14 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
   - `--stats P` also holds the match result: `match_state` (`running` or `over`), `match_end_tick`, and
     `match_outcomes` (a record for each slot). `--economy-log` is large: about 1 GB for 86 seconds.
 - `turts_client --server URL --ws URL [options]`: the native client. `turts_client --help`
-  lists everything below. `--server` and `--ws` are required.
+  lists everything below. `--server` and `--ws` are required, except for solo play:
+  - Solo play (D41, no web address): `turts_client --solo <package .tar or directory> [--computer-slot N]
+    [--server-bin PATH]`. `--solo` and `--server`/`--ws` exclude each other. The client starts `turts_server` as a
+    child process on 127.0.0.1 with free ports (`crates/turts_client/src/solo.rs`), joins it, and stops it at exit.
+    When the client dies, the server stops by itself (`turts_server --exit-when-stdin-closes`: the client holds the
+    write end of the server's stdin pipe). With NO options at all, the client opens a window with a menu of the
+    `.tar` games in `games/` next to the executable (`solo_menu.rs`). `bash scripts/package-desktop.sh OUT_DIR`
+    makes a folder to copy and run (client, server, games, README with the system libraries).
   - `--headless`: no window, no rendering. `--player-id N`: a fixed player id (default: random).
   - `--run-secs S`: test hook. Stop after S seconds. Without it, a joined client runs until
     it is killed.

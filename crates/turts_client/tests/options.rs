@@ -11,6 +11,59 @@ fn args(list: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn solo_options_parse_with_defaults_and_exclude_the_server_options() {
+    use turts_client::options::{SoloOptions, menu_options};
+    let solo = parse_cli(&args(&["--solo", "games/holdfast.tar", "--headless"])).unwrap();
+    assert_eq!(
+        solo.solo,
+        Some(SoloOptions {
+            package: PathBuf::from("games/holdfast.tar"),
+            computer_slot: 1
+        })
+    );
+    assert!(solo.server_url.is_empty() && solo.ws_url.is_empty() && !solo.menu);
+    let solo = parse_cli(&args(&[
+        "--solo",
+        "p",
+        "--computer-slot",
+        "0",
+        "--server-bin",
+        "/x/turts_server",
+    ]))
+    .unwrap();
+    assert_eq!(solo.solo.as_ref().unwrap().computer_slot, 0);
+    assert_eq!(solo.server_bin, Some(PathBuf::from("/x/turts_server")));
+    for bad in [
+        &["--solo", "p", "--server", "http://h:1"][..],
+        &["--solo", "p", "--ws", "ws://h:1"][..],
+        &[
+            "--computer-slot",
+            "1",
+            "--server",
+            "http://h:1",
+            "--ws",
+            "ws://h:2",
+        ][..],
+        &[
+            "--server-bin",
+            "x",
+            "--server",
+            "http://h:1",
+            "--ws",
+            "ws://h:2",
+        ][..],
+        &["--solo", "p", "--computer-slot", "256"][..],
+        &["--solo"][..],
+    ] {
+        assert!(parse_cli(&args(bad)).is_err(), "{bad:?}");
+    }
+    // The menu is not a command line: no arguments at all is handled by main.
+    assert!(parse_cli(&args(&[])).is_err());
+    let menu = menu_options();
+    assert!(menu.menu && menu.solo.is_none() && !menu.headless);
+}
+
+#[test]
 fn options_from_query_reads_server_and_ws() {
     let options = options_from_query("?server=http://h:7000&ws=ws://h:7001").unwrap();
     assert_eq!(options.server_url, "http://h:7000");

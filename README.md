@@ -11,7 +11,7 @@ TuRTS is a mod-first real-time strategy engine built with Rust and Bevy. It has 
 native client, and an authoritative headless server. Game content is delivered as packages through the public mod API.
 The browser client is the primary product.
 
-[Install](#install) · [Build](#build) · [Play the demos](#play-the-demos) · [Status](#status) · [Check](#check)
+[Install](#install) · [Build](#build) · [Play the demos](#play-the-demos) · [Desktop](#desktop-play-with-no-server) · [Status](#status) · [Check](#check)
 
 ## Install
 
@@ -158,6 +158,23 @@ target/release/turts_client --server http://127.0.0.1:7000 --ws ws://127.0.0.1:7
 ```
 
 `turts_server --help` lists the options and the configuration fields.
+
+## Desktop: play with no server
+
+The native client can play alone against the computer with no web address and no running server. It starts the headless
+server as a child process on 127.0.0.1, joins it, and stops it when you leave. If the client dies, the server sees the end
+of its standard input and stops by itself.
+
+```sh
+bash scripts/package-desktop.sh /path/to/turts-desktop   # builds and makes the folder; --no-build uses the built binaries
+/path/to/turts-desktop/turts_client                       # no options: a window with a menu of the games in games/
+/path/to/turts-desktop/turts_client --solo games/holdfast.tar   # or play one package directly
+```
+
+The folder holds `turts_client`, `turts_server`, `games/holdfast.tar`, `games/outpost.tar` and a `README.txt` that lists
+the system libraries. Copy it to another Linux computer and run it. Put more game packages (`.tar` from `turts-pack`) in
+`games/` and the menu lists them. Sound is off at the start. Windows and macOS are not tested. This is the D41 solo form
+(child process, Baseline, 2026-11-29); local saves are not built.
 
 ## Status
 

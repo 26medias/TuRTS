@@ -194,6 +194,11 @@ Open this address in a Chrome with WebGPU (use a new profile, and mute it if you
     http://127.0.0.1:7000/?server=http%3A%2F%2F127.0.0.1%3A7000&ws=ws%3A%2F%2F127.0.0.1%3A7001
 
 Click the page ("Click to play"). You are slot 0. The first player takes slot 0. `--computer-slot` needs a package with exactly one bot profile.
+A player can also start your game with no server and no browser: `turts_client --solo mygame.tar` (or put
+`mygame.tar` in the `games/` folder of the desktop package, `scripts/package-desktop.sh`, and press "Play against the computer" in the menu).
+The client starts `turts_server --computer-slot 1` for the player. So the package needs exactly one bot profile (`exports.bots`). The client writes the start
+policy `Immediate` into its `server.ron`, so the `start` of `match.ron` does not matter. Without a `victory` rule the match never ends. The menu
+shows the `id` and `version` of your manifest. Nothing new is written in the package for this.
 `turts_server --help` lists all options. `--bot SLOT,PROFILE,SEED` (for example `1,mygame:opponent,42`) picks a profile by name.
 
 To watch a match with no browser, start two bots (set `start_when: MatchRunning` in a scratch copy):
