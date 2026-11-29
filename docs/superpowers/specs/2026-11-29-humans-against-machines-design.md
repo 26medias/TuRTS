@@ -434,3 +434,76 @@ Left out, with the reason:
 - Players that build belts (unless G7); the survey of buried deposits (unless G9).
 - Hand weapons on figures, the survey scanner prop, team colour on the new models (handoff section 5).
 - Saves, replays as a product, spectators (cut by the CEO on 2026-11-28, `README.md`, "Not built").
+
+---
+
+## 7. Research tree (game design session, 2026-11-29)
+
+Status: **Proposed**. It replaces the research paragraph of Stage B in section 2. Every number is a first
+value for balance runs. The engine session confirmed the effect kinds (`game-design/REQUESTS.md`, answer 1.1):
+unlock by `requires` on a recipe (G11), and a `StatModifier` for movement speed, sight radius, maximum health,
+weapon range, weapon cooldown, production time, the supply a unit type provides and the build radius a unit
+type gives. Weapon damage and armour exist today. The data names are provisional until that lane is merged.
+
+Shipped games that do it this way: Age of Empires 2 (blacksmith lines of two steps; a university technology
+that changes range), StarCraft (an upgrade building; a technology that unlocks a unit ability), Command &
+Conquer Generals (a small number of strong upgrades, each with a clear picture in play).
+
+Rules for both factions:
+
+- One research building for each faction. One technology at a time in each building; a second building
+  researches in parallel.
+- Three lines of two steps, plus one unlock. Step 2 needs step 1 of its line. Seven technologies for a faction.
+- A technology changes what a player sees in a fight or in the base in one sentence. No technology gives less
+  than 10 % of a value.
+- Cancel: all of the cost back while it waits, half while it runs.
+
+### What research costs
+
+| Faction | Building | Cost | How the player gets it |
+| --- | --- | --- | --- |
+| Humans | Salvage lab | Metals and **Salvage** | Salvage is a new balance. Each Machine unit that Humans destroy gives Salvage (script bounty, as `mods/outpost`): frame unit 3, vehicle 10, building 15. A Human player who fights gets research; one who hides does not. In a mirror match the same rule applies to Human wrecks. |
+| Machines | Research node | Metals and Lithium; the node holds 4 Compute while it stands | Lithium comes from Haulers at lithium fields. The Compute held by the node is army that the player cannot build: research competes with unit count. |
+
+Fissionables stay the cost of the Reactor and of reactor-powered units; they do not pay for research.
+
+### Humans: Salvage lab
+
+| Line | Step 1 | Step 2 |
+| --- | --- | --- |
+| Supply | **Field rations**: each Farm gives 10 food (was 8). 100 M, 20 S, 40 s | **Fuel discipline**: each Fuel refinery gives 8 fuel (was 6). 150 M, 40 S, 50 s |
+| Firepower | **Hardened rounds**: Rifle infantry and Gun turret damage +3. 100 M, 20 S, 40 s | **Tuned coils**: MASER trooper damage +5 and range +2 m. 150 M, 50 S, 60 s |
+| Armour | **Salvaged plating**: Battle tank flat armour +2. 120 M, 30 S, 45 s | **Field workshops**: Vehicle workshop trains 20 % faster. 150 M, 50 S, 60 s |
+| Unlock | **Laser optics**: the Vehicle workshop can train the Laser air defence. 150 M, 40 S, 50 s | |
+
+M = Metals, S = Salvage. The EMP sapper gets no damage technology: its strength is the stun (G5), and a
+stronger EMP removes the Machine player's answer.
+
+### Machines: Research node
+
+| Line | Step 1 | Step 2 |
+| --- | --- | --- |
+| Network | **Mesh network**: Pylon build radius 22 m (was 18). 100 M, 20 L, 40 s | **Distributed compute**: each Pylon gives 3 compute (was 2). 150 M, 50 L, 60 s |
+| Frames | **Alloy frames**: Humanoid robot and Robot dog flat armour +2. 100 M, 20 L, 40 s | **Overclock**: Humanoid robot and Robot dog move 15 % faster. 150 M, 40 L, 50 s |
+| Weapons | **Beam focus**: Sentient tank damage +10; Beam turret range +4 m. 120 M, 30 L, 45 s | **Swarm logic**: Attack drone fires 20 % faster. 150 M, 50 L, 60 s |
+| Unlock | **Intrusion protocols**: the Assembler can build the Hacker. 150 M, 40 L, 50 s | |
+
+L = Lithium.
+
+### What each line does to the asymmetry
+
+- Humans research their supply problem away a little (food, fuel) or hit harder. Salvage ties research to
+  fights, so a Human player must leave the base.
+- Machines research their network larger (radius, compute) or their swarm faster. Research holds Compute, so
+  a Machine player chooses between a bigger army now and a better army later.
+
+### Questions for the operator (asked with the first play of Stage B, not before)
+
+1. Salvage from kills as the Human research resource. Other answer: research costs Metals and Fissionables
+   only, with no new resource.
+2. Seven technologies for each faction. Other answer: four (one line less and no unlock), for a shorter match.
+
+### What the computer does
+
+The computer player lane adds a research recipe kind (G12). Until it is merged, the computer does not research,
+and the balance runs of Stage B run without technologies on both sides.
