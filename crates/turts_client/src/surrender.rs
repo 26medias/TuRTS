@@ -28,8 +28,9 @@ pub struct SurrenderPrompt {
     pub open: bool,
 }
 
+/// The root of the question; the UI bridge publishes it as the row `surrender_prompt`.
 #[derive(Component)]
-struct SurrenderPromptOverlay;
+pub(crate) struct SurrenderPromptOverlay;
 
 /// The buttons of the surrender UI: the menu row that opens the question, and the two answers.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]

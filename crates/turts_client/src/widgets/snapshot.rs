@@ -115,6 +115,7 @@ pub fn snapshot(world: &World) -> Value {
         world,
         [
             world.component_id::<crate::client_shell::SettingsMenuOverlay>(),
+            world.component_id::<crate::surrender::SurrenderPromptOverlay>(),
             world.component_id::<crate::client_shell::PlayScreenSoundSwitch>(),
             world.component_id::<crate::client_shell::ClientNotice>(),
             world.component_id::<AuthoredWidgetId>(),
@@ -131,32 +132,14 @@ pub fn snapshot(world: &World) -> Value {
                 }
                 continue;
             }
-            let (rect, visible) = match (
-                entity.get::<ComputedNode>(),
-                entity.get::<UiGlobalTransform>(),
-            ) {
-                (Some(node), Some(transform)) => {
-                    let rect = computed_rect(node, transform);
-                    let visible =
-                        rect.is_some() && layout_visible(world, entity.id(), node, transform);
-                    (rect.map_or(Value::Null, |rect| json!(rect)), visible)
-                }
-                _ => (Value::Null, false),
-            };
-            let (text_nodes, descendants_visited, descendants_truncated, text_truncated) =
-                settings_menu_text_nodes(world, entity.id());
-            rows.push(json!({
-                "kind": "settings_menu",
-                "id": "settings_menu",
-                "rect": rect,
-                "visible": visible,
-                "capture_root": entity.contains::<UiCaptureRoot>(),
-                "focus_policy_block": entity.get::<bevy::ui::FocusPolicy>() == Some(&bevy::ui::FocusPolicy::Block),
-                "text_nodes": text_nodes,
-                "descendants_visited": descendants_visited,
-                "descendants_truncated": descendants_truncated,
-                "text_truncated": text_truncated,
-            }));
+            rows.push(layer_row(world, &entity, "settings_menu"));
+            continue;
+        }
+        if entity.contains::<crate::surrender::SurrenderPromptOverlay>() {
+            // The question "Surrender?" is a layer that blocks the screen (a click on any other
+            // button meets it). Without a row, a check cannot see that the first click on the
+            // Surrender button opened it (found by the buttons probe on release/v1).
+            rows.push(layer_row(world, &entity, "surrender_prompt"));
             continue;
         }
         if entity.contains::<crate::client_shell::PlayScreenSoundSwitch>() {
@@ -293,6 +276,36 @@ pub fn snapshot(world: &World) -> Value {
     }
     rows.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
     Value::Array(rows)
+}
+
+/// One row for a layer that covers the page (the F10 menu, the surrender question): its geometry,
+/// its text nodes, and the rectangle of each button that holds a text node.
+fn layer_row(world: &World, entity: &EntityRef, kind: &str) -> Value {
+    let (rect, visible) = match (
+        entity.get::<ComputedNode>(),
+        entity.get::<UiGlobalTransform>(),
+    ) {
+        (Some(node), Some(transform)) => {
+            let rect = computed_rect(node, transform);
+            let visible = rect.is_some() && layout_visible(world, entity.id(), node, transform);
+            (rect.map_or(Value::Null, |rect| json!(rect)), visible)
+        }
+        _ => (Value::Null, false),
+    };
+    let (text_nodes, descendants_visited, descendants_truncated, text_truncated) =
+        settings_menu_text_nodes(world, entity.id());
+    json!({
+        "kind": kind,
+        "id": kind,
+        "rect": rect,
+        "visible": visible,
+        "capture_root": entity.contains::<UiCaptureRoot>(),
+        "focus_policy_block": entity.get::<bevy::ui::FocusPolicy>() == Some(&bevy::ui::FocusPolicy::Block),
+        "text_nodes": text_nodes,
+        "descendants_visited": descendants_visited,
+        "descendants_truncated": descendants_truncated,
+        "text_truncated": text_truncated,
+    })
 }
 
 fn settings_menu_text_nodes(world: &World, root: Entity) -> (Vec<Value>, usize, bool, bool) {
