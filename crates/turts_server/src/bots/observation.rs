@@ -905,8 +905,12 @@ impl ProposalVerifier for ObservationVerifier<'_> {
                 {
                     return Err(ProposalRejection::NotObserved);
                 }
+                // A stand in sight, or one that this slot remembers from its own sight.
                 BotTarget::Node(target)
-                    if !self.current.nodes.iter().any(|u| u.node == *target) =>
+                    if !self.current.nodes.iter().any(|u| u.node == *target)
+                        && !self.current.knowledge.as_ref().is_some_and(|knowledge| {
+                            knowledge.remembered_nodes.iter().any(|u| u.node == *target)
+                        }) =>
                 {
                     return Err(ProposalRejection::NotObserved);
                 }

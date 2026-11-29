@@ -407,40 +407,60 @@ impl StockController {
                 let Ok(resource) = ContentId::parse(resource) else {
                     return;
                 };
-                let Some(QueryData::Nodes(nodes)) = self.collect(
-                    Query::Nodes(NodeQuery {
-                        resources: vec![resource],
-                        center: None,
-                        radius: None,
-                    }),
-                    queries,
-                ) else {
+                let query = NodeQuery {
+                    resources: vec![resource],
+                    center: None,
+                    radius: None,
+                };
+                let Some(QueryData::Nodes(nodes)) =
+                    self.collect(Query::Nodes(query.clone()), queries)
+                else {
                     return;
                 };
+                // The stands in sight that hold something. When there is none, the stands that
+                // this slot saw before and last saw with something in them (a stale, permitted
+                // memory). A worker walks to such a stand and sees it again, or finds it empty
+                // and the memory goes.
+                let mut stands = nodes
+                    .iter()
+                    .filter(|n| n.remaining > 0)
+                    .map(|n| (n.node, n.position))
+                    .collect::<Vec<_>>();
+                if stands.is_empty() {
+                    let Some(QueryData::RememberedNodes(memory)) =
+                        self.collect(Query::RememberedNodes(query), queries)
+                    else {
+                        return;
+                    };
+                    stands = memory
+                        .rows
+                        .iter()
+                        .filter(|n| n.remaining > 0)
+                        .map(|n| (n.node, n.position))
+                        .collect();
+                }
                 let units = ranked_sources(
                     units.into_iter().filter(idle).collect(),
                     frame.quota.proposals as usize,
                 );
                 for (i, actor) in units.iter().enumerate() {
-                    let mut nodes = nodes.iter().filter(|n| n.remaining > 0).collect::<Vec<_>>();
+                    let mut nodes = stands.clone();
                     nodes.sort_by(|a, b| {
-                        distance(actor.position, a.position)
-                            .total_cmp(&distance(actor.position, b.position))
+                        distance(actor.position, a.1).total_cmp(&distance(actor.position, b.1))
                     });
                     let Some(first) = nodes.first() else { continue };
                     let tied = nodes
                         .iter()
                         .take_while(|n| {
-                            distance(actor.position, n.position)
-                                == distance(actor.position, first.position)
+                            distance(actor.position, n.1) == distance(actor.position, first.1)
                         })
                         .count();
                     let Some(pick) = self.tie_pick(frame, &format!("node/{}/{i}", goal.key), tied)
                     else {
                         continue;
                     };
-                    let node = nodes[pick];
-                    if let Some(order) = self.order(frame, order, BotTarget::Node(node.node)) {
+                    let node = nodes[pick].0;
+                    if let Some(order) = self.order(frame, order, BotTarget::Node(node)) {
                         let _ = out.propose(Proposal {
                             source_basis: self.basis.unwrap_or(frame.basis),
                             task: TaskKey::new(

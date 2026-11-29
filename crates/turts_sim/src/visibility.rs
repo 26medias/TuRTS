@@ -176,6 +176,18 @@ impl VisibilityBasis {
     pub fn node_permitted(&self, viewer: u8, id: u32) -> bool {
         self.permitted_node(viewer, id).is_some()
     }
+    /// The last permitted state of a node that the viewer saw before and does not see now. A
+    /// node that the viewer never saw has no row. The rows are sorted by node identity.
+    pub fn remembered_node(&self, viewer: u8, id: u32) -> Option<&RememberedNode> {
+        let nodes = &self.slots.get(usize::from(viewer))?.nodes;
+        let index = nodes.binary_search_by_key(&id, |row| row.node).ok()?;
+        nodes.get(index)
+    }
+    /// A node that the viewer may name in an order: in its sight now, or remembered from its
+    /// own earlier sight. A person may order a worker to a stand that it saw before.
+    pub fn node_known(&self, viewer: u8, id: u32) -> bool {
+        self.node_permitted(viewer, id) || self.remembered_node(viewer, id).is_some()
+    }
     pub fn knowledge(&self, viewer: u8) -> Option<KnowledgeSnapshot> {
         let slot = self.slots.get(usize::from(viewer))?;
         Some(KnowledgeSnapshot {
@@ -960,7 +972,7 @@ pub(crate) fn validate_target(
     };
     let permitted = match target {
         crate::orders::OrderTargetSim::Unit(id) => basis.unit_permitted(viewer, *id),
-        crate::orders::OrderTargetSim::Node(id) => basis.node_permitted(viewer, id.0),
+        crate::orders::OrderTargetSim::Node(id) => basis.node_known(viewer, id.0),
         _ => true,
     };
     if permitted {

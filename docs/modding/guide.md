@@ -190,6 +190,27 @@ nearest one. When it sees an enemy it attacks, as before. Two locations at one d
 coordinates, never by slot number. A map with no fog needs neither field: every unit is seen already.
 Both fields need `engine_api` `^0.2.19`.
 
+### Timber stands out of sight (a map with fog of war)
+
+A `Gather` goal (in `recovery` or `opening`) sends each idle unit of its role to the nearest stand in sight that has something left.
+When no stand in sight has anything left, it sends the unit to the nearest *remembered* stand: a stand that the slot saw
+before, and last saw with something in it. A person does the same: resource nodes do not move, so a person remembers
+where the trees are. Nothing in the package changes: the `Gather` row is the same.
+
+- The memory is the knowledge of the slot (its own sight, and the sight that `sharing` gives it). The amount of a remembered
+  stand is the amount that the slot last saw. The bot never reads the live amount of a stand that its slot does not see.
+  A stand that the slot never saw is not in the memory, and the engine refuses a gather order on it (`target_invalid`).
+- The engine rule, for every package on a map with fog: a gather order may name a stand that the slot saw before. The unit
+  walks there. The gather cycle goes on while the stand is out of sight: the unit carries its load to a receiver and walks
+  back. The cycle stops only when the stand is empty and the slot knows it. A unit that arrives sees the live stand. If the
+  stand is empty, the memory goes (the slot sees the cell again) and the unit takes the next stand that its slot knows.
+- An order for a remembered stand is refused with `node_depleted` only when the slot last saw it empty. It is never refused
+  because of the live amount of a stand out of sight: that would tell the slot what it cannot see.
+- A map with no fog has no memory and no change: every stand is in sight.
+- Not done: the computer does not look for stands that it has not seen. When every stand that it knows is empty and other stands
+  stand in the fog, its workers stay idle. Put enough timber in sight of each start location, or write a map with more stands
+  near the start.
+
 ### A computer that plays a little differently each match (API 0.2.23)
 
 Without a `variation`, a computer plays the same match every time: the same data and any seed give the same end tick.
