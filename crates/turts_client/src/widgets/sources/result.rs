@@ -20,15 +20,20 @@ pub(in crate::widgets) fn value_outcome_reason(context: SourceContext<'_>) -> se
     context
         .replica
         .outcome_reason()
-        .map(|reason| match reason {
-            OutcomeReason::KeyUnitsLost => "Key units lost".to_owned(),
-            OutcomeReason::OpponentsDefeated => "Opponents defeated".to_owned(),
-            OutcomeReason::Surrendered => "Surrendered".to_owned(),
-            OutcomeReason::Disconnected => "Disconnected".to_owned(),
-            OutcomeReason::Scripted(key) => script_key_text(key.as_str()),
-            OutcomeReason::ScriptFault => "Script error".to_owned(),
-        })
+        .map(reason_text)
         .map_or(serde_json::Value::Null, |text| serde_json::json!(text))
+}
+
+/// The words of a reason (`Value::OutcomeReason`, and the `Body` of a `Source::MatchSlots` row).
+pub(in crate::widgets) fn reason_text(reason: OutcomeReason) -> String {
+    match reason {
+        OutcomeReason::KeyUnitsLost => "Key units lost".to_owned(),
+        OutcomeReason::OpponentsDefeated => "Opponents defeated".to_owned(),
+        OutcomeReason::Surrendered => "Surrendered".to_owned(),
+        OutcomeReason::Disconnected => "Disconnected".to_owned(),
+        OutcomeReason::Scripted(key) => script_key_text(key.as_str()),
+        OutcomeReason::ScriptFault => "Script error".to_owned(),
+    }
 }
 
 /// The words of a script reason key: the key with a capital first letter and spaces for

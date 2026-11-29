@@ -238,6 +238,10 @@ pub struct SlotConnection {
     pub slot: SlotId,
     pub connected: bool,
     pub since_tick: u32,
+    /// Protocol 13: the tick at which the host defeats this slot if it is still away (the tick it
+    /// went away plus the grace time). `None` when the slot is connected, or when the host does
+    /// not forfeit it any more (it already has a result). A client counts the time left from it.
+    pub forfeit_tick: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,11 +301,17 @@ pub struct SlotStats {
     pub units_destroyed: u32,
     pub structures_completed: u32,
     pub structures_lost: u32,
+    /// Protocol 13: the structures of the other teams that this slot destroyed.
+    pub structures_destroyed: u32,
     pub gathered: Vec<GatheredStat>,
+    /// Protocol 13: what the paid work of this slot took from each `Balance` resource (the same
+    /// entry type as `gathered`).
+    pub spent: Vec<GatheredStat>,
 }
 
 /// The result of the match: reliable, once, public, and only after the end tick. The
-/// statistics are in no other message (row RES1). `stats` is empty in stage 1.
+/// statistics are in no other message (row RES1). Protocol 13: `stats` holds one row for each slot
+/// and the server sends this message to every session after the final `Snapshot`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchResult {
     pub end_tick: u32,

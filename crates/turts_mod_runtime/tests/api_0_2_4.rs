@@ -921,7 +921,13 @@ trigger_case!(
     h4_slot_disconnected,
     "SlotDisconnected",
     "AlertTrigger::SlotDisconnected",
-    "UI2-CONN"
+    ""
+);
+trigger_case!(
+    h4_slot_reconnected,
+    "SlotReconnected",
+    "AlertTrigger::SlotReconnected",
+    ""
 );
 
 /// H7 to H10: new widget variants, in the text of a widget.
@@ -938,15 +944,11 @@ fn h7_value_variants_in_a_text_widget() {
             "Value::Supply",
             "UI-HUD",
         ),
-        ("Bind(Connection)", "Value::Connection", "UI2-CONN"),
+        ("Bind(Connection)", "Value::Connection", ""),
         ("Bind(Outcome)", "Value::Outcome", ""),
         ("Bind(OutcomeReason)", "Value::OutcomeReason", ""),
         ("Bind(MatchClock)", "Value::MatchClock", ""),
-        (
-            "Bind(MatchStats(UnitsTrained))",
-            "Value::MatchStats",
-            "UI2-RESULT",
-        ),
+        ("Bind(MatchStats(UnitsTrained))", "Value::MatchStats", ""),
         ("Bind(Hint)", "Value::Hint", ""),
         (
             "Bind(SelectionPrimary(Activity))",
@@ -1120,10 +1122,10 @@ fn a_package_with_no_new_feature_is_accepted_at_both_requirements() {
 
 /// The current release preserves the historical releases used by feature-floor fixtures.
 #[test]
-fn the_engine_api_retains_historical_releases_and_adds_0_2_23() {
-    assert_eq!(ENGINE_API_VERSION, "0.2.23");
-    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.23"));
-    assert_eq!(RELEASED_ENGINE_APIS.len(), 25);
+fn the_engine_api_retains_historical_releases_and_adds_0_2_24() {
+    assert_eq!(ENGINE_API_VERSION, "0.2.24");
+    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.24"));
+    assert_eq!(RELEASED_ENGINE_APIS.len(), 26);
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
     assert_eq!(RELEASED_ENGINE_APIS[18], "0.2.17");
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
@@ -1160,4 +1162,64 @@ fn the_order_rules_reader_keeps_the_rally_list() {
         .order_rules()
         .unwrap();
     assert_eq!(plain[0].1.rally, None);
+}
+
+// ---- API 0.2.24: the result table, the away predicate and two statistics ----
+
+/// The four new names of API 0.2.24 each need it: a package that says `^0.2.23` is refused with the
+/// feature and the version, and a package that says `^0.2.24` packs. Red when a row of the version
+/// table or a detector in `variants.rs` is missing (the package packs at `^0.2.23`).
+#[test]
+fn the_result_table_features_need_api_0_2_24() {
+    let credits: Edit = (
+        MANIFEST,
+        r#"resources: ["resources/wood.ron"],"#,
+        r#"resources: ["resources/wood.ron", "resources/credits.ron"],"#,
+    );
+    let credits_file: (&'static str, &'static str) = (
+        "resources/credits.ron",
+        r#"(id: "credits", name: "Credits", unit_name: "credit", kind: Balance)"#,
+    );
+    let list = r##"List(source: MatchSlots, direction: Vertical, gap: 2, max_items: 2, item: (id: "r", size: (w: Fill, h: Px(10.0)), widget: Text(text: Item(Name), font: None, size: 12, colour: "#ffffff", align: Left, wrap: false)))"##;
+    let list_widget = format!(
+        r##"{ROOT}        (id: "t_new", at: Some((anchor: TopLeft, offset: (0.0, 0.0), pivot: None)), size: (w: Px(10.0), h: Px(10.0)), widget: {list}),
+"##
+    );
+    let away_widget = format!(
+        r##"{ROOT}        (id: "t_new", at: Some((anchor: TopLeft, offset: (0.0, 0.0), pivot: None)), size: (w: Px(10.0), h: Px(10.0)), visible: [SlotAway], widget: Text(text: Bind(Connection), font: None, size: 12, colour: "#ffffff", align: Left, wrap: false)),
+"##
+    );
+    let cases: [(&str, String); 4] = [
+        ("Source::MatchSlots", list_widget),
+        ("Predicate::SlotAway", away_widget),
+        (
+            "StatField::StructuresDestroyed",
+            text_widget("Bind(MatchStats(StructuresDestroyed))"),
+        ),
+        (
+            "StatField::Spent",
+            text_widget(r#"Bind(MatchStats(Spent("cedar:credits")))"#),
+        ),
+    ];
+    for (feature, widget) in cases {
+        let edits: &'static [Edit] = Box::leak(Box::new([(HUD, ROOT, leak(widget)), credits]));
+        let adds: &'static [(&str, &str)] = Box::leak(Box::new([credits_file]));
+        let case = Case {
+            feature,
+            owner: "",
+            file: HUD,
+            path: "",
+            edits,
+            adds,
+        };
+        let error = refusal(&archive("^0.2.23", &case), feature).to_string();
+        assert!(
+            error.contains(&format!(
+                "`{feature}` needs engine api 0.2.24; `^0.2.23` admits 0.2.23"
+            )),
+            "{feature}: {error}"
+        );
+        load(&archive("^0.2.24", &case))
+            .unwrap_or_else(|error| panic!("{feature} at ^0.2.24: {error}"));
+    }
 }

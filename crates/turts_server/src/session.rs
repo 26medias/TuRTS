@@ -1666,9 +1666,9 @@ pub(crate) mod tests {
     /// Older clients receive a clear refusal before they can claim a slot.
     #[test]
     fn older_protocols_are_refused_before_a_slot_is_claimed() {
-        assert_eq!(turts_net_protocol::NET_PROTOCOL_VERSION, 12);
+        assert_eq!(turts_net_protocol::NET_PROTOCOL_VERSION, 13);
         let mut slots = Slots::new(2);
-        for version in [4, 5, 6, 7, 8, 9, 10] {
+        for version in [4, 5, 6, 7, 8, 9, 10, 11, 12] {
             assert_eq!(
                 judge_hello(&hello(7, version, HASH), &advertised(), &mut slots, false),
                 Err("protocol version mismatch")
@@ -1680,7 +1680,7 @@ pub(crate) mod tests {
     #[test]
     fn unknown_protocols_are_refused_before_a_slot_is_claimed() {
         let mut slots = Slots::new(2);
-        for version in [0, 13, u32::MAX] {
+        for version in [0, 14, u32::MAX] {
             assert_eq!(
                 judge_hello(&hello(7, version, HASH), &advertised(), &mut slots, false),
                 Err("protocol version mismatch")
@@ -3958,13 +3958,13 @@ mod admission_tests {
     /// rule is "the last team with a key unit", and the disconnect watch has a grace time of 2
     /// seconds (40 ticks). One fixed tick runs for each `app.update()`.
     fn two_human_match() -> (App, Entity, Entity) {
-        two_human_match_with_grace(2, None)
+        two_human_match_with_grace(Some(2), None)
     }
 
     /// The same match, with the `disconnect_grace_secs` of the host and the optional
     /// `DisconnectedFor` clause of the package.
     fn two_human_match_with_grace(
-        server_secs: u32,
+        server_secs: Option<u32>,
         package_secs: Option<u32>,
     ) -> (App, Entity, Entity) {
         let (mut app, first) = app();
@@ -4185,12 +4185,12 @@ mod admission_tests {
         );
     }
 
-    /// Red when the host ignores the clause `DisconnectedFor(secs: 3)` of the package: with
-    /// `disconnect_grace_secs` of 45 the human would stay in the match for 900 ticks, not 60.
+    /// Red when the host ignores the clause `DisconnectedFor(secs: 3)` of the package although
+    /// `server.ron` writes no grace time: the human would stay in the match for 900 ticks, not 60.
     #[test]
-    fn the_package_clause_sets_the_grace_time_before_the_host_default() {
+    fn the_package_clause_sets_the_grace_time_when_server_ron_writes_none() {
         use turts_sim::outcome::{Outcome, OutcomeReason};
-        let (mut app, first, _second) = two_human_match_with_grace(45, Some(3));
+        let (mut app, first, _second) = two_human_match_with_grace(None, Some(3));
         assert_eq!(
             app.world()
                 .resource::<crate::disconnect::DisconnectGrace>()
@@ -4217,15 +4217,163 @@ mod admission_tests {
         );
     }
 
-    /// Red when a package with no clause changes the host default: `server.ron` still rules.
+    /// Red when the clause of the package overrides a grace time that `server.ron` writes: the
+    /// host operator wins (orchestrator decision, 2026-11-29). The host writes 45 and the package 3:
+    /// the time is 45 seconds (900 ticks).
     #[test]
-    fn with_no_clause_the_host_default_stays() {
-        let (app, _first, _second) = two_human_match_with_grace(45, None);
+    fn a_grace_time_written_in_server_ron_wins_over_the_package_clause() {
+        let (app, _first, _second) = two_human_match_with_grace(Some(45), Some(3));
         assert_eq!(
             app.world()
                 .resource::<crate::disconnect::DisconnectGrace>()
                 .ticks,
             900
+        );
+    }
+
+    /// The connection rows of the two humans through a leave, a return inside the grace time, and a
+    /// forfeit (design 6.7.8; the grace time is 2 seconds, 40 ticks). Each step is read where the
+    /// player reads it: the `MatchState` of the per-slot export of the OTHER slot. Red when the host
+    /// writes no rows (the list stays empty), when a return does not clear the forfeit tick, when
+    /// the forfeit tick is not the tick of the leave plus the grace time, or when the forfeited row
+    /// keeps a countdown.
+    #[test]
+    fn the_connection_rows_follow_a_leave_a_return_and_a_forfeit() {
+        use turts_sim::outcome::{Outcome, OutcomeReason};
+        let (mut app, first, _second) = two_human_match_with_grace(Some(2), None);
+        let seen_by_slot_1 = |app: &App| {
+            let view = turts_sim::completed_world(app.world());
+            crate::export::snapshot_for(view, turts_sim::SlotId(1))
+                .records
+                .match_state
+                .expect("a snapshot always holds the match state")
+        };
+        let own = |slot: u8, connected: bool, since: u32, forfeit: Option<u32>| {
+            turts_net_protocol::SlotConnection {
+                slot: turts_net_protocol::SlotId(slot),
+                connected,
+                since_tick: since,
+                forfeit_tick: forfeit,
+            }
+        };
+        app.update();
+        app.update();
+        let start = app.world().resource::<turts_sim::Tick>().0;
+        assert!(start > 0, "a fixed tick ran");
+        assert_eq!(
+            seen_by_slot_1(&app).connections,
+            vec![own(0, true, start, None), own(1, true, start, None)],
+            "two humans, both connected"
+        );
+        // Slot 0 leaves. The next tick notes it, and the forfeit tick is that tick plus 40.
+        app.world_mut().entity_mut(first).remove::<Session>();
+        app.update();
+        let left = app.world().resource::<turts_sim::Tick>().0;
+        assert_eq!(
+            seen_by_slot_1(&app).connections,
+            vec![
+                own(0, false, left, Some(left + 40)),
+                own(1, true, start, None)
+            ]
+        );
+        // The delta of that tick carries the match state; the delta of the next tick does not.
+        let delta = crate::export::delta_for(
+            turts_sim::committed_tick(app.world()),
+            turts_sim::completed_world(app.world()),
+            turts_sim::SlotId(1),
+        );
+        assert!(
+            delta.records.match_state.is_some(),
+            "the change rides the delta of its tick"
+        );
+        app.update();
+        let delta = crate::export::delta_for(
+            turts_sim::committed_tick(app.world()),
+            turts_sim::completed_world(app.world()),
+            turts_sim::SlotId(1),
+        );
+        assert!(
+            delta.records.match_state.is_none(),
+            "no change, no match state in the delta"
+        );
+        // The player comes back inside the grace time: connected, no countdown, no result.
+        app.world_mut().entity_mut(first).insert(Session {
+            slot: turts_sim::SlotId(0),
+            player_id: 1,
+            last_seq: None,
+        });
+        app.update();
+        let back = app.world().resource::<turts_sim::Tick>().0;
+        assert_eq!(
+            seen_by_slot_1(&app).connections,
+            vec![own(0, true, back, None), own(1, true, start, None)]
+        );
+        assert!(outcomes(&app).slots.iter().all(Option::is_none));
+        // The player leaves again and stays away: after 40 ticks the slot is defeated, and the row
+        // keeps no countdown.
+        app.world_mut().entity_mut(first).remove::<Session>();
+        app.update();
+        let gone = app.world().resource::<turts_sim::Tick>().0;
+        for _ in 0..45 {
+            app.update();
+        }
+        let state = seen_by_slot_1(&app);
+        let result = state.outcomes[0].expect("the absent human is defeated");
+        assert_eq!(
+            (result.outcome, result.reason),
+            (
+                turts_net_protocol::Outcome::Defeat,
+                turts_net_protocol::OutcomeReason::Disconnected
+            )
+        );
+        assert_eq!(
+            state.connections,
+            vec![own(0, false, gone, None), own(1, true, start, None)],
+            "a forfeited slot has no forfeit tick, and the row does not restart"
+        );
+        let _ = (Outcome::Defeat, OutcomeReason::Disconnected);
+    }
+
+    /// A match with one human and the rest bots has no connection rows: the other player cannot
+    /// leave, so the interface shows nothing. Red when the host writes a row for a lone human.
+    #[test]
+    fn a_match_with_one_human_has_no_connection_rows() {
+        let (mut app, _first, _second) = two_human_match_with_grace(Some(2), None);
+        // Player 2 is a bot: only one human remains.
+        app.world_mut()
+            .insert_resource(ReservedParticipantIds(BTreeSet::from([2])));
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!(
+            app.world()
+                .resource::<turts_sim::connections::MatchConnections>()
+                .rows
+                .is_empty()
+        );
+        let view = turts_sim::completed_world(app.world());
+        let state = crate::export::snapshot_for(view, turts_sim::SlotId(0))
+            .records
+            .match_state
+            .unwrap();
+        assert!(state.connections.is_empty());
+    }
+
+    /// Red when neither value is written and the default is not 45 seconds.
+    #[test]
+    fn with_no_value_anywhere_the_default_of_45_seconds_is_used() {
+        let (app, _first, _second) = two_human_match_with_grace(None, None);
+        assert_eq!(
+            app.world()
+                .resource::<crate::disconnect::DisconnectGrace>()
+                .ticks,
+            900
+        );
+        assert_eq!(crate::disconnect::effective_grace_secs(None, None), 45);
+        assert_eq!(crate::disconnect::effective_grace_secs(None, Some(60)), 60);
+        assert_eq!(
+            crate::disconnect::effective_grace_secs(Some(7), Some(60)),
+            7
         );
     }
 

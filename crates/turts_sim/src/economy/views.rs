@@ -709,6 +709,10 @@ pub struct WorldView {
     /// slot has any. A transport cache like `terrain`: not audited state, not in the equality.
     #[serde(skip)]
     pub notices: Option<std::sync::Arc<crate::gameops::notices::Notices>>,
+    /// The connection rows of the human slots (`MatchConnections`). A transport cache like
+    /// `notices`: not audited state, not in the equality.
+    #[serde(skip)]
+    pub connections: Option<std::sync::Arc<crate::connections::MatchConnections>>,
     #[serde(
         default,
         skip_serializing_if = "super::construction::ConstructionState::is_empty"
@@ -733,6 +737,7 @@ impl PartialEq for WorldView {
         let Self {
             terrain: _,
             notices: _,
+            connections: _,
             operating,
             utilities,
             match_outcomes,
@@ -747,6 +752,7 @@ impl PartialEq for WorldView {
         let Self {
             terrain: _,
             notices: _,
+            connections: _,
             operating: other_operating,
             utilities: other_utilities,
             match_outcomes: other_outcomes,
@@ -962,6 +968,10 @@ pub fn world_view(world: &mut World) -> WorldView {
             .get_resource::<crate::gameops::notices::Notices>()
             .filter(|notices| !notices.is_empty() || notices.changed_at.contains(&tick))
             .map(|notices| std::sync::Arc::new(notices.clone())),
+        connections: world
+            .get_resource::<crate::connections::MatchConnections>()
+            .filter(|connections| !connections.rows.is_empty())
+            .map(|connections| std::sync::Arc::new(connections.clone())),
         construction: world
             .get_resource::<super::construction::ConstructionState>()
             .cloned()

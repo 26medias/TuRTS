@@ -15,6 +15,7 @@ mod economylog;
 mod export;
 mod http;
 mod lobby;
+mod match_result;
 mod matchrecord;
 mod net;
 mod orderlog;

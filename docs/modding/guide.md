@@ -351,7 +351,7 @@ ticks (one second), at the end tick of the match, and at the tick of `--run-tick
 
 What the record holds: a header (hash of the package, tick rate, match id, teams, the owner of each slot), one line for each tick with
 an input (slot claims, forfeits of the host, the operations of the script, the commands of players and bots) and the checks. A check holds
-the SHA-256 of the full audited state, the end tick and the outcome of each slot. Orders that the engine gives (start orders, spawn
+the SHA-256 of the full audited state and of the match statistics, the end tick and the outcome of each slot. Orders that the engine gives (start orders, spawn
 orders, the order of a rally on a resource node) are not in the record: the replay derives them from the package and the state. The record
 holds the commands of every player: it is private test evidence. A package with terrain needs the same `terrain_seed_file` in both runs.
 The replay refuses a record of another package (hash) or another tick rate.
@@ -737,6 +737,38 @@ The template HUD has three parts that the game needs for play. The packer warns 
 - A `List(source: BuildMenu, ...)` with `action: Item(Action)`. This is how the player trains a unit.
 - A box with `visible: [MatchOver]` and `Text(text: Bind(Outcome), ...)`. This shows Victory or Defeat.
 
+**The result table and the match statistics** (`Value::MatchStats` API 0.2.4; the rest API 0.2.24; `mods/holdfast` and `mods/outpost` have a table).
+Every strategy game shows, for each player at the end, units trained, units lost, units killed, buildings built and lost, and the resources
+gathered and spent. The server counts them exactly (production completed, a unit destroyed with its killer, construction completed, a delivery
+credited, a cost paid) and sends the numbers of ALL slots once, after the end tick, with the result. During the match a client gets no number
+of any slot: the values below read `null` and the list has no rows until the match is over.
+
+- `List(source: MatchSlots, ...)` (API 0.2.24) has one row for each slot that has a result, in slot order. A row has the label of the slot
+  ("Player 1") in `Name`, the outcome (`Victory`, `Defeat`, `Draw`) in `State`, the reason in `Body`, and the slot number from 1 in `Count`.
+- `MatchStats(field)` is a number. Outside a list row it is the statistic of your own slot. Inside a row of `MatchSlots` it is the statistic
+  of the slot of that row, so one row layout shows every player. The fields are `UnitsTrained` (a production job that finished with a
+  unit that moves; the units of the map do not count), `UnitsLost` and `StructuresLost` (destroyed by damage; a removal by a script or a
+  cancelled site is not a loss), `UnitsDestroyed` and `StructuresDestroyed` (API 0.2.24: destroyed enemy units and structures; friendly fire
+  counts for no one), `StructuresCompleted` (a finished site, or a production job that finished with a unit that does not move),
+  `Gathered("pkg:credits")` (what the deliveries of gatherers credited to this `Balance` resource; free income, refunds and the credits
+  of a script do not count) and `Spent("pkg:credits")` (API 0.2.24: what training, construction and research took from the balance; a refund does
+  not reduce it). The resource must be a `Balance` of the package.
+- `MatchClock` is the match time in seconds.
+
+```ron
+(id: "stat_table", at: Some((anchor: TopLeft, offset: (0.0, 170.0), pivot: None)), size: (w: Px(640.0), h: Px(56.0)),
+    widget: List(source: MatchSlots, direction: Vertical, gap: 4, max_items: 2, item: (id: "stat_row", size: (w: Fill, h: Px(24.0)),
+        widget: Box(fill: None, border: None, children: [
+            (id: "stat_name", at: Some((anchor: TopLeft, offset: (16.0, 2.0), pivot: None)), size: (w: Px(96.0), h: Px(20.0)), widget: Text(text: Item(Name), font: None, size: 15, colour: "#ffffff", align: Left, wrap: false)),
+            (id: "stat_trained", at: Some((anchor: TopLeft, offset: (116.0, 2.0), pivot: None)), size: (w: Px(60.0), h: Px(20.0)), widget: Text(text: Format("{0}", [MatchStats(UnitsTrained)]), font: None, size: 15, colour: "#ffffff", align: Centre, wrap: false)),
+        ])))),
+```
+
+**An opponent who is away** (API 0.2.4 `Connection`; `Predicate::SlotAway` API 0.2.24). In a match of two or more humans the server tells each client when another
+human lost the connection and when the host will defeat that slot. `SlotAway` is true while a human is away and the host has not yet defeated the slot
+(always false in a match against the computer). `Bind(Connection)` is the whole seconds that are left, `null` when nobody is away. `mods/holdfast` shows
+`Text(text: Format("Your opponent is away. The match ends in {0} s if they do not come back.", [Connection]), ...)` in a box with `visible: [SlotAway, Not(MatchOver)]`.
+
 **Give up, and the result texts** (API 0.2.4; `mods/holdfast` has both):
 
 - A button to give up. A `Button(..., action: Input("leave_match"), ...)` asks the player "Surrender? Yes / No". A "Yes" sends the
@@ -886,6 +918,11 @@ read the state of your slot are:
   The line shows the text of the rule. The notice line also shows `reasons["insufficient_balance"]`.
 - `ProductionComplete` with `sound_when: QueueEmpty`: the line shows for each unit; the sound plays only when the producer has no
   job left. The default is `sound_when: Always`.
+- `SlotDisconnected` and `SlotReconnected`: another human player of the match lost the connection, or came back. The server tells
+  the clients about a lost connection only in a match of two or more humans, so a match against the computer raises neither. The event is for
+  the whole slot (no unit, `{unit}` is empty). Write `SlotDisconnected` with `kind: State` and `clear_after: Some(2.0)` to keep the line
+  on the list for as long as the opponent is away; with `kind: Event` it comes once. `mods/holdfast/interface/hud.ron` has both rules
+  (`opponent_away`, `opponent_back`).
 
 **Text and kind of an alert (API 0.2.4).**
 
@@ -1007,8 +1044,9 @@ Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`. Without
 (see below). Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
 A player who surrenders (see "orders/"), or who is away from a match of two humans for longer than the grace time,
 is Defeated for the reason `Surrendered` or `Disconnected`; the units of that slot no longer keep the team alive. The last team standing wins.
-The grace time is the `secs` of the clause `DisconnectedFor(secs: N)` (API 0.2.4; N above 0; at most one clause). With no clause, the grace
-time is the `disconnect_grace_secs` of the host's `server.ron` (default 45 seconds). A reload inside the time takes the slot back.
+The grace time is the `secs` of the clause `DisconnectedFor(secs: N)` (API 0.2.4; N above 0; at most one clause) when the host's `server.ron` does not write
+`disconnect_grace_secs`. The host operator wins: when `server.ron` writes `disconnect_grace_secs`, that value is used and the clause is ignored. When neither is
+written, the time is 45 seconds. A reload inside the time takes the slot back.
 The slot stays with its player (the result is Defeat, the slot is not given away). A match with one human and bots never forfeits a human
 for being away. Age of Empires II and StarCraft II also let the rules of the match, and not the engine, decide when a player who left is lost.
 `mods/holdfast/match.ron` has `DisconnectedFor(secs: 60)`.

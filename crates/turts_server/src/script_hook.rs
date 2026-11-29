@@ -92,7 +92,7 @@ mod tests {
         );
         crate::actors::install(&mut app);
         // The forfeit of the host (`watch_connections`) is one of the systems of the gap.
-        crate::disconnect::install(&mut app, 2, 20);
+        crate::disconnect::install(&mut app, Some(2), 20);
         crate::command_script::install(&mut app, Some(&path)).unwrap();
         crate::bots::add_drive_system(&mut app);
         crate::bots::replay::add_prepare_system(&mut app);

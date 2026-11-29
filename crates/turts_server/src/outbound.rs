@@ -20,6 +20,7 @@ pub fn install(app: &mut App) {
             send_command_results.after(crate::session::ParticipantTraceComplete),
             send_deltas,
             send_final_snapshots,
+            send_match_results,
         )
             .chain(),
     );
@@ -27,6 +28,38 @@ pub fn install(app: &mut App) {
 
 #[derive(Component)]
 struct FinalSnapshotSent;
+
+#[derive(Component)]
+struct MatchResultSent;
+
+/// After the end tick, send `MatchResult` (the outcome of each slot and the statistics of each
+/// slot) once to every session that already has its final `Snapshot`. The message is reliable.
+/// Before the end the builder returns `None`, so no session gets a number of any slot: the
+/// statistics are public at the end only (design 6.7.9, row RES1). A session that joins after the
+/// end gets its final snapshot and then the result.
+pub fn send_match_results(world: &mut World) {
+    let Some(result) = crate::match_result::build(world) else {
+        return;
+    };
+    let recipients = world
+        .iter_entities()
+        .filter(|entity| {
+            entity.contains::<FinalSnapshotSent>()
+                && !entity.contains::<MatchResultSent>()
+                && entity.contains::<Session>()
+                && entity.contains::<MessageSender<MatchResult>>()
+        })
+        .map(|entity| entity.id())
+        .collect::<Vec<_>>();
+    for entity in recipients {
+        world
+            .get_mut::<MessageSender<MatchResult>>(entity)
+            .unwrap()
+            .send::<ReliableChannel>(result.clone());
+        world.entity_mut(entity).insert(MatchResultSent);
+        world.resource_mut::<ReliableTraffic>().record(entity);
+    }
+}
 
 /// A result ends the tick stream. Send its complete state on the reliable channel so that
 /// loss of the last unreliable delta cannot hide the result or leave the destroyed base alive.
@@ -312,5 +345,164 @@ mod tests {
         send_final_snapshots(app.world_mut());
         app.update();
         assert_eq!(app.world().resource::<Received>().0.len(), 1);
+    }
+
+    #[derive(Resource, Default)]
+    struct SeenResults(Vec<turts_net_protocol::MatchResult>);
+
+    /// Move the packets of the session to the client side, run one frame, and return the
+    /// `MatchResult` messages that the client read.
+    fn deliver(
+        app: &mut App,
+        source: Entity,
+        destination: Entity,
+    ) -> Vec<turts_net_protocol::MatchResult> {
+        // One frame sends what the systems queued, then the packets cross, then one frame receives.
+        app.update();
+        while let Some(packet) = app.world_mut().get_mut::<Link>(source).unwrap().send.pop() {
+            app.world_mut()
+                .get_mut::<Link>(destination)
+                .unwrap()
+                .recv
+                .push_raw(recv_payload_from_bytes(packet));
+        }
+        app.update();
+        std::mem::take(&mut app.world_mut().resource_mut::<SeenResults>().0)
+    }
+
+    /// `MatchResult` is the one message that carries the statistics (design 6.7.9, row RES1). The
+    /// sim holds different numbers for each slot all the time. Before the end tick no session gets the
+    /// message, so a slot never learns a number of another slot. Two gates hold the message back: `build`
+    /// returns `None` before `end_tick`, and a session needs its `FinalSnapshotSent` mark. The test is
+    /// red when BOTH are removed (the first assertion then sees one message); with one gate removed the
+    /// other still holds, as intended. After the
+    /// end tick the session gets exactly one message with the numbers of both slots, and a second
+    /// call sends nothing (red when the `MatchResultSent` mark is missing).
+    #[test]
+    fn the_statistics_reach_a_session_only_after_the_end_tick_and_once() {
+        use turts_net_protocol::MatchResult;
+        use turts_sim::outcome::{MatchOutcomes, Outcome, OutcomeReason, SlotOutcome};
+        let mut app = App::new();
+        app.add_plugins(ServerPlugins {
+            tick_duration: Duration::from_millis(50),
+        });
+        app.add_plugins(turts_net_lightyear::ProtocolPlugin);
+        app.add_plugins(turts_sim::SimPlugin { tick_hz: 20 });
+        app.init_resource::<ReliableTraffic>();
+        app.init_resource::<Stats>();
+        app.init_resource::<SeenResults>();
+        app.add_systems(
+            PreUpdate,
+            (|mut results: Query<&mut MessageReceiver<MatchResult>>,
+              mut seen: ResMut<SeenResults>| {
+                for mut receiver in &mut results {
+                    seen.0.extend(receiver.receive());
+                }
+            })
+            .after(MessageSystems::Receive),
+        );
+        app.finish();
+        app.cleanup();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::ZERO,
+        ));
+        app.update();
+        let registry = app.world().resource::<ChannelRegistry>();
+        let mut transport = Transport::default();
+        transport.add_channel_send_from_registry::<ReliableChannel>(registry);
+        transport.add_channel_send_from_registry::<StateChannel>(registry);
+        let source = app
+            .world_mut()
+            .spawn((
+                ClientOf,
+                Link::default(),
+                transport,
+                RemoteId(PeerId::Local(42)),
+                Linked,
+                Connected,
+                Session {
+                    slot: turts_sim::SlotId(0),
+                    player_id: 42,
+                    last_seq: None,
+                },
+                MessageSender::<Snapshot>::default(),
+                MessageSender::<WorldDelta>::default(),
+                MessageSender::<MatchResult>::default(),
+            ))
+            .id();
+        let destination = app
+            .world_mut()
+            .spawn((
+                Client,
+                Link::default(),
+                Transport::default(),
+                RemoteId(PeerId::Server),
+                Linked,
+                Connected,
+                MessageReceiver::<Snapshot>::default(),
+                MessageReceiver::<MatchResult>::default(),
+            ))
+            .id();
+        // The sim counted something for each slot: slot 0 trained 7 units, slot 1 trained 9 and
+        // gathered 4321.
+        {
+            let mut stats = app.world_mut().resource_mut::<turts_sim::MatchStatistics>();
+            stats.slots[0].units_trained = 7;
+            stats.slots[1].units_trained = 9;
+            stats.slots[1]
+                .gathered
+                .insert("test:credits".to_owned(), 4321);
+        }
+        // Before the end the package has its outcome table (a victory rule), and no slot has a result.
+        app.insert_resource(MatchOutcomes::default());
+        // The whole chain runs and sends nothing of the statistics.
+        send_final_snapshots(app.world_mut());
+        send_match_results(app.world_mut());
+        assert!(
+            deliver(&mut app, source, destination).is_empty(),
+            "a session got the statistics before the end tick"
+        );
+        assert!(app.world().get::<MatchResultSent>(source).is_none());
+        // The match ends at tick 5: slot 0 wins, slot 1 loses.
+        let decided = |outcome, reason| {
+            Some(SlotOutcome {
+                outcome,
+                reason,
+                tick: 5,
+            })
+        };
+        app.insert_resource(MatchOutcomes {
+            slots: vec![
+                decided(Outcome::Victory, OutcomeReason::OpponentsDefeated),
+                decided(Outcome::Defeat, OutcomeReason::KeyUnitsLost),
+            ],
+            end_tick: Some(5),
+        });
+        send_final_snapshots(app.world_mut());
+        send_match_results(app.world_mut());
+        send_match_results(app.world_mut());
+        let results = deliver(&mut app, source, destination);
+        assert_eq!(
+            results.len(),
+            1,
+            "exactly one MatchResult after the end tick"
+        );
+        let result = &results[0];
+        assert_eq!(result.end_tick, 5);
+        assert_eq!(result.slots.len(), 2);
+        assert_eq!(result.slots[1].outcome, turts_net_protocol::Outcome::Defeat);
+        assert_eq!(result.slots[1].label, "Player 2");
+        assert_eq!(result.stats[0].units_trained, 7);
+        assert_eq!(result.stats[1].units_trained, 9);
+        // No catalog in this fixture, so no Balance resource has an entry: the gathered list is the
+        // list of the package resources, and it is empty here. The number of slot 1 is in the file
+        // of the stats test of the sim.
+        assert!(result.stats[1].gathered.is_empty());
+        assert_eq!(result.duration_ticks, 5);
+        send_match_results(app.world_mut());
+        assert!(
+            deliver(&mut app, source, destination).is_empty(),
+            "a second call sent the result again"
+        );
     }
 }

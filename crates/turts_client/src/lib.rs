@@ -158,6 +158,7 @@ impl Plugin for ClientPlugin {
                 crate::lobby::receive_states,
                 ingest_messages,
                 crate::visibility_ingest::receive_transactions,
+                crate::ingest::ingest_match_result,
             )
                 .chain()
                 .after(MessageSystems::Receive),

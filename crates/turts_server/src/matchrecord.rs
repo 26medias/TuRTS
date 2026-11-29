@@ -11,7 +11,8 @@
 //!   `CommandQueue` for the commands step (the commands of players and of bots, after the server
 //!   admitted and converted them);
 //! - one `check` line every `CHECK_EVERY` ticks, at the end tick of the match, and at the tick of
-//!   `--run-ticks`: the hash of the full audited state, the end tick and the outcome of each slot.
+//!   `--run-ticks`: the hash of the full audited state and of the match statistics, the end tick and the
+//!   outcome of each slot.
 //!
 //! The orders that the engine gives (start orders, spawn orders, rally orders) are not recorded:
 //! they come from the package and the state, so the replay derives them again. The audit
@@ -103,7 +104,8 @@ pub(crate) struct Recorded {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Check {
     pub tick: u32,
-    /// SHA-256 of the JSON of the audited state (`turts_sim::audit_state`).
+    /// SHA-256 of the JSON of the audited state (`turts_sim::audit_state`) followed by the JSON of the
+    /// match statistics (`turts_sim::MatchStatistics`), so a replay proves the statistics too.
     pub hash: String,
     pub end_tick: Option<u32>,
     pub outcomes: Vec<Option<SlotOutcome>>,
@@ -113,7 +115,12 @@ pub(crate) struct Check {
 fn check_at(world: &mut World) -> Result<Check, String> {
     let tick = world.resource::<Tick>().0;
     let state = turts_sim::audit_state(world);
-    let bytes = serde_json::to_vec(&state).map_err(|error| format!("state hash: {error}"))?;
+    let mut bytes = serde_json::to_vec(&state).map_err(|error| format!("state hash: {error}"))?;
+    // The match statistics are part of the hashed state (they are sim state, but no audit rule
+    // reads them), so a replay that reproduces the hash also reproduces every counter.
+    if let Some(stats) = world.get_resource::<turts_sim::MatchStatistics>() {
+        bytes.extend(serde_json::to_vec(stats).map_err(|error| format!("state hash: {error}"))?);
+    }
     let outcomes = world.get_resource::<MatchOutcomes>().cloned();
     Ok(Check {
         tick,

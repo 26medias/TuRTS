@@ -194,6 +194,7 @@ fn fixture(package: &str) -> (App, TerrainDesignation) {
             config: Default::default(),
             match_start: None,
             reorder_grace_override: None,
+            ..Default::default()
         })
         .insert_resource(AcquiredPackages(acquired))
         .insert_resource(Presented {

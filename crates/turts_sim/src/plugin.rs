@@ -138,6 +138,7 @@ impl Plugin for SimPlugin {
             .init_resource::<crate::gameops::triggers::GameAreas>()
             .init_resource::<crate::gameops::notices::Notices>()
             .init_resource::<crate::gameops::events::PendingGameFacts>()
+            .init_resource::<crate::match_stats::MatchStatistics>()
             .init_resource::<crate::gameops::events::TickGameEvents>()
             .init_resource::<crate::economy::views_m3::RemovedHistory>()
             .insert_resource(Slots::new(SLOT_COUNT))
@@ -516,6 +517,7 @@ fn publish_completed_tick(world: &mut World) {
         ),
     };
     let game_events = crate::gameops::events::build(world, &batch, &completed.units);
+    crate::match_stats::record(world, &batch, &game_events.events);
     world.insert_resource(game_events);
     world.insert_resource(batch);
     world.insert_resource(CompletedWorld(completed));

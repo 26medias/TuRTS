@@ -56,9 +56,12 @@ Caddy can reach only the ports that the launcher names. The Caddyfile answers 40
   with the same game and mode. Two friends who press it get the same new match (the first request makes it, the
   second returns it), so they meet in one lobby. It is refused with 409 while the old match runs, and with 404 when
   the old token is unknown or older than 1 hour. "Back to games" goes to the landing page.
-- A human who is away from a match of two humans for longer than `--disconnect-grace-secs` (default: the default of
-  `turts_server`, 45 seconds) is Defeated with the reason "disconnected", and the other human wins. A reload of the
-  page inside the time takes the slot back. A match against the computer has no such rule.
+- A human who is away from a match of two humans for longer than the grace time is Defeated with the reason "disconnected", and the other human wins. A reload of the
+  page inside the time takes the slot back. A match against the computer has no such rule. The grace time: the host
+  operator wins. When `--disconnect-grace-secs` is given, the launcher writes `disconnect_grace_secs` in `server.ron` and that value is
+  used. When it is not given, the launcher writes nothing, and the clause `DisconnectedFor(secs: N)` of the game package is used; when
+  the package has none, the default of `turts_server` (45 seconds) is used. The page of the other player shows "Your opponent is away"
+  with the seconds that are left, when the package has that line (Holdfast does).
 - Connected clients (the idle stop) are read from the private session file that `turts_server --stats` writes once for each
   second (`stats.json.sessions.jsonl`, record `owner_checkpoint`, field `active_epochs`).
 - At exit (SIGTERM or Ctrl+C) the launcher stops only the process groups that it started. At start it

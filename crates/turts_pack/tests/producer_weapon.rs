@@ -41,7 +41,7 @@ fn scratch_package(name: &str, engine_api: &str) -> PathBuf {
     );
     replace_in(
         &root.join("manifest.ron"),
-        "engine_api: \"^0.2.22\"",
+        "engine_api: \"^0.2.24\"",
         &format!("engine_api: \"{engine_api}\""),
     );
     // The title needs API 0.2.22; these tests are about the weapon and the older requirements.
@@ -123,7 +123,7 @@ fn workers_of(app: &bevy_app::App, slot: u8) -> usize {
 /// on a build whose weapon stops while the queue runs (no damage before the new villager).
 #[test]
 fn a_castle_with_a_weapon_trains_a_villager_while_it_shoots_an_enemy_in_range() {
-    let root = scratch_package("producer-weapon", "^0.2.20");
+    let root = scratch_package("producer-weapon", "^0.2.24");
     let archive = PackageArchive::parse(&pack_dir(&root).unwrap()).unwrap();
     let mut app = headless_app(20);
     turts_pack::load_package(app.world_mut(), &archive).unwrap();

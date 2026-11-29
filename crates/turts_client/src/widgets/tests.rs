@@ -1002,6 +1002,7 @@ fn disabled_authored_button_cannot_dispatch_an_action() {
     };
     let item = sources::ItemData {
         fields: vec![(ItemField::Enabled, serde_json::json!(false))],
+        ..Default::default()
     };
     let button = Widget {
         id: "test.disabled".into(),
@@ -1663,6 +1664,7 @@ fn bar_refresh_tracks_bound_progress_without_replacing_fill_entity() {
             (ItemField::Progress, serde_json::json!(20.0)),
             (ItemField::Count, serde_json::json!(100.0)),
         ],
+        ..Default::default()
     };
     let bar = Widget {
         id: "progress".into(),
@@ -1709,6 +1711,7 @@ fn bar_refresh_tracks_bound_progress_without_replacing_fill_entity() {
             (ItemField::Progress, serde_json::json!(80.0)),
             (ItemField::Count, serde_json::json!(100.0)),
         ],
+        ..Default::default()
     };
     world.get_mut::<WidgetBinding>(root).unwrap().item = Some(updated);
     refresh_bound_widgets(&mut world, &context);
@@ -1730,6 +1733,7 @@ fn command_card_grid_requires_authored_cells_but_generic_grid_can_flow() {
             ItemField::CardCell,
             serde_json::json!({ "row": 1, "column": 2 }),
         )],
+        ..Default::default()
     };
     let unplaced = sources::ItemData::default();
     assert!(grid_item_included(&command_card, true, &located));
@@ -1819,6 +1823,7 @@ fn button_labels_use_the_interface_tooltip_font() {
                     (ItemField::Count, serde_json::json!(1)),
                     (ItemField::Health, serde_json::json!(300)),
                 ],
+                ..Default::default()
             },
             "Proving Lab ×1 — 300 HP",
         ),
@@ -1832,6 +1837,7 @@ fn button_labels_use_the_interface_tooltip_font() {
                         serde_json::json!("Needs 10 Shell (0/10)"),
                     ),
                 ],
+                ..Default::default()
             },
             "Hardened Shells — Needs 10 Shell (0/10)",
         ),
@@ -1882,6 +1888,7 @@ fn button_labels_use_the_interface_tooltip_font() {
         &plain,
         Some(&sources::ItemData {
             fields: vec![(ItemField::Name, serde_json::json!("Plain"))],
+            ..Default::default()
         }),
     );
     assert_eq!(
@@ -2083,16 +2090,209 @@ mod stub_contract {
         });
     }
 
+    fn result_record() -> turts_net_protocol::MatchResult {
+        use turts_net_protocol::{
+            GatheredStat, MatchResult, Outcome, OutcomeReason, ResultSlot, SlotId, SlotStats,
+        };
+        let stats = |slot: u8, base: u32| SlotStats {
+            slot: SlotId(slot),
+            units_trained: base + 1,
+            units_lost: base + 2,
+            units_destroyed: base + 3,
+            structures_completed: base + 4,
+            structures_lost: base + 5,
+            structures_destroyed: base + 6,
+            gathered: vec![GatheredStat {
+                resource: "test:credits".into(),
+                amount: u64::from(base) + 700,
+            }],
+            spent: vec![GatheredStat {
+                resource: "test:credits".into(),
+                amount: u64::from(base) + 600,
+            }],
+        };
+        MatchResult {
+            end_tick: 100,
+            slots: vec![
+                ResultSlot {
+                    slot: SlotId(0),
+                    label: "Player 1".into(),
+                    outcome: Outcome::Victory,
+                    reason: OutcomeReason::OpponentsDefeated,
+                    tick: 100,
+                },
+                ResultSlot {
+                    slot: SlotId(1),
+                    label: "Player 2".into(),
+                    outcome: Outcome::Defeat,
+                    reason: OutcomeReason::KeyUnitsLost,
+                    tick: 100,
+                },
+            ],
+            stats: vec![stats(0, 10), stats(1, 20)],
+            duration_ticks: 100,
+        }
+    }
+
+    fn with_result(check: impl FnOnce(&sources::SourceContext<'_>)) {
+        with_replica(
+            |replica| {
+                replica.set_context(crate::replica::ReplicaContext::new(
+                    crate::content::ClientContent::default(),
+                    0,
+                ));
+                replica.match_result = Some(result_record());
+            },
+            check,
+        );
+    }
+
+    /// Before the result arrives every statistic is `null` and the table has no rows: the replica
+    /// holds no numbers of any slot during the match. Red when a value reads a number with no result.
     #[test]
-    fn ui2_result_stub_has_no_value() {
-        with_context(|context| {
-            assert_null(Value::MatchStats(StatField::UnitsTrained), context);
+    fn match_stats_are_null_and_the_table_is_empty_until_the_result_arrives() {
+        with_replica(
+            |replica| {
+                replica.set_context(crate::replica::ReplicaContext::new(
+                    crate::content::ClientContent::default(),
+                    0,
+                ));
+            },
+            |context| {
+                assert_null(Value::MatchStats(StatField::UnitsTrained), context);
+                assert_null(
+                    Value::MatchStats(StatField::Gathered("test:credits".into())),
+                    context,
+                );
+                assert_no_rows(Source::MatchSlots, context);
+            },
+        );
+    }
+
+    /// With the result: outside a row `MatchStats` is the own slot (0), inside a row of
+    /// `MatchSlots` it is the slot of the row. Red when a row reads the own slot (both rows show
+    /// 11), when a field maps to another counter, or when a resource is not looked up by id.
+    #[test]
+    fn match_stats_read_the_own_slot_and_the_slot_of_the_row() {
+        with_result(|context| {
+            let read = |field: StatField, row: Option<&sources::ItemData>| {
+                sources::read_value_for_item(&Value::MatchStats(field), *context, row)
+            };
+            let rows = sources::read_source(&Source::MatchSlots, *context).items;
+            assert_eq!(rows.len(), 2);
+            for (field, own, other) in [
+                (StatField::UnitsTrained, 11, 21),
+                (StatField::UnitsLost, 12, 22),
+                (StatField::UnitsDestroyed, 13, 23),
+                (StatField::StructuresCompleted, 14, 24),
+                (StatField::StructuresLost, 15, 25),
+                (StatField::StructuresDestroyed, 16, 26),
+                (StatField::Gathered("test:credits".into()), 710, 720),
+                (StatField::Spent("test:credits".into()), 610, 620),
+                (StatField::Gathered("test:other".into()), 0, 0),
+            ] {
+                assert_eq!(
+                    read(field.clone(), None),
+                    serde_json::json!(own),
+                    "{field:?}"
+                );
+                assert_eq!(read(field.clone(), Some(&rows[0])), serde_json::json!(own));
+                assert_eq!(
+                    read(field.clone(), Some(&rows[1])),
+                    serde_json::json!(other),
+                    "{field:?} in the row of slot 1"
+                );
+            }
+            let text = |row: &sources::ItemData, field| {
+                row.get(field).cloned().unwrap_or(serde_json::Value::Null)
+            };
+            assert_eq!(
+                text(&rows[0], ItemField::Name),
+                serde_json::json!("Player 1")
+            );
+            assert_eq!(
+                text(&rows[0], ItemField::State),
+                serde_json::json!("Victory")
+            );
+            assert_eq!(
+                text(&rows[0], ItemField::Body),
+                serde_json::json!("Opponents defeated")
+            );
+            assert_eq!(
+                text(&rows[1], ItemField::State),
+                serde_json::json!("Defeat")
+            );
+            assert_eq!(
+                text(&rows[1], ItemField::Body),
+                serde_json::json!("Key units lost")
+            );
+            assert_eq!(text(&rows[1], ItemField::Count), serde_json::json!(2));
         });
     }
 
+    /// `Value::Connection` is the seconds that are left for the away opponent, and
+    /// `Predicate::SlotAway` holds only while a forfeit time runs. A match against the computer (no
+    /// row) reads null and false. Red when the value counts the own slot, or keeps the predicate
+    /// true after the slot is forfeited.
     #[test]
-    fn ui2_conn_stub_has_no_value() {
-        with_context(|context| assert_null(Value::Connection, context));
+    fn connection_reads_the_seconds_left_and_slot_away_holds_while_the_time_runs() {
+        let row =
+            |slot: u8, connected: bool, forfeit: Option<u32>| turts_net_protocol::SlotConnection {
+                slot: turts_net_protocol::SlotId(slot),
+                connected,
+                since_tick: 10,
+                forfeit_tick: forfeit,
+            };
+        let with_rows = |rows: Vec<turts_net_protocol::SlotConnection>, tick: u32| {
+            move |replica: &mut crate::replica::Replica| {
+                replica.set_context(crate::replica::ReplicaContext::new(
+                    crate::content::ClientContent::default(),
+                    0,
+                ));
+                replica.apply_snapshot(
+                    &turts_net_protocol::Snapshot {
+                        tick,
+                        records: turts_net_protocol::SnapshotRecords {
+                            match_state: Some(turts_net_protocol::MatchState {
+                                connections: rows,
+                                outcomes: vec![],
+                            }),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    bevy::platform::time::Instant::now(),
+                );
+            }
+        };
+        with_replica(with_rows(vec![], 20), |context| {
+            assert_null(Value::Connection, context);
+            assert_does_not_hold(Predicate::SlotAway, context);
+        });
+        with_replica(
+            with_rows(vec![row(0, true, None), row(1, false, Some(1220))], 20),
+            |context| {
+                assert_eq!(
+                    sources::read_value(&Value::Connection, *context),
+                    serde_json::json!(60)
+                );
+                assert!(predicate_matches(&Predicate::SlotAway, context));
+            },
+        );
+        with_replica(
+            with_rows(vec![row(0, false, Some(1220)), row(1, true, None)], 20),
+            |context| {
+                assert_null(Value::Connection, context);
+                assert_does_not_hold(Predicate::SlotAway, context);
+            },
+        );
+        with_replica(
+            with_rows(vec![row(0, true, None), row(1, false, None)], 1300),
+            |context| {
+                assert_null(Value::Connection, context);
+                assert_does_not_hold(Predicate::SlotAway, context);
+            },
+        );
     }
 
     #[test]
