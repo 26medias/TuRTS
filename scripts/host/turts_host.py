@@ -204,6 +204,10 @@ class Config:
         self.reap_interval = kw.get("reap_interval", 5.0)
         # A visitor that sends no request in this time loses the connection (a half-sent request must
         # not hold a thread). The server also serves at most max_handler_threads connections at once.
+        # header_timeout is the short time for the request line and the headers, and for the wait of
+        # the next request on an open connection. request_timeout is the time of each read of the body
+        # and each write of the answer (a slow download is not cut by the short time).
+        self.header_timeout = kw.get("header_timeout", 5.0)
         self.request_timeout = kw.get("request_timeout", 15.0)
         self.max_handler_threads = kw.get("max_handler_threads", MAX_HANDLER_THREADS)
         self.trust_forwarded = kw.get("trust_forwarded", False)
@@ -725,6 +729,27 @@ def make_handler(host):
         def log_message(self, fmt, *args):  # no visitor address in the log
             pass
 
+        # -- the time of a request that has not come yet
+        def _tell_server(self, name):
+            notify = getattr(self.server, name, None)  # a plain ThreadingHTTPServer has no such hook
+            if notify is not None:
+                notify(self.connection)
+
+        def handle_one_request(self):
+            # The connection has sent no complete request: the short header time runs, and when the
+            # server is full it closes the oldest connection in this state (QuietServer).
+            self.connection.settimeout(cfg.header_timeout)
+            self._tell_server("note_waiting")
+            super().handle_one_request()
+
+        def parse_request(self):
+            ok = super().parse_request()
+            # The request line and the headers are complete: from here the body and the answer use
+            # the longer time, and the connection is not an idle one.
+            self._tell_server("note_busy")
+            self.connection.settimeout(self.timeout)
+            return ok
+
         # -- helpers
         def client_address_key(self):
             if cfg.trust_forwarded:
@@ -874,11 +899,43 @@ class QuietServer(ThreadingHTTPServer):
     def __init__(self, address, handler, max_threads=MAX_HANDLER_THREADS):
         super().__init__(address, handler)
         self._free_threads = threading.BoundedSemaphore(max_threads)
+        # The connections that have sent no complete request, oldest first (a dict keeps the order
+        # of insertion). They hold a thread each, for at most the header time.
+        self._waiting = {}
+        self._waiting_lock = threading.Lock()
+
+    def note_waiting(self, connection):
+        with self._waiting_lock:
+            self._waiting.pop(connection, None)
+            self._waiting[connection] = time.monotonic()
+
+    def note_busy(self, connection):
+        with self._waiting_lock:
+            self._waiting.pop(connection, None)
+
+    def _close_oldest_waiting(self):
+        """Close the connection that has waited longest for a complete request. True when there was one.
+        Its thread ends at once (the read returns) and frees its place."""
+        with self._waiting_lock:
+            if not self._waiting:
+                return False
+            oldest = next(iter(self._waiting))
+            del self._waiting[oldest]
+        try:
+            oldest.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        return True
 
     def process_request(self, request, client_address):
-        """One thread for each connection, and no more than max_threads at one time: a connection
-        over the cap gets 503 and closes at once, and holds no thread."""
-        if not self._free_threads.acquire(blocking=False):
+        """One thread for each connection, and no more than max_threads at one time. At the cap the
+        server closes the oldest connection that has sent no complete request and takes its place, so
+        idle connections cannot lock every visitor out for as long as an attacker renews them. With
+        no such connection (every thread is in a request) the new connection gets 503 and closes at
+        once, and holds no thread."""
+        if not self._free_threads.acquire(blocking=False) and not (
+            self._close_oldest_waiting() and self._free_threads.acquire(timeout=1.0)
+        ):
             try:
                 request.settimeout(1.0)
                 request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n"
@@ -887,9 +944,11 @@ class QuietServer(ThreadingHTTPServer):
                 pass
             self.shutdown_request(request)
             return
+        self.note_waiting(request)
         try:
             super().process_request(request, client_address)
         except BaseException:
+            self.note_busy(request)
             self._free_threads.release()
             raise
 
@@ -897,6 +956,7 @@ class QuietServer(ThreadingHTTPServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
+            self.note_busy(request)
             self._free_threads.release()
 
     def handle_error(self, request, client_address):

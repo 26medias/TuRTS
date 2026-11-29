@@ -67,7 +67,7 @@ Caddy can reach only the ports that the launcher names. The Caddyfile answers 40
 - Limits: `--max-matches` (default 8) answers "All tables are busy" with status 503;
   `--per-address-matches` (default 3) and `--rate-per-minute` (default 6 for each address) answer 429.
 - Slow clients: a connection that sends no complete request in 15 seconds is closed, and the launcher serves at most 64 connections at one time.
-  A connection over the cap gets 503 at once and holds no thread (`Config.request_timeout`, `Config.max_handler_threads`).
+  At the cap (`Config.max_handler_threads`, 64) the launcher closes the OLDEST connection that has sent no complete request and takes its place, so idle sockets cannot lock visitors out; only when every thread is inside a request does a new connection get 503 at once (it holds no thread). A connection has `Config.header_timeout` (5 s) to send the request line and the headers, and the same time to wait for its next request; the body and the answer use `Config.request_timeout` (15 s) for each read and write.
   Measure before you raise them (spec 13.2, D58: 4 vCPU and 8 GB; capacity is not known).
 - The match servers get a clean environment (PATH, LANG, LC_ALL, RUST_LOG, RUST_BACKTRACE only).
 
