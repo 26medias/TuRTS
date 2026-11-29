@@ -2,5 +2,5 @@
     target: Unit("showcase_industry:turret"),
     shape: Capsule(radius: 1.0, height: 1.6),
     // A building under construction: a stage that rises with the progress, and a ring in the team colour.
-    site: Some((stage: Some((shape: Cuboid(x: 1.6, y: 1.6, z: 1.6), colour: "#c9b27c")), outline: true)),
+    site: Some((stage: Some((shape: Cuboid(x: 2.2, y: 2.2, z: 2.2), colour: "#c9b27c")), outline: true)),
 )

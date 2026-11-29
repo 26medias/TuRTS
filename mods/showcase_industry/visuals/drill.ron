@@ -2,5 +2,5 @@
     target: Unit("showcase_industry:drill"),
     shape: Cuboid(x: 2.4, y: 2.4, z: 1.2),
     // A building under construction: a stage that rises with the progress, and a ring in the team colour.
-    site: Some((stage: Some((shape: Cuboid(x: 2.2, y: 2.2, z: 1.2), colour: "#c9b27c")), outline: true)),
+    site: Some((stage: Some((shape: Cuboid(x: 2.8, y: 2.8, z: 1.8), colour: "#c9b27c")), outline: true)),
 )

@@ -204,7 +204,8 @@ pub(super) fn sync_props(
                     .and_then(|row| palette.as_ref()?.0.get(usize::from(row.owner_slot)))
                     .and_then(|handle| materials.get(handle))
                     .map_or(Color::WHITE, |material| material.base_color);
-                for grow in [0.0, 0.06] {
+                // Outside the footprint: a ring on the footprint itself hides under the body of the unit.
+                for grow in [0.35, 0.42] {
                     gizmos.circle(
                         Isometry3d::new(
                             Vec3::new(at.x, 0.08, at.y),
