@@ -128,8 +128,9 @@ fn dispatch(world: &mut World, op: GameOp) -> Applied {
             )
             .map(|()| GameOpApplied::default())
         }
-        GameOp::EndMatch { team } => {
-            crate::outcome::end_match(world, team).map(|()| GameOpApplied::default())
+        GameOp::EndMatch { team, reason } => {
+            crate::outcome::end_match(world, team, reason.as_deref())
+                .map(|()| GameOpApplied::default())
         }
         GameOp::EndMatchDraw => {
             crate::outcome::end_match_draw(world).map(|()| GameOpApplied::default())
@@ -597,10 +598,11 @@ fn message(world: &mut World, slots: &[u8], text: &str, seconds: u32) -> Result<
     }
     let slots = valid_slot_list(world, slots)?;
     let hz = u64::from(world.resource::<crate::SimClock>().tick_hz);
-    let expires = u64::from(world.resource::<Tick>().0) + u64::from(seconds) * hz;
+    let now = world.resource::<Tick>().0;
+    let expires = u64::from(now) + u64::from(seconds) * hz;
     let mut notices = world.resource_mut::<Notices>();
     for slot in slots {
-        notices.push_message(slot, text, expires);
+        notices.push_message(slot, text, expires, now);
     }
     Ok(())
 }
@@ -622,6 +624,7 @@ fn set_objective(
         return Err(GameOpRefusal::TextTooLong);
     }
     let slots = valid_slot_list(world, slots)?;
+    let now = world.resource::<Tick>().0;
     let mut notices = world.resource_mut::<Notices>();
     // All slots or none: check the limit of each slot before the first write.
     if slots
@@ -631,7 +634,7 @@ fn set_objective(
         return Err(GameOpRefusal::TooManyObjectives);
     }
     for slot in slots {
-        notices.set_objective(slot, id, text, state)?;
+        notices.set_objective(slot, id, text, state, now)?;
     }
     Ok(())
 }
@@ -657,12 +660,13 @@ fn valid_slot_list(world: &World, slots: &[u8]) -> Result<Vec<u8>, GameOpRefusal
 /// that got an outcome. A host calls it at once, or queues `GameOp::ScriptFault`.
 pub fn script_fault(world: &mut World) -> u32 {
     let hz = u64::from(world.resource::<crate::SimClock>().tick_hz);
-    let expires = u64::from(world.resource::<Tick>().0) + 10 * hz;
+    let now = world.resource::<Tick>().0;
+    let expires = u64::from(now) + 10 * hz;
     let participants = crate::outcome::participants(world);
     {
         let mut notices = world.resource_mut::<Notices>();
         for slot in &participants {
-            notices.push_message(*slot, SCRIPT_FAULT_MESSAGE, expires);
+            notices.push_message(*slot, SCRIPT_FAULT_MESSAGE, expires, now);
         }
     }
     crate::outcome::fault_draw(world)

@@ -250,6 +250,9 @@ pub(super) fn predicate_matches(
         Predicate::OutcomeReasonIs(kind) => {
             sources::result::predicate_outcome_reason_is(*kind, context)
         }
+        Predicate::OutcomeScriptKeyIs(key) => {
+            sources::result::predicate_outcome_script_key_is(key, context)
+        }
         Predicate::Placing => sources::place::predicate_placing(context),
         Predicate::HintShown => sources::hint::predicate_hint_shown(context),
     }

@@ -49,6 +49,8 @@ mod export_effects;
 mod export_jobs;
 #[path = "export_match.rs"]
 mod export_match;
+#[path = "export_notices.rs"]
+mod export_notices;
 #[path = "export_repair.rs"]
 mod export_repair;
 #[path = "export_sites.rs"]
@@ -230,6 +232,7 @@ fn snapshot_projected_reusing(
         records: wire::SnapshotRecords {
             terrain: None,
             utilities: export_utilities::snapshot(view, slot),
+            notices: export_notices::snapshot(view, slot),
             repairs: export_repair::snapshot(&view.economy.repairs, slot),
             supply: export_supply::snapshot(view.operating.as_ref(), slot),
             sites: turts_sim::economy::construction::progress_rows_for_slot(view, slot)
@@ -386,6 +389,7 @@ fn delta_projected(batch: &CommittedTick, view: &WorldView, slot: SlotId) -> wir
         records: wire::DeltaRecords {
             terrain: None,
             utilities: export_utilities::delta(view, slot, batch.tick),
+            notices: export_notices::delta(view, slot, batch.tick),
             repairs,
             repairs_cleared,
             sites_completed: export_sites::sites_completed(batch),

@@ -734,6 +734,7 @@ fn actual_http_downloads_never_include_private_terrain_seed_or_realized_columns(
             start_policy: None,
             bots: vec![],
             bot_limits: Default::default(),
+            match_seed: None,
             terrain_seed_file: Some(temporary.0.join("seed.txt").to_string_lossy().into_owned()),
             terrain_provenance: Some(
                 temporary

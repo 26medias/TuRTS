@@ -54,6 +54,7 @@ fn return_crossing(key: u64) -> Result<u32, Vec<(u32, turts_sim::Vec2)>> {
         static_dir: None,
         start_policy: None,
         bot_limits: Default::default(),
+        match_seed: None,
         bots: vec![],
     };
     let mut app = headless_app(20);

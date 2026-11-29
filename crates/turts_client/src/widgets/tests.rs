@@ -1946,6 +1946,74 @@ mod stub_contract {
         });
     }
 
+    /// `Predicate::OutcomeScriptKeyIs` holds for the own slot when a script ended the match with
+    /// that key, and not for another key, another kind of reason, or no result. `OutcomeReasonIs`
+    /// reads the new `ScriptFault` reason. Red when the predicate ignores the key.
+    #[test]
+    fn a_script_result_key_is_a_predicate_value() {
+        use turts_net_protocol::{
+            MatchState, Outcome, OutcomeReason, SlotOutcome, Snapshot, SnapshotRecords,
+        };
+        let key = turts_mod_api::ReasonKey::new("hill_held").unwrap();
+        let result = |reason| {
+            move |replica: &mut crate::replica::Replica| {
+                replica.set_context(crate::replica::ReplicaContext::new(
+                    crate::content::ClientContent::default(),
+                    0,
+                ));
+                let snapshot = Snapshot {
+                    tick: 5,
+                    records: SnapshotRecords {
+                        match_state: Some(MatchState {
+                            connections: Vec::new(),
+                            outcomes: vec![
+                                Some(SlotOutcome {
+                                    outcome: Outcome::Victory,
+                                    reason,
+                                    tick: 5,
+                                }),
+                                None,
+                            ],
+                        }),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                assert!(matches!(
+                    replica.apply_snapshot(&snapshot, bevy::platform::time::Instant::now()),
+                    crate::replica::SnapshotOutcome::Applied { .. }
+                ));
+            }
+        };
+        with_replica(result(OutcomeReason::Scripted(key)), |context| {
+            assert!(predicate_matches(
+                &Predicate::OutcomeScriptKeyIs("hill_held".into()),
+                context
+            ));
+            assert!(!predicate_matches(
+                &Predicate::OutcomeScriptKeyIs("end_match".into()),
+                context
+            ));
+            assert!(!predicate_matches(
+                &Predicate::OutcomeReasonIs(OutcomeReasonKind::ScriptFault),
+                context
+            ));
+        });
+        with_replica(result(OutcomeReason::ScriptFault), |context| {
+            assert!(predicate_matches(
+                &Predicate::OutcomeReasonIs(OutcomeReasonKind::ScriptFault),
+                context
+            ));
+            assert!(!predicate_matches(
+                &Predicate::OutcomeScriptKeyIs("hill_held".into()),
+                context
+            ));
+        });
+        with_context(|context| {
+            assert_does_not_hold(Predicate::OutcomeScriptKeyIs("hill_held".into()), context);
+        });
+    }
+
     #[test]
     fn ui2_result_stub_has_no_value() {
         with_context(|context| {

@@ -705,6 +705,10 @@ pub struct WorldView {
     pub utilities: Option<crate::utilities::SharedSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_outcomes: Option<crate::outcome::MatchOutcomes>,
+    /// The messages and objectives that a script gave to the slots (design 14.8). `None` when no
+    /// slot has any. A transport cache like `terrain`: not audited state, not in the equality.
+    #[serde(skip)]
+    pub notices: Option<std::sync::Arc<crate::gameops::notices::Notices>>,
     #[serde(
         default,
         skip_serializing_if = "super::construction::ConstructionState::is_empty"
@@ -728,6 +732,7 @@ impl PartialEq for WorldView {
         // Exhaustive destructuring makes a new serialized field a compile error here.
         let Self {
             terrain: _,
+            notices: _,
             operating,
             utilities,
             match_outcomes,
@@ -741,6 +746,7 @@ impl PartialEq for WorldView {
         } = self;
         let Self {
             terrain: _,
+            notices: _,
             operating: other_operating,
             utilities: other_utilities,
             match_outcomes: other_outcomes,
@@ -952,6 +958,10 @@ pub fn world_view(world: &mut World) -> WorldView {
         match_outcomes: world
             .get_resource::<crate::outcome::MatchOutcomes>()
             .cloned(),
+        notices: world
+            .get_resource::<crate::gameops::notices::Notices>()
+            .filter(|notices| !notices.is_empty() || notices.changed_at.contains(&tick))
+            .map(|notices| std::sync::Arc::new(notices.clone())),
         construction: world
             .get_resource::<super::construction::ConstructionState>()
             .cloned()

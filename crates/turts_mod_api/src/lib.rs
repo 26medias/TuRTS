@@ -12,6 +12,7 @@ pub mod interface;
 pub mod keys;
 pub mod lock;
 pub mod orders;
+pub mod reason;
 pub mod registry;
 pub mod schema;
 pub use effects::{DamagedEffects, EffectBlend, EffectCost, EffectLayer, EffectLayerKind};
@@ -53,6 +54,7 @@ pub use orders::{
     Behaviour, Capability, CardCell, DEFAULT_QUEUE_DEPTH, EngagePolicy, FirePolicy, OrderDef,
     OrderRulesDef, SmartOrder, SmartTarget, TargetKind,
 };
+pub use reason::ReasonKey;
 pub use registry::UnitRegistry;
 pub use schema::{
     AcquireDef, AmmoDef, AnimationClipDef, AnimationClipSettings, Antialiasing, ArmourCurve,

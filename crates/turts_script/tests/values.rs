@@ -325,7 +325,14 @@ fn every_operation() -> Vec<Operation> {
             order: "p:move".into(),
             target: OrderTarget::Point([1.5, 2.5]),
         },
-        Operation::EndMatch { winning_team: 1 },
+        Operation::EndMatch {
+            winning_team: 1,
+            reason: String::new(),
+        },
+        Operation::EndMatch {
+            winning_team: 1,
+            reason: "hill_held".into(),
+        },
         Operation::EndMatchDraw,
     ]
 }
@@ -369,6 +376,7 @@ fn a_script_makes_each_operation_with_the_plain_value_of_the_design() {
     game.remove_units(#{ owner: 1, type: \"p:raider\", area: #{ circle: [1, 2, 3] } });
     game.order_units(#{ owner: 1, type: \"p:raider\", area: #{ circle: [1, 2, 3] } }, \"p:move\", [1.5, 2.5]);
     game.end_match(1);
+    game.end_match_reason(1, \"hill_held\");
     game.end_match_draw();
     #{}
 }

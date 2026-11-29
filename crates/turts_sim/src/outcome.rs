@@ -24,9 +24,10 @@ pub enum Outcome {
     Draw,
 }
 
+pub use turts_mod_api::ReasonKey;
+
 /// Why a slot has its outcome. `Scripted` and `ScriptFault` belong to the `Scripted` victory rule
-/// (design 14.5). The wire does not carry them yet: the server maps them to an existing wire
-/// reason (`turts_server/src/export_match.rs`, design 14.8).
+/// (design 14.5). The wire carries both (design 14.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OutcomeReason {
     KeyUnitsLost,
@@ -39,58 +40,6 @@ pub enum OutcomeReason {
     Scripted(ReasonKey),
     /// The script stopped for good, and the match ended as a Draw.
     ScriptFault,
-}
-
-/// A short reason key of a script outcome: 1 to 24 characters of `a-z`, `0-9` and `_`. It is
-/// `Copy`, so the outcome types stay `Copy`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct ReasonKey {
-    len: u8,
-    bytes: [u8; Self::MAX],
-}
-
-impl ReasonKey {
-    pub const MAX: usize = 24;
-
-    pub fn new(text: &str) -> Option<Self> {
-        let valid = !text.is_empty()
-            && text.len() <= Self::MAX
-            && text
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
-        if !valid {
-            return None;
-        }
-        let mut bytes = [0; Self::MAX];
-        bytes[..text.len()].copy_from_slice(text.as_bytes());
-        Some(Self {
-            len: text.len() as u8,
-            bytes,
-        })
-    }
-
-    pub fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
-    }
-}
-
-impl std::fmt::Debug for ReasonKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}", self.as_str())
-    }
-}
-
-impl Serialize for ReasonKey {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for ReasonKey {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        Self::new(&text).ok_or_else(|| serde::de::Error::custom("invalid outcome reason key"))
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,8 +234,16 @@ fn decide_undecided(world: &mut World, reason: OutcomeReason, pick: impl Fn(u8) 
 
 /// `end_match(team)`: Victory for each participant of the team, Defeat for each other undecided
 /// participant. Refused when no participant belongs to the team.
-pub(crate) fn end_match(world: &mut World, team_id: u8) -> Result<(), GameOpRefusal> {
+pub(crate) fn end_match(
+    world: &mut World,
+    team_id: u8,
+    reason: Option<&str>,
+) -> Result<(), GameOpRefusal> {
     scripted_outcomes(world)?;
+    let key = match reason {
+        Some(text) => ReasonKey::new(text).ok_or(GameOpRefusal::BadReasonKey)?,
+        None => ReasonKey::new("end_match").expect("a valid key"),
+    };
     let config = world.resource::<MatchConfig>().clone();
     let members: Vec<u8> = participants(world)
         .into_iter()
@@ -295,7 +252,6 @@ pub(crate) fn end_match(world: &mut World, team_id: u8) -> Result<(), GameOpRefu
     if members.is_empty() {
         return Err(GameOpRefusal::UnknownTeam);
     }
-    let key = ReasonKey::new("end_match").expect("a valid key");
     decide_undecided(world, OutcomeReason::Scripted(key), |slot| {
         if members.contains(&slot) {
             Outcome::Victory

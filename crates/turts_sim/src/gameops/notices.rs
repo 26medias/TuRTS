@@ -46,6 +46,10 @@ pub struct SlotNotices {
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notices {
     pub slots: Vec<SlotNotices>,
+    /// The last tick in which the notices of each slot changed (a new message, a new or changed
+    /// objective, a message that ran out). The wire sends the notices of a slot in the delta of
+    /// that tick (design 14.8).
+    pub changed_at: Vec<u32>,
     next_serial: u64,
 }
 
@@ -53,13 +57,22 @@ impl Default for Notices {
     fn default() -> Self {
         Self {
             slots: vec![SlotNotices::default(); usize::from(SLOT_COUNT)],
+            changed_at: vec![0; usize::from(SLOT_COUNT)],
             next_serial: 1,
         }
     }
 }
 
 impl Notices {
-    pub(crate) fn push_message(&mut self, slot: u8, text: &str, expires_tick: u64) {
+    /// True when no slot has a message or an objective.
+    pub fn is_empty(&self) -> bool {
+        self.slots
+            .iter()
+            .all(|notices| notices.messages.is_empty() && notices.objectives.is_empty())
+    }
+
+    pub(crate) fn push_message(&mut self, slot: u8, text: &str, expires_tick: u64, tick: u32) {
+        self.changed_at[usize::from(slot)] = tick;
         let serial = self.next_serial;
         self.next_serial += 1;
         let notices = &mut self.slots[usize::from(slot)];
@@ -80,11 +93,15 @@ impl Notices {
         id: &str,
         text: &str,
         state: ObjectiveState,
+        tick: u32,
     ) -> Result<(), GameOpRefusal> {
         let notices = &mut self.slots[usize::from(slot)];
         if let Some(existing) = notices.objectives.iter_mut().find(|o| o.id == id) {
-            existing.text = text.to_owned();
-            existing.state = state;
+            if existing.text != text || existing.state != state {
+                existing.text = text.to_owned();
+                existing.state = state;
+                self.changed_at[usize::from(slot)] = tick;
+            }
             return Ok(());
         }
         if notices.objectives.len() >= MAX_OBJECTIVES_PER_SLOT {
@@ -95,6 +112,7 @@ impl Notices {
             text: text.to_owned(),
             state,
         });
+        self.changed_at[usize::from(slot)] = tick;
         Ok(())
     }
 
@@ -106,10 +124,14 @@ impl Notices {
     }
 
     pub(crate) fn expire(&mut self, tick: u64) {
-        for notices in &mut self.slots {
+        for (slot, notices) in self.slots.iter_mut().enumerate() {
+            let before = notices.messages.len();
             notices
                 .messages
                 .retain(|message| message.expires_tick > tick);
+            if notices.messages.len() != before {
+                self.changed_at[slot] = u32::try_from(tick).unwrap_or(u32::MAX);
+            }
         }
     }
 }

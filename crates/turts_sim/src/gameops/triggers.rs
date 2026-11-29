@@ -116,6 +116,11 @@ impl GameAreas {
         self.areas.contains_key(id)
     }
 
+    /// The shape of a registered area. A host uses it to turn an area id in a query into a shape.
+    pub fn shape(&self, id: &str) -> Option<AreaShape> {
+        self.areas.get(id).map(|area| area.shape)
+    }
+
     /// Register an area. An area with the same id is replaced and starts with no unit inside.
     pub(crate) fn register(&mut self, id: &str, shape: AreaShape) -> Result<(), GameOpRefusal> {
         check_id(id)?;

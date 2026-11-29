@@ -170,3 +170,18 @@ fn rows_and_candidates_are_bounded() {
         "{state}"
     );
 }
+
+/// A script error whose text holds the word budget is a runtime error, not a stop of the budget:
+/// the host tells a modder "look for a loop" only for a real stop. Red when the kind is chosen from
+/// the words of the text of the script (the unwrap of an Err("over_budget") counts as a budget stop).
+#[test]
+fn an_unwrap_of_an_over_budget_answer_is_a_runtime_error() {
+    let mut runtime = ready(
+        "pub fn init(game) { #{} }\npub fn on_events(state, game, events) {\n    let r = game.balance(0, \"pack:credits\");\n    let i = 0;\n    while i < 70 { r = game.balance(0, \"pack:credits\"); i += 1; }\n    r.unwrap();\n    state\n}\n",
+    );
+    let error = runtime
+        .on_events(&MockHost::new(1), &[timer("a")])
+        .unwrap_err();
+    assert_eq!(error.kind, ScriptErrorKind::Runtime, "{error}");
+    assert!(error.message.contains("over_budget"), "{error}");
+}

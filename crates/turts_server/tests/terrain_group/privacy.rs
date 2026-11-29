@@ -212,6 +212,7 @@ impl PrivacyWorld {
             static_dir: None,
             start_policy: None,
             bot_limits: Default::default(),
+            match_seed: None,
             bots: vec![],
         };
         let booted = boot::boot(app.world_mut(), &config, &bytes)

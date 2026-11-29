@@ -382,6 +382,7 @@ impl PermittedBaseline {
                     &old.records.utilities,
                     &new.records.utilities,
                 ),
+                notices: super::export_notices::changed(&old.records.notices, &new.records.notices),
                 repairs: changed(&old.records.repairs, &new.records.repairs, |row| {
                     row.repairer.0
                 }),

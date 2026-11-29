@@ -486,6 +486,8 @@ impl InterfaceWalk<'_> {
             Source::Sites => Some("Source::Sites"),
             Source::Notices => Some("Source::Notices"),
             Source::SelectionTypes => Some("Source::SelectionTypes"),
+            Source::Messages => Some("Source::Messages"),
+            Source::Objectives => Some("Source::Objectives"),
             _ => None,
         };
         if let Some(name) = name {
@@ -538,6 +540,7 @@ impl InterfaceWalk<'_> {
             Predicate::MatchOver => Some("Predicate::MatchOver"),
             Predicate::OutcomeIs(_) => Some("Predicate::OutcomeIs"),
             Predicate::OutcomeReasonIs(_) => Some("Predicate::OutcomeReasonIs"),
+            Predicate::OutcomeScriptKeyIs(_) => Some("Predicate::OutcomeScriptKeyIs"),
             Predicate::Placing => Some("Predicate::Placing"),
             Predicate::HintShown => Some("Predicate::HintShown"),
             Predicate::SoundOn => Some("Predicate::SoundOn"),

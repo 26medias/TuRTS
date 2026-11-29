@@ -418,6 +418,13 @@ pub enum Source {
     UtilityRoutes {
         order: ContentRef,
     },
+    /// API 0.2.19: the message lines that a script gave to this slot, the newest first. Each row
+    /// has the text in `Name`, `Title` and `Body`. A message leaves the list when its time is up.
+    Messages,
+    /// API 0.2.19: the objective lines that a script gave to this slot, in the order of their
+    /// first `set_objective`. Each row has the text in `Name`, `Title` and `Body`, and the state
+    /// (`Active`, `Done` or `Failed`) in `State`.
+    Objectives,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -440,6 +447,9 @@ pub enum Predicate {
     OutcomeIs(OutcomeKind),
     /// The reason of the own slot (design 6.10 row H10).
     OutcomeReasonIs(OutcomeReasonKind),
+    /// API 0.2.19: the own slot ended by a script (`end_match` or `set_outcome`) with this reason
+    /// key, for example `OutcomeScriptKeyIs("hill_held")`.
+    OutcomeScriptKeyIs(String),
     Placing,
     HintShown,
     /// API 0.2.4, row H25: true when `Value::SoundState` reads `Sound: on`. Use it to style the
@@ -473,6 +483,8 @@ pub enum OutcomeReasonKind {
     Surrendered,
     Disconnected,
     OpponentsDefeated,
+    /// API 0.2.19: the script of the package stopped for good and the match ended as a Draw.
+    ScriptFault,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

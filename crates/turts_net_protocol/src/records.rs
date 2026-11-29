@@ -253,6 +253,10 @@ pub enum OutcomeReason {
     Surrendered,
     Disconnected,
     OpponentsDefeated,
+    /// Protocol 12: the script of the package decided. The key is the reason key that it gave.
+    Scripted(turts_mod_api::ReasonKey),
+    /// Protocol 12: the script stopped for good and the match ended as a Draw.
+    ScriptFault,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,6 +346,10 @@ pub struct DeltaRecords {
     /// Protocol 11 (M6): `Some` replaces the whole owner utility view; `None` is no change.
     #[serde(default)]
     pub utilities: Option<crate::utilities::UtilityView>,
+    /// Protocol 12: `Some` replaces the whole notice state of the viewer slot (the messages and
+    /// objectives that a script gave it); `None` is no change.
+    #[serde(default)]
+    pub notices: Option<crate::notices::SlotNotices>,
     #[serde(default)]
     pub repairs: Vec<RepairRecord>,
     #[serde(default)]
@@ -373,6 +381,9 @@ pub struct SnapshotRecords {
     /// Protocol 11 (M6): the owner utility view.
     #[serde(default)]
     pub utilities: Option<crate::utilities::UtilityView>,
+    /// Protocol 12: the notices of the viewer slot. `None` when it has none.
+    #[serde(default)]
+    pub notices: Option<crate::notices::SlotNotices>,
     #[serde(default)]
     pub repairs: Vec<RepairRecord>,
     pub sites: Vec<SiteProgress>,

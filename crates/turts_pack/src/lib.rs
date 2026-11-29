@@ -75,13 +75,15 @@ pub fn load_package_with_terrain_seed(
     let construction_limit = matches
         .first()
         .and_then(|(_, definition)| definition.open_sites_per_slot);
-    let match_rules = matches
+    let victory_rule = matches
         .first()
-        .and_then(|(_, definition)| definition.victory.as_ref())
+        .and_then(|(_, definition)| definition.victory.as_ref());
+    let scripted = victory_rule.is_some_and(|victory| victory.is_scripted());
+    let match_rules = victory_rule
         .map(|victory| {
-            // `LastTeamStanding` and `Scripted` both carry the built-in defeat list. What a
-            // `Scripted` rule adds (the script decides outcomes, and an empty list has no built-in
-            // end) belongs to the simulation step of the script runtime, not to this loader.
+            // `LastTeamStanding` and `Scripted` both carry the built-in defeat list. A `Scripted`
+            // rule also lets the script decide outcomes; an empty list has no built-in end
+            // (`turts_sim::outcome::install_scripted_rule`).
             let key_groups = victory
                 .defeat()
                 .iter()
@@ -101,11 +103,7 @@ pub fn load_package_with_terrain_seed(
                     )),
                 })
                 .collect::<Result<Vec<Vec<_>>, _>>()?;
-            let participants = (0..turts_mod_api::SLOT_COUNT).collect();
-            Ok(turts_sim::outcome::MatchRules {
-                key_groups,
-                participants,
-            })
+            Ok(key_groups)
         })
         .transpose()?;
     install_package(world, staged);
@@ -113,12 +111,20 @@ pub fn load_package_with_terrain_seed(
     if let Some(limit) = construction_limit {
         world.insert_resource(turts_sim::economy::construction::ConstructionLimit(limit));
     }
-    if let Some(rules) = match_rules {
-        world.insert_resource(turts_sim::outcome::MatchOutcomes {
-            slots: vec![None; usize::from(turts_mod_api::SLOT_COUNT)],
-            end_tick: None,
-        });
-        world.insert_resource(rules);
+    if let Some(key_groups) = match_rules {
+        if scripted {
+            turts_sim::outcome::install_scripted_rule(world, key_groups);
+        } else {
+            let participants = (0..turts_mod_api::SLOT_COUNT).collect();
+            world.insert_resource(turts_sim::outcome::MatchOutcomes {
+                slots: vec![None; usize::from(turts_mod_api::SLOT_COUNT)],
+                end_tick: None,
+            });
+            world.insert_resource(turts_sim::outcome::MatchRules {
+                key_groups,
+                participants,
+            });
+        }
         turts_sim::initialize_completed_world(world);
     }
     Ok(())

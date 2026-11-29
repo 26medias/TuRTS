@@ -23,6 +23,7 @@ pub(super) mod hud;
 pub(super) mod match_stats;
 pub(super) mod place;
 pub(super) mod result;
+pub(super) mod script_notices;
 pub(super) mod unit_hud;
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
@@ -174,6 +175,8 @@ pub fn read_source(source: &Source, context: SourceContext<'_>) -> SourceData {
         Source::Sites => hud::source_sites(context),
         Source::Notices => hud::source_notices(context),
         Source::SelectionTypes => hud::source_selection_types(context),
+        Source::Messages => script_notices::source_messages(context),
+        Source::Objectives => script_notices::source_objectives(context),
     }
 }
 
