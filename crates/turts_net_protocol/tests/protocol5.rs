@@ -5,6 +5,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use turts_net_protocol::NET_PROTOCOL_VERSION;
 use turts_net_protocol::messages::*;
+use turts_net_protocol::notices::{NoticeMessage, NoticeObjective, ObjectiveState, SlotNotices};
 
 fn round_trip<T>(value: T)
 where
@@ -16,8 +17,8 @@ where
 }
 
 #[test]
-fn the_protocol_version_is_11() {
-    assert_eq!(NET_PROTOCOL_VERSION, 11);
+fn the_protocol_version_is_12() {
+    assert_eq!(NET_PROTOCOL_VERSION, 12);
 }
 
 #[test]
@@ -134,6 +135,18 @@ fn the_record_list_round_trips() {
     };
     let records = DeltaRecords {
         utilities: Default::default(),
+        notices: Some(SlotNotices {
+            messages: vec![NoticeMessage {
+                serial: 3,
+                text: "Wave 1 is coming".into(),
+                expires_tick: 120,
+            }],
+            objectives: vec![NoticeObjective {
+                id: "hill".into(),
+                text: "Hold the hill: 12 s".into(),
+                state: ObjectiveState::Active,
+            }],
+        }),
         terrain: None,
         repairs: Vec::new(),
         repairs_cleared: Vec::new(),
@@ -225,4 +238,32 @@ fn the_protocol_crate_has_no_engine_dependency() {
     for banned in ["bevy", "lightyear", "aeronet"] {
         assert!(!manifest.contains(banned), "{banned} in Cargo.toml");
     }
+}
+
+/// Protocol 12: a script outcome reason and the notices of a slot round-trip. Red when the new
+/// variants of OutcomeReason are missing or reorder the old ones (the old reasons keep their
+/// postcard index).
+#[test]
+fn the_script_reasons_and_the_notices_round_trip() {
+    let key = turts_mod_api::ReasonKey::new("hill_held").expect("a valid key");
+    round_trip(OutcomeReason::Scripted(key));
+    round_trip(OutcomeReason::ScriptFault);
+    round_trip(SlotOutcome {
+        outcome: Outcome::Victory,
+        reason: OutcomeReason::Scripted(key),
+        tick: 1234,
+    });
+    // The first four reasons keep the index that protocol 11 gave them.
+    for (reason, index) in [
+        (OutcomeReason::KeyUnitsLost, 0u8),
+        (OutcomeReason::Surrendered, 1),
+        (OutcomeReason::Disconnected, 2),
+        (OutcomeReason::OpponentsDefeated, 3),
+    ] {
+        assert_eq!(postcard::to_vec::<_, 16>(&reason).unwrap()[0], index);
+    }
+    round_trip(SnapshotRecords {
+        notices: Some(SlotNotices::default()),
+        ..SnapshotRecords::default()
+    });
 }

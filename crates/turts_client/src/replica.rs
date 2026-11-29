@@ -237,6 +237,8 @@ struct Candidate {
     health_forget: HashSet<u32>,
     /// The owner utility view (M6). `None` when the catalog has no utility type.
     utilities: Option<turts_net_protocol::UtilityView>,
+    /// The messages and objectives of this slot (protocol 12).
+    notices: Option<turts_net_protocol::SlotNotices>,
     tick: u32,
 }
 
@@ -260,6 +262,8 @@ struct AtomicPatch {
     terrain: Option<crate::terrain::store::Patch>,
     /// `Some` replaces the whole owner utility view (a delta with `utilities: Some`).
     utilities: Option<turts_net_protocol::UtilityView>,
+    /// `Some` replaces the notices of this slot (a delta with `notices: Some`).
+    notices: Option<turts_net_protocol::SlotNotices>,
 }
 
 /// A public health value observed in a coherent server tick. Equal values are omitted.
@@ -288,6 +292,10 @@ pub struct Replica {
     /// The owner utility view, committed with the state transaction (M6). It holds only the
     /// rows of this client's own slot. `None` when the catalog has no utility type.
     pub utilities: Option<turts_net_protocol::UtilityView>,
+    /// The messages and objectives that a script gave to this client's slot (protocol 12). A
+    /// message is on the screen while `expires_tick` is above the tick of the replica; the HUD
+    /// sources `Messages` and `Objectives` read this field.
+    pub notices: Option<turts_net_protocol::SlotNotices>,
     /// Bounded visual events from committed live deltas only. Never replayed by snapshots.
     pub visual_events: VecDeque<VisualEvent>,
     next_visual_event: u64,
@@ -355,6 +363,7 @@ impl Replica {
             event_units: Vec::new(),
             terrain: None,
             utilities: None,
+            notices: None,
             visual_events: VecDeque::new(),
             next_visual_event: 0,
             units: HashMap::new(),
@@ -925,6 +934,7 @@ impl Replica {
             None => None,
             Some(view) => Some(crate::utilities::store::stage_replacement(context, view)?),
         };
+        let notices = delta.records.notices.clone();
         Some(AtomicPatch {
             spawned,
             positions,
@@ -944,6 +954,7 @@ impl Replica {
             store,
             terrain,
             utilities,
+            notices,
         })
     }
 
@@ -1033,6 +1044,9 @@ impl Replica {
         self.store.apply(patch.store);
         if let Some(view) = patch.utilities {
             self.utilities = Some(view);
+        }
+        if let Some(notices) = patch.notices {
+            self.notices = Some(notices);
         }
         if let Some(terrain) = patch.terrain {
             self.terrain
@@ -1219,6 +1233,7 @@ impl Replica {
     pub fn set_context(&mut self, context: ReplicaContext) {
         self.terrain = None;
         self.utilities = None;
+        self.notices = None;
         self.context = Some(context);
     }
 
@@ -1671,6 +1686,7 @@ impl Replica {
                 context,
                 snapshot.records.utilities.as_ref(),
             )?,
+            notices: snapshot.records.notices.clone(),
             tick: snapshot.tick,
         };
         candidate.unit_orders =
@@ -1716,6 +1732,7 @@ impl Replica {
             health_latest: HashMap::new(),
             health_forget: HashSet::new(),
             utilities: self.utilities.clone(),
+            notices: self.notices.clone(),
             tick,
         }
     }
@@ -1819,6 +1836,10 @@ impl Replica {
             next.utilities.take(),
             delta.records.utilities.as_ref(),
         )?;
+        // A delta with `notices: Some` replaces the notices of the slot; `None` is no change.
+        if let Some(notices) = delta.records.notices.as_ref() {
+            next.notices = Some(notices.clone());
+        }
         // A delta carries the complete record of each unit whose record changed, and
         // `orders_cleared` for each unit whose record left the view (design 6.8). The table is
         // merged in chain order; only a `Snapshot` replaces it (`stage_snapshot`).
@@ -1879,6 +1900,7 @@ impl Replica {
         self.research = candidate.research;
         self.unit_orders = candidate.unit_orders;
         self.utilities = candidate.utilities;
+        self.notices = candidate.notices;
         match store {
             StoreUpdate::Replace(staged) => self.store = staged,
             StoreUpdate::Step(step) => self.store.apply(step),
@@ -1926,7 +1948,7 @@ impl Replica {
         &self.store
     }
 
-    fn applied_tick(&self) -> u32 {
+    pub fn applied_tick(&self) -> u32 {
         self.last_applied_tick.unwrap_or(0)
     }
 

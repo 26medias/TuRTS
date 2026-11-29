@@ -21,12 +21,24 @@ pub(in crate::widgets) fn value_outcome_reason(context: SourceContext<'_>) -> se
         .replica
         .outcome_reason()
         .map(|reason| match reason {
-            OutcomeReason::KeyUnitsLost => "Key units lost",
-            OutcomeReason::OpponentsDefeated => "Opponents defeated",
-            OutcomeReason::Surrendered => "Surrendered",
-            OutcomeReason::Disconnected => "Disconnected",
+            OutcomeReason::KeyUnitsLost => "Key units lost".to_owned(),
+            OutcomeReason::OpponentsDefeated => "Opponents defeated".to_owned(),
+            OutcomeReason::Surrendered => "Surrendered".to_owned(),
+            OutcomeReason::Disconnected => "Disconnected".to_owned(),
+            OutcomeReason::Scripted(key) => script_key_text(key.as_str()),
+            OutcomeReason::ScriptFault => "Script error".to_owned(),
         })
         .map_or(serde_json::Value::Null, |text| serde_json::json!(text))
+}
+
+/// The words of a script reason key: the key with a capital first letter and spaces for
+/// underscores (`hill_held` reads `Hill held`).
+pub(in crate::widgets) fn script_key_text(key: &str) -> String {
+    let mut text = key.replace('_', " ");
+    if let Some(first) = text.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    text
 }
 
 pub(in crate::widgets) fn value_match_clock(context: SourceContext<'_>) -> serde_json::Value {
@@ -61,5 +73,17 @@ pub(in crate::widgets) fn predicate_outcome_reason_is(
             OutcomeReasonKind::OpponentsDefeated => OutcomeReason::OpponentsDefeated,
             OutcomeReasonKind::Surrendered => OutcomeReason::Surrendered,
             OutcomeReasonKind::Disconnected => OutcomeReason::Disconnected,
+            OutcomeReasonKind::ScriptFault => OutcomeReason::ScriptFault,
         })
+}
+
+/// `Predicate::OutcomeScriptKeyIs`: the own slot ended by a script with this reason key.
+pub(in crate::widgets) fn predicate_outcome_script_key_is(
+    key: &str,
+    context: &SourceContext<'_>,
+) -> bool {
+    matches!(
+        context.replica.outcome_reason(),
+        Some(OutcomeReason::Scripted(own)) if own.as_str() == key
+    )
 }

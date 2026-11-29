@@ -236,6 +236,10 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         &["exports", "scripts"],
     ),
     variant_0_2_19("VictoryRule::Scripted"),
+    // API 0.2.19, the HUD of a script: two list sources and a predicate for a scripted result.
+    variant_0_2_19("Source::Messages"),
+    variant_0_2_19("Source::Objectives"),
+    variant_0_2_19("Predicate::OutcomeScriptKeyIs"),
     raw(
         "exports.utilities",
         "0.2.18",
