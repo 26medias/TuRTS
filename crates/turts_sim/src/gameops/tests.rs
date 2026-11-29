@@ -120,7 +120,6 @@ fn scene(options: Options) -> App {
             1,
             cid("cedar:clearing"),
             &VisibilityDef {
-                start_locations: Vec::new(),
                 cell_size: 1.0,
                 sharing: VisionSharing::OwnSlot,
                 memory_limit: Some(10),
