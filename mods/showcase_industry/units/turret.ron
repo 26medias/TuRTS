@@ -1,0 +1,21 @@
+(
+    id: "turret",
+    name: "Shell Turret",
+    footprint: Circle(radius: 1.2),
+    movement: None,
+    inventory: Some((capacity: 5, accepts: ["showcase_industry:shell"])),
+    gatherer: None,
+    drop_off: None,
+    producer: None,
+    weapon: Some((
+        range: 12.0,
+        cooldown_ms: 500,
+        damage: 10,
+        ammo: Some((item: "showcase_industry:shell", per_shot: 1)),
+        targets: (slots: Other),
+    )),
+    health: Some((max: 200)),
+    placement: Some((gap: 0.0, node_clearance: 0.0, in_build_area: false, site_health: (numerator: 1, denominator: 4))),
+    terrain_foundation: Some(ForbidEdit),
+    removal: Some((by_command: true, contents: Destroy)),
+)

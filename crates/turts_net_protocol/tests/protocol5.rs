@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 use turts_net_protocol::NET_PROTOCOL_VERSION;
 use turts_net_protocol::messages::*;
 use turts_net_protocol::notices::{NoticeMessage, NoticeObjective, ObjectiveState, SlotNotices};
+use turts_net_protocol::survey::{SurveyCell, SurveyDepositRecord, SurveyLayerRecord, SurveyView};
 
 fn round_trip<T>(value: T)
 where
@@ -154,6 +155,18 @@ fn the_record_list_round_trips() {
     };
     let records = DeltaRecords {
         utilities: Default::default(),
+        surveys: Some(SurveyView {
+            surveyed: vec![SurveyCell { x: 3, y: 4 }],
+            deposits: vec![SurveyDepositRecord {
+                cell: SurveyCell { x: 3, y: 4 },
+                layers: vec![SurveyLayerRecord {
+                    material: "showcase:ore_seam".into(),
+                    bottom: -4,
+                    top: -2,
+                }],
+            }],
+            working: vec![UnitId(9)],
+        }),
         notices: Some(SlotNotices {
             messages: vec![NoticeMessage {
                 serial: 3,
@@ -220,6 +233,7 @@ fn the_record_list_round_trips() {
     round_trip(OrderTarget::ContentAtPoint {
         content: "frontier:depot".into(),
         point: Pos { x: 4.0, y: 5.0 },
+        facing: Some(turts_mod_api::Facing::NegY),
     });
 }
 

@@ -296,6 +296,7 @@ fn a_content_at_point_record_needs_a_finite_point() {
         r.current.as_mut().unwrap().target = OrderTarget::ContentAtPoint {
             content: "muster:depot".into(),
             point: pos(x, 2.0),
+            facing: None,
         };
         r
     };

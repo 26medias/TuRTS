@@ -124,7 +124,16 @@ impl PrivacyWorld {
         let large = binding["large"].as_str().unwrap();
         let resource = format!("{package}:{}", binding["resource"].as_str().unwrap());
         let public = dir.join(package);
-        for (name, vision) in [(small, Some(VisionDef { radius: 9.0 })), (large, None)] {
+        for (name, vision) in [
+            (
+                small,
+                Some(VisionDef {
+                    radius: 9.0,
+                    survey: None,
+                }),
+            ),
+            (large, None),
+        ] {
             let path = public.join(format!("units/{name}.ron"));
             let mut unit: UnitDef = ron::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
             // None gives the probe zero sight. Some(radius:0) is invalid public authoring.

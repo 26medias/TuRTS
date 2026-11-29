@@ -241,6 +241,8 @@ struct Candidate {
     notices: Option<turts_net_protocol::SlotNotices>,
     /// The status effects of the visible units (protocol 14).
     statuses: Vec<turts_net_protocol::StatusRecord>,
+    /// The survey view of this slot (protocol 14, G9).
+    surveys: Option<turts_net_protocol::SurveyView>,
     tick: u32,
 }
 
@@ -270,6 +272,8 @@ struct AtomicPatch {
     statuses: Option<Vec<turts_net_protocol::StatusRecord>>,
     /// The units that changed their owner in this delta (protocol 14).
     owner_changes: Vec<(u32, u8)>,
+    /// `Some` replaces the survey view of this slot (a delta with `surveys: Some`, protocol 14).
+    surveys: Option<turts_net_protocol::SurveyView>,
 }
 
 /// A public health value observed in a coherent server tick. Equal values are omitted.
@@ -305,6 +309,8 @@ pub struct Replica {
     /// The status effects of the units that this client may see (protocol 14). An effect is active
     /// while the tick of the replica is at most `until_tick`.
     pub statuses: Vec<turts_net_protocol::StatusRecord>,
+    /// What the own units surveyed (protocol 14, G9). `None` until the slot surveyed something.
+    pub surveys: Option<turts_net_protocol::SurveyView>,
     /// The result of the match with the statistics of every slot (protocol 13). It is `None` until
     /// the end of the match: the server sends it once, after the final `Snapshot`.
     pub match_result: Option<turts_net_protocol::MatchResult>,
@@ -379,6 +385,7 @@ impl Replica {
             utilities: None,
             notices: None,
             statuses: Vec::new(),
+            surveys: None,
             match_result: None,
             visual_events: VecDeque::new(),
             next_visual_event: 0,
@@ -992,6 +999,7 @@ impl Replica {
             .iter()
             .map(|change| (change.unit.0, change.owner.0))
             .collect();
+        let surveys = delta.records.surveys.clone();
         Some(AtomicPatch {
             spawned,
             positions,
@@ -1014,6 +1022,7 @@ impl Replica {
             notices,
             statuses,
             owner_changes,
+            surveys,
         })
     }
 
@@ -1103,6 +1112,9 @@ impl Replica {
         self.store.apply(patch.store);
         if let Some(view) = patch.utilities {
             self.utilities = Some(view);
+        }
+        if let Some(surveys) = patch.surveys {
+            self.surveys = Some(surveys);
         }
         if let Some(notices) = patch.notices {
             self.notices = Some(notices);
@@ -1307,6 +1319,7 @@ impl Replica {
         self.utilities = None;
         self.notices = None;
         self.statuses = Vec::new();
+        self.surveys = None;
         self.context = Some(context);
     }
 
@@ -1761,6 +1774,7 @@ impl Replica {
             )?,
             notices: snapshot.records.notices.clone(),
             statuses: snapshot.records.statuses.clone(),
+            surveys: snapshot.records.surveys.clone(),
             tick: snapshot.tick,
         };
         candidate.unit_orders =
@@ -1808,6 +1822,7 @@ impl Replica {
             utilities: self.utilities.clone(),
             notices: self.notices.clone(),
             statuses: self.statuses.clone(),
+            surveys: self.surveys.clone(),
             tick,
         }
     }
@@ -1925,6 +1940,10 @@ impl Replica {
                 unit.owner_slot = change.owner.0;
             }
         }
+        // A delta with `surveys: Some` replaces the survey view of the slot; `None` is no change.
+        if let Some(surveys) = delta.records.surveys.as_ref() {
+            next.surveys = Some(surveys.clone());
+        }
         // A delta carries the complete record of each unit whose record changed, and
         // `orders_cleared` for each unit whose record left the view (design 6.8). The table is
         // merged in chain order; only a `Snapshot` replaces it (`stage_snapshot`).
@@ -1988,6 +2007,7 @@ impl Replica {
         self.utilities = candidate.utilities;
         self.notices = candidate.notices;
         self.statuses = candidate.statuses;
+        self.surveys = candidate.surveys;
         match store {
             StoreUpdate::Replace(staged) => self.store = staged,
             StoreUpdate::Step(step) => self.store.apply(step),

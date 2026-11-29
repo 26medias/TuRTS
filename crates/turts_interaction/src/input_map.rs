@@ -87,6 +87,12 @@ pub fn engine_defaults() -> Vec<ActionDef> {
         name: "jump_to_alert".into(),
         default: vec![],
     });
+    // API 0.2.28 (G7): turns an arm or a belt piece before it is placed. Unbound by default: a
+    // game binds the key it wants (a default key could clash with a key of the game).
+    actions.push(ActionDef {
+        name: "rotate".into(),
+        default: vec![],
+    });
     actions.extend([
         ActionDef {
             name: "zoom_in".into(),

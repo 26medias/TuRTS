@@ -1091,7 +1091,10 @@ pub(crate) mod tests {
         .unwrap();
         let mut catalog = archive.content().unwrap();
         let worker = ContentId::parse("cedar:worker").unwrap();
-        catalog.units.get_mut(&worker).unwrap().vision = Some(VisionDef { radius: 8.0 });
+        catalog.units.get_mut(&worker).unwrap().vision = Some(VisionDef {
+            radius: 8.0,
+            survey: None,
+        });
         let mut map = archive.maps().unwrap().remove(0).1;
         let definition = VisibilityDef {
             cell_size: 2.0,

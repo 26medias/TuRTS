@@ -1,0 +1,1 @@
+(id: "clay", name: "Clay", surface_color: "#8a7a5a", hardness: 1, work_per_world_cube: (numerator: 16, denominator: 1), natural_outputs: [], fill_inputs: [], placed_removal: NoYield)

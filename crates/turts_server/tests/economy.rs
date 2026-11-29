@@ -1793,12 +1793,17 @@ fn owner_unit_orders_from_audit(
         OrderTargetSim::Node(node) => wire::OrderTarget::Node(wire::NodeId(node.0)),
         OrderTargetSim::Job(job) => wire::OrderTarget::Job(wire::JobId(job.0)),
         OrderTargetSim::Content(content) => wire::OrderTarget::Content(content.to_string()),
-        OrderTargetSim::ContentAtPoint { content, point } => wire::OrderTarget::ContentAtPoint {
+        OrderTargetSim::ContentAtPoint {
+            content,
+            point,
+            facing,
+        } => wire::OrderTarget::ContentAtPoint {
             content: content.to_string(),
             point: wire::Pos {
                 x: point.x,
                 y: point.y,
             },
+            facing: *facing,
         },
     };
     let summary = |order: &turts_sim::Order| wire::OrderSummary {

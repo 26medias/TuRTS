@@ -1166,6 +1166,65 @@ pub struct VisualDef {
     /// API 0.2.4, row V4.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<VisualEffectRefs>,
+    /// API 0.2.28 (G16): a prop that the client shows at the work place of the unit while it works.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_prop: Option<WorkPropDef>,
+    /// API 0.2.28: how a building looks while it is a site (a stage and a team outline).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<SiteLookDef>,
+    /// API 0.2.28: a wreck that stays in the world for a time after the unit died.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wreck: Option<WreckDef>,
+}
+
+/// API 0.2.28: a plain shape with a colour (`#RRGGBB`). A prop, a stage and a wreck use it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PropDef {
+    pub shape: Shape,
+    pub colour: String,
+}
+
+/// API 0.2.28 (G16): the work that shows a prop. `Survey` is a ground survey (`vision.survey`);
+/// `Gather` is a gatherer that takes from a node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum WorkActivity {
+    Survey,
+    Gather,
+}
+
+/// API 0.2.28 (G16): a prop at the work place of a unit while it works. A survey works where the
+/// unit stands; a gatherer works at its node. `offset` is the distance from that place along the
+/// x axis of the map. The prop is client presentation only: it never changes a rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkPropDef {
+    pub when: WorkActivity,
+    pub prop: PropDef,
+    #[serde(default)]
+    pub offset: f32,
+}
+
+/// API 0.2.28: the look of a building while it is a site. `stage` is a shape that rises from 15
+/// percent of its height to the whole height as the site progresses. `outline` draws a ring of the
+/// colour of the owner team around the footprint.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SiteLookDef {
+    #[serde(default)]
+    pub stage: Option<PropDef>,
+    #[serde(default)]
+    pub outline: bool,
+}
+
+/// API 0.2.28: a wreck stays `secs` seconds where a unit of this visual died. It is presentation
+/// only: a wreck never blocks a unit and it has no rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WreckDef {
+    pub prop: PropDef,
+    pub secs: u32,
 }
 
 /// API 0.2.4, row V2: a 3D model for a visual. The three names default to `None`.

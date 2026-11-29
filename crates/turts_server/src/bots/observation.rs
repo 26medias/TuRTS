@@ -36,6 +36,8 @@ pub(crate) struct ObservationBasis {
     /// Public map facts, the same for every viewer. They carry no unit and no live state.
     pub start_locations: Vec<turts_mod_api::StartLocation>,
     pub knowledge: Option<Arc<turts_mod_api::KnowledgeSnapshot>>,
+    /// What the own slot surveyed (API 0.2.28, G9). Never a deposit that the slot did not find.
+    pub deposits: Vec<turts_bot::DepositObservation>,
     pub catalog: Arc<ContentCatalog>,
 }
 
@@ -730,6 +732,25 @@ impl BotQueries for PermittedQueries<'_> {
                     source.len(),
                     count,
                 )
+            }
+            Query::Deposits(filter) => {
+                let mut rows = Vec::new();
+                for deposit in basis.deposits.iter().skip(offset) {
+                    if examined >= max_scan || rows.len() >= max_rows {
+                        break;
+                    }
+                    examined += 1;
+                    end += 1;
+                    let mut row = deposit.clone();
+                    if let Some(material) = &filter.material {
+                        row.layers.retain(|layer| layer.material == *material);
+                    }
+                    if !row.layers.is_empty() {
+                        rows.push(row);
+                    }
+                }
+                let n = rows.len();
+                (QueryData::Deposits(rows), basis.deposits.len(), n)
             }
             Query::StartLocations(filter) => {
                 let mut rows = Vec::new();
@@ -1563,6 +1584,7 @@ mod tests {
             supply: vec![],
             start_locations: vec![],
             knowledge: None,
+            deposits: Vec::new(),
             area: ObservedArea {
                 min: WorldPos { x: 0.0, y: 0.0 },
                 max: WorldPos { x: 20.0, y: 20.0 },

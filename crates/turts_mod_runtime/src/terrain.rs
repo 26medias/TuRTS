@@ -101,6 +101,29 @@ pub fn install_terrain(
         if color.len() != 7 || color[0] != b'#' || !color[1..].iter().all(u8::is_ascii_hexdigit) {
             return Err(error(&origin, &file, "surface_color", "must be #RRGGBB"));
         }
+        // API 0.2.28 (G9): the marker of a surveyed deposit.
+        if let Some(marker) = &value.survey_marker {
+            let colour = marker.colour.as_bytes();
+            if colour.len() != 7
+                || colour[0] != b'#'
+                || !colour[1..].iter().all(u8::is_ascii_hexdigit)
+            {
+                return Err(error(
+                    &origin,
+                    &file,
+                    "survey_marker.colour",
+                    "must be #RRGGBB",
+                ));
+            }
+            if marker.label.is_empty() || marker.label.chars().count() > 32 {
+                return Err(error(
+                    &origin,
+                    &file,
+                    "survey_marker.label",
+                    "must have 1 to 32 characters",
+                ));
+            }
+        }
         ratio(
             &origin,
             &file,
@@ -126,6 +149,7 @@ pub fn install_terrain(
                 natural_outputs: rates(&origin, &file, "natural_outputs", value.natural_outputs)?,
                 fill_inputs: rates(&origin, &file, "fill_inputs", value.fill_inputs)?,
                 placed_removal: value.placed_removal,
+                survey_marker: value.survey_marker,
             },
         );
     }

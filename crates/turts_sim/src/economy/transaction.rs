@@ -1379,6 +1379,10 @@ impl Transaction<'_> {
             if order_capable {
                 crate::orders::writer::insert_default_unit_orders(&mut entity);
             }
+            // API 0.2.28 (G7): a site that a player turned keeps its side (belt piece, arm).
+            if let Some(facing) = spawn.state.facing {
+                entity.insert(crate::world::UnitFacing(facing));
+            }
             if let Some(inventory) = spawn.inventory {
                 world
                     .resource_mut::<EconomyLedger>()

@@ -1251,14 +1251,19 @@ fn apply_unit_order(
             Ok(job_id)
         }
         Behaviour::Construct => {
-            let OrderTargetSim::ContentAtPoint { content, point } = order.target else {
+            let OrderTargetSim::ContentAtPoint {
+                content,
+                point,
+                facing,
+            } = order.target
+            else {
                 return Err(R::TargetInvalid);
             };
             let origin = world
                 .get_resource::<crate::receipts::CommandWorkReceipts>()
                 .and_then(|receipts| receipts.member(slot, seq, unit_id));
             crate::economy::construction::construct_with_origin(
-                world, slot, unit_id, content, point, origin,
+                world, slot, unit_id, content, point, facing, origin,
             )
         }
         Behaviour::SetRally => {

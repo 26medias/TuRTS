@@ -104,6 +104,7 @@ impl Plugin for SimPlugin {
             .init_resource::<crate::economy::power::RateQ>()
             .init_resource::<IdAllocators>()
             .init_resource::<EconomyLedger>()
+            .init_resource::<crate::survey::SurveyState>()
             .init_resource::<crate::economy::conveyor::Conveyors>()
             .init_resource::<crate::economy::conveyor::ItemTable>()
             .init_resource::<crate::economy::inserter::Inserters>()
@@ -274,6 +275,12 @@ impl Plugin for SimPlugin {
             .add_systems(
                 FixedUpdate,
                 crate::utilities::run_pass
+                    .in_set(SimSet::Utilities)
+                    .run_if(not_stopped),
+            )
+            .add_systems(
+                FixedUpdate,
+                crate::survey::run_survey
                     .in_set(SimSet::Utilities)
                     .run_if(not_stopped),
             )

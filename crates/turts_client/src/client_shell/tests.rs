@@ -2691,8 +2691,9 @@ fn menu_rows_name_mod_actions_by_order_and_list_them_before_the_groups() {
     app.update();
     let labels = menu_action_labels(&mut app);
     // 52 rows before M6; the engine actions `utility_view`, `utility_deeper` and
-    // `utility_shallower` add three rows, so the player can rebind them.
-    assert_eq!(labels.len(), 55, "{labels:?}");
+    // `utility_shallower` add three rows, so the player can rebind them, and API 0.2.28 adds
+    // `rotate` (turn an arm or a belt piece before it is placed).
+    assert_eq!(labels.len(), 56, "{labels:?}");
     for label in ["Utility view", "Utility deeper", "Utility shallower"] {
         assert!(labels.contains(&label.to_owned()), "{labels:?}");
     }

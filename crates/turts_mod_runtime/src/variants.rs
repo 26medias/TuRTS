@@ -134,6 +134,13 @@ fn input_uses(uses: &mut Uses, file: &str, input: &turts_mod_api::InputMapDef) {
                 format!("engine_overrides[{index}].name"),
             );
         }
+        if over.name == "rotate" {
+            uses.push(
+                "engine action rotate",
+                file,
+                format!("engine_overrides[{index}].name"),
+            );
+        }
         if over.name == "toggle_sound" {
             uses.push(
                 "engine action toggle_sound",

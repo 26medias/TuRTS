@@ -35,6 +35,9 @@ pub struct HeldConstruction {
     pub origin: Option<crate::receipts::CommandMember>,
     pub recipe: ContentId,
     pub point: Vec2,
+    /// API 0.2.28 (G7): the side that a belt piece or an arm faces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facing: Option<turts_mod_api::Facing>,
 }
 
 /// A site owns its job independently of the constructor that placed it.
@@ -50,6 +53,9 @@ pub struct Site {
     pub job: crate::JobId,
     pub done: u64,
     pub total: u64,
+    /// API 0.2.28 (G7): the side that a belt piece or an arm faces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facing: Option<turts_mod_api::Facing>,
     pub(crate) charged: Vec<ReservationLine>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub constructor_when_short: Vec<turts_mod_api::WhenShort>,
@@ -221,7 +227,53 @@ pub fn construct(
     recipe: ContentId,
     point: Vec2,
 ) -> Result<Option<crate::JobId>, RejectReason> {
-    construct_with_origin(world, slot, constructor, recipe, point, None)
+    construct_with_origin(world, slot, constructor, recipe, point, None, None)
+}
+
+/// A construction order with a facing: a belt piece, an arm or any building that has a side.
+pub fn construct_facing(
+    world: &mut World,
+    slot: SlotId,
+    constructor: u32,
+    recipe: ContentId,
+    point: Vec2,
+    facing: Option<turts_mod_api::Facing>,
+) -> Result<Option<crate::JobId>, RejectReason> {
+    construct_with_origin(world, slot, constructor, recipe, point, facing, None)
+}
+
+/// Whether an output that has a side or a node to work on can stand at the point (API 0.2.28, G7).
+/// A belt piece and an arm need a facing. A drill needs a node that it can bind in reach.
+pub fn directed_output_refusal(
+    world: &World,
+    output: &turts_mod_api::ResolvedUnit,
+    point: Vec2,
+    facing: Option<turts_mod_api::Facing>,
+) -> Result<(), RejectReason> {
+    if (output.inserter.is_some() || output.conveyor.is_some()) && facing.is_none() {
+        return Err(RejectReason::TargetInvalid);
+    }
+    if let (Some(extractor), Some(inventory)) = (&output.extractor, &output.inventory) {
+        let turts_mod_api::Footprint::Circle { radius } = output.footprint;
+        let catalog = &world
+            .get_resource::<InstalledCatalog>()
+            .ok_or(RejectReason::IntegrityViolation)?
+            .0;
+        let nodes = &world
+            .get_resource::<super::SurfaceNodes>()
+            .ok_or(RejectReason::IntegrityViolation)?
+            .0;
+        crate::boot_m3::bind_extractor_node(
+            nodes,
+            catalog,
+            point,
+            radius,
+            extractor.interaction_range,
+            &inventory.accepts,
+        )
+        .map_err(|_| RejectReason::TargetInvalid)?;
+    }
+    Ok(())
 }
 
 /// The origin identifies ordinary accepted work. It changes no validation or payment.
@@ -231,6 +283,7 @@ pub(crate) fn construct_with_origin(
     constructor: u32,
     recipe: ContentId,
     point: Vec2,
+    facing: Option<turts_mod_api::Facing>,
     origin: Option<crate::receipts::CommandMember>,
 ) -> Result<Option<crate::JobId>, RejectReason> {
     let entity = unit_entity(world, constructor).ok_or(RejectReason::UnknownUnit)?;
@@ -261,9 +314,7 @@ pub(crate) fn construct_with_origin(
         .units
         .get(&production.output_unit)
         .ok_or(RejectReason::UnknownRecipe)?;
-    if output.extractor.is_some() || output.inserter.is_some() || output.conveyor.is_some() {
-        return Err(RejectReason::NotApplicable);
-    }
+    directed_output_refusal(world, output, point, facing)?;
     // G11: the owner needs a unit or a technology that the recipe names.
     if super::requires::missing(world, slot.0, production).is_some() {
         return Err(RejectReason::PrerequisitesMissing);
@@ -301,7 +352,17 @@ pub(crate) fn construct_with_origin(
             .count()
             < concurrent;
     if has_room && state.held.get(&constructor).is_none_or(Vec::is_empty) {
-        place(world, slot, constructor, recipe, point, false, origin).map(Some)
+        place(
+            world,
+            slot,
+            constructor,
+            recipe,
+            point,
+            facing,
+            false,
+            origin,
+        )
+        .map(Some)
     } else {
         transaction::transact(world, |tx| {
             let mut state = tx.construction();
@@ -312,6 +373,7 @@ pub(crate) fn construct_with_origin(
                 .push(HeldConstruction {
                     recipe,
                     point,
+                    facing,
                     origin,
                 });
             tx.stage_construction(state);
@@ -320,12 +382,14 @@ pub(crate) fn construct_with_origin(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // API 0.2.28 added the facing to a long list
 fn place(
     world: &mut World,
     slot: SlotId,
     constructor: u32,
     recipe_id: ContentId,
     point: Vec2,
+    facing: Option<turts_mod_api::Facing>,
     held: bool,
     origin: Option<crate::receipts::CommandMember>,
 ) -> Result<crate::JobId, RejectReason> {
@@ -427,6 +491,7 @@ fn place(
                 job,
                 done: 0,
                 total,
+                facing,
                 charged: if recipe.payment == PaymentPolicy::ChargeOverTime {
                     Vec::new()
                 } else {
@@ -447,7 +512,7 @@ fn place(
                 unit_id: id,
                 content_id: output.id.to_string(),
                 owner_slot: slot.0,
-                facing: None,
+                facing,
                 pos: point,
             },
             inventory: None,
@@ -613,6 +678,7 @@ pub(crate) fn run_construction(world: &mut World) {
                 constructor,
                 order.recipe,
                 order.point,
+                order.facing,
                 true,
                 order.origin,
             )
@@ -704,21 +770,27 @@ pub(crate) fn advance_site(world: &mut World, id: u32) {
     } else {
         None
     };
+    // API 0.2.28 (G7): a drill, an arm or a belt piece that a player built binds what it can at
+    // completion. An arm that finds no end looks again (`inserter::run_inserters`).
     let rows = if completed {
-        let Ok(binding) = crate::boot_m3::resolve_spawn_capability_binding(
+        let binding = crate::boot_m3::resolve_site_capability_binding(
             world,
             &output,
             point,
             site.owner_slot,
-            None,
-        ) else {
-            return;
-        };
+            site.facing,
+        );
         let mut rows = crate::boot_m3::install_capability_rows(&output, binding);
         rows.health = None;
         Some(rows)
     } else {
         None
+    };
+    let belt_join = match (completed, &output.conveyor, site.facing) {
+        (true, Some(_), Some(facing)) => {
+            super::conveyor::plan_join(world, id, &output, site.owner_slot, point, facing)
+        }
+        _ => None,
     };
     let result = transaction::transact(world, |tx| {
         let mut state = tx.construction();
@@ -795,6 +867,9 @@ pub(crate) fn advance_site(world: &mut World, id: u32) {
             state.sites.remove(&id);
             state.completed.push(id);
             tx.stage_completed_building(id, rows)?;
+            if let Some(plan) = belt_join {
+                tx.stage_conveyor_join(plan);
+            }
             if let Some((grant, clock)) = activation {
                 tx.stage_operating_activation(id, grant, clock)?;
             }
@@ -1409,6 +1484,7 @@ mod tests {
                             target: OrderTargetSim::ContentAtPoint {
                                 content: cid("build_tower"),
                                 point,
+                                facing: None,
                             },
                             queue: QueueMode::Replace,
                             group: 0,
@@ -1435,7 +1511,8 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_construction_outputs_are_refused_before_payment_or_allocation() {
+    fn an_arm_with_no_facing_is_refused_before_payment_or_allocation() {
+        // API 0.2.28 (G7): a belt piece or an arm needs a facing; the refusal costs nothing.
         let mut app = fixture(PaymentPolicy::ChargeOnQueue);
         app.world_mut()
             .resource_mut::<InstalledCatalog>()
@@ -1443,9 +1520,10 @@ mod tests {
             .units
             .get_mut(&cid("tower"))
             .unwrap()
-            .extractor = Some(ExtractorDef {
-            per_second: 1,
-            interaction_range: 3.0,
+            .inserter = Some(turts_mod_api::InserterDef {
+            reach: 1.0,
+            swing_ms: 250,
+            return_ms: 250,
         });
         let before = crate::audit_state(app.world_mut());
         assert_eq!(
@@ -1456,7 +1534,7 @@ mod tests {
                 cid("build_tower"),
                 Vec2::new(16.0, 10.0)
             ),
-            Err(RejectReason::NotApplicable)
+            Err(RejectReason::TargetInvalid)
         );
         assert_eq!(crate::audit_state(app.world_mut()), before);
     }
@@ -1484,11 +1562,13 @@ mod projection_tests {
                     origin: None,
                     recipe: recipe.clone(),
                     point: Vec2::new(8., 9.),
+                    facing: None,
                 }],
             );
             view.construction.sites.insert(
                 10 + id,
                 Site {
+                    facing: None,
                     origin: None,
                     funding: None,
                     constructor: id,
@@ -1513,6 +1593,7 @@ mod projection_tests {
                 origin: None,
                 recipe,
                 point: Vec2::ZERO,
+                facing: None,
             }],
         );
         for slot in [SlotId(0), SlotId(1)] {

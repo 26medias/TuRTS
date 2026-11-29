@@ -81,7 +81,10 @@ impl Run {
         let mut catalog = archive.content().unwrap();
         let mut map = archive.maps().unwrap().remove(0).1;
         let worker = catalog.units.get_mut(&cid("worker")).unwrap();
-        worker.vision = Some(VisionDef { radius: VISION });
+        worker.vision = Some(VisionDef {
+            radius: VISION,
+            survey: None,
+        });
         if scene.health {
             worker.health = Some(HealthDef { max: 100 });
         }

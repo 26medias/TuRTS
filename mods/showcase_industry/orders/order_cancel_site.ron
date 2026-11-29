@@ -1,0 +1,1 @@
+(id: "order_cancel_site", name: "Cancel site", behaviour: CancelConstruction, target: None, fire: None, engage: None, icon: "icon_order_move", hotkey: "key_cancel", cursor: None, card: None, units: ["showcase_industry:drill", "showcase_industry:belt", "showcase_industry:arm", "showcase_industry:press", "showcase_industry:turret"], description: "Cancel site.")

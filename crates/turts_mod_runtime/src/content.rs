@@ -14,6 +14,9 @@ use turts_mod_api::{ContentId, ModError, PackageId};
 
 const MAX_MOVEMENT_SPEED: f32 = 100.0;
 const MAX_FOOTPRINT_RADIUS: f32 = 50.0;
+/// API 0.2.28 (G9): the largest radius and the longest time of a ground survey.
+const MAX_SURVEY_RADIUS: f32 = 64.0;
+const MAX_SURVEY_MS: u64 = 600_000;
 
 /// Validate the actual palette offered by a human lobby, including host overrides.
 pub fn validate_lobby_palette(colours: &[String]) -> Result<(), String> {
@@ -209,6 +212,23 @@ fn validate_content_m2(
         }
         if let Some(vision) = &value.vision {
             check_finite_positive(origin, &file, "vision.radius", vision.radius, false)?;
+            if let Some(survey) = &vision.survey {
+                check_finite_positive_at_most(
+                    origin,
+                    &file,
+                    "vision.survey.radius",
+                    survey.radius,
+                    MAX_SURVEY_RADIUS,
+                )?;
+                if survey.duration_ms == 0 || survey.duration_ms > MAX_SURVEY_MS {
+                    return Err(error(
+                        origin,
+                        &file,
+                        "vision.survey.duration_ms",
+                        format!("must be between 1 and {MAX_SURVEY_MS}"),
+                    ));
+                }
+            }
         }
         if let Some(m) = &value.movement {
             check_finite_positive_at_most(
@@ -789,28 +809,8 @@ pub(crate) fn validate_content_with_m3(
 ) -> Result<ContentCatalog, ModError> {
     let mut catalog = validate_content_m2(origin, resources, units.clone(), nodes, production)?;
     crate::content_m3::resolve_content_m3(origin, &mut catalog, &units, recipes, technologies)?;
-    for unit in catalog.units.values() {
-        if let Some(constructor) = &unit.constructor {
-            for (index, recipe_id) in constructor.buildings.iter().enumerate() {
-                let output = &catalog.units[&catalog.production[recipe_id].output_unit];
-                if output.extractor.is_some()
-                    || output.inserter.is_some()
-                    || output.conveyor.is_some()
-                {
-                    let file = catalog
-                        .source_files
-                        .get(&unit.id)
-                        .map_or("content", String::as_str);
-                    return Err(error(
-                        origin,
-                        file,
-                        &format!("constructor.buildings[{index}]"),
-                        "construction of extractors, inserters, and conveyors is not supported in this engine build",
-                    ));
-                }
-            }
-        }
-    }
+    // API 0.2.28 (G7): a constructor can build a drill, an arm or a belt piece. The version table
+    // row `constructor builds a drill, an arm or a belt` gates the use by the engine API.
     Ok(catalog)
 }
 

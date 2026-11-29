@@ -108,6 +108,19 @@ pub struct TerrainMaterialDef {
     pub fill_inputs: Vec<TerrainResourceRate>,
     /// Required explicit provenance policy. No placed prism yields natural ore.
     pub placed_removal: TerrainPlacedRemoval,
+    /// API 0.2.28 (G9): a buried layer of this material is a deposit. A ground survey shows the
+    /// layer to the slot that surveyed it, drawn with this colour and named with this label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey_marker: Option<SurveyMarkerDef>,
+}
+
+/// API 0.2.28 (G9): how a surveyed deposit looks to the player who found it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SurveyMarkerDef {
+    /// Marker colour in the engine's authored colour syntax.
+    pub colour: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +212,7 @@ pub struct ResolvedTerrainMaterial {
     pub natural_outputs: Vec<ResolvedTerrainResourceRate>,
     pub fill_inputs: Vec<ResolvedTerrainResourceRate>,
     pub placed_removal: TerrainPlacedRemoval,
+    pub survey_marker: Option<SurveyMarkerDef>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedTerrainMovementClass {

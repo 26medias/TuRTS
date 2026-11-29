@@ -1,0 +1,6 @@
+(
+    target: Unit("showcase_industry:surveyor"),
+    shape: Capsule(radius: 0.4, height: 1.2),
+    // G16: while the unit scans, a scanner stands on the ground beside it.
+    work_prop: Some((when: Survey, prop: (shape: Cuboid(x: 0.9, y: 0.9, z: 0.5), colour: "#ffcc33"), offset: 1.1)),
+)

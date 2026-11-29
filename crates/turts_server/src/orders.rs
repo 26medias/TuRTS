@@ -56,10 +56,15 @@ pub fn to_sim(
         OrderTarget::Content(content) => ContentId::parse(content)
             .map(OrderTargetSim::Content)
             .unwrap_or(OrderTargetSim::Invalid),
-        OrderTarget::ContentAtPoint { content, point } => ContentId::parse(content)
+        OrderTarget::ContentAtPoint {
+            content,
+            point,
+            facing,
+        } => ContentId::parse(content)
             .map(|content| OrderTargetSim::ContentAtPoint {
                 content,
                 point: bevy::math::Vec2::new(point.x, point.y),
+                facing: *facing,
             })
             .unwrap_or(OrderTargetSim::Invalid),
         OrderTarget::TerrainWork(designation) => ContentId::parse(&designation.tool)
@@ -363,6 +368,7 @@ mod tests {
                 target: OrderTarget::ContentAtPoint {
                     content: "test:depot".into(),
                     point: turts_net_protocol::Pos { x: 2.0, y: 3.0 },
+                    facing: None,
                 },
                 queue: turts_net_protocol::QueueMode::Replace,
                 group: 0,
@@ -371,7 +377,7 @@ mod tests {
         let converted = to_sim(SlotId(0), &command, &catalog).expect("the envelope converts");
         assert!(matches!(
             &converted[0].kind,
-            CommandKind::Order(order) if order.target == OrderTargetSim::ContentAtPoint { content: ContentId::parse("test:depot").unwrap(), point: bevy::math::Vec2::new(2.0, 3.0) }
+            CommandKind::Order(order) if order.target == OrderTargetSim::ContentAtPoint { content: ContentId::parse("test:depot").unwrap(), point: bevy::math::Vec2::new(2.0, 3.0), facing: None }
         ));
     }
 

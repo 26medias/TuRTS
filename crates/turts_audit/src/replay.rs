@@ -1389,13 +1389,16 @@ fn actor_command_matches(
             W::ContentAtPoint {
                 content: a,
                 point: ap,
+                facing: af,
             },
             S::ContentAtPoint {
                 content: b,
                 point: bp,
+                facing: bf,
             },
         ) => {
-            turts_mod_api::ContentId::parse(a).as_ref() == Ok(b)
+            af == bf
+                && turts_mod_api::ContentId::parse(a).as_ref() == Ok(b)
                 && ap.x.to_bits() == bp.x.to_bits()
                 && ap.y.to_bits() == bp.y.to_bits()
         }
@@ -2090,9 +2093,20 @@ fn expected_order_refusal(
         }
         (
             turts_mod_api::Behaviour::Construct,
-            turts_sim::OrderTargetSim::ContentAtPoint { content, point },
+            turts_sim::OrderTargetSim::ContentAtPoint {
+                content,
+                point,
+                facing,
+            },
         ) => {
-            return expected_construct_refusal(before, unit_id, sender_slot, content, *point);
+            return expected_construct_refusal(
+                before,
+                unit_id,
+                sender_slot,
+                content,
+                *point,
+                *facing,
+            );
         }
         (turts_mod_api::Behaviour::SetRally, turts_sim::OrderTargetSim::Point(point)) => {
             if !point.is_finite() {
@@ -2860,12 +2874,46 @@ fn construct_placement_refusal(
     }
     Ok(None)
 }
+/// API 0.2.28 (G7), independent of `construction::directed_output_refusal`: a belt piece or an arm
+/// needs a facing, and a drill needs a node of an accepted item within its reach.
+fn construct_directed_refusal(
+    before: &AuditState,
+    catalog: &turts_sim::economy::views::CatalogAudit,
+    output: &turts_sim::economy::views::CatalogUnitAudit,
+    point: bevy::math::Vec2,
+    facing: Option<turts_mod_api::Facing>,
+) -> Option<turts_sim::RejectReason> {
+    if output.directed && facing.is_none() {
+        return Some(turts_sim::RejectReason::TargetInvalid);
+    }
+    let (Some(reach), Some((_, accepts))) = (output.extractor_reach, &output.inventory) else {
+        return None;
+    };
+    let nearest = before
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let radius = catalog.nodes.iter().find(|row| row.id == node.content_id)?;
+            let dx = point.x - node.pos.x;
+            let dy = point.y - node.pos.y;
+            let distance = dx * dx + dy * dy;
+            let limit = output.radius + radius.radius + reach;
+            (distance <= limit * limit).then_some((distance, node.id, radius.item.clone()))
+        })
+        .min_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
+    match nearest {
+        Some((_, _, item)) if accepts.contains(&item) => None,
+        _ => Some(turts_sim::RejectReason::TargetInvalid),
+    }
+}
+
 fn expected_construct_refusal(
     before: &AuditState,
     unit: u32,
     owner: u8,
     recipe: &turts_mod_api::ContentId,
     point: bevy::math::Vec2,
+    facing: Option<turts_mod_api::Facing>,
 ) -> Result<Option<turts_sim::RejectReason>, String> {
     use turts_sim::RejectReason as R;
     if !point.is_finite() {
@@ -2892,6 +2940,9 @@ fn expected_construct_refusal(
     else {
         return Ok(Some(R::UnknownRecipe));
     };
+    if let Some(reason) = construct_directed_refusal(before, catalog, output, point, facing) {
+        return Ok(Some(reason));
+    }
     if requirement_missing(before, owner, &recipe.requires) {
         return Ok(Some(R::PrerequisitesMissing));
     }
@@ -2966,11 +3017,17 @@ fn validate_construct_operation(
     seq: u32,
 ) -> Result<(), String> {
     use turts_mod_api::PaymentPolicy;
-    let turts_sim::OrderTargetSim::ContentAtPoint { content, point } = &order.target else {
+    let turts_sim::OrderTargetSim::ContentAtPoint {
+        content,
+        point,
+        facing,
+    } = &order.target
+    else {
         return Err("accepted Construct has no content/point target".into());
     };
     let before = &operation.before;
-    if let Some(reason) = expected_construct_refusal(before, unit, owner, content, *point)? {
+    if let Some(reason) = expected_construct_refusal(before, unit, owner, content, *point, *facing)?
+    {
         return Err(format!(
             "accepted Construct violates independent admission: {reason:?}"
         ));
@@ -3005,6 +3062,7 @@ fn validate_construct_operation(
                 origin,
                 recipe: content.clone(),
                 point: *point,
+                facing: *facing,
             });
     } else {
         let catalog = before.catalog.as_ref().ok_or("Construct catalog missing")?;
@@ -3078,7 +3136,7 @@ fn validate_construct_operation(
         };
         // Site's private charged rows use their public serde encoding. Every
         // value comes from immutable costs and the original constructor endpoint.
-        let site=serde_json::from_value(serde_json::json!({"origin":origin,"constructor":unit,"owner_slot":owner,"recipe":content,"job":next_job,"done":0,"total":total,"charged":charged,"funding":(recipe.payment==PaymentPolicy::ChargeOverTime).then(turts_sim::economy::production::FundingState::default),"constructor_when_short":if before.raw_operating.is_some() {capability.when_short.clone()}else{vec![]}})).map_err(|error|format!("encode independently modeled Construct site: {error}"))?;
+        let site=serde_json::from_value(serde_json::json!({"origin":origin,"constructor":unit,"owner_slot":owner,"recipe":content,"job":next_job,"done":0,"total":total,"facing":facing,"charged":charged,"funding":(recipe.payment==PaymentPolicy::ChargeOverTime).then(turts_sim::economy::production::FundingState::default),"constructor_when_short":if before.raw_operating.is_some() {capability.when_short.clone()}else{vec![]}})).map_err(|error|format!("encode independently modeled Construct site: {error}"))?;
         expected.economy.construction.sites.insert(next_unit, site);
         expected
             .allocators
@@ -3108,7 +3166,7 @@ fn validate_construct_operation(
             unit_id: next_unit,
             content_id: output.id.to_string(),
             owner_slot: owner,
-            facing: None,
+            facing: *facing,
             pos: *point,
         });
         if output.health_max.is_none()
@@ -11792,6 +11850,8 @@ mod tests {
             resource_kinds: vec![],
             nodes: vec![],
             units: vec![CatalogUnitAudit {
+                directed: false,
+                extractor_reach: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -13732,6 +13792,8 @@ mod tests {
                 radius: 2.0,
             }],
             units: vec![CatalogUnitAudit {
+                directed: false,
+                extractor_reach: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -18256,6 +18318,8 @@ mod tests {
                 radius: 0.5,
             });
             let catalog_unit = turts_sim::economy::views::CatalogUnitAudit {
+                directed: false,
+                extractor_reach: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -19277,6 +19341,8 @@ mod tests {
                 radius: 2.0,
             }],
             units: vec![turts_sim::economy::views::CatalogUnitAudit {
+                directed: false,
+                extractor_reach: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,

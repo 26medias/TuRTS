@@ -249,7 +249,10 @@ fn scene_with(
     enemy.health = Some(HealthDef { max: 100 });
     catalog.units.insert(enemy.id.clone(), enemy);
     let source = catalog.units.get_mut(&id("worker")).unwrap();
-    source.vision = Some(VisionDef { radius: 4.0 });
+    source.vision = Some(VisionDef {
+        radius: 4.0,
+        survey: None,
+    });
     source.health = Some(HealthDef { max: 100 });
     if armed {
         source.weapon = Some(ResolvedWeapon {
@@ -488,7 +491,10 @@ fn final_source_death_keeps_authorized_shot_handles_and_last_seen_memory() {
     let mut app = scene_with(true, |catalog, map| {
         map.placements[0].pos = p(22.0, 8.0);
         let enemy = catalog.units.get_mut(&id("other")).unwrap();
-        enemy.vision = Some(VisionDef { radius: 40.0 });
+        enemy.vision = Some(VisionDef {
+            radius: 40.0,
+            survey: None,
+        });
         enemy.weapon = Some(ResolvedWeapon {
             damage_type: None,
             bonus: vec![],
@@ -711,7 +717,10 @@ fn autonomous_extraction_waits_for_permitted_node_knowledge() {
             per_second: 20,
             interaction_range: 3.0,
         });
-        catalog.units.get_mut(&id("other")).unwrap().vision = Some(VisionDef { radius: 4.0 });
+        catalog.units.get_mut(&id("other")).unwrap().vision = Some(VisionDef {
+            radius: 4.0,
+            survey: None,
+        });
         map.placements[1].owner_slot = 0;
         map.nodes.push(turts_mod_api::NodePlacement {
             node: "cedar:grove".into(),

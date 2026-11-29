@@ -62,6 +62,8 @@ mod export_repair;
 mod export_sites;
 #[path = "export_supply.rs"]
 mod export_supply;
+#[path = "export_surveys.rs"]
+pub(crate) mod export_surveys;
 #[path = "export_utilities.rs"]
 mod export_utilities;
 
@@ -237,6 +239,7 @@ fn snapshot_projected_reusing(
         records: wire::SnapshotRecords {
             terrain: None,
             utilities: export_utilities::snapshot(view, slot),
+            surveys: export_surveys::snapshot(view, slot),
             notices: export_notices::snapshot(view, slot),
             repairs: export_repair::snapshot(&view.economy.repairs, slot),
             supply: export_supply::snapshot(view.operating.as_ref(), slot),
@@ -429,6 +432,7 @@ fn delta_projected(batch: &CommittedTick, view: &WorldView, slot: SlotId) -> wir
                 })
                 .collect(),
             utilities: export_utilities::delta(view, slot, batch.tick),
+            surveys: export_surveys::delta(view, slot, batch.tick),
             notices: export_notices::delta(view, slot, batch.tick),
             repairs,
             repairs_cleared,
@@ -882,6 +886,7 @@ fn unit_order_state(record: &turts_sim::economy::views::UnitOrderView) -> wire::
                     x: point.x,
                     y: point.y,
                 },
+                facing: None,
             },
         },
     };

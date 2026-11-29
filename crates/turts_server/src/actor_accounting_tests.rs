@@ -489,6 +489,7 @@ fn held_construction_retains_full_debt_then_tracks_a_site_after_constructor_loss
             origin: Some(origin),
             recipe: id("paid"),
             point: turts_sim::Vec2::new(10.0, 10.0),
+            facing: None,
         }],
     );
     let mut requests = BTreeMap::from([(key.clone(), tracked)]);

@@ -76,6 +76,30 @@ fn ring(
     }
 }
 
+/// An arrow on the ground: the side that an arm or a belt piece faces (API 0.2.28, G7).
+fn arrow(
+    gizmos: &mut Gizmos<OrderMarkerGizmoConfigGroup>,
+    centre: Vec2,
+    facing: turts_mod_api::Facing,
+    length: f32,
+    height: f32,
+    colour: Color,
+) {
+    let along = match facing {
+        turts_mod_api::Facing::PosX => Vec2::new(1.0, 0.0),
+        turts_mod_api::Facing::NegX => Vec2::new(-1.0, 0.0),
+        turts_mod_api::Facing::PosY => Vec2::new(0.0, 1.0),
+        turts_mod_api::Facing::NegY => Vec2::new(0.0, -1.0),
+    };
+    let across = Vec2::new(-along.y, along.x);
+    let tip = centre + along * length;
+    let point = |at: Vec2| Vec3::new(at.x, height, at.y);
+    gizmos.line(point(centre - along * length), point(tip), colour);
+    let back = tip - along * (length * 0.5);
+    gizmos.line(point(tip), point(back + across * (length * 0.4)), colour);
+    gizmos.line(point(tip), point(back - across * (length * 0.4)), colour);
+}
+
 /// Draw the ghost for this frame: the build-area rings of the own units, the gap ring and the
 /// ghost ring. A refused ghost can have diagonal stripes (`placement.stripes`) so that a player who
 /// cannot tell red from green still sees the verdict.
@@ -105,6 +129,26 @@ pub(super) fn draw(gizmos: &mut Gizmos<OrderMarkerGizmoConfigGroup>, ghost: &Gho
         style.invalid
     };
     ring(gizmos, centre, height, ghost.radius, colour, 2.0);
+    if let Some(facing) = ghost.facing {
+        arrow(gizmos, centre, facing, ghost.radius, height, colour);
+    }
+    // A belt drag: one small ring and arrow for each piece, in the verdict colour of the piece.
+    for piece in &ghost.line {
+        let colour = if piece.valid {
+            style.valid
+        } else {
+            style.invalid
+        };
+        ring(gizmos, piece.point, height, ghost.radius, colour, 1.0);
+        arrow(
+            gizmos,
+            piece.point,
+            piece.facing,
+            ghost.radius * 0.7,
+            height,
+            colour,
+        );
+    }
     if style.stripes && !ghost.valid {
         // Four chords at 45 degrees across the ring.
         let along = Vec2::splat(std::f32::consts::FRAC_1_SQRT_2);

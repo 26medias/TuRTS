@@ -47,6 +47,8 @@ pub(crate) enum RawGroup {
     Bots,
     /// The files of `exports.utilities` (API 0.2.25 row `auto_join`).
     Utilities,
+    /// The files of `exports.terrain_materials` (API 0.2.28 rows).
+    TerrainMaterials,
 }
 
 impl RawGroup {
@@ -80,6 +82,7 @@ impl RawGroup {
             Self::VisualEffects => &exports.visual_effects,
             Self::Bots => &exports.bots,
             Self::Utilities => &exports.utilities,
+            Self::TerrainMaterials => &exports.terrain_materials,
         };
         list.iter().map(String::as_str).collect()
     }

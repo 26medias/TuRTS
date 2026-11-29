@@ -83,6 +83,109 @@ impl ItemTable {
     }
 }
 
+/// The writes that join a finished belt piece to the lines beside it (API 0.2.28, G7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JoinPlan {
+    pub(crate) lines: Vec<(u32, Option<BeltLine>)>,
+    pub(crate) pieces: Vec<(u32, Option<(u32, u16)>)>,
+}
+
+/// Join a finished belt piece into the line that leads into it and the line that it leads into.
+/// A line is a chain: the piece after the last piece of a line is the cell that the last piece
+/// faces, so a piece at a new side makes a corner. A piece that faces the middle of a line, or
+/// that no line faces, starts a line of its own.
+pub(crate) fn plan_join(
+    world: &bevy_ecs::world::World,
+    piece: u32,
+    output: &turts_mod_api::ResolvedUnit,
+    owner: u8,
+    point: bevy_math::Vec2,
+    facing: turts_mod_api::Facing,
+) -> Option<JoinPlan> {
+    let definition = output.conveyor.as_ref()?;
+    let turts_mod_api::Footprint::Circle { radius } = output.footprint;
+    let pitch = radius * 2.0;
+    let conveyors = world.get_resource::<Conveyors>()?;
+    let at = |unit: u32| {
+        let entity = crate::unit_index::unit_entity(world, unit)?;
+        Some((
+            world.get::<crate::Position>(entity)?.0,
+            world.get::<crate::world::UnitFacing>(entity).map(|f| f.0),
+        ))
+    };
+    let near =
+        |a: bevy_math::Vec2, b: bevy_math::Vec2| a.distance_squared(b) <= pitch * pitch * 0.25;
+    let ahead = point + crate::boot_m3::facing_vector(facing) * pitch;
+    let mut before: Option<u32> = None;
+    let mut after: Option<u32> = None;
+    for (key, line) in &conveyors.lines {
+        if line.def != output.id || line.owner != owner {
+            continue;
+        }
+        if before.is_none()
+            && let Some((tail_at, Some(tail_facing))) = line.pieces.last().and_then(|id| at(*id))
+            && near(
+                tail_at + crate::boot_m3::facing_vector(tail_facing) * pitch,
+                point,
+            )
+        {
+            before = Some(*key);
+        }
+        if after.is_none()
+            && let Some((head_at, _)) = line.pieces.first().and_then(|id| at(*id))
+            && near(head_at, ahead)
+        {
+            after = Some(*key);
+        }
+    }
+    if before == after {
+        after = None;
+    }
+    let spp = usize::from(definition.slots_per_piece);
+    let mut pieces = Vec::new();
+    let mut slots = Vec::new();
+    let mut carry = RateCarry::default();
+    if let Some(line) = before.and_then(|key| conveyors.lines.get(&key)) {
+        pieces.clone_from(&line.pieces);
+        slots.clone_from(&line.slots);
+        carry = line.carry;
+    }
+    pieces.push(piece);
+    slots.resize(slots.len() + spp, 0);
+    if let Some(line) = after.and_then(|key| conveyors.lines.get(&key)) {
+        pieces.extend(line.pieces.iter().copied());
+        slots.extend(line.slots.iter().copied());
+        if before.is_none() {
+            carry = line.carry;
+        }
+    }
+    let key = before.unwrap_or(piece);
+    let mut index_rows = Vec::with_capacity(pieces.len());
+    for (index, id) in pieces.iter().enumerate() {
+        index_rows.push((*id, Some((key, u16::try_from(index).ok()?))));
+    }
+    let mut lines = Vec::new();
+    if let Some(key) = after {
+        lines.push((key, None));
+    }
+    lines.push((
+        key,
+        Some(BeltLine {
+            def: output.id.clone(),
+            owner,
+            pieces,
+            slots,
+            slots_per_piece: definition.slots_per_piece,
+            slots_per_second: definition.slots_per_second,
+            carry,
+        }),
+    ));
+    Some(JoinPlan {
+        lines,
+        pieces: index_rows,
+    })
+}
+
 /// Install the Transport phase system.
 pub(crate) fn install(app: &mut App) {
     app.add_systems(
