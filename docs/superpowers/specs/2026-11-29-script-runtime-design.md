@@ -1,6 +1,6 @@
 # Mod script runtime: design
 
-Date: 2026-11-29. Status: revision 2, amended after gate 1 (section 14 is binding and overrides the text above it where they differ). Track: Foundation (mod API contract, server authority).
+Date: 2026-11-29. Status: revision 3, gate 1 passed with one recheck of the repairs (section 14 is binding and overrides the text above it where they differ). Track: Foundation (mod API contract, server authority).
 Source of the goal: CEO, 2026-11-28 and 2026-11-29 ("a moddable play so new games can be created"; "complete the
 game engine"). Spec sections: 5.1 layer 3, 5.2, 5.4, D15, D34. Language: Rune 0.14.2, selected by measurement
 (`docs/reports/2026-11-16-scripting-selection.md`). Facts about the engine in this document were traced on
@@ -372,3 +372,31 @@ step and CLAUDE.md exclude it. A new fixture has a client-to-`turts_script` edge
 | A18 (new) | A script order on a target hidden from the owner is refused with the fog reason |
 | A19 (new) | Spawn and remove of one unit in one call: the remove is refused, and the audit stays equal |
 | A20 (new) | A fault restores the state: a script that adds 1 and then loops has the same state after three faults |
+
+### 14.11 Corrections from the recheck of the repairs
+
+The simulation reviewer checked section 14 one time (PASS_WITH_FINDINGS). These lines repair its findings.
+
+- **14.6, wording.** Bots read the completed world of the tick before (`bots/mod.rs:462`). They do not see a
+  script operation of the same tick in their observation; only the live validation of their commands sees it.
+  The sentence "Bots therefore see the result" is withdrawn.
+- **14.6, a missing edge.** Nothing orders `dispatch_staged` against `command_script::apply_script` today
+  (`actors.rs:137-139`, `command_script.rs:50-53`). The change adds that edge explicitly: `dispatch_staged`
+  before `apply_script`. Test A15 installs all of these systems in one app (the script step, `GameOps`, `drive`,
+  replay `prepare`, `admit_player_commands`, `dispatch_staged`, `apply_script`); a test on a subset does not
+  count.
+- **Spawn model.** The model for an in-match spawn is `production::prepare_output` (`production.rs:1046-1232`),
+  not the boot check `map::check_overlap` (`map.rs:190`).
+- **A19** is a Rust test in `turts_sim` on the refusal at `transaction_m3.rs:512-519`. A script cannot name a
+  unit that it spawned in the same call.
+- **A5, scope.** The rule "each balance change has an event" applies to changes made in the `GameOps` set. Paid
+  work is coalesced on purpose (`economy/events.rs:45`). The full audit suite runs when the rule is added.
+- **End rule.**
+  - A participant is a slot that a human or a computer claimed at the start. An empty seat needs no outcome.
+  - `Scripted(defeat: [])`, with an empty list, has no built-in defeat and no built-in end: the "one team left"
+    end does not run (it would end a one-team match at tick 1). Only the script, or a fault, ends that match.
+  - With a non-empty list, the built-in end ("one team left") applies as for `LastTeamStanding`, and it can end
+    a match that the script did not end. A script that wants to continue past it uses an empty list.
+- **A8** also varies the join time of a human slot in a recorded run, because `slots()` reads the claim state.
+- **`Command` origin.** `Command` has no origin field today; every constructor changes. This is expected work
+  of step 3.
