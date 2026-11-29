@@ -582,7 +582,9 @@ pub(super) fn spawn_widget(
                                 .get_resource::<assets::WidgetAssets>()
                                 .and_then(|assets| assets.font(&qualify(interface_package, font)))
                         })
-                        .unwrap_or_else(|| tooltip::style_font(world, tooltip_style, interface_package));
+                        .unwrap_or_else(|| {
+                            tooltip::style_font(world, tooltip_style, interface_package)
+                        });
                     let size = button_size.value().map_or(14.0, f32::from);
                     world.entity_mut(id).insert((
                         Text::new(text),

@@ -859,7 +859,7 @@ The `world` block of `interface/hud.ron` also styles what the engine draws on th
   `width` and `height` are in pixels. The bar stands one step above the health bar. With no `progress_bar`, no bar shows. A site of another slot
   never shows a bar: the server sends the progress of the own slot only.
 - `cargo_bar: Some((width: 30, height: 4, background: "#000000", fill: "#f2d27a"))` (API 0.2.4): a bar over each own unit that has a `gatherer`
-  and an `inventory`, while it carries something. Full is `inventory.capacity`. The bar stands one step below the health bar. With no `cargo_bar`,
+  and an `inventory`, while it carries something. Full is `inventory.capacity`. The bar stands one step above the health bar. With no `cargo_bar`,
   no bar shows.
 
 ### Unit name labels

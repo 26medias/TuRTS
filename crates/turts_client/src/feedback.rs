@@ -1237,7 +1237,8 @@ fn apply_state_updates(
     for update in updates {
         for row in rows.iter_mut().filter(|row| {
             row.get("id").and_then(serde_json::Value::as_str) == Some(&update.rule_id)
-                && row.get("unit").and_then(serde_json::Value::as_u64) == Some(u64::from(update.unit))
+                && row.get("unit").and_then(serde_json::Value::as_u64)
+                    == Some(u64::from(update.unit))
                 && row.get("ended").is_none()
         }) {
             if update.held {
@@ -1729,10 +1730,20 @@ mod alert_kind_tests {
     fn the_unit_placeholder_is_the_name_of_the_unit() {
         let mut event = rule(AlertTrigger::GathererIdle(0.0), AlertKind::Event);
         event.text = "{unit} is idle".into();
-        let events = run(&idle_replica(true), &event, &mut FeedbackRuntime::default(), 10.0);
+        let events = run(
+            &idle_replica(true),
+            &event,
+            &mut FeedbackRuntime::default(),
+            10.0,
+        );
         assert_eq!(events[0].text, "Villager is idle");
         event.text = "no placeholder".into();
-        let events = run(&idle_replica(true), &event, &mut FeedbackRuntime::default(), 10.0);
+        let events = run(
+            &idle_replica(true),
+            &event,
+            &mut FeedbackRuntime::default(),
+            10.0,
+        );
         assert_eq!(events[0].text, "no placeholder");
     }
 

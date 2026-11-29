@@ -314,8 +314,7 @@ fn prepare_assets(
                 .as_deref()
                 .unwrap_or_default(),
         );
-        assets.bar_materials =
-            bars::BarMaterials::create(&assets.bar_styles, &mut ring_materials);
+        assets.bar_materials = bars::BarMaterials::create(&assets.bar_styles, &mut ring_materials);
         create_shared_meshes(&mut assets, &mut meshes);
         assets.ring_overlay_materials = ring_overlay_materials;
         assets.neutral_ring_overlays = neutral_ring_overlays;

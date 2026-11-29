@@ -1335,7 +1335,8 @@ mod tests {
         let barracks_id = ContentId::parse("test:barracks").unwrap();
         let rally_id = ContentId::parse("test:rally").unwrap();
         let mut content = ClientContent::default();
-        let mut barracks = resolved_gatherer(barracks_id.clone(), ContentId::parse("test:ore").unwrap());
+        let mut barracks =
+            resolved_gatherer(barracks_id.clone(), ContentId::parse("test:ore").unwrap());
         barracks.gatherer = None;
         barracks.producer = Some(turts_mod_api::ResolvedProducer {
             recipes: Vec::new(),
@@ -1389,9 +1390,21 @@ mod tests {
     fn the_placement_ghost_chooses_the_place_or_the_forbidden_cursor() {
         assert_eq!(placement_context(Some(true), true), Some("place"));
         assert_eq!(placement_context(Some(false), true), Some("forbidden"));
-        assert_eq!(placement_context(None, true), None, "no ghost: the other rules");
-        assert_eq!(placement_context(Some(true), false), None, "no place cursor");
-        assert_eq!(placement_context(Some(false), false), None, "no place cursor");
+        assert_eq!(
+            placement_context(None, true),
+            None,
+            "no ghost: the other rules"
+        );
+        assert_eq!(
+            placement_context(Some(true), false),
+            None,
+            "no place cursor"
+        );
+        assert_eq!(
+            placement_context(Some(false), false),
+            None,
+            "no place cursor"
+        );
     }
 
     /// The same, through `update_cursor`: the context that the feed reports.

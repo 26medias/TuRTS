@@ -593,11 +593,7 @@ raw_case!(
     HUD,
     "cursors.place",
     &[
-        (
-            HUD,
-            "    cursors: {},",
-            r#"    cursors: {"place": "cur"},"#
-        ),
+        (HUD, "    cursors: {},", r#"    cursors: {"place": "cur"},"#),
         (
             ASSETS,
             "cursors: [])",
@@ -631,11 +627,7 @@ raw_case!(
     HUD,
     "cursors.rally",
     &[
-        (
-            HUD,
-            "    cursors: {},",
-            r#"    cursors: {"rally": "cur"},"#
-        ),
+        (HUD, "    cursors: {},", r#"    cursors: {"rally": "cur"},"#),
         (
             ASSETS,
             "cursors: [])",
@@ -670,7 +662,11 @@ raw_case!(
     "",
     HUD,
     "world.progress_bar",
-    &[(HUD, WORLD_END, r##"health: "#00ff00"), progress_bar: None),"##)]
+    &[(
+        HUD,
+        WORLD_END,
+        r##"health: "#00ff00"), progress_bar: None),"##
+    )]
 );
 raw_case!(
     h11_world_cargo_bar,

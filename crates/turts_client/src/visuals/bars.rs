@@ -7,7 +7,9 @@
 //! of a building under construction over the building; StarCraft II and Warcraft III show the
 //! progress of the selected producer; Age of Empires II shows what a villager carries.
 
-use super::materials::{RingOverlayMaterial, create_marker_overlay_material, world_units_for_pixels};
+use super::materials::{
+    RingOverlayMaterial, create_marker_overlay_material, world_units_for_pixels,
+};
 use super::*;
 use crate::replica::Replica;
 use turts_mod_api::ContentCatalog;
@@ -117,7 +119,12 @@ pub(super) fn collect(
     styles: &BarStyles,
 ) -> Vec<DesiredBar> {
     let mut bars = Vec::new();
-    let own = |id: &u32| replica.units.get(id).is_some_and(|unit| unit.owner_slot == slot);
+    let own = |id: &u32| {
+        replica
+            .units
+            .get(id)
+            .is_some_and(|unit| unit.owner_slot == slot)
+    };
     if styles.progress.is_some() {
         for site in replica.sites().filter(own) {
             let Some(record) = replica.site_progress(site) else {
@@ -327,7 +334,10 @@ pub(super) fn draw_world_bars(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{content::ClientContent, replica::{ReplicaContext, SnapshotOutcome}};
+    use crate::{
+        content::ClientContent,
+        replica::{ReplicaContext, SnapshotOutcome},
+    };
     use std::path::PathBuf;
     use turts_mod_runtime::{archive::PackageArchive, pack::pack_dir};
     use turts_net_protocol::{
@@ -382,7 +392,10 @@ mod tests {
             content_id: format!("base:{content}"),
             owner_slot: SlotId(slot),
             facing: None,
-            pos: Pos { x: id as f32, y: 8.0 },
+            pos: Pos {
+                x: id as f32,
+                y: 8.0,
+            },
             site,
         }
     }
@@ -441,13 +454,11 @@ mod tests {
             },
             ..Default::default()
         };
-        snapshot.records.sites = vec![
-            SiteProgress {
-                production: "base:build_command_center".into(),
-                unit: UnitId(SITE),
-                progress: rate(25, 100),
-            },
-        ];
+        snapshot.records.sites = vec![SiteProgress {
+            production: "base:build_command_center".into(),
+            unit: UnitId(SITE),
+            progress: rate(25, 100),
+        }];
         snapshot.records.jobs = vec![JobProgress {
             producer: UnitId(BARRACKS),
             job: JobId(7),
@@ -536,7 +547,13 @@ mod tests {
     fn no_style_gives_no_bar() {
         let (replica, content) = own_replica(JobStage::Running);
         let selected = HashSet::from([BARRACKS]);
-        let none = collect(&replica, &content.catalog, &selected, 0, &BarStyles::default());
+        let none = collect(
+            &replica,
+            &content.catalog,
+            &selected,
+            0,
+            &BarStyles::default(),
+        );
         assert!(none.is_empty());
         let cargo_only = BarStyles {
             progress: None,

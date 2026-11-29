@@ -155,7 +155,11 @@ mod tests {
         assert_eq!(segments[0].0.z, -0.07, "the lines lie side by side");
         assert_eq!(segments[2].0.z, 0.07);
         style.width = 40.0;
-        assert_eq!(rally_segments(from, foot, &style).len(), 4 + 3, "at most 4 lines");
+        assert_eq!(
+            rally_segments(from, foot, &style).len(),
+            4 + 3,
+            "at most 4 lines"
+        );
         // The flag stands on the foot.
         assert_eq!(segments[3], (foot, foot + Vec3::Y * 1.2));
     }

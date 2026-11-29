@@ -103,7 +103,14 @@ pub(super) fn draw_unit_labels(
     assets: Res<VisualAssets>,
     widget_assets: Option<Res<crate::widgets::assets::WidgetAssets>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    mut existing: Query<(Entity, &WorldLabel, &mut Node, &mut Text, &mut TextFont, &mut TextColor)>,
+    mut existing: Query<(
+        Entity,
+        &WorldLabel,
+        &mut Node,
+        &mut Text,
+        &mut TextFont,
+        &mut TextColor,
+    )>,
 ) {
     let (Some(replica), Some(content), Some(welcome), Some((camera, camera_transform)), Some(look)) = (
         state.replica.as_ref(),
@@ -130,8 +137,9 @@ pub(super) fn draw_unit_labels(
                 .ok()
                 .and_then(|id| content.catalog.units.get(&id))
                 .map(|definition| definition.name.clone())?;
-            let height = crate::terrain::render::live_height(replica.terrain.as_ref(), shown.unit_id)
-                .unwrap_or(0.0);
+            let height =
+                crate::terrain::render::live_height(replica.terrain.as_ref(), shown.unit_id)
+                    .unwrap_or(0.0);
             let screen = camera
                 .world_to_viewport(
                     camera_transform,
@@ -252,10 +260,22 @@ mod tests {
             candidate(5, true, true, -5.0, 300.0),
             candidate(6, true, true, 500.0, 601.0),
         ];
-        assert_eq!(units(&choose(&all, &look(LabelShow::Always, false), VIEW, 99)), [1, 2, 3, 4]);
-        assert_eq!(units(&choose(&all, &look(LabelShow::Always, true), VIEW, 99)), [1, 3]);
-        assert_eq!(units(&choose(&all, &look(LabelShow::Selected, false), VIEW, 99)), [3, 4]);
-        assert_eq!(units(&choose(&all, &look(LabelShow::Selected, true), VIEW, 99)), [3]);
+        assert_eq!(
+            units(&choose(&all, &look(LabelShow::Always, false), VIEW, 99)),
+            [1, 2, 3, 4]
+        );
+        assert_eq!(
+            units(&choose(&all, &look(LabelShow::Always, true), VIEW, 99)),
+            [1, 3]
+        );
+        assert_eq!(
+            units(&choose(&all, &look(LabelShow::Selected, false), VIEW, 99)),
+            [3, 4]
+        );
+        assert_eq!(
+            units(&choose(&all, &look(LabelShow::Selected, true), VIEW, 99)),
+            [3]
+        );
     }
 
     /// Red when the cap is ignored or when it keeps the far units and drops the near ones.
@@ -267,7 +287,11 @@ mod tests {
         let chosen = choose(&all, &look(LabelShow::Always, false), VIEW, MAX_LABELS);
         assert_eq!(chosen.len(), MAX_LABELS);
         // The units 60 to 140 stand at x = 300 to 700, the nearest to the centre x = 500.
-        assert!(chosen.iter().all(|candidate| (60..=140).contains(&candidate.unit)));
+        assert!(
+            chosen
+                .iter()
+                .all(|candidate| (60..=140).contains(&candidate.unit))
+        );
         assert_eq!(chosen[0].unit, 100);
     }
 
@@ -290,6 +314,10 @@ mod tests {
         assert_eq!(LabelLook::from_world(None, "pkg"), None);
         let mut off = world;
         off.unit_labels = None;
-        assert_eq!(LabelLook::from_world(Some(&off), "pkg"), None, "None: no labels");
+        assert_eq!(
+            LabelLook::from_world(Some(&off), "pkg"),
+            None,
+            "None: no labels"
+        );
     }
 }
