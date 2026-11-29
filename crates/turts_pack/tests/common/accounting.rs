@@ -1951,7 +1951,7 @@ impl AccountingOracle {
                          next_receiver: Option<u32>,
                          stage_ref: &mut turts_sim::GatherStage,
                          receiver_ref: &mut Option<u32>,
-                         carry_ref: &mut u16,
+                         carry_ref: &mut u32,
                          target_ref: &mut Option<turts_mod_api::WorldPos>| {
             let changed = *stage_ref != stage;
             if changed {
@@ -2172,7 +2172,7 @@ impl AccountingOracle {
                        deposit: Option<u32>,
                        stage: turts_sim::GatherStage,
                        receiver: Option<u32>,
-                       carry: u16,
+                       carry: u32,
                        target: Option<turts_mod_api::WorldPos>| {
             let raw = state
                 .raw_orders
@@ -2373,10 +2373,17 @@ impl AccountingOracle {
                             &mut target,
                         );
                     } else if s.next_event_ordinal.is_some() {
-                        let num = u128::from(g.gather_per_second) + u128::from(carry);
-                        let budget =
-                            u64::try_from(num / hz).map_err(|_| "gather budget overflow")?;
-                        carry = u16::try_from(num % hz).map_err(|_| "gather carry overflow")?;
+                        // The oracle models the rate on its own: a whole rate over `hz`, or a rate
+                        // in thousandths over `1000 * hz` (API 0.2.20).
+                        let (rate, scale) = match g.gather_per_second_milli {
+                            Some(milli) => (milli, 1000),
+                            None => (g.gather_per_second, 1),
+                        };
+                        let num = u128::from(rate) + u128::from(carry);
+                        let budget = u64::try_from(num / (hz * scale))
+                            .map_err(|_| "gather budget overflow")?;
+                        carry = u32::try_from(num % (hz * scale))
+                            .map_err(|_| "gather carry overflow")?;
                         let amount = budget.min(n.remaining).min(headroom);
                         if amount > 0 {
                             let nmut = s.nodes.iter_mut().find(|x| x.id == n.id).unwrap();
@@ -2564,7 +2571,7 @@ impl AccountingOracle {
                             let num = u128::from(g.unload_per_second) + u128::from(carry);
                             let budget =
                                 u64::try_from(num / hz).map_err(|_| "unload budget overflow")?;
-                            carry = u16::try_from(num % hz).map_err(|_| "unload carry overflow")?;
+                            carry = u32::try_from(num % hz).map_err(|_| "unload carry overflow")?;
                             if budget > 0 {
                                 let amount = budget
                                     .min(

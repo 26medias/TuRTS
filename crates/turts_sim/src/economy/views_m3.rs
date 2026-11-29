@@ -44,7 +44,7 @@ pub struct RawBeltAudit {
     pub owner_slot: u8,
     pub slots_per_piece: u8,
     pub slots_per_second: u64,
-    pub rate_carry: u16,
+    pub rate_carry: u32,
     pub raw_slots: Vec<RawBeltSlotAudit>,
     pub pieces: Vec<RawBeltPieceAudit>,
 }
@@ -82,7 +82,7 @@ pub struct RawExtractorAudit {
     pub unit: u32,
     pub enabled: bool,
     pub node: Option<u32>,
-    pub rate_carry: u16,
+    pub rate_carry: u32,
     pub status: RawExtractorStatusAudit,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

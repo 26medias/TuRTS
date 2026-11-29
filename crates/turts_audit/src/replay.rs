@@ -11098,6 +11098,7 @@ mod tests {
                     gatherer: Some(ResolvedGatherer {
                         items: vec![item.clone()],
                         gather_per_second: 20,
+                        gather_per_second_milli: None,
                         unload_per_second: 20,
                         interaction_range: 1.0,
                     }),
@@ -13284,6 +13285,7 @@ mod tests {
                 gatherer: Some(CatalogGathererAudit {
                     items: vec![item.clone()],
                     gather_per_second: 1,
+                    gather_per_second_milli: None,
                     unload_per_second: 1,
                     interaction_range: 1.0,
                 }),
@@ -18276,7 +18278,7 @@ mod tests {
         );
         let result = capture_order_records(&mut app, &mut records, disable_again);
         assert_eq!(result.units.accepted, vec![1]);
-        fn set_carry(state: &mut AuditState, carry: u16) {
+        fn set_carry(state: &mut AuditState, carry: u32) {
             state
                 .raw_extractors
                 .iter_mut()
@@ -18803,6 +18805,7 @@ mod tests {
                 gatherer: Some(turts_sim::economy::views::CatalogGathererAudit {
                     items: vec![item],
                     gather_per_second: 1,
+                    gather_per_second_milli: None,
                     unload_per_second: 1,
                     interaction_range: 1.0,
                 }),

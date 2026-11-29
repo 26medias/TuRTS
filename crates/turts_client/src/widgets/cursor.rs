@@ -1278,6 +1278,7 @@ mod tests {
             gatherer: Some(turts_mod_api::ResolvedGatherer {
                 items: vec![item],
                 gather_per_second: 1,
+                gather_per_second_milli: None,
                 unload_per_second: 1,
                 interaction_range: 1.0,
             }),

@@ -357,6 +357,24 @@ A unit with no `health` cannot be killed. A key unit of the win rule needs `heal
 )
 ```
 
+**A gather rate that is not whole (API 0.2.20).** `gatherer.gather_per_second` takes whole items each second. For a finer rate write
+`gather_per_second_milli` instead: thousandths of an item each second, so `1500` is 1.5 items each second and `333` is a third. Write one
+of the two fields, not both:
+
+```ron
+gatherer: Some((items: ["template:wood"], gather_per_second_milli: Some(1500), unload_per_second: 10, interaction_range: 0.8)),
+```
+
+The server pays the rate tick by tick and keeps the exact remainder, so no income is lost or invented: after any number of ticks the
+total is the rate times the time, rounded down once (a unit that gathers for 10,000 ticks at 20 ticks a second with `1500` takes
+exactly 750 items). The engine
+keeps the remainder only while the unit gathers; a trip to the drop-off starts the count again, as it does for a whole rate. The
+field needs `engine_api: "^0.2.20"`. `unload_per_second` stays whole. Messages:
+
+    template/units/worker.ron: gatherer.gather_per_second_milli: write `gather_per_second` or `gather_per_second_milli`, not both
+    template/units/worker.ron: gatherer.gather_per_second_milli: must be positive
+    template/manifest.ron: engine_api: `gatherer.gather_per_second_milli` needs engine api 0.2.20; `^0.2.19` admits 0.2.19
+
 **A building that shoots and trains (API 0.2.20).** A unit can have `producer` and `weapon` together: a Town Center or a
 fortress with a bow that also trains units. The two do not share state. The weapon keeps its own cooldown and ammo; the
 producer keeps its queue; one does not stop the other. The unit also keeps `constructor` beside them. The rule "at most one

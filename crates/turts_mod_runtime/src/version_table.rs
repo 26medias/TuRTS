@@ -192,6 +192,13 @@ fn target_surface(_: &Manifest, content: &ParsedMcContent) -> bool {
         })
     })
 }
+fn gather_milli(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.units.iter().any(|(_, unit)| {
+        unit.gatherer
+            .as_ref()
+            .is_some_and(|gatherer| gatherer.gather_per_second_milli.is_some())
+    })
+}
 fn armour_modifier(_: &Manifest, content: &ParsedMcContent) -> bool {
     content.technologies.iter().any(|(_, technology)| {
         technology
@@ -239,6 +246,11 @@ const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
 pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     // COMBO row of 0.2.20: a unit with `producer` and `weapon`.
     variant_0_2_20("weapon beside producer"),
+    VersionTableRow {
+        name: "gatherer.gather_per_second_milli",
+        detect: Detect::Parsed(gather_milli),
+        since_api: "0.2.20",
+    },
     raw(
         "exports.scripts",
         "0.2.19",

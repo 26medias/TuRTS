@@ -42,6 +42,7 @@ fn valid_worker() -> SourceDef<UnitDef> {
             gatherer: Some(GathererDef {
                 items: vec!["cedar:wood".into()],
                 gather_per_second: 1,
+                gather_per_second_milli: None,
                 unload_per_second: 1,
                 interaction_range: 0.0,
             }),
@@ -464,6 +465,7 @@ fn capability_and_recipe_matrix() {
     worker.value.gatherer = Some(GathererDef {
         items: vec![],
         gather_per_second: 1,
+        gather_per_second_milli: None,
         unload_per_second: 1,
         interaction_range: f32::NAN,
     });

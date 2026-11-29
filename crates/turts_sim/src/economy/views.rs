@@ -273,7 +273,7 @@ pub struct RawOrderAudit {
     pub deposit: Option<NodeId>,
     pub receiver: Option<u32>,
     pub stage: super::gather::GatherStage,
-    pub rate_carry: u16,
+    pub rate_carry: u32,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RawReservationAudit {
@@ -409,6 +409,9 @@ pub struct CatalogUnitAudit {
 pub struct CatalogGathererAudit {
     pub items: Vec<ContentId>,
     pub gather_per_second: u64,
+    /// API 0.2.20: the fractional rate, in thousandths of an item each second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gather_per_second_milli: Option<u64>,
     pub unload_per_second: u64,
     pub interaction_range: f32,
 }
@@ -1458,6 +1461,7 @@ pub fn audit_state(world: &mut World) -> AuditState {
                         gatherer: d.gatherer.as_ref().map(|g| CatalogGathererAudit {
                             items: g.items.clone(),
                             gather_per_second: g.gather_per_second,
+                            gather_per_second_milli: g.gather_per_second_milli,
                             unload_per_second: g.unload_per_second,
                             interaction_range: g.interaction_range,
                         }),

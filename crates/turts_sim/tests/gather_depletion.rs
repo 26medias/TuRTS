@@ -121,6 +121,7 @@ fn catalog() -> ContentCatalog {
     worker.gatherer = Some(ResolvedGatherer {
         items: vec![ore.clone()],
         gather_per_second: 20,
+        gather_per_second_milli: None,
         unload_per_second: 20,
         interaction_range: 0.5,
     });
