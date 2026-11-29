@@ -1,0 +1,21 @@
+# Economy showcase (API 0.2.25)
+
+The smallest match that shows the economy mechanisms of the engine. It is made from `mods/template`. The units are plain shapes; no art file.
+Each mechanism is a capability of the engine; this package only writes data. See "Economy mechanisms (API 0.2.25)" in
+[docs/modding/guide.md](../../docs/modding/guide.md).
+
+Pack it from a scratch copy (the packer writes `DIR.tar` next to `DIR`):
+
+    S=$(mktemp -d); cp -a mods/showcase_economy "$S/showcase_economy"; turts-pack "$S/showcase_economy"
+
+Watch two bots (see section 9 of the guide): copy the package, change `start_when: HumanPresent` to `MatchRunning` in `bots/opponent.ron`, pack, and run
+`turts_server server.ron --bot 0,showcase_economy:opponent,1 --bot 1,showcase_economy:opponent,2 --max-speed --exit-at-match-end --stats stats.json`.
+
+## What to look at
+
+| Gap | Where | What you see |
+| --- | --- | --- |
+| G3 hard limit | `units/hq.ron`, `units/barracks.ron` (`producer.when_short`: `BlockStart`), `resources/food.ron` | The Headquarters provides 4 Food, each Worker and Fighter uses 1. The 4th unit does not start: the job list shows `Not enough: Food` until a Farm (`units/farm.ron`, provides 4) is finished. |
+| G11 requires | `production/train_fighter.ron` (`requires: ["showcase_economy:armory"]`) | The Barracks button `Train Fighter` is disabled with the tooltip `Needs: Armory`. The server refuses the order (`prerequisites_missing`). Build an Armory with the Headquarters; the button turns on. |
+
+The computer player (`bots/opponent.ron`) builds an Armory and Farms, then trains Fighters.

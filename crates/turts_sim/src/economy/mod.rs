@@ -14,6 +14,7 @@ pub(crate) mod payment;
 pub mod power;
 pub mod production;
 pub mod repair;
+pub(crate) mod requires;
 pub mod research;
 pub mod transaction;
 pub mod views;

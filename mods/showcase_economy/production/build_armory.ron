@@ -1,0 +1,6 @@
+(
+    id: "build_armory", name: "Armory", output_unit: "showcase_economy:armory", duration_ms: 3000,
+    costs: [(resource: "showcase_economy:credits", amount: 60, source: SlotBalance)],
+    payment: ChargeOnQueue,
+    cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)),
+)

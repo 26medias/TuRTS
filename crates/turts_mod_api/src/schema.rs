@@ -808,6 +808,11 @@ pub struct ProductionDef {
     /// API 0.2.4, row O10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<CardCell>,
+    /// API 0.2.25, G11: units or technologies that the owner needs before this recipe can be
+    /// queued (a producer) or placed (a constructor). A unit counts while the owner has a
+    /// finished one alive; a technology counts when the owner has researched it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<ContentRef>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

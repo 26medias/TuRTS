@@ -3249,6 +3249,7 @@ fn immediate_produce_returns_the_first_job_in_unit_id_order() {
     catalog.production.insert(
         recipe.clone(),
         turts_mod_api::ResolvedProduction {
+            requires: Vec::new(),
             id: recipe.clone(),
             name: "Recipe".into(),
             output_unit: producer.clone(),

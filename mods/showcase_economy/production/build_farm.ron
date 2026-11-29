@@ -1,0 +1,6 @@
+(
+    id: "build_farm", name: "Farm", output_unit: "showcase_economy:farm", duration_ms: 3000,
+    costs: [(resource: "showcase_economy:credits", amount: 40, source: SlotBalance)],
+    payment: ChargeOnQueue,
+    cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)),
+)

@@ -314,6 +314,13 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     variant_0_2_24("StatField::Spent"),
     // API 0.2.25 (lane E economy): G3 a producer that does not start a job while short.
     variant_0_2_25("ShortEffect::BlockStart"),
+    // G11: a recipe that needs a unit or a technology.
+    raw(
+        "production.requires",
+        "0.2.25",
+        RawGroup::Production,
+        &["requires"],
+    ),
     raw(
         "exports.utilities",
         "0.2.18",

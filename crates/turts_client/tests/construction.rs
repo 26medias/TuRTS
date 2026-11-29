@@ -100,6 +100,7 @@ fn fixture(policy: PaymentPolicy, mutate: impl FnOnce(&mut ContentCatalog, &mut 
         },
     };
     let recipe = |id: &str, output: &str, amount| ResolvedProduction {
+        requires: Vec::new(),
         id: cid(id),
         name: id.into(),
         output_unit: cid(output),

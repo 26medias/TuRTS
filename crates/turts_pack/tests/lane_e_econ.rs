@@ -7,7 +7,7 @@ use bevy_app::App;
 use turts_mod_api::*;
 use turts_mod_runtime::{archive::PackageArchive, pack::pack_dir};
 use turts_sim::{
-    Command, CommandKind, SlotId, Vec2,
+    Command, CommandKind, RejectReason, SlotId, Vec2,
     economy::{
         construction, production,
         views::{AuditState, WorldView},
@@ -78,6 +78,7 @@ fn bare(base: &ResolvedUnit, local: &str, mobile: bool) -> ResolvedUnit {
 }
 fn recipe(local: &str, output: &str, ticks: u64, cost: u64) -> ResolvedProduction {
     ResolvedProduction {
+        requires: Vec::new(),
         id: cid(local),
         name: local.into(),
         output_unit: cid(output),
@@ -468,4 +469,79 @@ fn an_output_that_uses_no_supply_is_never_blocked() {
         head_state(&app, factory),
         Some(turts_sim::economy::events::RecordStateRow::SupplyBlocked(_))
     ));
+}
+
+fn requires_fixture() -> Fixture {
+    let mut fixture = Fixture::new();
+    for name in ["train", "build_factory"] {
+        fixture
+            .catalog
+            .production
+            .get_mut(&cid(name))
+            .unwrap()
+            .requires = vec![cid("relay")];
+    }
+    fixture.ticks("build_relay", 3);
+    fixture
+}
+
+/// G11. A recipe that `requires` a building is refused until the owner has a finished one,
+/// for a producer (queue) and for a constructor (place), and is refused again when it dies.
+/// Red when the check is missing: the first `queue_production` succeeds.
+#[test]
+fn a_recipe_that_requires_a_building_is_refused_until_the_owner_has_it() {
+    let mut app = requires_fixture().app();
+    let factory = unit_id(&app, "factory");
+    let builder = unit_id(&app, "builder");
+    let refused = |app: &mut App| {
+        production::queue_production(app.world_mut(), SlotId(0), factory, cid("train"))
+    };
+    assert_eq!(refused(&mut app), Err(RejectReason::PrerequisitesMissing));
+    assert_eq!(
+        construction::construct(
+            app.world_mut(),
+            SlotId(0),
+            builder,
+            cid("build_factory"),
+            Vec2::new(30.0, 30.0)
+        ),
+        Err(RejectReason::PrerequisitesMissing)
+    );
+    // A site is not a finished building.
+    let site = build(&mut app, builder, "build_relay", 30.0, 8.0);
+    assert_eq!(refused(&mut app), Err(RejectReason::PrerequisitesMissing));
+    run(&mut app, 20);
+    assert!(
+        !view(&app).construction.sites.contains_key(&site),
+        "the relay is done"
+    );
+    assert!(refused(&mut app).is_ok(), "a finished relay is enough");
+    assert!(
+        construction::construct(
+            app.world_mut(),
+            SlotId(0),
+            builder,
+            cid("build_factory"),
+            Vec2::new(30.0, 30.0)
+        )
+        .is_ok()
+    );
+    remove(&mut app, site);
+    run(&mut app, 2);
+    assert_eq!(refused(&mut app), Err(RejectReason::PrerequisitesMissing));
+}
+
+/// G11. The requirement is owner by owner: a relay of another slot does not count.
+#[test]
+fn a_required_building_of_another_slot_does_not_count() {
+    let mut fixture = requires_fixture();
+    let mut foreign = placement("relay", 30.0, 40.0);
+    foreign.owner_slot = 1;
+    fixture.map.placements.push(foreign);
+    let mut app = fixture.app();
+    let factory = unit_id(&app, "factory");
+    assert_eq!(
+        production::queue_production(app.world_mut(), SlotId(0), factory, cid("train")),
+        Err(RejectReason::PrerequisitesMissing)
+    );
 }

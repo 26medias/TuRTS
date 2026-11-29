@@ -246,6 +246,10 @@ pub fn queue_production(
     if !producer_def.recipes.contains(&recipe_id) {
         return Err(RejectReason::RecipeNotEnabled);
     }
+    // G11: the owner needs a unit or a technology that the recipe names.
+    if super::requires::missing(world, slot.0, recipe).is_some() {
+        return Err(RejectReason::PrerequisitesMissing);
+    }
     let duration_ticks = world
         .get_resource::<ProductionDurations>()
         .and_then(|durations| durations.0.get(&recipe_id))
@@ -1833,6 +1837,7 @@ mod m3_disabled_legacy_producer_tests {
         catalog.production.insert(
             recipe_id.clone(),
             ResolvedProduction {
+                requires: Vec::new(),
                 id: recipe_id.clone(),
                 name: "Product".into(),
                 output_unit: product_content,

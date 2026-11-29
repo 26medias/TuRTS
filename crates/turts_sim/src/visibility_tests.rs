@@ -567,6 +567,7 @@ fn an_unfinished_site_contributes_sight_only_after_actual_completion() {
         catalog.production.insert(
             id("build_watch"),
             ResolvedProduction {
+                requires: Vec::new(),
                 id: id("build_watch"),
                 name: "Watch".into(),
                 output_unit: id("watch"),

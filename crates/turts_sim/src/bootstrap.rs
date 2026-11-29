@@ -1159,6 +1159,7 @@ mod operating_tests {
         catalog.production.insert(
             recipe.clone(),
             turts_mod_api::ResolvedProduction {
+                requires: Vec::new(),
                 id: recipe,
                 name: "Slow".into(),
                 output_unit: cid("operating:provider"),

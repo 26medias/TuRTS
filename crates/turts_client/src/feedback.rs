@@ -119,7 +119,9 @@ pub fn reason_text(reason: CommandRejectReason, overrides: &BTreeMap<String, Str
         CommandRejectReason::BadSequence => "Order sequence is invalid".into(),
         CommandRejectReason::NotRemovable => "This unit cannot be removed".into(),
         CommandRejectReason::NotToggleable => "This unit cannot be toggled".into(),
-        CommandRejectReason::PrerequisitesMissing => "Research prerequisites are missing".into(),
+        CommandRejectReason::PrerequisitesMissing => {
+            "A required building or research is missing".into()
+        }
         CommandRejectReason::AlreadyResearched => "This technology is already researched".into(),
         CommandRejectReason::ResearchInProgress => "Research is already in progress".into(),
         CommandRejectReason::Internal => "The order could not be completed".into(),

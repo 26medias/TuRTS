@@ -433,6 +433,9 @@ pub struct CatalogRecipeAudit {
     pub costs: Vec<CostView>,
     pub payment: PaymentPolicy,
     pub refunds: turts_mod_api::CancelRefunds,
+    /// API 0.2.25 (G11). Absent in the audit streams of recipes that need nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<ContentId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1533,6 +1536,7 @@ pub fn audit_state(world: &mut World) -> AuditState {
                             .collect(),
                         payment: r.payment,
                         refunds: r.cancel_refunds,
+                        requires: r.requires.clone(),
                     })
                     .collect(),
                 order_definitions: c

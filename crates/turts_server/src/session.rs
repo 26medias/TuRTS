@@ -3423,6 +3423,7 @@ mod admission_tests {
             installed.0.production.insert(
                 recipe.clone(),
                 turts_mod_api::ResolvedProduction {
+                    requires: Vec::new(),
                     id: recipe.clone(),
                     name: "Existing recipe".into(),
                     output_unit: producer,
@@ -3744,6 +3745,7 @@ mod admission_tests {
             installed.0.production.insert(
                 recipe.clone(),
                 turts_mod_api::ResolvedProduction {
+                    requires: Vec::new(),
                     id: recipe.clone(),
                     name: "Existing recipe".into(),
                     output_unit: producer,

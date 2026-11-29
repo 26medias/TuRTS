@@ -111,6 +111,7 @@ fn construction_definitions_reach_the_resolved_catalog() {
     let recipe = source(
         "production/hire.ron",
         ProductionDef {
+            requires: Vec::new(),
             id: "hire".into(),
             name: "Build".into(),
             hotkey: None,
@@ -669,6 +670,7 @@ fn capability_and_recipe_matrix() {
         ..static_unit.value.clone()
     };
     let make_recipe = |costs| ProductionDef {
+        requires: Vec::new(),
         id: "hire".into(),
         name: "Hire".into(),
         output_unit: "cedar:worker".into(),
@@ -887,6 +889,7 @@ fn late_producer_cost_errors_keep_definition_file_and_both_indexes() {
         repairer: None,
     };
     let no_costs = |id: &str| ProductionDef {
+        requires: Vec::new(),
         id: id.into(),
         name: id.into(),
         output_unit: "cedar:worker".into(),

@@ -2244,6 +2244,9 @@ fn expected_order_refusal(
             if !recipes.contains(recipe) {
                 return Ok(Some(R::RecipeNotEnabled));
             }
+            if requirement_missing(before, sender_slot, &recipe_definition.requires) {
+                return Ok(Some(R::PrerequisitesMissing));
+            }
             let queue_len = before
                 .raw_queues
                 .iter()
@@ -2878,6 +2881,9 @@ fn expected_construct_refusal(
     else {
         return Ok(Some(R::UnknownRecipe));
     };
+    if requirement_missing(before, owner, &recipe.requires) {
+        return Ok(Some(R::PrerequisitesMissing));
+    }
     if let Some(reason) = construct_placement_refusal(before, unit, owner, output, point)? {
         return Ok(Some(reason));
     }
@@ -3180,6 +3186,40 @@ fn validate_construct_operation(
         ));
     }
     Ok(())
+}
+/// API 0.2.25 (G11), derived from the audited state and not from the engine helper: a required
+/// technology counts when the slot researched it; a required unit counts when the slot owns a
+/// finished one (not a site) with health above 0.
+fn requirement_missing(
+    before: &AuditState,
+    owner: u8,
+    requires: &[turts_mod_api::ContentId],
+) -> bool {
+    let Some(catalog) = &before.catalog else {
+        return false;
+    };
+    requires.iter().any(|required| {
+        if catalog.technologies.iter().any(|row| row.id == *required) {
+            return !before
+                .research
+                .iter()
+                .any(|entry| entry.slot == owner && entry.technology == *required);
+        }
+        let name = required.to_string();
+        !before.raw_units.iter().any(|raw| {
+            raw.owner_slot == owner
+                && before
+                    .unit_types
+                    .iter()
+                    .any(|kind| kind.type_id == raw.unit_type && kind.content_id == name)
+                && !before.economy.construction.sites.contains_key(&raw.unit_id)
+                && before
+                    .raw_healths
+                    .iter()
+                    .find(|health| health.unit == raw.unit_id)
+                    .is_none_or(|health| health.current > 0)
+        })
+    })
 }
 fn construct_capability_rate(
     before: &AuditState,
@@ -11500,6 +11540,7 @@ mod tests {
                 research: None,
             }],
             recipes: vec![CatalogRecipeAudit {
+                requires: Vec::new(),
                 id: recipe_id.clone(),
                 output_unit: output_id,
                 duration_ms: 1000,
@@ -12495,6 +12536,7 @@ mod tests {
             production: BTreeMap::from([(
                 recipe.clone(),
                 ResolvedProduction {
+                    requires: Vec::new(),
                     id: recipe.clone(),
                     name: "Recipe".into(),
                     output_unit: producer.clone(),

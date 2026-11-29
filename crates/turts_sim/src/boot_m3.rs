@@ -1213,6 +1213,7 @@ mod tests {
         catalog.production.insert(
             recipe_id.clone(),
             ResolvedProduction {
+                requires: Vec::new(),
                 id: recipe_id.clone(),
                 name: "Produce Mobile Output".into(),
                 output_unit: output_id,

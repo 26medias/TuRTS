@@ -71,6 +71,7 @@ fn cost(local: &str, amount: u64, source: CostSource) -> ResolvedCost {
 }
 fn recipe(local: &str, output: &str) -> ResolvedProduction {
     ResolvedProduction {
+        requires: Vec::new(),
         id: cid(local),
         name: local.into(),
         output_unit: cid(output),

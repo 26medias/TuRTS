@@ -150,6 +150,8 @@ pub struct ResolvedProduction {
     pub costs: Vec<ResolvedCost>,
     pub payment: PaymentPolicy,
     pub cancel_refunds: CancelRefunds,
+    /// API 0.2.25, G11: validated units and technologies that the owner needs.
+    pub requires: Vec<ContentId>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedItemStack {

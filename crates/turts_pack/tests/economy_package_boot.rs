@@ -634,6 +634,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
             .map(|(_, value)| value)
             .collect::<Vec<_>>(),
         [ProductionDef {
+            requires: Vec::new(),
             id: "hire".into(),
             name: "Hire Carrier".into(),
             output_unit: "cedar:worker".into(),

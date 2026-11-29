@@ -1,0 +1,11 @@
+(
+    id: "worker", name: "Worker", footprint: Circle(radius: 0.5),
+    movement: Some((speed: 3.5)),
+    inventory: Some((capacity: 20, accepts: ["showcase_economy:ore"])),
+    gatherer: Some((items: ["showcase_economy:ore"], gather_per_second: 5, unload_per_second: 20, interaction_range: 0.8)),
+    drop_off: None, producer: None,
+    consumes: [(resource: "showcase_economy:food", amount: 1)],
+    health: Some((max: 50)),
+    armour: Some((class: "showcase_economy:body", flat: 0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)

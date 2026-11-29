@@ -601,6 +601,43 @@ Likely mistakes and the real messages:
     template/production/train_fighter.ron: costs[0].resource: unknown reference `template:credit` (allowed: template:credits, template:ore)
     template/production/train_fighter.ron: missing field `costs` at line 5 column 1
 
+### Economy mechanisms (API 0.2.25)
+
+`mods/showcase_economy` shows each mechanism in the smallest match; its README says what to look at. Each mechanism is a capability of the
+engine for every package. The policy (which resource, how many, which building) is in your files.
+
+**A hard unit limit: `BlockStart`** (G3). A supply resource (`kind: Supply`) is "provided" by units (`provides`) and "used" by units
+(`consumes`). By default a producer that has no rule makes the unit and the slot is then short. A producer with `BlockStart` does not
+start the job instead:
+
+    producer: Some((recipes: [...], queue_capacity: 5, spawn_offsets: [...],
+        when_short: [(resource: "mygame:food", effect: BlockStart)]))
+
+The job stays first in the queue, with its payment kept, until the output fits. "Fits" means: what the slot uses, plus what the units of the
+running jobs of the other producers of the slot will use, plus the output of this job, is at most what the slot provides. Two producers
+cannot both start into the last free place. A recipe whose output uses none of that resource always starts, so a producer that also makes
+the provider cannot lock itself. Shipped RTS games do the same (StarCraft II "supply blocked", Age of Empires II population cap).
+`BlockStart` applies to `producer` only (the packer refuses it on a weapon or a constructor). It reads the live totals, so a farm that
+finishes, or a unit that dies, lets the job start on the same tick. The order between two producers that compete is their physical order
+(the same rule as for the other operating work); the unit id never decides.
+
+The player sees the job state `supply_blocked` in the job list (`ItemField::State`). The text is `states["supply_blocked"]` plus the
+resource name, for example `Not enough: Food`. The state key is new in 0.2.25. The bot interface shows the job as
+`WorkState::SupplyBlocked(resource)`. Wire protocol 14 carries `RecordState::SupplyBlocked`.
+
+**A recipe that needs a building or a technology: `requires`** (G11). A recipe lists the units or technologies that the owner needs first:
+
+    (id: "train_fighter", ..., requires: ["mygame:armory"])
+
+A unit counts when the owner has a finished one that is alive (a site does not count; a unit of another slot does not count). A
+technology counts when the owner has researched it. The server refuses a queued job (`Produce`) and a placement (`Construct`) with the
+reason `prerequisites_missing`. The build menu shows the entry disabled; its `Item(Reason)` is `reasons["prerequisites_missing"]` (default
+`Needs`) and the name of the first missing unit or technology, for example `Needs: Armory`. A job that is already queued is not checked again:
+if the Armory dies later, the queued Fighter still trains. The packer refuses an entry that is neither a unit nor a technology, the output of
+the recipe itself (the first one could never be made), and a name that appears twice. The bot interface shows the missing entries in
+`CostQuote.missing` (the answer of `Query::Affordability`) and refuses a building place (`Query::Placement`) that lacks them. The shipped
+bot controller for units does not ask first: it proposes, and the server refuses until the building exists.
+
 ## orders/
 
 What it is for: what the player can tell a unit to do. `rules.ron` says what a right-click means.

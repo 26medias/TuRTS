@@ -264,6 +264,10 @@ pub(crate) fn construct_with_origin(
     if output.extractor.is_some() || output.inserter.is_some() || output.conveyor.is_some() {
         return Err(RejectReason::NotApplicable);
     }
+    // G11: the owner needs a unit or a technology that the recipe names.
+    if super::requires::missing(world, slot.0, production).is_some() {
+        return Err(RejectReason::PrerequisitesMissing);
+    }
     let state = world.resource::<ConstructionState>();
     check_placement(
         world,
@@ -1073,6 +1077,7 @@ mod tests {
             },
         };
         let recipe = |id: &str, output: &str, amount| ResolvedProduction {
+            requires: Vec::new(),
             id: cid(id),
             name: id.into(),
             output_unit: cid(output),

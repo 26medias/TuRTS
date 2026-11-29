@@ -1114,6 +1114,7 @@ mod tests {
             catalog.production.insert(
                 train.clone(),
                 turts_mod_api::ResolvedProduction {
+                    requires: Vec::new(),
                     id: train.clone(),
                     name: "Train lab".into(),
                     output_unit: lab.clone(),

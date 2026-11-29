@@ -526,7 +526,8 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                     >= usize::from(constructor.queue_capacity);
                 let affordable = recipe.payment == turts_mod_api::PaymentPolicy::ChargeOverTime
                     || costs_affordable(context, producer_id, &recipe.costs);
-                row.set(ItemField::Enabled, !full && affordable);
+                let needs = missing_requirement(context, recipe);
+                row.set(ItemField::Enabled, !full && affordable && needs.is_none());
                 row.set(
                     ItemField::Reason,
                     if full {
@@ -535,6 +536,8 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                             "construction_queue_full",
                             "Construction queue is full",
                         )
+                    } else if let Some(name) = &needs {
+                        requires_reason(context, name)
                     } else if !affordable {
                         reason(
                             context.interface,
@@ -578,7 +581,11 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                         content_id: recipe.id.to_string(),
                     },
                 );
-                row.set(ItemField::Enabled, can_queue && affordable);
+                let needs = missing_requirement(context, recipe);
+                row.set(
+                    ItemField::Enabled,
+                    can_queue && affordable && needs.is_none(),
+                );
                 row.set(
                     ItemField::Reason,
                     if !queue_enabled {
@@ -589,6 +596,8 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                         )
                     } else if !can_queue {
                         reason(context.interface, "queue_full", "Production queue is full")
+                    } else if let Some(name) = &needs {
+                        requires_reason(context, name)
                     } else if !affordable {
                         affordability_reason(context, producer_id, &recipe.costs)
                     } else {
@@ -1368,6 +1377,47 @@ fn reason(interface: Option<&InterfaceDef>, key: &str, fallback: &str) -> String
         .and_then(|interface| interface.reasons.get(key))
         .cloned()
         .unwrap_or_else(|| fallback.to_owned())
+}
+
+/// G11 (API 0.2.25): the name of the first unit or technology that the `requires` list of the
+/// recipe names and that the owner lacks. The replica holds the own units and the own research.
+fn missing_requirement(
+    context: SourceContext<'_>,
+    recipe: &turts_mod_api::ResolvedProduction,
+) -> Option<String> {
+    let catalog = &context.content.catalog;
+    recipe
+        .requires
+        .iter()
+        .find(|required| {
+            let id = required.to_string();
+            if catalog.technologies.contains_key(*required) {
+                !context.replica.research.iter().any(|record| {
+                    record.slot.0 == context.owner_slot && record.completed.contains(&id)
+                })
+            } else {
+                !context.replica.units.iter().any(|(unit_id, unit)| {
+                    unit.owner_slot == context.owner_slot
+                        && unit.content_id == id
+                        && !context.replica.is_site(*unit_id)
+                })
+            }
+        })
+        .map(|required| {
+            catalog
+                .technologies
+                .get(required)
+                .map(|technology| technology.name.clone())
+                .or_else(|| catalog.units.get(required).map(|unit| unit.name.clone()))
+                .unwrap_or_else(|| required.to_string())
+        })
+}
+
+fn requires_reason(context: SourceContext<'_>, name: &str) -> String {
+    format!(
+        "{}: {name}",
+        reason(context.interface, "prerequisites_missing", "Needs")
+    )
 }
 
 fn resource_name(id: &str, content: &ClientContent) -> String {
@@ -2939,6 +2989,7 @@ mod tests {
         content.catalog.production.insert(
             recipe_id.clone(),
             ResolvedProduction {
+                requires: Vec::new(),
                 id: recipe_id.clone(),
                 name: "Scout".into(),
                 output_unit: content_id,

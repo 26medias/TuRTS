@@ -1223,3 +1223,103 @@ fn the_result_table_features_need_api_0_2_24() {
             .unwrap_or_else(|error| panic!("{feature} at ^0.2.24: {error}"));
     }
 }
+
+// ---- API 0.2.25 (lane E economy): BlockStart (G3) and `requires` (G11) ----
+
+/// A feature of API 0.2.25: `^0.2.24` is refused with the row and the version, `^0.2.25` packs.
+/// Red when a row of the version table or a detector in `variants.rs` is missing.
+fn check_0_2_25(case: &Case) {
+    let error = refusal(&archive("^0.2.24", case), case.feature).to_string();
+    assert_eq!(
+        error,
+        format!(
+            "cedar/manifest.ron: engine_api: `{}` needs engine api 0.2.25; `^0.2.24` admits 0.2.24 (written in {}: {})",
+            case.feature, case.file, case.path
+        )
+    );
+    load(&archive("^0.2.25", case))
+        .unwrap_or_else(|error| panic!("{} at ^0.2.25: {error}", case.feature));
+}
+
+const POWER_RESOURCE: (&str, &str, &str) = (
+    MANIFEST,
+    r#"resources: ["resources/wood.ron"],"#,
+    r#"resources: ["resources/wood.ron", "resources/power.ron"],"#,
+);
+const POWER_FILE: (&str, &str) = (
+    "resources/power.ron",
+    r#"(id: "power", name: "Power", unit_name: "amps", kind: Supply(scope: Slot, counts: Completed))"#,
+);
+
+#[test]
+fn g3_block_start_needs_api_0_2_25() {
+    check_0_2_25(&Case {
+        feature: "ShortEffect::BlockStart",
+        owner: "",
+        file: DEPOT,
+        path: "producer.when_short[0].effect",
+        edits: &[
+            POWER_RESOURCE,
+            (
+                DEPOT,
+                DEPOT_TAIL,
+                r#"(x: 0.0, y: -4.0)], when_short: [(resource: "cedar:power", effect: BlockStart)])),"#,
+            ),
+        ],
+        adds: &[POWER_FILE],
+    });
+}
+
+#[test]
+fn g11_requires_needs_api_0_2_25() {
+    check_0_2_25(&Case {
+        feature: "production.requires",
+        owner: "",
+        file: HIRE,
+        path: "requires",
+        edits: &[(
+            HIRE,
+            HIRE_TAIL,
+            r#"payment: ReserveThenCharge, requires: ["cedar:depot"],"#,
+        )],
+        adds: &[],
+    });
+}
+
+/// G11. A `requires` entry must be a unit or a technology, must not be the output of the recipe
+/// (the first one could never be made) and must be named once. Red when `validate_requires` is
+/// missing: each package packs.
+#[test]
+fn g11_requires_is_checked() {
+    let cases: [(&str, &str); 3] = [
+        (
+            r#"requires: ["cedar:nothing"],"#,
+            "requires[0]: `cedar:nothing` is neither a unit nor a technology",
+        ),
+        (
+            r#"requires: ["cedar:worker"],"#,
+            "requires[0]: `cedar:worker` is the output of the recipe: it could never be made",
+        ),
+        (
+            r#"requires: ["cedar:depot", "cedar:depot"],"#,
+            "requires[1]: second entry for `cedar:depot`",
+        ),
+    ];
+    for (requires, message) in cases {
+        let edits: &'static [Edit] = Box::leak(Box::new([(
+            HIRE,
+            HIRE_TAIL,
+            leak(format!("payment: ReserveThenCharge, {requires}")),
+        )]));
+        let case = Case {
+            feature: "production.requires",
+            owner: "",
+            file: HIRE,
+            path: "requires",
+            edits,
+            adds: &[],
+        };
+        let error = refusal(&archive("^0.2.25", &case), requires).to_string();
+        assert!(error.contains(message), "{requires}: {error}");
+    }
+}
