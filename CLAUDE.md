@@ -135,7 +135,15 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
   - `--stats P`: test hook. Rewrites one JSON line of statistics each second and at exit.
   - `--synthetic-units N`: add N units of the first unit type; each gets a new move target
     every 40 ticks. For load runs.
-  - `--run-ticks N`: exit with 0 after N ticks.
+  - `--run-ticks N`: exit with 0 after N ticks. The tick counter stops when the match is over, so a
+    value above the end tick of the match never ends the server (use `--exit-at-match-end`).
+  - `--exit-at-match-end`: exit with 0 after the match is over, 2 seconds after the end (0 seconds with
+    `--max-speed`), so that connected clients receive the final snapshot first. It writes the final
+    `--stats` file. Refused when the package has no victory rule. Off by default.
+  - `--max-speed`: test hook. Run the ticks with no wall-clock pacing. Allowed only when a bot plays every
+    slot (`--bot` for each slot); the server refuses to start otherwise. Off by default.
+  - `--stats P` also holds the match result: `match_state` (`running` or `over`), `match_end_tick`, and
+    `match_outcomes` (a record for each slot). `--economy-log` is large: about 1 GB for 86 seconds.
 - `turts_client --server URL --ws URL [options]`: the native client. `turts_client --help`
   lists everything below. `--server` and `--ws` are required.
   - `--headless`: no window, no rendering. `--player-id N`: a fixed player id (default: random).

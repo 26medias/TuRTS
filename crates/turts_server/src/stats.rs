@@ -5,7 +5,10 @@
 //! written every second and when the app exits. The file is replaced as a whole (a temporary
 //! file, then a rename), so a reader never sees half a line. A kill without warning leaves the
 //! file as it was after the last write. The object also holds `gameplay_entity_count`, the
-//! number of entities with a `UnitId` (T3 reads it, M1 verify).
+//! number of entities with a `UnitId` (T3 reads it, M1 verify). It also holds the match result:
+//! `match_state` (`"running"` or `"over"`), `match_end_tick` (null while the match runs) and
+//! `match_outcomes` (one record for each slot). A package with no victory rule has no result:
+//! the state stays `"running"` and the list is empty.
 //! The explicit local hook also creates a private mode-0600 sibling JSONL session observer;
 //! it is not exposed by the HTTP statistics endpoint.
 //!
@@ -22,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevy::app::{AppExit, FixedFirst, FixedLast, Last};
 use bevy::prelude::*;
+use turts_sim::outcome::MatchOutcomes;
 use turts_sim::{Tick, UnitId};
 
 use crate::config::Cli;
@@ -69,6 +73,11 @@ pub fn generate_match_id() -> MatchId {
 /// (the tick log) goes `.after(TickEnd)`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TickEnd;
+
+/// The system that writes the output file. A system that must run before the write goes
+/// `.before(StatsWrite)` (`--exit-at-match-end`), so that the file holds its state.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StatsWrite;
 
 /// The tick times and the state of the output file.
 #[derive(Resource)]
@@ -118,7 +127,7 @@ pub fn install(app: &mut App, cli: &Cli) -> Result<(), String> {
             .after(send_command_results)
             .after(send_deltas),
     );
-    app.add_systems(Last, write_when_due);
+    app.add_systems(Last, write_when_due.in_set(StatsWrite));
     app.add_systems(Last, owner_checkpoint);
     Ok(())
 }
@@ -165,7 +174,8 @@ fn tick_end(mut timer: ResMut<TickTimer>) {
 }
 
 /// Last: write the file when the interval is over, and in the frame in which the app exits.
-/// `--run-ticks` writes `AppExit` in `FixedLast`, so this system sees it in the same frame.
+/// `--run-ticks` writes `AppExit` in `FixedLast`, and `--exit-at-match-end` writes it in `Last`
+/// before this system, so this system sees it in the same frame.
 fn write_when_due(
     mut timer: ResMut<TickTimer>,
     mut exit: MessageReader<AppExit>,
@@ -173,6 +183,7 @@ fn write_when_due(
     match_id: Res<MatchId>,
     tick: Res<Tick>,
     units: Query<(), With<UnitId>>,
+    outcomes: Option<Res<MatchOutcomes>>,
 ) {
     let exiting = exit.read().count() > 0;
     if !exiting && timer.last_write.elapsed() < timer.every {
@@ -181,7 +192,14 @@ fn write_when_due(
     timer.last_write = Instant::now();
     let text = format!(
         "{}\n",
-        render(&timer, &stats, match_id.0, tick.0, units.iter().count())
+        render(
+            &timer,
+            &stats,
+            match_id.0,
+            tick.0,
+            units.iter().count(),
+            outcomes.as_deref()
+        )
     );
     if let Err(error) = replace_file(&timer.path, &text) {
         eprintln!(
@@ -200,6 +218,7 @@ fn render(
     match_id: u64,
     ticks: u32,
     gameplay_entities: usize,
+    outcomes: Option<&MatchOutcomes>,
 ) -> serde_json::Value {
     let mut sorted: Vec<u32> = timer.samples.iter().copied().collect();
     sorted.sort_unstable();
@@ -219,7 +238,41 @@ fn render(
         "gameplay_entity_count": gameplay_entities,
         "resident_bytes": resident,
         "resident_peak_bytes": resident_peak_bytes().max(resident),
+        "match_state": if outcomes.is_some_and(|state| state.end_tick.is_some()) {
+            "over"
+        } else {
+            "running"
+        },
+        "match_end_tick": outcomes.and_then(|state| state.end_tick),
+        "match_outcomes": slot_outcomes(outcomes),
     })
+}
+
+/// One record for each slot: `slot`, and `outcome`, `reason` and `tick` of the decision. The
+/// three are null until the slot is decided. No package rules, no records.
+fn slot_outcomes(outcomes: Option<&MatchOutcomes>) -> Vec<serde_json::Value> {
+    let Some(state) = outcomes else {
+        return Vec::new();
+    };
+    state
+        .slots
+        .iter()
+        .enumerate()
+        .map(|(slot, result)| match result {
+            Some(result) => serde_json::json!({
+                "slot": slot,
+                "outcome": result.outcome,
+                "reason": result.reason,
+                "tick": result.tick,
+            }),
+            None => serde_json::json!({
+                "slot": slot,
+                "outcome": null,
+                "reason": null,
+                "tick": null,
+            }),
+        })
+        .collect()
 }
 
 /// The nearest-rank percentile of `sorted` (smallest first): the sample at rank
@@ -289,6 +342,8 @@ mod tests {
             send_trace: None,
             synthetic_units: 0,
             run_ticks: None,
+            exit_at_match_end: false,
+            max_speed: false,
         }
     }
 
@@ -398,6 +453,66 @@ mod tests {
             files,
             vec![path.clone(), dir.join("stats.json.sessions.jsonl")],
             "only stats and its private observer remain; temporary files are gone"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The match result in the file: running with no result, then over with the end tick and one
+    /// outcome for each slot. The older fields stay.
+    #[test]
+    fn the_file_says_if_the_match_runs_or_is_over_and_how_each_slot_ended() {
+        use turts_sim::outcome::{Outcome, OutcomeReason, SlotOutcome};
+        let dir = test_dir("match_result");
+        let path = dir.join("stats.json");
+        let mut app = stats_app(Some(&path), false);
+        app.world_mut().resource_mut::<TickTimer>().every = Duration::ZERO;
+        app.update();
+        let json = read_json(&path);
+        assert_eq!(json["match_state"], "running", "no victory rule: {json}");
+        assert_eq!(json["match_end_tick"], serde_json::Value::Null);
+        assert_eq!(json["match_outcomes"], serde_json::json!([]));
+
+        app.insert_resource(MatchOutcomes::default());
+        app.update();
+        let json = read_json(&path);
+        assert_eq!(json["match_state"], "running", "{json}");
+        assert_eq!(json["match_end_tick"], serde_json::Value::Null);
+        assert_eq!(json["match_outcomes"][0]["slot"], 0);
+        assert_eq!(
+            json["match_outcomes"][0]["outcome"],
+            serde_json::Value::Null
+        );
+        assert_eq!(json["match_outcomes"].as_array().unwrap().len(), 2);
+
+        app.insert_resource(MatchOutcomes {
+            slots: vec![
+                Some(SlotOutcome {
+                    outcome: Outcome::Victory,
+                    reason: OutcomeReason::OpponentsDefeated,
+                    tick: 7,
+                }),
+                Some(SlotOutcome {
+                    outcome: Outcome::Defeat,
+                    reason: OutcomeReason::KeyUnitsLost,
+                    tick: 7,
+                }),
+            ],
+            end_tick: Some(7),
+        });
+        app.update();
+        let json = read_json(&path);
+        assert_eq!(json["match_state"], "over", "{json}");
+        assert_eq!(json["match_end_tick"], 7);
+        assert_eq!(
+            json["match_outcomes"],
+            serde_json::json!([
+                {"slot": 0, "outcome": "Victory", "reason": "OpponentsDefeated", "tick": 7},
+                {"slot": 1, "outcome": "Defeat", "reason": "KeyUnitsLost", "tick": 7},
+            ])
+        );
+        assert!(
+            json["ticks"].is_u64() && json["hellos"].is_u64() && json["tick_p99_us"].is_u64(),
+            "the older fields stay: {json}"
         );
         fs::remove_dir_all(&dir).unwrap();
     }

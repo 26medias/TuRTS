@@ -114,6 +114,8 @@ mod tests {
             send_trace: None,
             synthetic_units,
             run_ticks: None,
+            exit_at_match_end: false,
+            max_speed: false,
         }
     }
 

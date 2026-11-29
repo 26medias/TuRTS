@@ -32,11 +32,12 @@ mod ticklog;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use bevy::app::{App, AppExit, FixedLast, PluginGroup, ScheduleRunnerPlugin};
+use bevy::app::{App, AppExit, FixedLast, Last, PluginGroup, ScheduleRunnerPlugin};
 use bevy::ecs::schedule::IntoScheduleConfigs;
-use bevy::prelude::{MessageWriter, MinimalPlugins, Res, Resource};
+use bevy::prelude::{MessageWriter, MinimalPlugins, Res, ResMut, Resource};
+use bevy::time::TimeUpdateStrategy;
 use lightyear::prelude::server::ServerPlugins;
 use turts_net_lightyear::{ProtocolPlugin, tick_duration};
 use turts_sim::{AuditTrail, SimPlugin, Tick as SimTick, audit_state};
@@ -53,9 +54,9 @@ fn main() {
 
 /// The app with its time, lightyear and simulation plugins: the one the process runs. The frame
 /// clamp and the timestep that bound a catch-up burst come from here (see `frame_tests`).
-fn base_app(tick_hz: u16) -> App {
+fn base_app(tick_hz: u16, frame_wait: Duration) -> App {
     let mut app = App::new();
-    app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(Duration::from_millis(1))));
+    app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(frame_wait)));
     app.add_plugins(ServerPlugins {
         tick_duration: tick_duration(tick_hz),
     });
@@ -67,6 +68,20 @@ fn base_app(tick_hz: u16) -> App {
 /// Stop the app with exit code 0 after this many ticks (`--run-ticks`).
 #[derive(Resource)]
 struct RunTicks(u32);
+
+/// How long `--exit-at-match-end` waits after the match is over before it exits. The final
+/// snapshot with the result is queued in the `FixedLast` of the end tick
+/// (`outbound::send_final_snapshots`) and lightyear sends it in the `PostUpdate` of the same frame,
+/// on the reliable channel. 2 seconds are many frames (1 ms each) and several round trips for a
+/// resend of a lost packet.
+const MATCH_END_EXIT_DELAY: Duration = Duration::from_secs(2);
+
+/// `--exit-at-match-end`: when the exit is due. `None` until the match is over.
+#[derive(Resource)]
+struct ExitAtMatchEnd {
+    delay: Duration,
+    due: Option<Instant>,
+}
 
 /// Boot the package, serve HTTP and the WebSocket, and run until the process ends.
 fn run() -> Result<(), String> {
@@ -84,7 +99,17 @@ fn run() -> Result<(), String> {
         .parse()
         .map_err(|error| format!("ws_listen `{}`: {error}", cfg.ws_listen))?;
 
-    let mut app = base_app(cfg.tick_hz);
+    // `--max-speed`: no wait between frames, and every frame adds exactly one tick of time
+    // (`FixedTimesteps(1)`), so the fixed loop runs one tick for each frame with no sleep.
+    let frame_wait = if cli.max_speed {
+        Duration::ZERO
+    } else {
+        Duration::from_millis(1)
+    };
+    let mut app = base_app(cfg.tick_hz, frame_wait);
+    if cli.max_speed {
+        app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
+    }
 
     let booted = boot::boot(app.world_mut(), &cfg, &bytes).map_err(|error| error.to_string())?;
     let server_catalog = booted
@@ -93,6 +118,19 @@ fn run() -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let bot_configuration =
         computer::configuration(&cfg, &cli, &server_catalog, &booted.archive.manifest.id)?;
+    if cli.max_speed {
+        config::check_max_speed(&bot_configuration)?;
+    }
+    if cli.exit_at_match_end
+        && app
+            .world()
+            .get_resource::<turts_sim::outcome::MatchOutcomes>()
+            .is_none()
+    {
+        return Err(
+            "--exit-at-match-end: the package has no victory rule, so the match never ends".into(),
+        );
+    }
     app.insert_resource(orders::ServerCatalog(server_catalog));
     app.insert_resource(stats::generate_match_id());
     let policy = cfg.start_policy.unwrap_or_else(|| {
@@ -184,6 +222,19 @@ fn run() -> Result<(), String> {
         );
     }
 
+    if cli.exit_at_match_end {
+        app.insert_resource(ExitAtMatchEnd {
+            // With `--max-speed` a bot plays every slot, so no client waits for the result.
+            delay: if cli.max_speed {
+                Duration::ZERO
+            } else {
+                MATCH_END_EXIT_DELAY
+            },
+            due: None,
+        });
+        app.add_systems(Last, exit_at_match_end.before(stats::StatsWrite));
+    }
+
     let result = match app.run() {
         AppExit::Success => Ok(()),
         AppExit::Error(code) => Err(format!("the app stopped with exit code {code}")),
@@ -213,6 +264,22 @@ fn exit_after_ticks(tick: Res<SimTick>, limit: Res<RunTicks>, mut exit: MessageW
     }
 }
 
+/// `--exit-at-match-end`: once the match is over, ask the app to exit after the delay. It runs in
+/// `Last`, before the statistics write, so the final `--stats` file holds the result.
+fn exit_at_match_end(
+    outcomes: Option<Res<turts_sim::outcome::MatchOutcomes>>,
+    mut exit_at: ResMut<ExitAtMatchEnd>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if !outcomes.is_some_and(|state| state.end_tick.is_some()) {
+        return;
+    }
+    let delay = exit_at.delay;
+    if Instant::now() >= *exit_at.due.get_or_insert_with(|| Instant::now() + delay) {
+        exit.write(AppExit::Success);
+    }
+}
+
 /// The client reorder grace (`turts_client::replica::max_catchup_ticks`) rests on two facts about
 /// this app. These tests read them from the app that `run` builds, so a change goes red here.
 #[cfg(test)]
@@ -223,7 +290,7 @@ mod frame_tests {
 
     /// The app after its plugins finished and one frame ran (the Startup systems have run).
     fn running_app(tick_hz: u16) -> App {
-        let mut app = base_app(tick_hz);
+        let mut app = base_app(tick_hz, Duration::from_millis(1));
         app.finish();
         app.cleanup();
         app.update();

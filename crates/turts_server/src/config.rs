@@ -46,6 +46,10 @@ Options:
                   Write one line for each unit and tick to PATH: tick,wall_ns,unit_id,x,y.
                   This option is a test hook. It is off when --synthetic-units is above 0.
   --stats PATH    Rewrite PATH with one line of JSON statistics every second and at exit.
+                  The match result is in the fields match_state (\"running\" or \"over\"),
+                  match_end_tick (a tick number, or null while the match runs) and
+                  match_outcomes (one record for each slot: slot, outcome, reason, tick; the
+                  outcome is null until the slot is decided).
                   Also enable private session observations in the sibling PATH.sessions.jsonl (mode 0600).
                   This option is a local test hook; the file is not served over HTTP.
   --send-trace PATH
@@ -60,7 +64,9 @@ Options:
                   Select the sole exported public bot profile. Ambiguous profiles are refused.
   --economy-log PATH
                   Write trusted economy audit JSONL to PATH. The file contains private data
-                  for all players and is intended only for local test evidence.
+                  for all players and is intended only for local test evidence. The file is
+                  large: about 1 GB for 86 seconds of a bot-against-bot match. Do not use it
+                  for many matches.
   --command-script PATH
                   Apply fixed-tick JSON order envelopes without a network client.
   --order-log PATH
@@ -69,11 +75,24 @@ Options:
                   Add N units of the first unit type of the package. A system gives each
                   one a new move target every 40 ticks. Use it for load runs.
   --run-ticks N   Exit with code 0 after N simulation ticks. The server may run a few ticks
-                  past N.
+                  past N. The tick counter stops when the match is over: with N above the end
+                  tick of the match, the server does not exit (use --exit-at-match-end).
+  --exit-at-match-end
+                  Exit with code 0 after the match is over. The server first writes the final
+                  --stats file. It waits 2 seconds before it exits, so that the connected
+                  clients receive the final snapshot with the result. With --max-speed no client
+                  can be connected, and it does not wait. Refused when the package has no victory
+                  rule. Off by default.
+  --max-speed     Test hook. Run the ticks with no wall-clock pacing: one tick for each loop,
+                  as fast as the machine can go. The tick logic does not change. Allowed only
+                  when a bot plays every slot (--bot SLOT,PROFILE,SEED for each slot), so that
+                  no player can join; otherwise the server refuses to start. Use it with
+                  --exit-at-match-end to run many matches fast. Off by default.
   --help, -h      Print this text and exit with 0.
 
 Exit codes:
-  0  The server ended well (--run-ticks reached).
+  0  The server ended well (--run-ticks reached, or the match is over with
+     --exit-at-match-end).
   1  The server could not start, or it stopped on an error. The reason is on stderr. An
      error in the package names the package, the file, and the field.";
 
@@ -199,7 +218,7 @@ pub fn read_config(path: &Path) -> Result<HostConfig, String> {
 
 /// The command line: `turts_server <server.ron> [--tick-log P] [--stats P]
 /// [--synthetic-units N] [--run-ticks N] [--economy-log PATH] [--command-script PATH]
-/// [--order-log PATH] [--send-trace PATH]`.
+/// [--order-log PATH] [--send-trace PATH] [--exit-at-match-end] [--max-speed]`.
 #[allow(dead_code)] // Tasks 7b and 7c read the options that Task 7a does not.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cli {
@@ -214,6 +233,10 @@ pub struct Cli {
     pub command_script: Option<PathBuf>,
     pub order_log: Option<PathBuf>,
     pub send_trace: Option<PathBuf>,
+    /// `--exit-at-match-end`: exit with code 0 after the match is over.
+    pub exit_at_match_end: bool,
+    /// `--max-speed`: no wall-clock pacing. Allowed only when a bot plays every slot.
+    pub max_speed: bool,
 }
 
 /// Parse the arguments after the program name.
@@ -231,6 +254,8 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
         command_script: None,
         order_log: None,
         send_trace: None,
+        exit_at_match_end: false,
+        max_speed: false,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -257,6 +282,8 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
             "--command-script" => cli.command_script = Some(PathBuf::from(value(arg)?)),
             "--order-log" => cli.order_log = Some(PathBuf::from(value(arg)?)),
             "--send-trace" => cli.send_trace = Some(PathBuf::from(value(arg)?)),
+            "--exit-at-match-end" => cli.exit_at_match_end = true,
+            "--max-speed" => cli.max_speed = true,
             option if option.starts_with("--") => {
                 return Err(format!("unknown option `{option}`\n{USAGE}"));
             }
@@ -272,6 +299,23 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
     }
     cli.config = config.ok_or_else(|| format!("no server.ron path\n{USAGE}"))?;
     Ok(cli)
+}
+
+/// `--max-speed` has no clock to keep a player in step, so it needs a match with no player: a
+/// bot must hold every slot. A slot with no bot could be claimed by a client through `Hello`.
+pub fn check_max_speed(bots: &[BotConfig]) -> Result<(), String> {
+    let open: Vec<String> = (0..turts_mod_api::SLOT_COUNT)
+        .filter(|slot| !bots.iter().any(|bot| bot.slot == *slot))
+        .map(|slot| slot.to_string())
+        .collect();
+    if open.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "--max-speed needs a bot in every slot, so that no player can join. Slots without a bot: {}. \
+         Add --bot SLOT,PROFILE,SEED for each slot, or remove --max-speed",
+        open.join(", ")
+    ))
 }
 
 fn number(name: &str, text: &str) -> Result<u32, String> {
@@ -301,6 +345,36 @@ fn parse_bot(value: &str) -> Result<BotConfig, String> {
 #[cfg(test)]
 mod bot_tests {
     use super::*;
+
+    fn bot(slot: u8) -> BotConfig {
+        BotConfig {
+            slot,
+            profile: "mod:profile".into(),
+            seed: 1,
+        }
+    }
+
+    #[test]
+    fn the_match_end_and_speed_options_parse_and_are_off_by_default() {
+        let off = parse_cli(&["server.ron".to_owned()]).unwrap();
+        assert!(!off.exit_at_match_end && !off.max_speed);
+        let on =
+            parse_cli(&["server.ron", "--max-speed", "--exit-at-match-end"].map(str::to_owned))
+                .unwrap();
+        assert!(on.exit_at_match_end && on.max_speed);
+    }
+
+    #[test]
+    fn max_speed_needs_a_bot_in_every_slot() {
+        assert!(check_max_speed(&[bot(0), bot(1)]).is_ok());
+        let none = check_max_speed(&[]).unwrap_err();
+        assert!(none.contains("without a bot: 0, 1"), "{none}");
+        let one = check_max_speed(&[bot(1)]).unwrap_err();
+        assert!(one.contains("without a bot: 0."), "{one}");
+        // A bot in a slot outside the match does not fill a played slot.
+        assert!(check_max_speed(&[bot(0), bot(7)]).is_err());
+    }
+
     #[test]
     fn explicit_profiles_keep_distinct_slots_names_and_full_width_seeds() {
         let args = [
