@@ -1310,3 +1310,89 @@ fn hud3_small_button_warns_without_refusing_the_package() {
         "zeta/interface/main.ron: root[0].size: button is 23 x 23 px; recommended minimum is 24 x 24 px"
     );
 }
+
+// ---- API 0.2.21: the lifetimes of a notice line and of an alert row ----
+
+/// The package `hud3` at `engine_api` with `settings` written after `guide: [],` of its interface.
+fn hud3_lifetimes_dir(test: &str, engine_api: &str, settings: &str) -> PathBuf {
+    let dir = hud3_edited_dir(test, &[]);
+    for (file, from, to) in [
+        (
+            "manifest.ron",
+            "engine_api: \"^0.2.3\"",
+            format!("engine_api: \"{engine_api}\""),
+        ),
+        (
+            "interface/main.ron",
+            "guide: [],",
+            format!("guide: [], {settings}"),
+        ),
+    ] {
+        let path = dir.join(file);
+        let text = fs::read_to_string(&path).expect("read a fixture file");
+        assert!(text.contains(from), "edit target `{from}` is not in {file}");
+        fs::write(&path, text.replacen(from, &to, 1)).expect("edit a fixture file");
+    }
+    dir
+}
+
+fn pack_stderr(dir: &Path) -> (Option<i32>, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_turts-pack"))
+        .arg(dir)
+        .output()
+        .expect("turts-pack starts");
+    (
+        output.status.code(),
+        String::from_utf8(output.stderr).expect("stderr is UTF-8"),
+    )
+}
+
+/// Red when the two fields are not in the schema (the interface file is refused as unknown), or
+/// when the version table has no row for them (the old API packs).
+#[test]
+fn notice_and_alert_lifetimes_pack_at_0_2_21_and_not_below() {
+    let settings = "notice_secs: Some(3.0), alert_row_secs: Some(12.5),";
+    let dir = hud3_lifetimes_dir("lifetimes_new_api", "^0.2.21", settings);
+    assert_eq!(pack_stderr(&dir), (Some(0), String::new()));
+    let dir = hud3_lifetimes_dir("lifetimes_old_api", "^0.2.20", settings);
+    let (code, stderr) = pack_stderr(&dir);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("engine_api: `notice_secs` needs engine api 0.2.21; `^0.2.20` admits 0.2.20 (written in interface/main.ron: notice_secs)"),
+        "{stderr}"
+    );
+    let dir = hud3_lifetimes_dir(
+        "lifetimes_old_api_row",
+        "^0.2.20",
+        "alert_row_secs: Some(9.0),",
+    );
+    let (code, stderr) = pack_stderr(&dir);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("`alert_row_secs` needs engine api 0.2.21"),
+        "{stderr}"
+    );
+}
+
+/// Red when the checks are missing: a lifetime of 0, a negative one, or one that is not a number
+/// would hide every notice or alert at once.
+#[test]
+fn notice_and_alert_lifetimes_must_be_above_zero() {
+    for (name, settings, message) in [
+        (
+            "lifetimes_zero",
+            "notice_secs: Some(0.0),",
+            "zeta/interface/main.ron: notice_secs: must be finite and above 0, found 0.0",
+        ),
+        (
+            "lifetimes_negative",
+            "alert_row_secs: Some(-2.0),",
+            "zeta/interface/main.ron: alert_row_secs: must be finite and above 0, found -2.0",
+        ),
+    ] {
+        let dir = hud3_lifetimes_dir(name, "^0.2.21", settings);
+        let (code, stderr) = pack_stderr(&dir);
+        assert_eq!(code, Some(2), "{name}: {stderr}");
+        assert_eq!(stderr.trim_end(), message, "{name}");
+    }
+}

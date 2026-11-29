@@ -144,6 +144,43 @@ pub fn notice_fallback(key: &str) -> &'static str {
 }
 
 #[cfg(test)]
+mod lifetime_tests {
+    use super::{
+        ALERT_ROW_SECS, NOTICE_SECS, alert_row_lifetime_secs, fresh_entries, notice_lifetime_secs,
+    };
+
+    fn interface() -> turts_mod_api::InterfaceDef {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../mods/holdfast/interface/hud.ron");
+        ron::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// A package with no setting keeps 6 s and 20 s; a package that sets them changes what
+    /// `fresh_entries` keeps. Red when the setting is ignored (the defaults hold for every package).
+    #[test]
+    fn the_package_settings_change_the_lifetimes_and_the_defaults_stay() {
+        let mut interface = interface();
+        assert_eq!(notice_lifetime_secs(&interface), NOTICE_SECS);
+        assert_eq!(alert_row_lifetime_secs(&interface), ALERT_ROW_SECS);
+        assert_eq!((NOTICE_SECS, ALERT_ROW_SECS), (6.0, 20.0));
+        interface.notice_secs = Some(2.5);
+        interface.alert_row_secs = Some(45.0);
+        let feed = vec![serde_json::json!({"text": "a", "at": 10.0})];
+        assert_eq!(
+            fresh_entries(&feed, 12.0, notice_lifetime_secs(&interface)).len(),
+            1
+        );
+        assert!(fresh_entries(&feed, 13.0, notice_lifetime_secs(&interface)).is_empty());
+        assert_eq!(
+            fresh_entries(&feed, 50.0, alert_row_lifetime_secs(&interface)).len(),
+            1,
+            "a 40 s old row is still in a 45 s list"
+        );
+        assert!(fresh_entries(&feed, 60.0, alert_row_lifetime_secs(&interface)).is_empty());
+    }
+}
+
+#[cfg(test)]
 mod notice_tests {
     use super::notice_fallback;
 
@@ -161,12 +198,23 @@ mod notice_tests {
     }
 }
 
-/// How long a notice line stays on the screen, in seconds. Shipped RTS games show an error line
+/// How long a notice line stays on the screen, in seconds, when the package sets none
+/// (`InterfaceDef.notice_secs`). Shipped RTS games show an error line
 /// for a few seconds (Age of Empires II about 4, StarCraft II about 5).
-pub const NOTICE_SECS: f64 = 6.0;
+pub const NOTICE_SECS: f64 = turts_mod_api::DEFAULT_NOTICE_SECS as f64;
 
 /// How long an alert row stays in the alert list, in seconds.
-pub const ALERT_ROW_SECS: f64 = 20.0;
+pub const ALERT_ROW_SECS: f64 = turts_mod_api::DEFAULT_ALERT_ROW_SECS as f64;
+
+/// The notice lifetime of a package: its `notice_secs`, or `NOTICE_SECS`.
+pub fn notice_lifetime_secs(interface: &turts_mod_api::InterfaceDef) -> f64 {
+    interface.notice_secs.map_or(NOTICE_SECS, f64::from)
+}
+
+/// The alert row lifetime of a package: its `alert_row_secs`, or `ALERT_ROW_SECS`.
+pub fn alert_row_lifetime_secs(interface: &turts_mod_api::InterfaceDef) -> f64 {
+    interface.alert_row_secs.map_or(ALERT_ROW_SECS, f64::from)
+}
 
 /// The entries of a feed that are younger than `secs` at time `now`. An entry with no `at` (a
 /// test feed) never expires.

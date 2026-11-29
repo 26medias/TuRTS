@@ -45,7 +45,22 @@ pub struct InterfaceDef {
     /// API 0.2.19: sounds of the interface.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_sounds: Option<UiSoundsDef>,
+    /// API 0.2.21: seconds that a notice line (the red order error) stays on the screen. Above 0.
+    /// `None`: `DEFAULT_NOTICE_SECS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_secs: Option<f32>,
+    /// API 0.2.21: seconds that a row stays in the alert list (`Source::Alerts`). Above 0.
+    /// `None`: `DEFAULT_ALERT_ROW_SECS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_row_secs: Option<f32>,
 }
+
+/// The seconds of a notice line when `InterfaceDef.notice_secs` is `None`. Shipped RTS games show
+/// an error line for a few seconds (Age of Empires II about 4, StarCraft II about 5).
+pub const DEFAULT_NOTICE_SECS: f32 = 6.0;
+
+/// The seconds of an alert row when `InterfaceDef.alert_row_secs` is `None`.
+pub const DEFAULT_ALERT_ROW_SECS: f32 = 20.0;
 
 /// API 0.2.19: the music of a match. Every id is an id of `assets.music`. The client plays the
 /// playlist while the player is in a match and the sound switch is on, and it starts the list

@@ -713,9 +713,22 @@ read the state of your slot are:
   job left. The default is `sound_when: Always`.
 
 A rule makes one line for each event unit, unless the units are closer than `coalesce_radius`: write a large radius (for example 400.0) when one line for all units is enough. A line leaves the alert list after 20 seconds.
-The list shows the oldest lines first, and only `max_items` of them, so give the list as many items as the HUD can carry (holdfast: 5). A notice (the red line for an order that a unit cannot do) leaves the screen
+The list shows the newest line first (the order of the chat and event lists of StarCraft II and Age of Empires II), and only `max_items` of them
+(the engine keeps the 5 newest), so a new alert is never hidden by an old one. A notice (the red line for an order that a unit cannot do) leaves the screen
 after 6 seconds, in `Bind(LastNotice)` and in the list `List(source: Notices, ...)`. The list shows the notices that are on the
 screen, the newest first. Each row has `Item(Name)`, `Item(Title)` and `Item(Body)`; all three hold the text.
+
+**The lifetimes (API 0.2.21).** Two optional fields of `interface/hud.ron` change the two times above. Both are numbers of seconds above 0.
+
+```ron
+notice_secs: Some(4.0),       // seconds that a notice line stays. Default 6.
+alert_row_secs: Some(30.0),   // seconds that a row stays in the alert list. Default 20.
+```
+
+A package that writes one of them needs `engine_api: "^0.2.21"`. Messages:
+
+    zeta/interface/hud.ron: notice_secs: must be finite and above 0, found 0.0
+    zeta/manifest.ron: engine_api: `notice_secs` needs engine api 0.2.21; `^0.2.20` admits 0.2.20 (written in interface/hud.ron: notice_secs)
 
 ```ron
 (id: "idle_villager", trigger: GathererIdle(8.0), select_on_click: true, sound: Some("voice_villager_select"),

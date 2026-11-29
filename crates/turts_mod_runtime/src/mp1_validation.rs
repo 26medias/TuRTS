@@ -1738,6 +1738,12 @@ impl Pack {
         if let Some(gap) = interface.alert_sound_gap_secs {
             self.at_least_zero(file, "alert_sound_gap_secs", gap)?;
         }
+        if let Some(secs) = interface.notice_secs {
+            self.above_zero(file, "notice_secs", secs)?;
+        }
+        if let Some(secs) = interface.alert_row_secs {
+            self.above_zero(file, "alert_row_secs", secs)?;
+        }
         self.world_styles(file, interface, &fonts, &sounds)?;
         for (index, alert) in interface.alerts.iter().enumerate() {
             self.alert(file, index, alert, &units)?;

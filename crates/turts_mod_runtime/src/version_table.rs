@@ -253,6 +253,19 @@ const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
 /// detection kind that its design row names, and nowhere else. The order is the order of the
 /// first refusal when one package has several problems.
 pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
+    // API 0.2.21: the lifetimes of a notice line and of an alert row.
+    raw(
+        "notice_secs",
+        "0.2.21",
+        RawGroup::Interface,
+        &["notice_secs"],
+    ),
+    raw(
+        "alert_row_secs",
+        "0.2.21",
+        RawGroup::Interface,
+        &["alert_row_secs"],
+    ),
     // API 0.2.19: music, its Ogg assets, and the sounds of the interface.
     raw_0_2_19("music", RawGroup::Interface, &["music"]),
     raw_0_2_19("ui_sounds", RawGroup::Interface, &["ui_sounds"]),

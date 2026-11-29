@@ -199,14 +199,14 @@ pub(super) fn sync_widget_tree(world: &mut World) {
             .get_resource::<AlertsFeed>()
             .map_or(&[][..], |feed| feed.0.as_slice()),
         now,
-        crate::feedback::ALERT_ROW_SECS,
+        crate::feedback::alert_row_lifetime_secs(&interface),
     );
     let notices = crate::feedback::fresh_entries(
         world
             .get_resource::<NoticesFeed>()
             .map_or(&[][..], |feed| feed.0.as_slice()),
         now,
-        crate::feedback::NOTICE_SECS,
+        crate::feedback::notice_lifetime_secs(&interface),
     );
     let bindings = world
         .get_resource::<crate::core_adapter::CorePreferences>()

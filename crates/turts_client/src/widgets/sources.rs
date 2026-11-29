@@ -1366,6 +1366,8 @@ fn control_groups(context: SourceContext<'_>) -> SourceData {
     }
 }
 
+/// The alert rows, the newest first, at most 5. A list with fewer `max_items` drops the oldest rows,
+/// so a new alert is never hidden by an old one.
 fn alert_rows(alerts: &[serde_json::Value]) -> SourceData {
     SourceData {
         scalar: None,
@@ -1373,9 +1375,6 @@ fn alert_rows(alerts: &[serde_json::Value]) -> SourceData {
             .iter()
             .rev()
             .take(5)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
             .map(|alert| {
                 let mut item = ItemData::default();
                 let text = ["text", "message"]
@@ -1751,6 +1750,31 @@ mod tests {
             "the visible alert button carries its finite position through the typed camera action"
         );
     }
+
+    /// Red when `alert_rows` lists the oldest row first: a list with `max_items` 3 then shows the
+    /// three oldest rows and hides the new alert. Also keeps only the 5 newest rows.
+    #[test]
+    fn alert_rows_list_the_newest_first_and_keep_five() {
+        let alerts: Vec<_> = (0..7)
+            .map(|index| serde_json::json!({"id": "a", "text": format!("alert {index}")}))
+            .collect();
+        let rows = alert_rows(&alerts);
+        let names: Vec<_> = rows
+            .items
+            .iter()
+            .map(|row| {
+                row.get(ItemField::Name)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            ["alert 6", "alert 5", "alert 4", "alert 3", "alert 2"]
+        );
+    }
+
     use turts_net_protocol::{
         BalanceState, HealthRecord, JobId, JobStage, Pos, QueueState, UnitId,
     };
@@ -1956,6 +1980,8 @@ mod tests {
             alert_sound_gap_secs: None,
             music: None,
             ui_sounds: None,
+            notice_secs: None,
+            alert_row_secs: None,
         };
         let selection = [7, 8, 9];
         let groups = BTreeMap::new();
