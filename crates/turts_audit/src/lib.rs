@@ -5,6 +5,7 @@ mod replay;
 mod script;
 mod sight;
 mod terrain;
+mod utilities;
 
 pub use format::{
     ActorBotInstallation, ActorInstallation, ActorLogIdentity, ActorLogRecord, ActorOperatorLimits,

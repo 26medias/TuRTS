@@ -95,3 +95,18 @@ the computer of the player then differs in each match.
 
 `visibility.start_locations` and `knowledge.squads.search_starts` (commit e3728f06, 2026-11-29 01:08) were added after the release of 0.2.18 (2026-11-16) and before the
 bump to 0.2.19 (ebf2188f, 02:07). Their first API is 0.2.19. The two rows say 0.2.19 now. The row `variation` says 0.2.21.
+
+## 8. Lane E economy rules (API 0.2.25)
+
+Each new economy mechanism has an independent audit rule (the audit does not call the simulation helpers). Each rule has a red run (the engine rule
+switched off, the audit fails) and a green run (a match of `mods/showcase_economy`, `AUDIT OK`).
+
+| Mechanism | Audit rule | Where |
+| --- | --- | --- |
+| G3 `BlockStart` | A `ProductionStarted` event is refused when the output would put the slot over the supply, counting the running jobs of the other producers of the slot. | `paid.rs` `validate_start_allowed` |
+| G11 `requires` | A `Produce` or `Construct` command that the engine refused with `prerequisites_missing` must lack a required unit (finished, alive, own) or technology in the audited state; a command that the engine accepted must have all of them. | `replay.rs` `requirement_missing` |
+| G13 upkeep | The groups are derived from the units and the catalog and must equal the engine groups (`validate_operating_state`). Each `UpkeepPaid` event must name a due group, the whole group (`units x amount`), a balance that can pay, and change only the event, the balance and the clock (`validate_upkeep_operation`). A payment or a clock step runs before the movement, like the income. | `replay.rs` |
+| G15 `powered_by` | Derived state only (the unpowered set is rebuilt each tick from the positions). The weapon and the production hold are not checked: a unit that fires without a source is NOT audited. | none |
+| G8 `auto_join` and the networks | The effective utility rows of each tick are derived again from the units, the conducting segments and the join radius, and must equal the engine rows (`networks`, `unit_short`, `changed`). The audit catalog now holds the utility types. A mobile port unit is seen at the position of the last audited state. Before this section no match with a port unit could be audited (the rows changed with no operation). | `turts_audit/src/utilities.rs` |
+
+The operating audit now skips a Network supply resource in the slot totals (it never enters them).

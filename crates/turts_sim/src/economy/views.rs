@@ -323,6 +323,19 @@ pub struct CatalogAudit {
     pub technologies: Vec<super::views_m3::CatalogTechnologyAudit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub item_recipes: Vec<super::views_m3::CatalogItemRecipeAudit>,
+    /// Utility types (API 0.2.18), with the join radius of API 0.2.25. Absent when the catalog has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub utilities: Vec<CatalogUtilityAudit>,
+}
+
+/// What the audit needs of a utility type to derive its networks: the carried resource, the ports
+/// (unit type and offset), and the join radius.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CatalogUtilityAudit {
+    pub id: ContentId,
+    pub carries: ContentId,
+    pub ports: Vec<(ContentId, f32, f32)>,
+    pub auto_join: Option<f32>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogOrderAudit {
@@ -1538,6 +1551,20 @@ pub fn audit_state(world: &mut World) -> AuditState {
                     .collect(),
                 technologies: super::views_m3::catalog_technology_audits(c),
                 item_recipes: super::views_m3::catalog_item_recipe_audits(c),
+                utilities: c
+                    .utilities
+                    .values()
+                    .map(|utility| CatalogUtilityAudit {
+                        id: utility.id.clone(),
+                        carries: utility.carries.clone(),
+                        ports: utility
+                            .ports
+                            .iter()
+                            .map(|(unit, offset)| (unit.clone(), offset.x, offset.y))
+                            .collect(),
+                        auto_join: utility.auto_join,
+                    })
+                    .collect(),
                 recipes: c
                     .production
                     .iter()

@@ -9376,7 +9376,7 @@ fn validate_clock_continuity(
         Err(format!(
             "{label} before snapshot is discontinuous from the prior modeled state: {:?}",
             audit_differences(
-                &serde_json::to_value(&previous).unwrap_or_default(),
+                &serde_json::to_value(&advanced).unwrap_or_default(),
                 &serde_json::to_value(current).unwrap_or_default(),
                 ""
             )
@@ -9434,6 +9434,8 @@ fn remove_operating_contribution(state: &mut AuditState, unit: u32) -> Result<()
 /// The first phase of the new tick freezes live totals. A removal during the
 /// previous tick must not change that previous tick's effects.
 fn advance_operating_snapshot(state: &mut AuditState) {
+    // M6 and API 0.2.25: the effective utility rows of the new tick, derived independently.
+    crate::utilities::advance(state);
     if let Some(operating) = &mut state.raw_operating {
         operating.effects.clone_from(&operating.live_supply);
         if let Some(view) = &mut state.economy.operating {
@@ -10155,10 +10157,12 @@ fn validate_movement_transition(previous: &AuditState, current: &AuditState) -> 
     }
 
     let mut expected = previous.clone();
-    if expected.economy.tick != current.economy.tick {
+    let advancing = expected.economy.tick != current.economy.tick;
+    // The new tick is set first: the utility rows of the new tick carry it as their change tick.
+    expected.economy.tick = current.economy.tick;
+    if advancing {
         advance_operating_snapshot(&mut expected);
     }
-    expected.economy.tick = current.economy.tick;
     let scheduler_initialized = expected.movement_dispatch.tick.is_some()
         || expected.pending_movement_orders.next_slot != 0
         || expected.pending_movement_orders.next_pool_id != 0
@@ -10355,10 +10359,11 @@ fn validate_tick_state(
     movement_pending: bool,
 ) -> Result<(), String> {
     let mut expected = previous.clone();
-    if expected.economy.tick != tick {
+    let advancing = expected.economy.tick != tick;
+    expected.economy.tick = tick;
+    if advancing {
         advance_operating_snapshot(&mut expected);
     }
-    expected.economy.tick = tick;
     expected.economy.construction.completed.clear();
     expected.pending_events.clear();
     expected.next_event_ordinal = Some(0);
@@ -10675,6 +10680,7 @@ mod tests {
                         order_definitions: vec![],
                         technologies: vec![],
                         item_recipes: vec![],
+                        utilities: vec![],
                     });
             if !catalog
                 .order_definitions
@@ -11764,6 +11770,7 @@ mod tests {
             order_definitions: vec![],
             technologies: vec![],
             item_recipes: vec![],
+            utilities: vec![],
         });
         state.compiled_durations = vec![DurationAudit {
             recipe: recipe_id.clone(),
@@ -13558,6 +13565,7 @@ mod tests {
             }],
             technologies: vec![],
             item_recipes: vec![],
+            utilities: vec![],
         });
         before.unit_orders = vec![turts_sim::economy::views::RawUnitOrdersAudit {
             unit_id: 1,
@@ -13699,6 +13707,7 @@ mod tests {
             }],
             technologies: vec![],
             item_recipes: vec![],
+            utilities: vec![],
         });
         before.nodes = vec![NodeView {
             id: node_id,
@@ -19213,6 +19222,7 @@ mod tests {
             order_definitions: vec![],
             technologies: vec![],
             item_recipes: vec![],
+            utilities: vec![],
         });
         gather_before
             .nodes
