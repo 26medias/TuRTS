@@ -1,0 +1,1 @@
+(id: "train_rifle", name: "Rifleman", output_unit: "showcase_bots:rifle", duration_ms: 6000, costs: [(resource: "showcase_bots:metal", amount: 50, source: SlotBalance)], payment: ChargeOnQueue, cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)))

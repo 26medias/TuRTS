@@ -32,6 +32,7 @@ fn controller() -> StockController {
         scans: vec![],
         basis: None,
         placement_steps: Default::default(),
+        squad_states: Default::default(),
     }
 }
 fn profile() -> BotDef {
@@ -55,12 +56,14 @@ fn profile() -> BotDef {
                 actor_role: "workers".into(),
             }],
             recovery: vec![BotGoal {
+                when: vec![],
                 key: "harvest".into(),
                 priority: 90,
                 action: BotGoalAction::Gather {
                     role: "workers".into(),
                     resource: "fixture:ore".into(),
                     order: "gather".into(),
+                    workers: None,
                 },
             }],
             ..Default::default()
@@ -82,6 +85,39 @@ fn run_with_metadata(
     role_counts: &[RoleCount],
     supply: &[SupplyObservation],
 ) -> Vec<Proposal> {
+    run_full(policy, profile, queries, basis, role_counts, supply, &[])
+}
+fn run_full(
+    policy: &mut dyn BotController,
+    profile: &BotDef,
+    queries: &mut dyn BotQueries,
+    basis: BasisId,
+    role_counts: &[RoleCount],
+    supply: &[SupplyObservation],
+    researched: &[ContentId],
+) -> Vec<Proposal> {
+    run_at(
+        policy,
+        profile,
+        queries,
+        basis,
+        role_counts,
+        supply,
+        researched,
+        20,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn run_at(
+    policy: &mut dyn BotController,
+    profile: &BotDef,
+    queries: &mut dyn BotQueries,
+    basis: BasisId,
+    role_counts: &[RoleCount],
+    supply: &[SupplyObservation],
+    researched: &[ContentId],
+    active_ticks: u64,
+) -> Vec<Proposal> {
     let actor = BotActor {
         slot: 0,
         profile: id("fixture:opponent"),
@@ -101,7 +137,7 @@ fn run_with_metadata(
         accounting_basis: basis,
         completed_tick: 1,
         scheduler_tick: 1,
-        active_ticks: 20,
+        active_ticks,
         actor: &actor,
         tick_hz: 20,
         phase: MatchPhase::Running,
@@ -116,6 +152,7 @@ fn run_with_metadata(
         reconciliation: &batch,
         role_counts,
         supply,
+        researched,
     };
     let mut sink = ProposalBuffer::new("policy", 32, 256);
     policy.step(&frame, queries, &mut sink);
@@ -310,6 +347,7 @@ fn recovery_profile() -> BotDef {
         actor_role: "trainers".into(),
     });
     p.knowledge.recipes.push(BotRecipeBinding {
+        placement: Default::default(),
         key: "replacement".into(),
         recipe: "fixture:worker_recipe".into(),
         actor_role: "trainers".into(),
@@ -317,6 +355,7 @@ fn recovery_profile() -> BotDef {
         kind: BotRecipeKind::Produce,
     });
     p.knowledge.recovery = vec![BotGoal {
+        when: vec![],
         key: "restore_worker".into(),
         priority: 100,
         action: BotGoalAction::EnsureUnits {
@@ -373,12 +412,15 @@ fn pending_supply_provider_prevents_duplicate_construction_and_loss_replans() {
         amount: 4,
         provider_role: "housing".into(),
         recipe: "replacement".into(),
+        include_pending: false,
     };
     p.knowledge.recipes[0].kind = BotRecipeKind::Construct;
     let supply = [SupplyObservation {
         resource: id("fixture:beds"),
         provided: 0,
         consumed: 0,
+        pending_provided: 0,
+        pending_consumed: 0,
     }];
     let counts = [RoleCount {
         role: "housing".into(),
@@ -456,6 +498,9 @@ fn squad_profile() -> BotDef {
         target_roles: vec![],
         priority: 50,
         search_starts: false,
+        patience_secs: 0,
+        patience_min_units: 1,
+        retreat: None,
     }];
     p.controllers = vec![BotControllerDef {
         key: "policy".into(),
@@ -940,6 +985,7 @@ fn frame_for<'a>(
         reconciliation: batch,
         role_counts: &[],
         supply: &[],
+        researched: &[],
     }
 }
 fn empty_batch() -> ReconcileBatch {
@@ -1210,4 +1256,1053 @@ fn gathering_ignores_remembered_stands_that_were_empty_when_last_seen() {
         memory(vec![remembered(31, 10., 0., 0)]),
     ]));
     assert!(run(&mut controller(), &profile(), &mut q).is_empty());
+}
+
+/// A profile with one research station role and the goal Research (API 0.2.29).
+fn research_profile() -> BotDef {
+    let mut p = profile();
+    p.knowledge.roles.push(BotRole {
+        key: "labs".into(),
+        units: vec!["fixture:lab".into()],
+        requires: vec![],
+    });
+    p.knowledge.orders.push(BotOrderBinding {
+        key: "research".into(),
+        order: "fixture:order_research".into(),
+        actor_role: "labs".into(),
+    });
+    p.knowledge.recipes.push(BotRecipeBinding {
+        placement: Default::default(),
+        key: "upgrade".into(),
+        recipe: "fixture:sharper".into(),
+        actor_role: "labs".into(),
+        order: "research".into(),
+        kind: BotRecipeKind::Research,
+    });
+    p.knowledge.recovery = vec![BotGoal {
+        when: vec![],
+        key: "get_upgrade".into(),
+        priority: 80,
+        action: BotGoalAction::Research {
+            recipe: "upgrade".into(),
+        },
+    }];
+    p
+}
+fn lab(unit_id: u32, activity: OwnActivity) -> UnitObservation {
+    let mut row = unit(unit_id, 4., 4.);
+    row.content = id("fixture:lab");
+    row.own.as_mut().unwrap().activity = activity;
+    row
+}
+/// Red when the goal Research proposes nothing (for example when `build` has no Research arm).
+#[test]
+fn an_idle_station_gets_an_ordinary_content_order_for_the_technology() {
+    let mut q = Pages(VecDeque::from([page(
+        QueryData::Units(vec![lab(11, OwnActivity::Idle)]),
+        PageState::Complete,
+    )]));
+    let proposals = run(&mut controller(), &research_profile(), &mut q);
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].actors, vec![11]);
+    assert_eq!(proposals[0].order.content, id("fixture:order_research"));
+    assert_eq!(
+        proposals[0].order.target,
+        BotTarget::Content(id("fixture:sharper"))
+    );
+    assert_eq!(proposals[0].priority, 80);
+}
+/// Red when the controller asks again for a technology that the slot has already: the engine
+/// would refuse it with `already_researched` at every decision.
+#[test]
+fn a_researched_technology_is_not_ordered_again() {
+    let mut q = Pages(VecDeque::from([page(
+        QueryData::Units(vec![lab(11, OwnActivity::Idle)]),
+        PageState::Complete,
+    )]));
+    let done = [id("fixture:sharper")];
+    let proposals = run_full(
+        &mut controller(),
+        &research_profile(),
+        &mut q,
+        1,
+        &[],
+        &[],
+        &done,
+    );
+    assert!(proposals.is_empty());
+}
+/// A station that works (a running research job) is not idle: no second order for it.
+#[test]
+fn a_working_station_is_left_alone() {
+    let mut q = Pages(VecDeque::from([page(
+        QueryData::Units(vec![lab(11, OwnActivity::Working)]),
+        PageState::Complete,
+    )]));
+    assert!(run(&mut controller(), &research_profile(), &mut q).is_empty());
+}
+
+// ---- API 0.2.29: placement rules and goal conditions ----
+
+/// A fake host that answers each query from a small table, so that the order of the queries of
+/// a controller does not matter. A placement query is answered by `allow`.
+struct Table {
+    units: Vec<UnitObservation>,
+    nodes: Vec<NodeObservation>,
+    starts: Vec<StartLocationObservation>,
+    accounts: Vec<AccountObservation>,
+    remembered: Vec<turts_mod_api::RememberedUnit>,
+    allow: Box<dyn Fn(WorldPos) -> bool>,
+    asked: Vec<WorldPos>,
+}
+impl Table {
+    fn new() -> Self {
+        Self {
+            units: vec![],
+            nodes: vec![],
+            starts: vec![],
+            accounts: vec![],
+            remembered: vec![],
+            allow: Box::new(|_| true),
+            asked: vec![],
+        }
+    }
+}
+impl BotQueries for Table {
+    fn pin_basis(&mut self, _: BasisId) -> Result<(), QueryError> {
+        Ok(())
+    }
+    fn release_basis(&mut self, _: BasisId) -> Result<(), QueryError> {
+        Ok(())
+    }
+    fn query(&mut self, q: Query, _: Option<QueryCursor>, _: u32) -> Result<QueryPage, QueryError> {
+        let data = match q {
+            Query::Units(filter) => QueryData::Units(
+                self.units
+                    .iter()
+                    .filter(|u| {
+                        (filter.relation == SlotRelation::Enemy) == (u.owner_slot == 1)
+                            && (filter.content.is_empty() || filter.content.contains(&u.content))
+                    })
+                    .cloned()
+                    .collect(),
+            ),
+            Query::Nodes(filter) => QueryData::Nodes(
+                self.nodes
+                    .iter()
+                    .filter(|n| filter.resources.is_empty() || filter.resources.contains(&n.item))
+                    .cloned()
+                    .collect(),
+            ),
+            Query::RememberedUnits(_) => QueryData::RememberedUnits(RememberedRows {
+                rows: self.remembered.clone(),
+                retention_truncated: false,
+            }),
+            Query::RememberedNodes(_) => QueryData::RememberedNodes(RememberedRows {
+                rows: vec![],
+                retention_truncated: false,
+            }),
+            Query::StartLocations(_) => QueryData::StartLocations(self.starts.clone()),
+            Query::Accounts(keys) => QueryData::Accounts(
+                self.accounts
+                    .iter()
+                    .filter(|a| keys.contains(&a.account))
+                    .cloned()
+                    .collect(),
+            ),
+            Query::Placement(request) => {
+                self.asked.push(request.point);
+                QueryData::Placement(Advice::Known(if (self.allow)(request.point) {
+                    PlacementAdvice::Allowed
+                } else {
+                    PlacementAdvice::Blocked
+                }))
+            }
+            other => panic!("unexpected query {other:?}"),
+        };
+        page(data, PageState::Complete)
+    }
+}
+fn at(content: &str, unit_id: u32, x: f32, y: f32) -> UnitObservation {
+    let mut row = unit(unit_id, x, y);
+    row.content = id(content);
+    row
+}
+fn near(point: WorldPos, x: f32, y: f32, within: f32) -> bool {
+    (point.x - x).hypot(point.y - y) <= within
+}
+/// A profile whose one recovery goal builds a `site` with the given rule and conditions.
+fn site_profile(
+    placement: turts_mod_api::BotPlacement,
+    when: Vec<turts_mod_api::BotCondition>,
+) -> BotDef {
+    let mut p = profile();
+    for (key, unit) in [
+        ("home", "fixture:hq"),
+        ("builders", "fixture:hq"),
+        ("pylons", "fixture:pylon"),
+        ("defenses", "fixture:tower"),
+    ] {
+        p.knowledge.roles.push(BotRole {
+            key: key.into(),
+            units: vec![unit.into()],
+            requires: vec![],
+        });
+    }
+    p.knowledge.orders.push(BotOrderBinding {
+        key: "build".into(),
+        order: "fixture:order_construct".into(),
+        actor_role: "builders".into(),
+    });
+    p.knowledge.recipes.push(BotRecipeBinding {
+        key: "site".into(),
+        recipe: "fixture:build_tower".into(),
+        actor_role: "builders".into(),
+        order: "build".into(),
+        kind: BotRecipeKind::Construct,
+        placement,
+    });
+    p.knowledge.recovery = vec![BotGoal {
+        when,
+        key: "site_goal".into(),
+        priority: 50,
+        action: BotGoalAction::EnsureUnits {
+            role: "defenses".into(),
+            count: 1,
+            recipe: "site".into(),
+        },
+    }];
+    p
+}
+fn placed(proposals: &[Proposal]) -> WorldPos {
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    let BotTarget::ContentAtPoint { point, .. } = &proposals[0].order.target else {
+        panic!("not a placement: {:?}", proposals[0]);
+    };
+    *point
+}
+
+/// Red when `around: Role` is ignored: the default ring around the builder holds no allowed point,
+/// because only the area of the pylon allows one.
+#[test]
+fn a_site_rule_builds_inside_the_reach_of_a_unit_of_a_role() {
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:hq", 1, 10., 10.),
+        at("fixture:pylon", 2, 40., 40.),
+    ];
+    table.allow = Box::new(|p| near(p, 40., 40., 8.0));
+    let rule = turts_mod_api::BotPlacement {
+        around: turts_mod_api::BotPlaceAround::Role {
+            role: "pylons".into(),
+            reach: 8.0,
+        },
+        ..Default::default()
+    };
+    let proposals = run(&mut controller(), &site_profile(rule, vec![]), &mut table);
+    assert!(near(placed(&proposals), 40., 40., 8.0));
+    // The control: the default rule asks only around the builder and finds no site.
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:hq", 1, 10., 10.),
+        at("fixture:pylon", 2, 40., 40.),
+    ];
+    table.allow = Box::new(|p| near(p, 40., 40., 8.0));
+    let default_rule = turts_mod_api::BotPlacement::default();
+    assert!(
+        run(
+            &mut controller(),
+            &site_profile(default_rule, vec![]),
+            &mut table
+        )
+        .is_empty()
+    );
+}
+
+/// Red when `toward: Enemy` or `keep_apart` does nothing: the first allowed point would be the
+/// one nearest to the builder, on the far side of the enemy, or on top of the other tower.
+#[test]
+fn a_defence_site_faces_the_enemy_start_and_keeps_apart_from_its_own_kind() {
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:hq", 1, 50., 50.),
+        at("fixture:tower", 3, 41., 50.),
+    ];
+    table.starts = vec![StartLocationObservation {
+        slot: 1,
+        position: WorldPos { x: 0., y: 50. },
+        explored: false,
+    }];
+    let rule = turts_mod_api::BotPlacement {
+        around: turts_mod_api::BotPlaceAround::Role {
+            role: "home".into(),
+            reach: 12.0,
+        },
+        toward: turts_mod_api::BotToward::Enemy,
+        keep_apart: vec![turts_mod_api::BotKeepApart {
+            role: "defenses".into(),
+            distance: 5.0,
+        }],
+        ..Default::default()
+    };
+    let mut profile = site_profile(rule, vec![]);
+    profile.knowledge.recovery[0].action = BotGoalAction::EnsureUnits {
+        role: "defenses".into(),
+        count: 2,
+        recipe: "site".into(),
+    };
+    // One tower stands; the count is 1 of 2 (the host gives the counts).
+    let counts = [RoleCount {
+        role: "defenses".into(),
+        completed: 1,
+        pending: 0,
+    }];
+    let proposals = run_with_metadata(&mut controller(), &profile, &mut table, 1, &counts, &[]);
+    let point = placed(&proposals);
+    assert!(
+        point.x < 50.,
+        "the site faces the enemy start in the west: {point:?}"
+    );
+    assert!(
+        (point.x - 41.).hypot(point.y - 50.) >= 5.0,
+        "the site keeps 5 units from the tower: {point:?}"
+    );
+}
+
+/// Red when `avoid_nodes` is ignored: the ring point nearest to the builder lies on the node.
+#[test]
+fn a_site_rule_keeps_away_from_resource_nodes() {
+    let mut table = Table::new();
+    table.units = vec![at("fixture:hq", 1, 50., 50.)];
+    table.nodes = vec![node(7, 53.5, 50.)];
+    let rule = turts_mod_api::BotPlacement {
+        avoid_nodes: 4.0,
+        ..Default::default()
+    };
+    let proposals = run(&mut controller(), &site_profile(rule, vec![]), &mut table);
+    let point = placed(&proposals);
+    assert!((point.x - 53.5).hypot(point.y - 50.) >= 4.0, "{point:?}");
+}
+
+/// A second base goes near a field that no own unit of the covering role stands near.
+/// Red when `around: Field` takes the covered field (the node at (12, 12)) or no field.
+#[test]
+fn an_expansion_site_lies_at_the_nearest_field_that_no_base_covers() {
+    let mut table = Table::new();
+    table.units = vec![at("fixture:hq", 1, 10., 10.)];
+    table.nodes = vec![node(7, 12., 12.), node(8, 60., 60.), node(9, 30., 10.)];
+    let rule = turts_mod_api::BotPlacement {
+        around: turts_mod_api::BotPlaceAround::Field {
+            resources: vec!["fixture:ore".into()],
+            covered_by: "home".into(),
+            radius: 15.0,
+        },
+        ..Default::default()
+    };
+    let proposals = run(&mut controller(), &site_profile(rule, vec![]), &mut table);
+    // The node at (30, 10) is 20 from the base: uncovered and the nearest of the free fields.
+    assert!(near(placed(&proposals), 30., 10., 8.), "{proposals:?}");
+}
+
+/// A forward building leans toward the next free field. Red when `toward: Field` ranks by the
+/// builder alone.
+#[test]
+fn a_forward_site_leans_toward_the_free_field() {
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:hq", 1, 10., 10.),
+        at("fixture:pylon", 2, 10., 20.),
+    ];
+    table.nodes = vec![node(8, 60., 20.)];
+    table.allow = Box::new(|p| near(p, 10., 20., 9.));
+    let rule = turts_mod_api::BotPlacement {
+        around: turts_mod_api::BotPlaceAround::Role {
+            role: "pylons".into(),
+            reach: 9.0,
+        },
+        toward: turts_mod_api::BotToward::Field {
+            resources: vec!["fixture:ore".into()],
+            covered_by: "home".into(),
+            radius: 15.0,
+        },
+        ..Default::default()
+    };
+    let proposals = run(
+        &mut controller(),
+        &site_profile(rule.clone(), vec![]),
+        &mut table,
+    );
+    let point = placed(&proposals);
+    assert!(
+        point.x > 14.0,
+        "the pylon steps toward the field in the east: {point:?}"
+    );
+    // With every field covered the rule has no site.
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:hq", 1, 10., 10.),
+        at("fixture:pylon", 2, 10., 20.),
+    ];
+    table.nodes = vec![node(8, 14., 14.)];
+    assert!(run(&mut controller(), &site_profile(rule, vec![]), &mut table).is_empty());
+}
+
+/// Conditions: the goal acts only when all of them hold. Red when `when` is ignored.
+#[test]
+fn a_goal_acts_only_when_every_condition_holds() {
+    use turts_mod_api::BotCondition::*;
+    let account = |amount: u64| AccountObservation {
+        account: SpendKey {
+            endpoint: SourceEndpoint::SlotBalance(0),
+            resource: id("fixture:credits"),
+        },
+        on_hand: amount,
+        reserved: 0,
+    };
+    let counts = |workers: u32| {
+        [RoleCount {
+            role: "workers".into(),
+            completed: workers,
+            pending: 0,
+        }]
+    };
+    let ask = |when: Vec<turts_mod_api::BotCondition>, workers: u32, credits: u64| {
+        let mut table = Table::new();
+        table.units = vec![
+            at("fixture:hq", 1, 10., 10.),
+            at("fixture:worker", 5, 11., 11.),
+        ];
+        table.nodes = vec![node(7, 14., 10.)];
+        table.accounts = vec![account(credits)];
+        let profile = site_profile(Default::default(), when);
+        !run_with_metadata(
+            &mut controller(),
+            &profile,
+            &mut table,
+            1,
+            &counts(workers),
+            &[],
+        )
+        .is_empty()
+    };
+    let workers_at_least_3 = RoleAtLeast {
+        role: "workers".into(),
+        count: 3,
+    };
+    assert!(!ask(vec![workers_at_least_3.clone()], 2, 500));
+    assert!(ask(vec![workers_at_least_3.clone()], 3, 500));
+    let below = RoleBelow {
+        role: "workers".into(),
+        count: 3,
+    };
+    assert!(ask(vec![below.clone()], 2, 500));
+    assert!(!ask(vec![below], 3, 500));
+    let stock = StockAtLeast {
+        resource: "fixture:credits".into(),
+        amount: 200,
+    };
+    assert!(!ask(vec![stock.clone()], 3, 199));
+    assert!(ask(vec![stock.clone()], 3, 200));
+    assert!(
+        !ask(vec![workers_at_least_3.clone(), stock.clone()], 3, 100),
+        "all must hold"
+    );
+    // The node at (14, 10) holds 100: the home field is dry below 150, not below 100.
+    let dry = |below| FieldBelow {
+        resources: vec!["fixture:ore".into()],
+        near_role: "home".into(),
+        radius: 10.0,
+        below,
+    };
+    assert!(ask(vec![dry(150)], 0, 0));
+    assert!(!ask(vec![dry(100)], 0, 0));
+}
+
+// ---- API 0.2.29: workers between resources, supply with the work in progress ----
+
+fn node_of(item: &str, node_id: u32, x: f32, y: f32) -> NodeObservation {
+    let mut row = node(node_id, x, y);
+    row.item = id(item);
+    row
+}
+fn worker_on(unit_id: u32, x: f32, y: f32, node_id: Option<u32>) -> UnitObservation {
+    let mut row = at("fixture:worker", unit_id, x, y);
+    if let Some(node_id) = node_id {
+        let own = row.own.as_mut().unwrap();
+        own.activity = OwnActivity::Gathering;
+        own.current_order = Some(BotOrder {
+            content: id("fixture:gather"),
+            target: BotTarget::Node(node_id),
+            queue: BotQueueMode::Replace,
+            group: 0,
+        });
+    }
+    row
+}
+/// A profile with two gather goals for one role: crystal with a target, ore without.
+fn two_resource_profile(crystal_workers: u32, ore_workers: Option<u32>) -> BotDef {
+    let mut p = profile();
+    p.knowledge.recovery = vec![
+        BotGoal {
+            when: vec![],
+            key: "crystal".into(),
+            priority: 95,
+            action: BotGoalAction::Gather {
+                role: "workers".into(),
+                resource: "fixture:crystal".into(),
+                order: "gather".into(),
+                workers: Some(crystal_workers),
+            },
+        },
+        BotGoal {
+            when: vec![],
+            key: "ore".into(),
+            priority: 90,
+            action: BotGoalAction::Gather {
+                role: "workers".into(),
+                resource: "fixture:ore".into(),
+                order: "gather".into(),
+                workers: ore_workers,
+            },
+        },
+    ];
+    p
+}
+fn gather_table(workers: Vec<UnitObservation>) -> Table {
+    let mut table = Table::new();
+    table.units = workers;
+    table.nodes = vec![
+        node_of("fixture:ore", 1, 30., 0.),
+        node_of("fixture:crystal", 2, 0., 30.),
+    ];
+    table
+}
+fn targets_of(proposals: &[Proposal], goal: &str) -> Vec<(u32, BotTarget)> {
+    proposals
+        .iter()
+        .filter(|p| p.task.goal == goal)
+        .map(|p| (p.actors[0], p.order.target.clone()))
+        .collect()
+}
+
+/// Red when the target is ignored: all four idle workers would go to the crystal.
+#[test]
+fn a_worker_target_sends_only_that_many_idle_units_to_its_resource() {
+    let mut table = gather_table(vec![
+        worker_on(10, 2., 1., None),
+        worker_on(11, 4., 2., None),
+        worker_on(12, 6., 3., None),
+        worker_on(13, 8., 4., None),
+    ]);
+    let proposals = run(
+        &mut controller(),
+        &two_resource_profile(2, None),
+        &mut table,
+    );
+    let crystal = targets_of(&proposals, "crystal");
+    assert_eq!(crystal.len(), 2, "{proposals:?}");
+    assert!(
+        crystal
+            .iter()
+            .all(|(_, target)| *target == BotTarget::Node(2))
+    );
+    // The ordinary goal (no target) still sends every idle unit to its stand.
+    assert_eq!(targets_of(&proposals, "ore").len(), 4);
+}
+
+/// Units that already work on the resource count: one of two is there, so one more goes.
+#[test]
+fn a_worker_target_counts_the_units_that_already_work_on_the_resource() {
+    let mut table = gather_table(vec![
+        worker_on(10, 2., 1., Some(2)),
+        worker_on(11, 4., 2., None),
+        worker_on(12, 6., 3., None),
+    ]);
+    let proposals = run(
+        &mut controller(),
+        &two_resource_profile(2, None),
+        &mut table,
+    );
+    assert_eq!(targets_of(&proposals, "crystal").len(), 1, "{proposals:?}");
+    let mut table = gather_table(vec![
+        worker_on(10, 2., 1., Some(2)),
+        worker_on(11, 4., 2., Some(2)),
+        worker_on(12, 6., 3., None),
+    ]);
+    let proposals = run(
+        &mut controller(),
+        &two_resource_profile(2, None),
+        &mut table,
+    );
+    assert!(
+        targets_of(&proposals, "crystal").is_empty(),
+        "{proposals:?}"
+    );
+}
+
+/// With no idle unit, one unit leaves a resource that has no target or a surplus; a resource at its
+/// own target gives none. Red when no unit moves, or when a unit leaves a resource at its target.
+#[test]
+fn a_worker_target_takes_one_unit_from_a_resource_that_has_a_surplus() {
+    let busy = || {
+        vec![
+            worker_on(10, 20., 1., Some(1)),
+            worker_on(11, 24., 2., Some(1)),
+            worker_on(12, 28., 3., Some(1)),
+        ]
+    };
+    let mut table = gather_table(busy());
+    let proposals = run(
+        &mut controller(),
+        &two_resource_profile(1, None),
+        &mut table,
+    );
+    let crystal = targets_of(&proposals, "crystal");
+    assert_eq!(crystal.len(), 1, "one unit moves at a time: {proposals:?}");
+    assert_eq!(crystal[0].1, BotTarget::Node(2));
+    // The ore goal asks for all three on ore: no surplus, no donor.
+    let mut table = gather_table(busy());
+    let proposals = run(
+        &mut controller(),
+        &two_resource_profile(1, Some(3)),
+        &mut table,
+    );
+    assert!(
+        targets_of(&proposals, "crystal").is_empty(),
+        "{proposals:?}"
+    );
+}
+
+/// Supply with the work in progress. Headroom 10 - 6 = 4 is enough for `amount: 4`, but three
+/// units in production take 3 of it. Red when `include_pending` is ignored.
+#[test]
+fn a_provider_is_ordered_before_the_units_in_production_use_up_the_headroom() {
+    let make = |include_pending: bool| {
+        let mut p = recovery_profile();
+        p.knowledge.recovery[0].action = BotGoalAction::EnsureSupply {
+            resource: "fixture:beds".into(),
+            amount: 4,
+            provider_role: "housing".into(),
+            recipe: "replacement".into(),
+            include_pending,
+        };
+        p.knowledge.recipes[0].kind = BotRecipeKind::Construct;
+        p
+    };
+    let supply = [SupplyObservation {
+        resource: id("fixture:beds"),
+        provided: 10,
+        consumed: 6,
+        pending_provided: 0,
+        pending_consumed: 3,
+    }];
+    let ask = |include_pending: bool| {
+        let mut table = Table::new();
+        table.units = vec![at("fixture:trainer", 7, 4., 4.)];
+        let mut p = make(include_pending);
+        p.knowledge.roles.push(BotRole {
+            key: "housing".into(),
+            units: vec!["fixture:house".into()],
+            requires: vec![],
+        });
+        !run_with_metadata(&mut controller(), &p, &mut table, 1, &[], &supply).is_empty()
+    };
+    assert!(!ask(false), "the old rule sees headroom 4");
+    assert!(ask(true), "the work in progress leaves headroom 1");
+}
+
+// ---- API 0.2.29: counter rules ----
+
+fn counter_profile(per: u32, add: u32, max_add: u32) -> BotDef {
+    let mut p = profile();
+    for (key, unit) in [
+        ("trainers", "fixture:trainer"),
+        ("riders", "fixture:rider"),
+        ("lancers", "fixture:lancer"),
+    ] {
+        p.knowledge.roles.push(BotRole {
+            key: key.into(),
+            units: vec![unit.into()],
+            requires: vec![],
+        });
+    }
+    p.knowledge.orders.push(BotOrderBinding {
+        key: "train".into(),
+        order: "fixture:produce".into(),
+        actor_role: "trainers".into(),
+    });
+    p.knowledge.recipes.push(BotRecipeBinding {
+        placement: Default::default(),
+        key: "lancer".into(),
+        recipe: "fixture:train_lancer".into(),
+        actor_role: "trainers".into(),
+        order: "train".into(),
+        kind: BotRecipeKind::Produce,
+    });
+    p.knowledge.production = vec![turts_mod_api::BotProductionTarget {
+        key: "lancer_target".into(),
+        role: "lancers".into(),
+        count: 1,
+        recipe: "lancer".into(),
+        priority: 40,
+    }];
+    p.knowledge.counters = vec![turts_mod_api::BotCounter {
+        key: "vs_riders".into(),
+        seen_roles: vec!["riders".into()],
+        per,
+        target: "lancer_target".into(),
+        add,
+        max_add,
+    }];
+    p
+}
+fn production_controller() -> StockController {
+    let mut c = controller();
+    c.policy = Policy::Production;
+    c
+}
+fn enemy(content: &str, unit_id: u32, x: f32, y: f32) -> UnitObservation {
+    let mut row = at(content, unit_id, x, y);
+    row.owner_slot = 1;
+    row.own = None;
+    row
+}
+
+/// The target grows with the riders that the slot sees: 1 lancer is wanted, and each 2 riders add 1.
+/// Four lancers stand, so the count 1 + 2 = 3 would not order a fifth, but 1 + 3 (six riders) is
+/// not reached either: the controller orders when the count is above the lancers that exist.
+/// Red when the counters are ignored (the count stays 1).
+#[test]
+fn seen_enemy_units_raise_the_production_target_by_the_table() {
+    let ask = |riders: u32, lancers: u32, max_add: u32| {
+        let mut table = Table::new();
+        table.units = vec![at("fixture:trainer", 1, 5., 5.)];
+        for n in 0..riders {
+            table
+                .units
+                .push(enemy("fixture:rider", 100 + n, 40. + n as f32, 40.));
+        }
+        let counts = [RoleCount {
+            role: "lancers".into(),
+            completed: lancers,
+            pending: 0,
+        }];
+        !run_with_metadata(
+            &mut production_controller(),
+            &counter_profile(2, 1, max_add),
+            &mut table,
+            1,
+            &counts,
+            &[],
+        )
+        .is_empty()
+    };
+    // No rider seen: 1 lancer is enough.
+    assert!(!ask(0, 1, 5));
+    assert!(ask(0, 0, 5));
+    // Four riders: target 1 + 4/2 = 3.
+    assert!(ask(4, 2, 5));
+    assert!(!ask(4, 3, 5));
+    // Eleven riders: 1 + min(5, 11/2) = 6, and the cap max_add holds at 6 (not 6.5).
+    assert!(ask(11, 5, 5));
+    assert!(!ask(11, 6, 5));
+    assert!(ask(11, 1, 1));
+    assert!(!ask(11, 2, 1));
+}
+
+/// A remembered unit counts once, and a unit that is both in sight and in the memory counts once.
+/// Red when the memory is not read, or when a unit is counted twice.
+#[test]
+fn remembered_units_count_once_with_the_visible_ones() {
+    let remembered_row = |unit_id: u32| turts_mod_api::RememberedUnit {
+        unit: unit_id,
+        content: id("fixture:rider"),
+        owner: 1,
+        position: WorldPos { x: 60., y: 60. },
+        facing: None,
+        site: false,
+        last_seen_tick: 3,
+        ground_elevation: None,
+    };
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:trainer", 1, 5., 5.),
+        enemy("fixture:rider", 100, 40., 40.),
+    ];
+    // Unit 100 is in sight and in the memory (once); 101 and 102 only in the memory.
+    table.remembered = vec![
+        remembered_row(100),
+        remembered_row(101),
+        remembered_row(102),
+    ];
+    let mut host = table;
+    let counts = [RoleCount {
+        role: "lancers".into(),
+        completed: 3,
+        pending: 0,
+    }];
+    // Three riders in all: target 1 + 3 = 4 (per 1), three lancers stand: one more is ordered.
+    let proposals = run_with_metadata(
+        &mut production_controller(),
+        &counter_profile(1, 1, 9),
+        &mut host,
+        1,
+        &counts,
+        &[],
+    );
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    let counts = [RoleCount {
+        role: "lancers".into(),
+        completed: 4,
+        pending: 0,
+    }];
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:trainer", 1, 5., 5.),
+        enemy("fixture:rider", 100, 40., 40.),
+    ];
+    table.remembered = vec![
+        remembered_row(100),
+        remembered_row(101),
+        remembered_row(102),
+    ];
+    let mut host = table;
+    assert!(
+        run_with_metadata(
+            &mut production_controller(),
+            &counter_profile(1, 1, 9),
+            &mut host,
+            1,
+            &counts,
+            &[]
+        )
+        .is_empty(),
+        "three riders (not four) give 4 lancers"
+    );
+}
+
+// ---- API 0.2.29: the stall breaker and the retreat ----
+
+fn discipline_profile(patience_secs: u32, retreat: Option<turts_mod_api::BotRetreat>) -> BotDef {
+    let mut p = profile();
+    for (key, unit) in [("army", "fixture:fighter"), ("home", "fixture:hq")] {
+        p.knowledge.roles.push(BotRole {
+            key: key.into(),
+            units: vec![unit.into()],
+            requires: vec![],
+        });
+    }
+    p.knowledge.orders.push(BotOrderBinding {
+        key: "attack".into(),
+        order: "fixture:attack".into(),
+        actor_role: "army".into(),
+    });
+    p.knowledge.orders.push(BotOrderBinding {
+        key: "move".into(),
+        order: "fixture:move".into(),
+        actor_role: "army".into(),
+    });
+    p.knowledge.recovery = vec![];
+    p.knowledge.squads = vec![turts_mod_api::BotSquadRule {
+        key: "main".into(),
+        role: "army".into(),
+        min_units: 4,
+        anchor_role: "home".into(),
+        attack_order: "attack".into(),
+        move_order: "move".into(),
+        defend_radius: 18.0,
+        assemble_radius: 8.0,
+        target_roles: vec![],
+        priority: 50,
+        search_starts: false,
+        patience_secs,
+        patience_min_units: 2,
+        retreat,
+    }];
+    p
+}
+fn fighter(unit_id: u32, x: f32, y: f32, health: u64) -> UnitObservation {
+    let mut row = at("fixture:fighter", unit_id, x, y);
+    row.capabilities = vec![turts_mod_api::Capability::Weapon];
+    row.health = Some((health, 100));
+    row
+}
+fn armed_enemy(unit_id: u32, x: f32, y: f32, health: u64) -> UnitObservation {
+    let mut row = enemy("fixture:grunt", unit_id, x, y);
+    row.capabilities = vec![turts_mod_api::Capability::Weapon];
+    row.health = Some((health, 100));
+    row
+}
+fn discipline_table(own: Vec<UnitObservation>, foes: Vec<UnitObservation>) -> Table {
+    let mut table = Table::new();
+    table.units = vec![at("fixture:hq", 1, 5., 5.)];
+    table.units.extend(own);
+    table.units.extend(foes);
+    table
+}
+fn discipline_controller() -> StockController {
+    let mut c = controller();
+    c.policy = Policy::Squads;
+    c
+}
+fn discipline_step(
+    c: &mut StockController,
+    p: &BotDef,
+    table: &mut Table,
+    active_ticks: u64,
+) -> Vec<Proposal> {
+    run_at(c, p, table, 1, &[], &[], &[], active_ticks)
+}
+
+/// Two fighters wait below the 4 that the rule wants. Without a patience they wait for ever; with
+/// 60 seconds (1,200 ticks at 20 each second) they attack after the time, and not before.
+/// Red when the patience is ignored (they never go) or counted from the wrong start (they go at once).
+#[test]
+fn a_patient_squad_attacks_with_what_it_has_after_its_time() {
+    let table = || {
+        discipline_table(
+            vec![fighter(10, 20., 20., 100), fighter(11, 21., 20., 100)],
+            vec![armed_enemy(50, 60., 60., 100)],
+        )
+    };
+    // The control: no patience, the squad waits below its size at any time.
+    let mut c = discipline_controller();
+    for ticks in [100, 1_300, 100_000] {
+        assert!(
+            discipline_step(&mut c, &discipline_profile(0, None), &mut table(), ticks).is_empty()
+        );
+    }
+    // With patience: quiet before the time, an attack after it.
+    let profile = discipline_profile(60, None);
+    let mut c = discipline_controller();
+    assert!(discipline_step(&mut c, &profile, &mut table(), 100).is_empty());
+    assert!(discipline_step(&mut c, &profile, &mut table(), 1_100).is_empty());
+    let proposals = discipline_step(&mut c, &profile, &mut table(), 1_300);
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    assert_eq!(proposals[0].order.content, id("fixture:attack"));
+    assert_eq!(proposals[0].actors.len(), 2);
+    // One fighter is fewer than patience_min_units (2): it does not go alone.
+    let mut one = discipline_table(
+        vec![fighter(10, 20., 20., 100)],
+        vec![armed_enemy(50, 60., 60., 100)],
+    );
+    let mut c = discipline_controller();
+    assert!(discipline_step(&mut c, &profile, &mut one, 5_000).is_empty());
+}
+
+/// Three weak fighters (30 health in all) meet three healthy enemies (300): they turn back to the
+/// anchor with the move order, and stay out until the regroup time has passed. A strong squad
+/// (500 against 300) fights on. Red when the retreat is ignored or the strength reads the wrong side.
+#[test]
+fn a_squad_that_loses_the_fight_turns_back_and_does_not_return_at_once() {
+    let retreat = turts_mod_api::BotRetreat {
+        enemy_radius: 20.0,
+        strength_percent: 60,
+        regroup_secs: 30,
+    };
+    let profile = discipline_profile(0, Some(retreat));
+    let weak = || {
+        discipline_table(
+            vec![
+                fighter(10, 40., 40., 10),
+                fighter(11, 41., 40., 10),
+                fighter(12, 42., 40., 10),
+                fighter(13, 43., 40., 10),
+            ],
+            vec![
+                armed_enemy(50, 50., 40., 100),
+                armed_enemy(51, 51., 40., 100),
+                armed_enemy(52, 52., 40., 100),
+            ],
+        )
+    };
+    let mut c = discipline_controller();
+    let proposals = discipline_step(&mut c, &profile, &mut weak(), 100);
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    assert_eq!(proposals[0].order.content, id("fixture:move"));
+    assert_eq!(
+        proposals[0].order.target,
+        BotTarget::Point(WorldPos { x: 5., y: 5. })
+    );
+    // 10 seconds later (200 ticks): still in the regroup time (30 seconds), no attack order.
+    let later = discipline_step(&mut c, &profile, &mut weak(), 300);
+    assert!(
+        later.iter().all(|p| p.order.content == id("fixture:move")),
+        "{later:?}"
+    );
+    // After the regroup time the squad (still 4 units, ready) attacks again if it sees a target.
+    let mut healthy = discipline_table(
+        vec![
+            fighter(10, 6., 6., 100),
+            fighter(11, 7., 6., 100),
+            fighter(12, 8., 6., 100),
+            fighter(13, 9., 6., 100),
+        ],
+        vec![armed_enemy(50, 60., 60., 100)],
+    );
+    let after = discipline_step(&mut c, &profile, &mut healthy, 100 + 30 * 20 + 20);
+    assert!(
+        after
+            .iter()
+            .any(|p| p.order.content == id("fixture:attack")),
+        "{after:?}"
+    );
+    // A strong squad fights on: 4 x 100 against 3 x 100.
+    let mut strong = discipline_table(
+        vec![
+            fighter(10, 40., 40., 100),
+            fighter(11, 41., 40., 100),
+            fighter(12, 42., 40., 100),
+            fighter(13, 43., 40., 100),
+        ],
+        vec![
+            armed_enemy(50, 50., 40., 100),
+            armed_enemy(51, 51., 40., 100),
+            armed_enemy(52, 52., 40., 100),
+        ],
+    );
+    let mut c = discipline_controller();
+    let proposals = discipline_step(&mut c, &profile, &mut strong, 100);
+    assert_eq!(proposals[0].order.content, id("fixture:attack"));
+}
+
+/// The attack that the patience started is the last resort: it does not turn back. Red when the
+/// retreat also stops a patient attack (the stall breaker would then be undone).
+#[test]
+fn a_patient_attack_does_not_retreat() {
+    let retreat = turts_mod_api::BotRetreat {
+        enemy_radius: 20.0,
+        strength_percent: 60,
+        regroup_secs: 30,
+    };
+    let profile = discipline_profile(60, Some(retreat));
+    let table = || {
+        discipline_table(
+            vec![fighter(10, 40., 40., 10), fighter(11, 41., 40., 10)],
+            vec![
+                armed_enemy(50, 50., 40., 100),
+                armed_enemy(51, 51., 40., 100),
+            ],
+        )
+    };
+    let mut c = discipline_controller();
+    let proposals = discipline_step(&mut c, &profile, &mut table(), 1_300);
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    assert_eq!(proposals[0].order.content, id("fixture:attack"));
+    // The same weak squad, launched by size (4 units against 2 stronger ones), does retreat.
+    let mut four = discipline_table(
+        vec![
+            fighter(10, 40., 40., 10),
+            fighter(11, 41., 40., 10),
+            fighter(12, 42., 40., 10),
+            fighter(13, 43., 40., 10),
+        ],
+        vec![
+            armed_enemy(50, 50., 40., 100),
+            armed_enemy(51, 51., 40., 100),
+        ],
+    );
+    let mut c = discipline_controller();
+    let proposals = discipline_step(&mut c, &profile, &mut four, 100);
+    assert_eq!(proposals[0].order.content, id("fixture:move"));
 }

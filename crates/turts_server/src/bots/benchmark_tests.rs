@@ -389,6 +389,7 @@ fn fixture(bots: bool) -> (App, serde_json::Value) {
             actor_role: source_role,
             order: order_key,
             kind: turts_mod_api::BotRecipeKind::Produce,
+            placement: Default::default(),
         });
         production.push(turts_mod_api::BotProductionTarget {
             key: format!("bench_target_{n}"),

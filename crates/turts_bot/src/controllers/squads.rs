@@ -12,7 +12,10 @@ impl StockController {
             let Some(units) = self.units(frame, &rule.role, queries) else {
                 continue;
             };
-            if units.len() < self.squad_min_units(frame, rule) {
+            let min_units = self.squad_min_units(frame, rule);
+            // A rule with a patience or a retreat has its own state machine (`discipline.rs`).
+            let disciplined = rule.patience_secs > 0 || rule.retreat.is_some();
+            if !disciplined && units.len() < min_units {
                 continue;
             }
             let Some(anchors) = self.units(frame, &rule.anchor_role, queries) else {
@@ -21,6 +24,14 @@ impl StockController {
             let Some(anchor) = unique_first(anchors) else {
                 continue;
             };
+            if disciplined
+                && !self.squad_may_act(frame, rule, rank, &units, &anchor, min_units, queries, out)
+            {
+                continue;
+            }
+            if units.is_empty() {
+                continue;
+            }
             let target_content: Vec<ContentId> = rule
                 .target_roles
                 .iter()

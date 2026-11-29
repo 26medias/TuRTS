@@ -19,6 +19,10 @@ pub struct SupplyObservation {
     pub resource: ContentId,
     pub provided: u64,
     pub consumed: u64,
+    /// API 0.2.29. What work in progress will add to `provided` and `consumed` (units in
+    /// production, buildings under construction). Zero where the host gives no figure.
+    pub pending_provided: u64,
+    pub pending_consumed: u64,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CoordinatorLimits {
@@ -54,6 +58,8 @@ pub struct BotFrame<'a> {
     pub reconciliation: &'a ReconcileBatch,
     pub role_counts: &'a [RoleCount],
     pub supply: &'a [SupplyObservation],
+    /// API 0.2.29. The technologies that this slot has researched.
+    pub researched: &'a [ContentId],
 }
 /// Implementations own match-local state. No native preemption/sandbox is promised.
 pub trait BotController: Send + Sync {

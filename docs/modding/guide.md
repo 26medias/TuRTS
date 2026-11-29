@@ -235,6 +235,170 @@ ticks for the seeds 1 to 6 (21680, 16101, 16267, 14249, 24283, 23291), and the s
 `variation` every seed gave 16096. The shipped `mods/holdfast` has a `variation` (`start_delay_ms: 30000, squad_size_percent: 18, choose_ties: true`) since 2026-11-29.
 To balance a game, run many seeds (see "Run many matches fast").
 
+### What the computer can do with the stock controllers (API 0.2.29)
+
+All of this is data in `bots/opponent.ron`. The controllers are the same four. A game gives names and numbers; the engine gives
+the decision machinery and never reads a rule of a game. Every new field has a default, so a profile of an older API
+loads and plays as before. `mods/showcase_bots` shows each feature in the smallest match (read its README first). Each field needs
+`engine_api` `^0.2.29`. Every order of the computer goes through the same checks as the order of a person, and it reads only what its
+slot sees (the fog audit of the bot tests runs each tick).
+
+#### Research
+
+A recipe binding of the kind `Research` names a technology. Its actor role is a role of research stations (units with `research`).
+Its order is an order with `behaviour: Produce` and `target: Content` (a person researches with the same order; see `mods/forge/orders`).
+The goal `Research` goes in `opening` or `recovery`:
+
+    roles:   [(key: "labs", units: ["mygame:lab"], requires: [Research]), ...],
+    orders:  [(key: "research", order: "mygame:order_research", actor_role: "labs"), ...],
+    recipes: [(key: "sharper", recipe: "mygame:sharper", actor_role: "labs", order: "research", kind: Research), ...],
+    opening: [(key: "upgrade", priority: 40, action: Research(recipe: "sharper")), ...],
+
+The computer orders the technology when a station is free, the slot has not researched it, and the balance pays for it. The
+coordinator refuses an order that the balance cannot pay and the goal asks again at the next decision, so the order of
+priorities decides what the computer buys first. It asks once: when the slot has the technology the goal stays quiet, and a
+station that works is not given a second order. Research costs go through the same reservations as unit costs, so research and
+production cannot spend the same stock. The packer checks that the recipe is a technology, that the station lists it, and that a
+unit goal (`EnsureUnits`, `EnsureSupply`, a production target) does not use a `Research` binding.
+Not done: the computer does not save money for a technology (no reservation before the order). Put the research goal at a higher
+`priority` than the unit goals only if you want it to be bought first when both are affordable.
+
+#### Where the computer builds (placement rules)
+
+Without a rule, the computer asks the engine about points on rings around its builder (the nearest first) and builds on the first
+point that the engine allows. The engine decides: footprint, build area, resource nodes, other buildings, and sight are all
+checked by the same placement check that a person's order meets. A rule only chooses where to ask. Write it in the recipe binding
+of a `Construct` recipe:
+
+    (key: "barracks", recipe: "mygame:build_barracks", actor_role: "builders", order: "build", kind: Construct,
+     placement: (around: Role(role: "pylons", reach: 8.0), avoid_nodes: 4.0)),
+    (key: "tower", recipe: "mygame:build_tower", actor_role: "builders", order: "build", kind: Construct,
+     placement: (around: Role(role: "home", reach: 10.0), toward: Enemy, keep_apart: [(role: "defenses", distance: 5.0)])),
+    (key: "outpost", recipe: "mygame:build_outpost", actor_role: "builders", order: "build", kind: Construct,
+     placement: (around: Field(resources: ["mygame:crystal"], covered_by: "bases", radius: 20.0))),
+
+- `around` (default `Actor`) says where the candidate points lie. `Actor`: rings around the builder. `Role(role, reach)`: rings around each
+  own unit of the role, up to `reach` from it (use the role of the units that carry a `build_area`, and a pylon grid works: the
+  points lie inside the grid). `Field(resources, covered_by, radius)`: rings around the nearest resource nodes of those resources that
+  have something left and that no own unit of the role `covered_by` stands within `radius` of. This is the site of a second base.
+  Nodes in sight and remembered nodes both count (the slot's own knowledge).
+- `toward` (default `Nothing`) ranks the points. `Nothing`: nearest to the builder first. `Enemy`: nearest to an enemy start
+  location first (the public start locations of the map; with none, as `Nothing`). `Field(...)`: nearest to the nearest uncovered
+  field first; with no uncovered field the rule gives no site. `around: Role` and `toward: Field` together make a forward pylon.
+- `avoid_nodes`: drop a point nearer than this to a resource node that the slot sees. `keep_apart`: drop a point nearer than
+  `distance` to an own unit of `role` (use the role of the same building for a spread).
+- At most 96 points are asked about; the engine's answer for each point costs one query of the controller's quota, so a rule that
+  drops bad points early saves quota. Ties are ranked by coordinates, never by a unit identifier.
+- The packer checks that every role and resource exists, that each distance is a finite number, and that a rule is only on a `Construct`
+  recipe. The field `recipes[n].placement` needs `engine_api` `^0.2.29`.
+- *Open sites.* `open_sites_per_slot` in `match.ron` is the most unfinished building sites that a slot may have at one time (a
+  `Construct` order over it is refused). A constructor with fewer `concurrent_sites` holds the extra order until a site finishes.
+  The computer never keeps a second order for the same goal, so a held order is not a problem for it. (The economy audit does not yet
+  model the hold when it ends in the same tick as a movement: give a constructor as many `concurrent_sites` as the site cap if you
+  audit a match.)
+
+#### Conditions on a goal
+
+A goal in `opening` or `recovery` may have `when: [ ... ]`. The goal acts only when every condition holds:
+
+    (key: "expand", priority: 30, action: EnsureUnits(role: "outposts", count: 1, recipe: "outpost"),
+     when: [RoleAtLeast(role: "workers", count: 6), StockAtLeast(resource: "mygame:metal", amount: 100)]),
+
+- `RoleAtLeast(role, count)` and `RoleBelow(role, count)`: the completed own units of the role.
+- `StockAtLeast(resource, amount)`: the slot balance (a `Balance` resource) that is not reserved.
+- `FieldBelow(resources, near_role, radius, below)`: the nodes of those resources within `radius` of an own unit of `near_role`
+  hold less than `below` together (the amount that the slot sees now, or saw last). It is the rule "the home field runs dry, so expand".
+  With no unit of the role it does not hold.
+
+With a `Field` placement and a `when`, a package says when to build a second base (or a forward pylon) and where. A goal with a
+condition that does not hold proposes nothing, so it costs no quota. Needs `engine_api` `^0.2.29`.
+
+#### Workers between resources, and supply with the work in progress
+
+A `Gather` goal sends every idle unit of its role to the nearest stand of its resource. Two goals for one role would fight over
+the same idle units, so API 0.2.29 adds a target:
+
+    (key: "harvest_crystal", priority: 95, action: Gather(role: "workers", resource: "mygame:crystal", order: "gather", workers: Some(3)),
+     when: [RoleAtLeast(role: "outposts", count: 1)]),
+    (key: "harvest_ore", priority: 90, action: Gather(role: "workers", resource: "mygame:ore", order: "gather")),
+
+- `workers: Some(n)` keeps `n` units of the role on this resource. A unit counts when its current order is a gather order at a stand of
+  the resource (a stand that the slot sees). Idle units fill the gap first, the ones nearest to a stand. When too few units are idle,
+  one unit at a time moves from a resource whose goal has no target, or has more units than its target. A goal with a target at its
+  number moves nobody. So two goals with targets, or one with and one without, split one kind of worker between two resources.
+  Give the goal with a target a higher `priority` than the goal without one: the coordinator gives an idle unit to the higher one.
+- Several kinds of gatherer need no new field: one `Gather` goal for each role and resource (see `knowledge.roles`). Several resources
+  of one kind (food and fuel) are several `Gather` and `EnsureSupply` goals.
+- `EnsureSupply(..., include_pending: true)` counts the work in progress: the units in production add to what is used, the buildings
+  under construction add to what is provided. The computer then orders the next farm or pylon before the limit is reached, and it may have more
+  than one in progress. The packer needs `engine_api` `^0.2.29`. In `mods/showcase_bots` the food limit was short for 18 ticks without it and for 0 ticks with it
+  (headroom 1, seed 42, 2,600 ticks; `cargo test -p turts_server the_computer_builds_supply`).
+- Extension point: a hard supply limit or a recipe requirement (other engine work in progress) will give the controllers a reason for a
+  refusal. The controllers do not read one yet: the coordinator's refusal reasons stay the diagnostic (`RejectedProposal`).
+
+#### Army composition by counters
+
+The production controller keeps the targets of `knowledge.production`. A counter rule raises one target with what the slot has seen of the enemy:
+
+    roles: [(key: "riders", units: ["mygame:rider"]), (key: "lancers", units: ["mygame:lancer"]), ...],
+    production: [(key: "lancers", role: "lancers", count: 1, recipe: "lancer", priority: 45), ...],
+    counters: [(key: "vs_riders", seen_roles: ["riders"], per: 2, target: "lancers", add: 1, max_add: 5)],
+
+- For every `per` enemy units of the `seen_roles` that the slot has seen, the target `target` grows by `add`; the rule adds `max_add` at the most.
+  With the rule above and 6 riders seen the target `lancers` is 1 + 3 = 4. A target with no rule reads nothing and costs no query.
+- *What counts as seen.* The enemy units in the sight of the slot now, and the enemy units that the slot remembers from its own earlier sight
+  (the memory of the map with fog). A unit counts once, even if it is in both. A unit that died out of sight stays in the memory; a unit
+  that the slot never saw is not counted. A role may list the units of any package of the game (the enemy faction's unit types). This is
+  the fairness rule of the bot interface: the computer learns nothing that a person in its slot could not learn, and the bot tests check
+  the sight of its observations in every tick.
+- The coordinator's cap for the target follows the same count (the host reads the same facts), so two controllers cannot over-order it.
+- Not done: a counter rule only raises a target. It does not lower another target, and a rule does not age out old sightings. Lower the
+  authored `count` of the other targets if the army should shift, not only grow.
+- Needs `engine_api` `^0.2.29`. `mods/showcase_bots`: six enemy Riders stand in the sight of the computer; after 1,700 ticks it had 3 Lancers
+  with the rule and 1 without (`cargo test -p turts_server the_computer_trains_the_counter`).
+
+#### Retreat and the stall breaker (squads)
+
+Two optional fields of a squad rule (API 0.2.29). Without them a squad waits for `min_units` and fights on, as before.
+
+    (key: "main_army", role: "army", min_units: 24, anchor_role: "home", attack_order: "attack", move_order: "move",
+     defend_radius: 18.0, assemble_radius: 10.0, priority: 50, search_starts: true,
+     patience_secs: 480, patience_min_units: 4,
+     retreat: Some((enemy_radius: 16.0, strength_percent: 50, regroup_secs: 40)))
+
+- `retreat`: the strength of a side is the health of its armed units within `enemy_radius` of the centre of the squad (own: the squad; enemy:
+  the armed enemy units and buildings in sight). When the own strength times 100 is below the enemy strength times `strength_percent`, the squad
+  walks to its anchor with `move_order` and does not attack again before `regroup_secs` have passed. Only what the slot sees counts: an
+  enemy that the squad does not see does not make it turn back. A tower counts, so a small army does not walk into a tower alone.
+- `patience_secs`: the stall breaker. After this many seconds of waiting (from the start of the match, and from the end of each attack or
+  retreat) a squad with at least `patience_min_units` units (default 1) attacks with what it has. This ends the stall of two computer
+  players that have no stock left, each waiting for a size that it cannot reach. An attack that the patience starts is the last
+  resort: it never retreats.
+- Proof on Holdfast (a scratch copy with these two fields, `engine_api` `^0.2.29`, `start_when: MatchRunning`, bot against bot, seeds
+  (s, s + 100) for s = 1 to 64, release build, `--max-speed`, 60,000 ticks at the most): without the fields 63 of 64 matches ended
+  (no result: seed 58); with `patience_secs: 480, patience_min_units: 4` and the `retreat` above, all 64 ended (63 different end ticks,
+  9,410 to 43,698). The first try with the retreat that also stopped a patient attack left seed 45 without a result: a squad of four
+  walked into an enemy tower, turned back, waited, and did it again; that is why a patient attack does not retreat.
+  The shipped `mods/holdfast` is unchanged.
+
+#### Terrain work and logistics: not built (a design note)
+
+The computer does not dig, level, strip-mine, lay belts or route a utility. What I traced (2026-11-29):
+
+- The host already carries a terrain order: `BotTarget::TerrainWork` (`crates/turts_bot/src/types.rs:164`) goes through the verifier
+  (`crates/turts_server/src/bots/observation.rs:972`: tool, actor tools and elevation range are checked) and becomes an ordinary
+  `TerrainWork` order (`crates/turts_server/src/actors.rs:515`). No stock controller proposes it (a search of `crates/turts_bot/src/controllers` finds no use).
+- A bot can read the terrain that its slot knows (`Query::Terrain`, at most 256 cells for each query, with `Unknown`, `Remembered` and `Current` cells).
+- "Dig a passage when the path to the enemy start is blocked" needs one fact that a bot cannot read: whether B is reachable from A for a
+  movement class. Pathfinding and movement classes are engine rules. A controller that worked it out from elevations would copy the engine's rules
+  into a library (a defect, D48). The engine mechanism is a public query `Reachability(from, to, movement class)` over the terrain that the slot
+  knows, answering `Reachable`, `Blocked` or `NotObserved`, and the same for utilities. After it exists, the goal is small: `TerrainWork(role, tool, cells,
+  target_elevation)` for a declared rectangle, proposed while a `Query::Terrain` row differs from the target, and a `when` condition `PathBlocked(...)`.
+- A goal for a declared rectangle only (a trench line at fixed cells) needs no new query. It was not built in this pass because no shipped package asks for it:
+  the Humans against Machines design (section 3) needs the engineer to dig by player order.
+- Logistics (belts, arms, utilities): bots do not use utilities (`README.md`, "Underground utilities (M6)"). The design needs the same kind of engine
+  query (a connected-network fact) and an engine rule for what a computer may route. Not started.
+
 ## 7. Pack it
 
 Copy the package to a scratch folder first. The packer writes `DIR.tar` next to `DIR`.

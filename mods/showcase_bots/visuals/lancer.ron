@@ -1,0 +1,1 @@
+(target: Unit("showcase_bots:lancer"), shape: Cuboid(x: 0.9, y: 0.9, z: 1.7))

@@ -121,6 +121,21 @@ fn is_library(manifest: &Manifest, _: &ParsedMcContent) -> bool {
     manifest.kind == turts_mod_api::PackageKind::Library
 }
 
+/// VAR: a bot recipe of the kind `Research`, or the bot goal `Research` (API 0.2.29).
+fn bot_research(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.bot_features.research
+}
+
+/// VAR: a `Gather` goal with a worker target (API 0.2.29).
+fn bot_gather_workers(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.bot_features.gather_workers
+}
+
+/// VAR: an `EnsureSupply` goal that counts the work in progress (API 0.2.29).
+fn bot_supply_pending(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.bot_features.supply_pending
+}
+
 /// COMBO: a unit with a weapon and movement.
 fn mobile_weapon_present(_: &Manifest, content: &ParsedMcContent) -> bool {
     content.mobile_weapon_present
@@ -281,6 +296,67 @@ const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
 /// detection kind that its design row names, and nowhere else. The order is the order of the
 /// first refusal when one package has several problems.
 pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
+    // API 0.2.29: the stall breaker and the retreat of a squad rule (plain fields: RAW rows).
+    raw(
+        "knowledge.squads.patience_secs",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "squads", "patience_secs"],
+    ),
+    raw(
+        "knowledge.squads.patience_min_units",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "squads", "patience_min_units"],
+    ),
+    raw(
+        "knowledge.squads.retreat",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "squads", "retreat"],
+    ),
+    // API 0.2.29: counter rules of a bot profile (a plain field: a RAW row).
+    raw(
+        "knowledge.counters",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "counters"],
+    ),
+    // API 0.2.29: placement rules and goal conditions of a bot profile (plain fields: RAW rows).
+    raw(
+        "knowledge.recipes.placement",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "recipes", "placement"],
+    ),
+    raw(
+        "knowledge.opening.when",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "opening", "when"],
+    ),
+    raw(
+        "knowledge.recovery.when",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "recovery", "when"],
+    ),
+    VersionTableRow {
+        name: "bot goal Gather workers",
+        detect: Detect::Parsed(bot_gather_workers),
+        since_api: "0.2.29",
+    },
+    VersionTableRow {
+        name: "bot goal EnsureSupply include_pending",
+        detect: Detect::Parsed(bot_supply_pending),
+        since_api: "0.2.29",
+    },
+    // API 0.2.29: the computer researches (a recipe kind and a goal of a bot profile).
+    VersionTableRow {
+        name: "bot recipe kind Research",
+        detect: Detect::Parsed(bot_research),
+        since_api: "0.2.29",
+    },
     // API 0.2.21: the lifetimes of a notice line and of an alert row.
     raw(
         "notice_secs",

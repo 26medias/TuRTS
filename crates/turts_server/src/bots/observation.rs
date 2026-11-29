@@ -98,6 +98,33 @@ impl ObservationBasis {
             .map(|(i, a)| (a.account.clone(), i))
             .collect();
     }
+    /// The enemy units of `contents` that this slot sees now or remembers, each unit once
+    /// (the same figure that the counter rules of a bot read through the queries).
+    fn seen_counts(&self, contents: &[ContentId]) -> SeenCounts {
+        let mut seen = SeenCounts::new();
+        let mut counted = BTreeSet::new();
+        for unit in self.units.iter().filter(|unit| {
+            !unit.site
+                && self.relation(unit.owner_slot, SlotRelation::Enemy)
+                && contents.contains(&unit.content)
+        }) {
+            if counted.insert(unit.unit) {
+                *seen.entry(unit.content.clone()).or_default() += 1;
+            }
+        }
+        if let Some(knowledge) = &self.knowledge {
+            for row in knowledge.remembered_units.iter().filter(|row| {
+                !row.site
+                    && self.relation(row.owner, SlotRelation::Enemy)
+                    && contents.contains(&row.content)
+            }) {
+                if counted.insert(row.unit) {
+                    *seen.entry(row.content.clone()).or_default() += 1;
+                }
+            }
+        }
+        seen
+    }
     fn own_unit(&self, id: UnitId) -> Option<&UnitObservation> {
         self.unit_index
             .get(&id)
@@ -134,20 +161,34 @@ impl ObservationBasis {
     fn quote(&self, actor: UnitId, production: &ContentId) -> Option<CostQuote> {
         let unit = self.own_unit(actor)?;
         let definition = self.catalog.units.get(&unit.content)?;
-        let recipe = self.catalog.production.get(production)?;
-        if !definition
-            .producer
-            .as_ref()
-            .is_some_and(|p| p.recipes.contains(production))
-            && !definition
-                .constructor
+        // A technology has costs like a recipe (API 0.2.29): its station is a unit with `research`.
+        let (costs, missing) = if let Some(recipe) = self.catalog.production.get(production) {
+            if !definition
+                .producer
                 .as_ref()
-                .is_some_and(|p| p.buildings.contains(production))
-        {
-            return None;
-        }
+                .is_some_and(|p| p.recipes.contains(production))
+                && !definition
+                    .constructor
+                    .as_ref()
+                    .is_some_and(|p| p.buildings.contains(production))
+            {
+                return None;
+            }
+            // API 0.2.25 (G11): a recipe with unmet `requires` entries is not affordable to try.
+            (&recipe.costs, self.missing_requirements(recipe))
+        } else {
+            let technology = self.catalog.technologies.get(production)?;
+            if !definition
+                .research
+                .as_ref()
+                .is_some_and(|r| r.technologies.contains(production))
+            {
+                return None;
+            }
+            (&technology.costs, Vec::new())
+        };
         let mut sums = BTreeMap::<SpendKey, u64>::new();
-        for cost in &recipe.costs {
+        for cost in costs {
             let endpoint = match cost.source {
                 CostSource::SlotBalance => SourceEndpoint::SlotBalance(self.slot),
                 CostSource::ProducerInventory => SourceEndpoint::Inventory {
@@ -179,7 +220,7 @@ impl ObservationBasis {
                 .map(|(account, amount)| AccountAmount { account, amount })
                 .collect(),
             affordable,
-            missing: self.missing_requirements(recipe),
+            missing,
         })
     }
     /// API 0.2.25 (G11): the `requires` entries that this slot lacks. A required unit counts when
@@ -912,13 +953,21 @@ impl ProposalVerifier for ObservationVerifier<'_> {
                     .current
                     .quote(*id, content)
                     .ok_or(ProposalRejection::NotObserved)?;
-                let recipe = self
+                let payment = self
                     .current
                     .catalog
                     .production
                     .get(content)
+                    .map(|recipe| recipe.payment)
+                    .or_else(|| {
+                        self.current
+                            .catalog
+                            .technologies
+                            .get(content)
+                            .map(|technology| technology.payment)
+                    })
                     .ok_or(ProposalRejection::InvalidOrder)?;
-                (quote.costs, Some(recipe.payment))
+                (quote.costs, Some(payment))
             } else {
                 (Vec::new(), None)
             };
@@ -1060,7 +1109,21 @@ impl ProposalVerifier for ObservationVerifier<'_> {
                         .production
                         .iter()
                         .find(|target| target.key == proposal.task.goal && target.role == role.key)
-                        .map(|t| u64::from(t.count))
+                        .map(|t| {
+                            // API 0.2.29: a counter rule raises the target with what the slot saw.
+                            let contents =
+                                turts_bot::counted_contents(&self.profile.knowledge, &t.key);
+                            let seen = if contents.is_empty() {
+                                SeenCounts::new()
+                            } else {
+                                self.current.seen_counts(&contents)
+                            };
+                            u64::from(turts_bot::effective_target_count(
+                                &self.profile.knowledge,
+                                t,
+                                &seen,
+                            ))
+                        })
                 });
                 fulfillment.push(FulfillmentClaim {
                     key: FulfillmentKey::Role(role.key.clone()),
@@ -1115,8 +1178,27 @@ fn supply_totals(
     resource: &ContentId,
 ) -> Result<(u64, u64), ProposalRejection> {
     let live = basis.supply.iter().find(|row| row.resource == *resource);
-    let mut provided = live.map_or(0, |row| row.provided);
-    let mut consumed = live.map_or(0, |row| row.consumed);
+    let (pending_provided, pending_consumed) = pending_supply(basis, resource)?;
+    let provided = live
+        .map_or(0, |row| row.provided)
+        .checked_add(pending_provided)
+        .ok_or(ProposalRejection::ArithmeticOverflow)?;
+    let consumed = live
+        .map_or(0, |row| row.consumed)
+        .checked_add(pending_consumed)
+        .ok_or(ProposalRejection::ArithmeticOverflow)?;
+    Ok((provided, consumed))
+}
+
+/// What the work in progress of the slot will add to the supply `resource`: the units in
+/// production, the buildings under construction, and the held construction requests. Returns
+/// (provided, consumed). The controllers read it as `SupplyObservation::pending_*` (API 0.2.29).
+pub(crate) fn pending_supply(
+    basis: &ObservationBasis,
+    resource: &ContentId,
+) -> Result<(u64, u64), ProposalRejection> {
+    let mut provided = 0u64;
+    let mut consumed = 0u64;
     let pending = basis
         .works
         .iter()

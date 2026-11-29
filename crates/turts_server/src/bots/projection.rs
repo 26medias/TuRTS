@@ -455,6 +455,8 @@ pub(crate) fn project(
             resource: s.resource.clone(),
             provided: s.provided,
             consumed: s.consumed,
+            pending_provided: 0,
+            pending_consumed: 0,
         })
         .collect();
     let area = ObservationArea {

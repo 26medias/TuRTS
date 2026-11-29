@@ -1,4 +1,8 @@
 //! Game-independent stock policies. All names and thresholds come from BotKnowledge.
+mod balance;
+mod counter;
+mod discipline;
+mod rules;
 mod squads;
 use crate::*;
 use std::sync::Arc;
@@ -49,6 +53,7 @@ impl ControllerFactory for StockFactory {
             scans: Vec::new(),
             basis: None,
             placement_steps: std::collections::BTreeMap::new(),
+            squad_states: std::collections::BTreeMap::new(),
         }))
     }
 }
@@ -73,6 +78,8 @@ struct StockController {
     scans: Vec<Scan>,
     basis: Option<BasisId>,
     placement_steps: std::collections::BTreeMap<(u32, String), usize>,
+    /// The state of each squad rule that has a patience or a retreat (API 0.2.29).
+    squad_states: std::collections::BTreeMap<String, discipline::SquadState>,
 }
 impl StockController {
     /// A seeded number below `bound` for one purpose: the same seed and purpose always give the
@@ -286,9 +293,10 @@ impl StockController {
             return;
         };
         let target = match recipe.kind {
-            BotRecipeKind::Produce => BotTarget::Content(content),
+            // A technology is ordered like a unit recipe: the same order, a content target.
+            BotRecipeKind::Produce | BotRecipeKind::Research => BotTarget::Content(content),
             BotRecipeKind::Construct => {
-                let Some(point) = self.placement(&actor, &recipe, queries) else {
+                let Some(point) = self.placement(frame, &actor, &recipe, queries) else {
                     return;
                 };
                 BotTarget::ContentAtPoint { content, point }
@@ -298,57 +306,6 @@ impl StockController {
             self.propose(frame, goal, rank, priority, &actor, order, out);
         }
     }
-    fn placement(
-        &mut self,
-        actor: &UnitObservation,
-        recipe: &BotRecipeBinding,
-        queries: &mut dyn BotQueries,
-    ) -> Option<WorldPos> {
-        let production = ContentId::parse(&recipe.recipe).ok()?;
-        // This is a geometric search, not game knowledge. Public advice checks footprint,
-        // authored build areas, nodes, and permitted occupancy before an ordinary request.
-        let key = (actor.unit, recipe.key.clone());
-        let mut step = self.placement_steps.get(&key).copied().unwrap_or(0);
-        let offsets = [
-            (1., 0.),
-            (0., 1.),
-            (-1., 0.),
-            (0., -1.),
-            (1., 1.),
-            (-1., 1.),
-            (-1., -1.),
-            (1., -1.),
-        ];
-        for _ in 0..32 {
-            let ring = step / 8 + 1;
-            let (x, y) = offsets[step % 8];
-            let distance = actor.radius + 3.0 * ring as f32;
-            let point = WorldPos {
-                x: actor.position.x + x * distance,
-                y: actor.position.y + y * distance,
-            };
-            let query = Query::Placement(PlacementQuery {
-                actor: actor.unit,
-                production: production.clone(),
-                point,
-            });
-            match self.collect(query, queries) {
-                Some(QueryData::Placement(Advice::Known(PlacementAdvice::Allowed))) => {
-                    self.placement_steps.remove(&key);
-                    return Some(point);
-                }
-                None => {
-                    self.placement_steps.insert(key, step);
-                    return None;
-                }
-                _ => {
-                    step = (step + 1) % 32;
-                    self.placement_steps.insert(key.clone(), step);
-                }
-            }
-        }
-        None
-    }
     fn goal(
         &mut self,
         frame: &BotFrame<'_>,
@@ -357,6 +314,9 @@ impl StockController {
         queries: &mut dyn BotQueries,
         out: &mut dyn ProposalSink,
     ) {
+        if !goal.when.is_empty() && !self.conditions_hold(frame, &goal.when, queries) {
+            return;
+        }
         match &goal.action {
             BotGoalAction::EnsureUnits {
                 role,
@@ -378,6 +338,7 @@ impl StockController {
                 amount,
                 provider_role,
                 recipe,
+                include_pending,
             } => {
                 let Ok(resource) = ContentId::parse(resource) else {
                     return;
@@ -385,22 +346,58 @@ impl StockController {
                 let Some(supply) = frame.supply.iter().find(|s| s.resource == resource) else {
                     return;
                 };
-                if frame
-                    .role_counts
-                    .iter()
-                    .any(|r| &r.role == provider_role && r.pending > 0)
+                // With `include_pending` the work in progress is in the figures, so a second
+                // provider may start; without it one provider at a time (the old rule).
+                if !include_pending
+                    && frame
+                        .role_counts
+                        .iter()
+                        .any(|r| &r.role == provider_role && r.pending > 0)
                 {
                     return;
                 }
-                if supply.provided.saturating_sub(supply.consumed) < *amount {
+                let (provided, consumed) = if *include_pending {
+                    (
+                        supply.provided.saturating_add(supply.pending_provided),
+                        supply.consumed.saturating_add(supply.pending_consumed),
+                    )
+                } else {
+                    (supply.provided, supply.consumed)
+                };
+                if provided.saturating_sub(consumed) < *amount {
                     self.build(frame, &goal.key, rank, goal.priority, recipe, queries, out);
                 }
+            }
+            BotGoalAction::Research { recipe } => {
+                // Industry practice (Age of Empires 2, StarCraft): the computer researches an
+                // upgrade as soon as a station is free and the balance pays for it.
+                let Some(binding) = frame
+                    .profile
+                    .knowledge
+                    .recipes
+                    .iter()
+                    .find(|r| &r.key == recipe && r.kind == BotRecipeKind::Research)
+                else {
+                    return;
+                };
+                let Ok(technology) = ContentId::parse(&binding.recipe) else {
+                    return;
+                };
+                if frame.researched.contains(&technology) {
+                    return;
+                }
+                self.build(frame, &goal.key, rank, goal.priority, recipe, queries, out);
             }
             BotGoalAction::Gather {
                 role,
                 resource,
                 order,
+                workers,
             } => {
+                if let Some(cap) = workers {
+                    self.gather_capped(frame, goal, rank, *cap, queries, out);
+                    return;
+                }
                 let Some(units) = self.units(frame, role, queries) else {
                     return;
                 };
@@ -443,41 +440,49 @@ impl StockController {
                     units.into_iter().filter(idle).collect(),
                     frame.quota.proposals as usize,
                 );
-                for (i, actor) in units.iter().enumerate() {
-                    let mut nodes = stands.clone();
-                    nodes.sort_by(|a, b| {
-                        distance(actor.position, a.1).total_cmp(&distance(actor.position, b.1))
-                    });
-                    let Some(first) = nodes.first() else { continue };
-                    let tied = nodes
-                        .iter()
-                        .take_while(|n| {
-                            distance(actor.position, n.1) == distance(actor.position, first.1)
-                        })
-                        .count();
-                    let Some(pick) = self.tie_pick(frame, &format!("node/{}/{i}", goal.key), tied)
-                    else {
-                        continue;
-                    };
-                    let node = nodes[pick].0;
-                    if let Some(order) = self.order(frame, order, BotTarget::Node(node)) {
-                        let _ = out.propose(Proposal {
-                            source_basis: self.basis.unwrap_or(frame.basis),
-                            task: TaskKey::new(
-                                &self.key,
-                                &goal.key,
-                                format!("actor/{}", actor.unit),
-                            ),
-                            actors: vec![actor.unit],
-                            order,
-                            priority: goal.priority,
-                            goal_order: rank as u32,
-                        });
-                    }
-                    if i + 1 >= frame.quota.proposals as usize {
-                        break;
-                    }
-                }
+                self.send_gatherers(frame, goal, rank, order, &units, &stands, out);
+            }
+        }
+    }
+    /// Send each of `actors` (already ranked, idle) to its nearest stand with a gather order.
+    /// Two equal distances are refused unless the profile lets the seed choose among them.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn send_gatherers(
+        &mut self,
+        frame: &BotFrame<'_>,
+        goal: &turts_mod_api::BotGoal,
+        rank: usize,
+        order: &str,
+        actors: &[UnitObservation],
+        stands: &[(NodeId, WorldPos)],
+        out: &mut dyn ProposalSink,
+    ) {
+        for (i, actor) in actors.iter().enumerate() {
+            let mut nodes = stands.to_vec();
+            nodes.sort_by(|a, b| {
+                distance(actor.position, a.1).total_cmp(&distance(actor.position, b.1))
+            });
+            let Some(first) = nodes.first() else { continue };
+            let tied = nodes
+                .iter()
+                .take_while(|n| distance(actor.position, n.1) == distance(actor.position, first.1))
+                .count();
+            let Some(pick) = self.tie_pick(frame, &format!("node/{}/{i}", goal.key), tied) else {
+                continue;
+            };
+            let node = nodes[pick].0;
+            if let Some(order) = self.order(frame, order, BotTarget::Node(node)) {
+                let _ = out.propose(Proposal {
+                    source_basis: self.basis.unwrap_or(frame.basis),
+                    task: TaskKey::new(&self.key, &goal.key, format!("actor/{}", actor.unit)),
+                    actors: vec![actor.unit],
+                    order,
+                    priority: goal.priority,
+                    goal_order: rank as u32,
+                });
+            }
+            if i + 1 >= frame.quota.proposals as usize {
+                break;
             }
         }
     }
@@ -520,14 +525,16 @@ impl BotController for StockController {
                     .iter()
                     .enumerate()
                 {
+                    let count = self.target_count(frame, target, queries);
                     self.goal(
                         frame,
                         &turts_mod_api::BotGoal {
                             key: target.key.clone(),
                             priority: target.priority,
+                            when: Vec::new(),
                             action: BotGoalAction::EnsureUnits {
                                 role: target.role.clone(),
-                                count: target.count,
+                                count,
                                 recipe: target.recipe.clone(),
                             },
                         },
