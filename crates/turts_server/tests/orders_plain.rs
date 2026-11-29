@@ -103,6 +103,7 @@ fn catalog() -> ContentCatalog {
         technologies: BTreeMap::new(),
         orders: BTreeMap::new(),
         order_queue_depths: BTreeMap::from([(PackageId("fixture".into()), 16)]),
+        smart_orders: BTreeMap::new(),
         source_files: BTreeMap::new(),
         bots: Default::default(),
     };

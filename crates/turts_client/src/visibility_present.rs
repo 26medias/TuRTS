@@ -63,10 +63,7 @@ fn sync_remembered(
                     .as_ref()
                     .and_then(|r| r.terrain.as_ref())
                     .and_then(|t| row.ground_elevation.map(|e| t.layout.elevation_height(e))),
-                format!(
-                    "◇ {}",
-                    last_seen_age(knowledge.basis.tick, row.last_seen_tick, tick_hz)
-                ),
+                last_seen_age(knowledge.basis.tick, row.last_seen_tick, tick_hz),
             );
         }
         for row in &knowledge.remembered_nodes {
@@ -81,7 +78,7 @@ fn sync_remembered(
                     },
                 ),
                 format!(
-                    "◇ Remembered: {} remaining · {}",
+                    "Remembered: {} remaining - {}",
                     row.remaining,
                     last_seen_age(knowledge.basis.tick, row.last_seen_tick, tick_hz)
                 ),

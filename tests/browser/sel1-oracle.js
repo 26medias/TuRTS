@@ -269,7 +269,7 @@ function assertWorldTooltipRows(rows, unitId) {
     const tooltip = rows.find((row) => row.kind === "world_tooltip" &&
         row.id === `world.tooltip.${unitId}` && row.unit_id === unitId);
     assert(tooltip, "SEL1 delayed turts_ui snapshot must include the hovered unit's world tooltip");
-    assert.equal(tooltip.text, "Shell Turret · Slot 2",
+    assert.equal(tooltip.text, "Shell Turret - Slot 2",
         "SEL1 world tooltip text must name the foreign turret and its owner");
     assert.equal(tooltip.visible, true,
         "SEL1 delayed world tooltip must have actual visible computed UI geometry");

@@ -129,7 +129,7 @@ async function judgeSelection(view, at, joined, packageName) {
     assert.equal(appliedCommandCount(selected), appliedCommandCount(joined), "unit selection must not submit a world command");
     const circle = assertPickCircleClearOfHud(selected.scene, selected.debug, mesh);
     const hover = at("m2-producer-hover");
-    const expected = `${UNIT_NAMES[producer.content_id]} · Slot 1`;
+    const expected = `${UNIT_NAMES[producer.content_id]} - Slot 1`;
     const tooltip = widgets(hover.debug, (row) => row.kind === "world_tooltip" && row.id === `world.tooltip.${producer.unit_id}`)[0];
     assert(tooltip && tooltip.text === expected, `rendered world tooltip must show the package unit name: want "${expected}", saw ${JSON.stringify(tooltip?.text ?? null)}`);
     return { unit_id: producer.unit_id, circle };

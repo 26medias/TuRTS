@@ -1109,6 +1109,7 @@ mod tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         let map = MapDef {

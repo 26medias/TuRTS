@@ -170,6 +170,7 @@ fn gatherer_app() -> (bevy_app::App, bevy_ecs::entity::Entity) {
         technologies: Default::default(),
         orders: Default::default(),
         order_queue_depths: Default::default(),
+        smart_orders: BTreeMap::new(),
         source_files: Default::default(),
     };
     catalog.units.insert(
@@ -323,6 +324,7 @@ fn accepted_legacy_gather_clears_stale_movement_state_and_identity() {
 
             acquired: None,
             rally: None,
+            rally_node: None,
             current: Some(Order {
                 order: ContentId::parse("test:move-a").unwrap(),
                 behaviour: Behaviour::Move,
@@ -436,6 +438,7 @@ fn refused_legacy_gather_preserves_existing_order_and_queue() {
 
         acquired: None,
         rally: None,
+        rally_node: None,
         current: Some(Order {
             order: ContentId::parse("test:move-a").unwrap(),
             behaviour: Behaviour::Move,
@@ -513,6 +516,7 @@ fn one_pending_slot_refuses_a_two_member_queued_group_atomically_before_movement
 
         acquired: None,
         rally: None,
+        rally_node: None,
         current: Some(move_order.clone()),
         queue: VecDeque::from([Order {
             order: ContentId::parse("test:hold").unwrap(),
@@ -1496,6 +1500,7 @@ fn target_gone_queued_hold_refreshes_reservation_before_survivor_spread() {
 
             acquired: None,
             rally: None,
+            rally_node: None,
             current: Some(Order {
                 order: ContentId::parse("test:follow-gone").unwrap(),
                 behaviour: Behaviour::Move,
@@ -1597,6 +1602,7 @@ fn queued_self_follow_waits_for_the_shared_cap_before_advancing_hold() {
 
             acquired: None,
             rally: None,
+            rally_node: None,
             current: Some(missing_follow.clone()),
             queue: VecDeque::from([queued_self_follow.clone(), queued_hold.clone()]),
             last_failure: None,
@@ -1666,6 +1672,7 @@ fn second_dispatch_refreshes_reservations_after_rate_limited_hold_continuation()
 
             acquired: None,
             rally: None,
+            rally_node: None,
             current: Some(Order {
                 order: ContentId::parse("test:move-refused").unwrap(),
                 behaviour: Behaviour::Move,
@@ -2318,6 +2325,7 @@ fn rejected_incompatible_gather_preserves_current_order_and_queue() {
 
         acquired: None,
         rally: None,
+        rally_node: None,
         current: Some(before_order),
         queue: VecDeque::from([queued]),
         last_failure: None,
@@ -2505,6 +2513,7 @@ fn accepted_legacy_move_to_cancels_a_modern_plain_candidate() {
 
             acquired: None,
             rally: None,
+            rally_node: None,
             current: Some(active.clone()),
             queue: VecDeque::from([Order {
                 order: ContentId::parse("test:future-before-legacy").unwrap(),
@@ -2670,6 +2679,7 @@ fn refused_legacy_multi_move_to_preserves_gather_and_prior_orders() {
 
             acquired: None,
             rally: None,
+            rally_node: None,
             current: Some(current.clone()),
             queue: VecDeque::from([queued.clone()]),
             last_failure: None,
@@ -2901,6 +2911,7 @@ fn admitted_legacy_multi_move_retains_current_until_dispatch_and_keeps_new_appen
 
                 acquired: None,
                 rally: None,
+                rally_node: None,
                 current: Some(current.clone()),
                 queue: VecDeque::from([Order {
                     order: ContentId::parse("test:old-future").unwrap(),
@@ -3101,6 +3112,7 @@ fn immediate_cancel_ignores_unit_order_queue_and_preserves_it_on_failure() {
 
         acquired: None,
         rally: None,
+        rally_node: None,
         current: Some(Order {
             order: ContentId::parse("test:hold").unwrap(),
             behaviour: Behaviour::Hold,
@@ -3409,6 +3421,7 @@ fn depleted_gather_writes_last_failure() {
 
                 acquired: None,
                 rally: None,
+                rally_node: None,
                 current: Some(Order {
                     order: order_id.clone(),
                     behaviour: Behaviour::Gather,
@@ -3520,6 +3533,7 @@ fn queued_gather_that_depletes_before_activation_fails_and_idles() {
 
                 acquired: None,
                 rally: None,
+                rally_node: None,
                 current: None,
                 queue: VecDeque::from([Order {
                     order: order_id.clone(),

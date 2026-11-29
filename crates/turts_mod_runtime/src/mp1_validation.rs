@@ -1222,11 +1222,13 @@ impl Pack {
     }
 
     fn order(&self, file: &str, order: &OrderDef) -> Result<(), ModError> {
-        if order.behaviour == Behaviour::SetRally && order.target != TargetKind::Point {
+        if order.behaviour == Behaviour::SetRally
+            && !matches!(order.target, TargetKind::Point | TargetKind::Node)
+        {
             return Err(self.fail(
                 file,
                 "target",
-                "this engine supports ground rally points only; use `Point`",
+                "this engine supports rally points on the ground and on resource nodes only; use `Point` or `Node`",
             ));
         }
         if order.target == TargetKind::ContentAtPoint && order.behaviour != Behaviour::Construct {
@@ -1304,6 +1306,16 @@ impl Pack {
                 file,
                 &path,
                 "`Ground` with needs `Producer` needs a `SetRally` order",
+            ));
+        }
+        if entry.target == SmartTarget::Node
+            && entry.needs == Capability::Producer
+            && order.behaviour != Behaviour::SetRally
+        {
+            return Err(self.fail(
+                file,
+                &path,
+                "`Node` with needs `Producer` needs a `SetRally` order",
             ));
         }
         Ok(())

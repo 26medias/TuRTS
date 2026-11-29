@@ -1417,6 +1417,8 @@ fn validate_smart_rule(
     let new_combination = match (smart.target, smart.needs) {
         (S::OwnDamaged, C::Repairer) => order.behaviour == B::Repair && order.target == T::Unit,
         (S::Ground, C::Producer) => order.behaviour == B::SetRally,
+        // A rally on a resource node (design 6.5): the order takes a node target.
+        (S::Node, C::Producer) => order.behaviour == B::SetRally && order.target == T::Node,
         (S::Ground, C::Constructor) => {
             order.behaviour == B::Construct && order.target == T::ContentAtPoint
         }

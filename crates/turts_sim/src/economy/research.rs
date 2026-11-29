@@ -687,6 +687,7 @@ mod tests {
             ]),
             orders: BTreeMap::new(),
             order_queue_depths: std::collections::BTreeMap::new(),
+            smart_orders: std::collections::BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         let mut map = MapDef {

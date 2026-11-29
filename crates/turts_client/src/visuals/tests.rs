@@ -644,9 +644,23 @@ fn health_fill_is_a_child_with_fraction_scale_and_left_aligned_offset() {
 fn tooltip_names_actual_unit_and_one_based_owner_slot() {
     assert_eq!(
         tooltip_text("Training Target", 1),
-        "Training Target · Slot 2"
+        "Training Target - Slot 2"
     );
-    assert_eq!(tooltip_text("Trooper", 0), "Trooper · Slot 1");
+    assert_eq!(tooltip_text("Trooper", 0), "Trooper - Slot 1");
+}
+
+/// The engine default font has the glyphs U+0020 to U+007E only (checked with fontTools on
+/// `bevy_text-0.20.0/src/FiraMono-subset.ttf`: 95 glyphs). A package with no font gets it. The
+/// engine text of a label must stay inside that range, or the player sees an empty box.
+#[test]
+fn unit_label_text_has_only_glyphs_of_the_default_font() {
+    for owner_slot in 0..8 {
+        let text = tooltip_text("Castle", owner_slot);
+        assert!(
+            text.chars().all(|c| ('\u{20}'..='\u{7e}').contains(&c)),
+            "a label character is not in the default font: {text:?}"
+        );
+    }
 }
 
 #[test]

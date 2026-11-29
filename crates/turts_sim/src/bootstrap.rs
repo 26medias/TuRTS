@@ -921,6 +921,7 @@ mod operating_tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::from([
                 (cid("operating:provider"), "units/provider.ron".into()),
                 (cid("operating:consumer"), "units/consumer.ron".into()),

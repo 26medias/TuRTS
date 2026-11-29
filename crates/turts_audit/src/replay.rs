@@ -10553,6 +10553,7 @@ mod tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         catalog.units.insert(
@@ -11110,6 +11111,7 @@ mod tests {
                 },
             )]),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         // A Store receiver: the worker delivers its last load, then the order fails
@@ -11812,6 +11814,7 @@ mod tests {
                 },
             )]),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         let map = MapDef {
@@ -12069,6 +12072,7 @@ mod tests {
                 },
             )]),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         let map = MapDef {
@@ -12385,6 +12389,7 @@ mod tests {
                 ),
             ]),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         let map = MapDef {
@@ -12618,6 +12623,7 @@ mod tests {
                 ),
             ]),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         let map = MapDef {
@@ -12838,6 +12844,7 @@ mod tests {
                 ),
             ]),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         let map = MapDef {
@@ -14013,6 +14020,7 @@ mod tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         catalog.units.insert(
@@ -14129,6 +14137,7 @@ mod tests {
 
                     acquired: None,
                     rally: None,
+                    rally_node: None,
                     current: Some(prior.clone()),
                     queue: std::collections::VecDeque::from([turts_sim::Order {
                         order: turts_mod_api::ContentId::parse("fixture:old-future").unwrap(),
@@ -14485,6 +14494,7 @@ mod tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         catalog.units.insert(
@@ -16735,6 +16745,7 @@ mod tests {
 
             acquired: None,
             rally: None,
+            rally_node: None,
             current: Some(move_order.clone()),
             queue: std::collections::VecDeque::from([turts_sim::Order {
                 order: turts_mod_api::ContentId::parse("fixture:hold").unwrap(),
@@ -18587,6 +18598,7 @@ mod tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: BTreeMap::from([(PackageId::parse("fixture").unwrap(), 3)]),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         catalog.units.insert(
@@ -19569,6 +19581,7 @@ mod tests {
             technologies: std::collections::BTreeMap::new(),
             orders: std::collections::BTreeMap::new(),
             order_queue_depths: std::collections::BTreeMap::new(),
+            smart_orders: std::collections::BTreeMap::new(),
             source_files: std::collections::BTreeMap::new(),
         };
         catalog.units.insert(

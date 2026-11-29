@@ -2602,6 +2602,7 @@ mod m3_transaction_contract_tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: std::collections::BTreeMap::new(),
+            smart_orders: std::collections::BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         catalog.nodes.insert(
@@ -3260,6 +3261,7 @@ mod operating_transaction_tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: BTreeMap::new(),
+            smart_orders: BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         let mut app = crate::headless_app(20);

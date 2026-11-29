@@ -6,7 +6,7 @@ use crate::{
         ledger::{Endpoint, Reservation, ReservationLine},
         power, transaction,
     },
-    ids::JobId,
+    ids::{JobId, NodeId},
     registry::UnitTypes,
     unit_index::unit_entity,
 };
@@ -700,9 +700,7 @@ fn advance_paid_producer(world: &mut World, producer: u32, owner_slot: u8) {
     };
     let tick = world.resource::<crate::world::Tick>().0;
     let hz = world.resource::<crate::SimClock>().tick_hz;
-    let follow = output
-        .as_ref()
-        .map(|row| (row.owner, row.rally, row.mobile));
+    let follow = output.as_ref().map(|row| row.follow(producer));
     let result = transaction::transact(world, |tx| {
         let mut queues = tx.queues();
         let job = queues
@@ -754,8 +752,8 @@ fn advance_paid_producer(world: &mut World, producer: u32, owner_slot: u8) {
     match result {
         Ok(spawned) => {
             super::operating::clear_hold(world, producer);
-            if let (Some(id), Some((owner, rally, mobile))) = (spawned, follow) {
-                let _ = follow_output(world, id, owner, rally, mobile);
+            if let (Some(id), Some(follow)) = (spawned, follow) {
+                let _ = follow_output(world, id, &follow);
             }
         }
         Err(reason) => super::operating::hold(world, producer, reason),
@@ -1220,6 +1218,7 @@ fn prepare_output(
     Ok(Some(PreparedOutput {
         owner,
         rally,
+        rally_node: rally_node(world, producer),
         mobile: output.movement.is_some(),
         output_type,
         content: recipe.output_unit.clone(),
@@ -1235,6 +1234,7 @@ fn prepare_output(
 struct PreparedOutput {
     owner: SlotId,
     rally: bevy_math::Vec2,
+    rally_node: Option<NodeId>,
     mobile: bool,
     output_type: turts_mod_api::UnitTypeId,
     content: ContentId,
@@ -1244,6 +1244,28 @@ struct PreparedOutput {
     producer: bool,
     capability_rows: crate::boot_m3::PreparedCapabilityRows,
     activation: Option<(power::Activation, Option<super::income::IncomeActivation>)>,
+}
+
+impl PreparedOutput {
+    fn follow(&self, producer: u32) -> Follow {
+        Follow {
+            producer,
+            owner: self.owner,
+            rally: self.rally,
+            rally_node: self.rally_node,
+            mobile: self.mobile,
+        }
+    }
+}
+
+/// What a new unit does after it leaves its producer.
+#[derive(Debug, Clone, Copy)]
+struct Follow {
+    producer: u32,
+    owner: SlotId,
+    rally: bevy_math::Vec2,
+    rally_node: Option<NodeId>,
+    mobile: bool,
 }
 
 fn stage_output(
@@ -1302,24 +1324,125 @@ fn stage_output(
     Ok(id)
 }
 
-fn follow_output(
-    world: &mut World,
-    unit: u32,
-    owner: SlotId,
-    rally: bevy_math::Vec2,
-    mobile: bool,
-) -> Result<(), RejectReason> {
-    if mobile {
-        crate::command::apply_legacy_unit(
-            world,
-            owner,
-            crate::CommandKind::MoveTo {
-                unit_ids: vec![unit],
-                target: rally,
-            },
-        )?;
+/// The resource node that the producer has as its rally target, if any.
+fn rally_node(world: &World, producer: u32) -> Option<NodeId> {
+    let entity = unit_entity(world, producer)?;
+    world.get::<crate::orders::UnitOrders>(entity)?.rally_node
+}
+
+/// A new unit follows the rally of its producer. With a rally on a resource node, it gets the
+/// order that a right-click on that node gives it (the first smart rule of the package that
+/// the unit can use, design 6.5). With no such rule, or when the order is refused, it walks to
+/// the rally point as before.
+fn follow_output(world: &mut World, unit: u32, follow: &Follow) -> Result<(), RejectReason> {
+    if !follow.mobile {
+        return Ok(());
     }
+    if let Some(node) = follow.rally_node {
+        for command in node_rally_orders(world, unit, follow.producer, node) {
+            let (_, outcomes) = crate::orders::apply_order(world, follow.owner, 0, &command);
+            if outcomes.accepted.contains(&unit) {
+                return Ok(());
+            }
+        }
+    }
+    crate::command::apply_legacy_unit(
+        world,
+        follow.owner,
+        crate::CommandKind::MoveTo {
+            unit_ids: vec![unit],
+            target: follow.rally,
+        },
+    )?;
     Ok(())
+}
+
+fn has_capability(
+    unit: &turts_mod_api::ResolvedUnit,
+    capability: turts_mod_api::Capability,
+) -> bool {
+    use turts_mod_api::Capability as C;
+    match capability {
+        C::Movement => unit.movement.is_some(),
+        C::Weapon => unit.weapon.is_some(),
+        C::Gatherer => unit.gatherer.is_some(),
+        C::Producer => unit.producer.is_some(),
+        C::Research => unit.research.is_some(),
+        C::Constructor => unit.constructor.is_some(),
+        C::Repairer => unit.repairer.is_some(),
+        C::TerrainWorker => !unit.terrain_tools.is_empty(),
+        C::CargoUnloader => unit.terrain_cargo.is_some(),
+    }
+}
+
+/// The orders to try for a new unit with a rally on `node`, in the order of the smart rules of
+/// the package of the producer. A rule with a `Move` order ends the list: the unit walks.
+fn node_rally_orders(
+    world: &World,
+    unit: u32,
+    producer: u32,
+    node: NodeId,
+) -> Vec<crate::orders::OrderCommand> {
+    use turts_mod_api::{Behaviour, SmartTarget, TargetKind};
+    let mut found = Vec::new();
+    let content_of = |id: u32| -> Option<ContentId> {
+        let entity = unit_entity(world, id)?;
+        let kind = world.get::<UnitType>(entity)?.0;
+        ContentId::parse(&world.get_resource::<UnitTypes>()?.get(kind)?.content_id).ok()
+    };
+    let Some(catalog) = world.get_resource::<InstalledCatalog>().map(|c| &c.0) else {
+        return found;
+    };
+    let (Some(unit_id), Some(producer_id)) = (content_of(unit), content_of(producer)) else {
+        return found;
+    };
+    let (Some(definition), Some(rules)) = (
+        catalog.units.get(&unit_id),
+        catalog.smart_orders.get(&producer_id.package),
+    ) else {
+        return found;
+    };
+    let queue_depth = catalog
+        .order_queue_depths
+        .get(&producer_id.package)
+        .copied()
+        .unwrap_or(turts_mod_api::DEFAULT_QUEUE_DEPTH);
+    let unit_text = unit_id.to_string();
+    for rule in rules {
+        if !matches!(
+            rule.target,
+            SmartTarget::Node | SmartTarget::ResourceNodeAccepted
+        ) || !has_capability(definition, rule.needs)
+        {
+            continue;
+        }
+        let Some((order_id, order)) = ContentId::parse(&rule.order)
+            .ok()
+            .and_then(|id| catalog.orders.get(&id).map(|order| (id, order)))
+        else {
+            continue;
+        };
+        if !order.units.is_empty() && !order.units.contains(&unit_text) {
+            continue;
+        }
+        match (order.behaviour, order.target) {
+            (Behaviour::Gather, TargetKind::Node) => found.push(crate::orders::OrderCommand {
+                order: order_id,
+                behaviour: order.behaviour,
+                target_kind: order.target,
+                policy: None,
+                units: vec![unit],
+                target: crate::orders::OrderTargetSim::Node(node),
+                queue: crate::orders::QueueMode::Replace,
+                group: 0,
+                allowed_units: order.units.clone(),
+                queue_depth,
+            }),
+            (Behaviour::Move, _) => break,
+            _ => {}
+        }
+    }
+    found
 }
 
 fn try_output(
@@ -1330,9 +1453,9 @@ fn try_output(
     let Some(output) = prepare_output(world, producer, job_id)? else {
         return Ok(OutputAttempt::Blocked);
     };
-    let (owner, rally, mobile) = (output.owner, output.rally, output.mobile);
+    let follow = output.follow(producer);
     let id = transaction::transact(world, |tx| stage_output(tx, producer, job_id, output))?;
-    follow_output(world, id, owner, rally, mobile)?;
+    follow_output(world, id, &follow)?;
     Ok(OutputAttempt::Spawned(id))
 }
 
@@ -1513,6 +1636,7 @@ mod m3_disabled_legacy_producer_tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: std::collections::BTreeMap::new(),
+            smart_orders: std::collections::BTreeMap::new(),
             source_files: BTreeMap::new(),
         };
         catalog.units.insert(

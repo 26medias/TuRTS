@@ -22,7 +22,7 @@ const SLOT_RGB = [[0, 114, 178], [230, 159, 0]];
 const RANGE_RGB = [242, 204, 96];
 const TURRET_RANGE = 8;
 const TEXT = {
-    drillTooltip: "Bore Drill · Slot 1",
+    drillTooltip: "Bore Drill - Slot 1",
     labName: "Proving Lab",
     loaderWaiting: "A loader is waiting for an item",
     researchReady: "The lab can begin research",

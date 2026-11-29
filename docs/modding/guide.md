@@ -375,6 +375,28 @@ gives `order` to a selected unit that has the capability `needs`.
 ])
 ```
 
+A rally point. A `SetRally` order sets where the units of a producer go. With `target: Point` the rally is a point on
+the ground, and a new unit walks there. With `target: Node` the rally is a resource node. A new unit that leaves the
+producer then gets the order that a right-click on that node gives it: the engine reads the `smart` rows of the package
+of the producer, in order, and takes the first row with `target: ResourceNodeAccepted` (or `Node`) whose `needs`
+capability the new unit has and whose order the unit accepts. So a producer of gatherers sends each new gatherer to work at
+the node by itself. A unit that cannot use the order (a soldier from a Barracks) walks to the node and stops, as for a
+ground rally. A new rally replaces the old one, and a ground rally clears a node rally. The engine names no resource and no
+order: the rows are your data. To let the player set a node rally with a right-click, write one `SetRally` order with
+`target: Node` and one smart row `(target: Node, needs: Producer, order: "<package>:<that order>")`:
+
+```ron
+(id: "order_rally_node", name: "Rally on a stand", behaviour: SetRally, target: Node, fire: None, engage: None, icon: "icon_order_move", hotkey: "key_rally_node", cursor: None, card: None, units: ["holdfast:base"], description: "New Villagers gather at this stand.")
+```
+
+```ron
+ (target: Node, needs: Producer, order: "holdfast:order_rally_node"),
+```
+
+Put that row before the rows `ResourceNodeAccepted` and `Node` with `needs: Movement`; a producer has no `Gatherer` and no `Movement`, so
+those rows do not apply to it. Package `holdfast` is the example. The fields `spawn_order`, `start_order` and the
+`rally` list of `rules.ron` are not built yet: the packer refuses them.
+
 Likely mistakes and the real messages:
 
     template/orders/attack.ron: units: unknown unit `template:fighters`

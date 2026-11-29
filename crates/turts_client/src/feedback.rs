@@ -124,7 +124,7 @@ pub fn format_notice(unit_name: &str, reason_text: &str, count: usize) -> String
     if count <= 1 {
         format!("{unit_name}: {reason_text}")
     } else {
-        format!("{unit_name} (×{count}): {reason_text}")
+        format!("{unit_name} (x{count}): {reason_text}")
     }
 }
 

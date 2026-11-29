@@ -262,6 +262,7 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
         technologies: Default::default(),
         orders: Default::default(),
         order_queue_depths: Default::default(),
+        smart_orders: BTreeMap::new(),
         source_files: Default::default(),
     };
     catalog.terrain_materials.insert(

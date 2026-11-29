@@ -143,6 +143,7 @@ fn fixture(policy: PaymentPolicy, mutate: impl FnOnce(&mut ContentCatalog, &mut 
         technologies: BTreeMap::new(),
         orders: BTreeMap::new(),
         order_queue_depths: BTreeMap::new(),
+        smart_orders: BTreeMap::new(),
         source_files: BTreeMap::new(),
     };
     let mut map = MapDef {

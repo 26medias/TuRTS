@@ -139,6 +139,11 @@ pub struct UnitOrders {
     pub acquired: Option<AcquiredTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rally: Option<Vec2>,
+    /// The resource node that `rally` was set on (design 6.5). `rally` holds the node position,
+    /// so the owner sees the marker on the node. A unit that leaves the producer gets the smart
+    /// order of this node, when it can use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rally_node: Option<NodeId>,
     pub current: Option<Order>,
     pub queue: VecDeque<Order>,
     pub last_failure: Option<OrderFailure>,

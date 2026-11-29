@@ -207,5 +207,8 @@ pub struct ContentCatalog {
     pub orders: BTreeMap<ContentId, crate::orders::OrderDef>,
     /// Package-authored per-unit order queue depth (default 16).
     pub order_queue_depths: BTreeMap<crate::PackageId, u8>,
+    /// The smart rules of each package (`orders/rules.ron`, `smart`). The server reads them to
+    /// give a new unit the order that a right-click on its rally target would give (design 6.5).
+    pub smart_orders: BTreeMap<crate::PackageId, Vec<crate::SmartOrder>>,
     pub source_files: BTreeMap<ContentId, String>,
 }

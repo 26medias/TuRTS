@@ -52,7 +52,7 @@ gizmo order_marker [13.7000 1.5700 13.7000] -> [14.3000 1.5700 14.3000] colour=[
 gizmo order_marker [13.7000 1.5700 14.3000] -> [14.3000 1.5700 13.7000] colour=[0.7874 0.0134 0.0072]
 gizmo order_marker [5.7000 0.0750 5.7000] -> [6.3000 0.0750 6.3000] colour=[0.9114 0.7484 0.0331]
 gizmo order_marker [5.7000 0.0750 6.3000] -> [6.3000 0.0750 5.7000] colour=[0.9114 0.7484 0.0331]
-tooltip unit=4 text="Trooper · Slot 2" left=747.8445px top=366.4917px
+tooltip unit=4 text="Trooper - Slot 2" left=747.8445px top=366.4917px
 visual VisualId { kind: Blocked, unit: 4, ordinal: 0, generation: 1, identity: 0 } mesh=bar material=blocked t=[14.0000 1.5000 14.0000] s=[0.7000 0.0800 0.0800] r=[0.0000 0.0000 0.0000 1.0000] vis=None ring=None
 visual VisualId { kind: HealthBackground, unit: 1, ordinal: 0, generation: 1, identity: 0 } mesh=bar material=bar_background t=[10.0000 2.2000 10.0000] s=[1.0602 0.3925 0.1000] r=[0.0000 0.0000 0.0000 1.0000] vis=None ring=None
 visual VisualId { kind: HealthBackground, unit: 2, ordinal: 0, generation: 1, identity: 0 } mesh=bar material=bar_background t=[14.0000 2.2000 10.0000] s=[1.0602 0.3925 0.1000] r=[0.0000 0.0000 0.0000 1.0000] vis=None ring=None
@@ -86,7 +86,7 @@ gizmo order_marker [13.7000 1.5700 13.7000] -> [14.3000 1.5700 14.3000] colour=[
 gizmo order_marker [13.7000 1.5700 14.3000] -> [14.3000 1.5700 13.7000] colour=[0.7874 0.0134 0.0072]
 gizmo order_marker [5.7000 0.0750 5.7000] -> [6.3000 0.0750 6.3000] colour=[0.9114 0.7484 0.0331]
 gizmo order_marker [5.7000 0.0750 6.3000] -> [6.3000 0.0750 5.7000] colour=[0.9114 0.7484 0.0331]
-tooltip unit=4 text="Trooper · Slot 2" left=747.8445px top=366.4917px
+tooltip unit=4 text="Trooper - Slot 2" left=747.8445px top=366.4917px
 visual VisualId { kind: Blocked, unit: 4, ordinal: 0, generation: 1, identity: 0 } mesh=bar material=blocked t=[14.0000 1.5000 14.0000] s=[0.7000 0.0800 0.0800] r=[0.0000 0.0000 0.0000 1.0000] vis=None ring=None
 visual VisualId { kind: HealthBackground, unit: 1, ordinal: 0, generation: 1, identity: 0 } mesh=bar material=bar_background t=[11.0000 2.2000 10.0000] s=[1.0602 0.3958 0.1000] r=[0.0000 0.0000 0.0000 1.0000] vis=None ring=None
 visual VisualId { kind: HealthBackground, unit: 2, ordinal: 0, generation: 1, identity: 0 } mesh=bar material=bar_background t=[14.0000 2.2000 10.0000] s=[1.0602 0.3925 0.1000] r=[0.0000 0.0000 0.0000 1.0000] vis=None ring=None
@@ -180,7 +180,7 @@ fill unit=2 mesh=bar material=bar_health t=[-0.2250 0.0000 0.0800] s=[0.5000 1.0
 fill unit=3 mesh=bar material=bar_health t=[-0.2700 0.0000 0.0800] s=[0.4000 1.0000 1.0000] parent=Some(VisualId { kind: HealthBackground, unit: 3, ordinal: 0, generation: 1, identity: 0 })
 gizmo order_marker [13.7000 1.5700 13.7000] -> [14.3000 1.5700 14.3000] colour=[0.7874 0.0134 0.0072]
 gizmo order_marker [13.7000 1.5700 14.3000] -> [14.3000 1.5700 13.7000] colour=[0.7874 0.0134 0.0072]
-tooltip unit=3 text="Trooper · Slot 1" left=556.1555px top=366.4917px
+tooltip unit=3 text="Trooper - Slot 1" left=556.1555px top=366.4917px
 visual VisualId { kind: Blocked, unit: 4, ordinal: 0, generation: 1, identity: 0 } mesh=bar material=blocked t=[14.0000 1.5000 14.0000] s=[0.7000 0.0800 0.0800] r=[0.0000 0.0000 0.0000 1.0000] vis=None ring=None
 visual VisualId { kind: HealthBackground, unit: 2, ordinal: 0, generation: 1, identity: 0 } mesh=bar material=bar_background t=[14.0000 2.2000 10.0000] s=[1.0602 0.3925 0.1000] r=[0.0000 0.0000 0.0000 1.0000] vis=None ring=None
 visual VisualId { kind: HealthBackground, unit: 3, ordinal: 0, generation: 1, identity: 0 } mesh=bar material=bar_background t=[10.0000 2.2000 14.0000] s=[0.9963 0.4301 0.1000] r=[0.0000 0.0000 0.0000 1.0000] vis=None ring=None

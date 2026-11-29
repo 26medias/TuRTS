@@ -296,6 +296,7 @@ mod tests {
             technologies: Default::default(),
             orders: Default::default(),
             order_queue_depths: std::collections::BTreeMap::new(),
+            smart_orders: std::collections::BTreeMap::new(),
             source_files: Default::default(),
             bots: Default::default(),
         }

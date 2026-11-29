@@ -335,6 +335,11 @@ impl PackageArchive {
         catalog
             .order_queue_depths
             .insert(origin.clone(), order_queue_depth);
+        if let Some((_, rules)) = mc_content.order_rules.first() {
+            catalog
+                .smart_orders
+                .insert(origin.clone(), rules.smart.clone());
+        }
         for (file, order) in &mc_content.orders {
             let id = turts_mod_api::ContentId::new(&origin, &order.id);
             catalog.orders.insert(id.clone(), order.clone());

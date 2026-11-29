@@ -740,7 +740,7 @@ mod tests {
         let mut world = World::new();
         world.spawn((
             WorldTooltip(42),
-            Text::new("Shell Turret · Slot 2"),
+            Text::new("Shell Turret - Slot 2"),
             ComputedNode {
                 size: Vec2::new(140.0, 24.0),
                 ..default()
@@ -758,7 +758,7 @@ mod tests {
             .expect("turts_ui must include actual world tooltip entities");
         assert_eq!(tooltip["id"], "world.tooltip.42");
         assert_eq!(tooltip["unit_id"], 42);
-        assert_eq!(tooltip["text"], "Shell Turret · Slot 2");
+        assert_eq!(tooltip["text"], "Shell Turret - Slot 2");
         assert_eq!(
             tooltip["rect"],
             serde_json::json!([20.0, 30.0, 140.0, 24.0])

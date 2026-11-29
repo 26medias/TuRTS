@@ -899,6 +899,7 @@ fn append_behind_hold_or_gather_is_not_queueable() {
 
             acquired: None,
             rally: None,
+            rally_node: None,
             current: Some(Order {
                 order: ContentId::parse("fixture:current").unwrap(),
                 behaviour,
@@ -938,6 +939,7 @@ fn append_rejects_when_hold_or_gather_is_queued() {
 
             acquired: None,
             rally: None,
+            rally_node: None,
             current: Some(Order {
                 order: ContentId::parse("fixture:current").unwrap(),
                 behaviour: turts_mod_api::Behaviour::Move,

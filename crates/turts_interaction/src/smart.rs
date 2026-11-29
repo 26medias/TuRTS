@@ -214,6 +214,7 @@ fn smart_target_compatible(order: &OrderDef, target: &OrderTarget) -> bool {
         }
         OrderTarget::Node(_) => {
             (order.behaviour == Behaviour::Gather && order.target == TargetKind::Node)
+                || (order.behaviour == Behaviour::SetRally && order.target == TargetKind::Node)
                 || (order.behaviour == Behaviour::Move
                     && matches!(order.target, TargetKind::Point | TargetKind::PointOrUnit))
         }

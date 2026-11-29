@@ -170,6 +170,7 @@ fn audit_catalog() -> ContentCatalog {
         .into_iter()
         .collect(),
         order_queue_depths: BTreeMap::new(),
+        smart_orders: BTreeMap::new(),
         source_files: BTreeMap::new(),
         bots: Default::default(),
     }

@@ -8,6 +8,7 @@ The computer opponent builds, gathers, trains a mixed army, and attacks in waves
 - Drag a box around your Villagers and right-click a tree stand. Each log gives one credit.
   The near stands run dry after about ten minutes. Take the stands in the middle of the map.
 - Select the castle. Train Villagers, then build a Barracks and a Tower.
+  Right-click a tree stand with the castle selected: that stand is the rally point, and each new Villager goes there and cuts timber with no further order.
 - Train Crossbowmen, Swordsmen and Warriors at the Barracks.
   Crossbowmen beat Warriors. Swordsmen beat Crossbowmen. Warriors beat Swordsmen and break buildings.
 - Fog of war is on. You see only what your units and buildings see.

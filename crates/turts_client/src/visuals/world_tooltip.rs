@@ -119,6 +119,9 @@ pub(super) fn update_world_tooltip(
     }
 }
 
+/// The text of a unit label. It uses ASCII only: a package that ships no font gets the engine
+/// default font, and that font has the glyphs U+0020 to U+007E only (95 glyphs). A character
+/// outside that range shows as an empty box.
 pub(super) fn tooltip_text(name: &str, owner_slot: u8) -> String {
-    format!("{name} · Slot {}", owner_slot + 1)
+    format!("{name} - Slot {}", owner_slot + 1)
 }

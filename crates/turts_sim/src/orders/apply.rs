@@ -772,6 +772,16 @@ fn validate_target(
             }
             Ok(())
         }
+        (Behaviour::SetRally, OrderTargetSim::Node(node)) => {
+            match world
+                .get_resource::<crate::economy::SurfaceNodes>()
+                .and_then(|nodes| nodes.0.iter().find(|record| record.id == *node))
+            {
+                None => Err(R::UnknownNode),
+                Some(record) if record.remaining == 0 => Err(R::TargetGone),
+                Some(_) => Ok(()),
+            }
+        }
         (Behaviour::SetRally, _) => Err(R::TargetInvalid),
         (Behaviour::CancelConstruction, OrderTargetSim::None) => Ok(()),
         (Behaviour::CancelConstruction, _) => Err(R::TargetInvalid),
@@ -1229,11 +1239,21 @@ fn apply_unit_order(
             )
         }
         Behaviour::SetRally => {
-            let OrderTargetSim::Point(point) = order.target else {
-                return Err(R::TargetInvalid);
+            let (point, node) = match order.target {
+                OrderTargetSim::Point(point) => (point, None),
+                OrderTargetSim::Node(node) => {
+                    let position = world
+                        .get_resource::<crate::economy::SurfaceNodes>()
+                        .and_then(|nodes| nodes.0.iter().find(|record| record.id == node))
+                        .map(|record| record.position.0)
+                        .ok_or(R::UnknownNode)?;
+                    (position, Some(node))
+                }
+                _ => return Err(R::TargetInvalid),
             };
             let mut orders = world.get::<UnitOrders>(entity).cloned().unwrap_or_default();
             orders.rally = Some(point);
+            orders.rally_node = node;
             set_unit_orders(world, entity, orders);
             Ok(None)
         }

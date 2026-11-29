@@ -2106,6 +2106,7 @@ mod admission_tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: std::collections::BTreeMap::new(),
+            smart_orders: std::collections::BTreeMap::new(),
             source_files: BTreeMap::new(),
             bots: Default::default(),
         };
@@ -2209,6 +2210,7 @@ mod admission_tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: std::collections::BTreeMap::new(),
+            smart_orders: std::collections::BTreeMap::new(),
             source_files: BTreeMap::new(),
             bots: Default::default(),
         };
@@ -2865,6 +2867,7 @@ mod admission_tests {
             technologies: BTreeMap::new(),
             orders: BTreeMap::new(),
             order_queue_depths: std::collections::BTreeMap::new(),
+            smart_orders: std::collections::BTreeMap::new(),
             source_files: BTreeMap::new(),
             bots: Default::default(),
         };

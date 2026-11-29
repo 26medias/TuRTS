@@ -55,9 +55,9 @@ pub(crate) fn set_unit_orders(world: &mut World, entity: Entity, mut new: UnitOr
         new.repair_stopped = previous.repair_stopped;
     }
     if new.rally.is_none() {
-        new.rally = world
-            .get::<UnitOrders>(entity)
-            .and_then(|orders| orders.rally);
+        let previous = world.get::<UnitOrders>(entity);
+        new.rally = previous.and_then(|orders| orders.rally);
+        new.rally_node = previous.and_then(|orders| orders.rally_node);
     }
     world.entity_mut(entity).insert(new);
     note_entity(world, entity);
@@ -100,11 +100,13 @@ pub(crate) fn clear_unit_orders(world: &mut World, entity: Entity) {
     let previous = world.get::<UnitOrders>(entity);
     if previous.is_some_and(|orders| orders.rally.is_some() || orders.repair_stopped) {
         let rally = previous.and_then(|orders| orders.rally);
+        let rally_node = previous.and_then(|orders| orders.rally_node);
         set_unit_orders(
             world,
             entity,
             UnitOrders {
                 rally,
+                rally_node,
                 ..Default::default()
             },
         );

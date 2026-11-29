@@ -758,6 +758,11 @@ fn o1_to_o10_orders_and_rules() {
             "val1/orders/order_rally.ron: units[0]: `val1:tank` has no `producer`",
         ),
         (
+            "O3 a SetRally order takes a Point or a Node target, not a Unit",
+            &[("orders/order_rally.ron", "target: Point", "target: Unit")],
+            "val1/orders/order_rally.ron: target: this engine supports rally points on the ground and on resource nodes only; use `Point` or `Node`",
+        ),
+        (
             "O4 a Repair order lists a unit with no repairer",
             &[(
                 "orders/order_repair.ron",
@@ -2165,4 +2170,42 @@ fn h11_h13_h24_an_unknown_font_gets_the_hint_and_the_allowed_list() {
     )
     .check_api_0_2_4()
     .expect("a font that the package declares passes");
+}
+
+// ---- A rally on a resource node (release 1) ----
+
+/// A `SetRally` order with the target `Node` and a smart rule `Node` with `Producer` pass.
+#[test]
+fn a_node_rally_order_and_its_smart_rule_pass_the_validation_column() {
+    val1(
+        &[
+            ("orders/order_rally.ron", "target: Point", "target: Node"),
+            (
+                "orders/rules.ron",
+                r#"(target: Ground, needs: Producer, order: "val1:order_rally")"#,
+                r#"(target: Node, needs: Producer, order: "val1:order_rally")"#,
+            ),
+        ],
+        &[],
+    )
+    .check_api_0_2_4()
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// `Node` with `Producer` needs a `SetRally` order, as `Ground` with `Producer` does.
+#[test]
+fn a_node_smart_rule_for_a_producer_needs_a_set_rally_order() {
+    let text = refusal(
+        "Node with needs Producer",
+        &[(
+            "orders/rules.ron",
+            r#"(target: Ground, needs: Producer, order: "val1:order_rally")"#,
+            r#"(target: Node, needs: Producer, order: "val1:order_move")"#,
+        )],
+        &[],
+    );
+    assert!(
+        text.contains("`Node` with needs `Producer` needs a `SetRally` order"),
+        "{text}"
+    );
 }
