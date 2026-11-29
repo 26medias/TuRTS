@@ -122,7 +122,7 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("ItemField::CausesShortage", "UI2-HUD"),
     line("PrimaryField::Cargo", "UI2-HUD"),
     // `world.cargo_bar` is built (`turts_client::visuals::bars`).
-    line("world.health_bar.scale_to_footprint", "UI2-HUD"),
+    // `world.health_bar.scale_to_footprint` is built (`turts_client::visuals::health`).
     // `world.rally` is built (`turts_client::visuals::queued`).
     // `cursors.repair` and `cursors.rally` are built (`turts_client::widgets::cursor`).
     // L-FX-PRES: `exports.visual_effects` (A3), the visual `effects` with `fire` and `death`

@@ -88,6 +88,8 @@ struct VisualAssets {
     tooltip_size: u16,
     tooltip_font: Option<String>,
     health_bar_size: Vec2,
+    /// `world.health_bar.scale_to_footprint`: the bar is as wide as the footprint.
+    health_bar_scale_to_footprint: bool,
     /// The colours of the placement ghost and its rings (`world.placement`, `world.build_area_ring`,
     /// `world.gap_ring`).
     placement_style: placement::Style,
@@ -298,6 +300,8 @@ fn prepare_assets(
                 f32::from(style.health_bar.height),
             )
         });
+        assets.health_bar_scale_to_footprint =
+            world.is_some_and(|style| style.health_bar.scale_to_footprint);
         assets.placement_style = placement::Style::from_world(world);
         assets.rally_style = queued::RallyStyle::from_world(world);
         assets.bar_styles = bars::BarStyles::from_world(world);
@@ -310,7 +314,8 @@ fn prepare_assets(
                 .as_deref()
                 .unwrap_or_default(),
         );
-        assets.bar_materials = bars::BarMaterials::create(&assets.bar_styles, &mut materials);
+        assets.bar_materials =
+            bars::BarMaterials::create(&assets.bar_styles, &mut ring_materials);
         create_shared_meshes(&mut assets, &mut meshes);
         assets.ring_overlay_materials = ring_overlay_materials;
         assets.neutral_ring_overlays = neutral_ring_overlays;

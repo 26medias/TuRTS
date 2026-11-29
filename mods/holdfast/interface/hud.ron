@@ -63,7 +63,7 @@
     world: (ground: "#243b2c", grid: "#354b3c", selection: "#ffffff", health: "#00ff00",
         range: "#ffffff", show_range: false,
         tooltip: (background: "#000000", colour: "#ffffff", font: None, size: 14),
-        health_bar: (width: 40, height: 5, background: "#000000", health: "#00ff00"),
+        health_bar: (width: 40, height: 5, background: "#000000", health: "#00ff00", scale_to_footprint: true),
         placement: Some((valid: "#4fd36b", invalid: "#ff5a3c", stripes: true)),
         build_area_ring: Some((colour: "#f2d27a", width: 2.0)),
         gap_ring: Some((colour: "#ff9f40", width: 1.0)),

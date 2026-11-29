@@ -703,7 +703,7 @@ raw_case!(
 raw_case!(
     h12_scale_to_footprint,
     "world.health_bar.scale_to_footprint",
-    "UI2-HUD",
+    "",
     HUD,
     "world.health_bar.scale_to_footprint",
     &[(

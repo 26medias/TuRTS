@@ -852,6 +852,8 @@ The `world` block of `interface/hud.ron` also styles what the engine draws on th
   The line shows only for an own producer that is selected and has a rally point (right-click the ground with the producer selected). `width` is in pixels, about:
   a line wider than 1 is drawn as up to four lines side by side. With no `rally`, the line is amber and one pixel wide.
   StarCraft II, Age of Empires II and Warcraft III also show the rally line of the selected producer only.
+- `health_bar: (width: 40, height: 5, background: "#000000", health: "#00ff00", scale_to_footprint: true)` (API 0.2.4, `scale_to_footprint` is new): the health bar is as wide
+  as the footprint of the unit (twice the `radius`) instead of `width` pixels, so a castle has a wide bar and a villager a short one. `false` (the default) keeps `width`.
 - `progress_bar: Some((width: 44, height: 6, background: "#000000", fill: "#4fd3ff"))` (API 0.2.4): a bar over a building that is under construction
   (each own site, always) and over a selected own producer while a job runs (the first running job of its queue). The bar is full when the work is done.
   `width` and `height` are in pixels. The bar stands one step above the health bar. With no `progress_bar`, no bar shows. A site of another slot

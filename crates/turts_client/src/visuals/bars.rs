@@ -7,7 +7,7 @@
 //! of a building under construction over the building; StarCraft II and Warcraft III show the
 //! progress of the selected producer; Age of Empires II shows what a villager carries.
 
-use super::materials::{unlit, world_units_for_pixels};
+use super::materials::{RingOverlayMaterial, create_marker_overlay_material, world_units_for_pixels};
 use super::*;
 use crate::replica::Replica;
 use turts_mod_api::ContentCatalog;
@@ -67,22 +67,24 @@ impl BarStyles {
     }
 }
 
-/// The shared materials of the bars: the background and the fill of each kind.
+/// The shared materials of the bars: the background and the fill of each kind. They are overlay
+/// materials (no depth test), so a bar is never hidden inside the model of a tall building, as
+/// the rings of the selection are not.
 #[derive(Default)]
 pub(super) struct BarMaterials {
-    materials: HashMap<BarKind, (Handle<StandardMaterial>, Handle<StandardMaterial>)>,
+    materials: HashMap<BarKind, (Handle<RingOverlayMaterial>, Handle<RingOverlayMaterial>)>,
 }
 
 impl BarMaterials {
-    pub(super) fn create(styles: &BarStyles, materials: &mut Assets<StandardMaterial>) -> Self {
+    pub(super) fn create(styles: &BarStyles, materials: &mut Assets<RingOverlayMaterial>) -> Self {
         let mut shared = HashMap::new();
         for kind in [BarKind::Progress, BarKind::Cargo] {
             if let Some(look) = styles.look(kind) {
                 shared.insert(
                     kind,
                     (
-                        materials.add(unlit(look.background)),
-                        materials.add(unlit(look.fill)),
+                        create_marker_overlay_material(look.background, materials),
+                        create_marker_overlay_material(look.fill, materials),
                     ),
                 );
             }
@@ -206,8 +208,9 @@ pub(super) struct WorldBarFill {
     unit: u32,
 }
 
-/// Height above the unit in world units. The health bar stands at 2.2; the progress bar one step
-/// above it and the load bar one step below it, so the three never overlap.
+/// Height above the unit in world units. The health bar stands at 2.2; the progress bar and the
+/// load bar stand one step above it. A unit is either a building with a job (or a site) or a
+/// gatherer, so the two never share a place.
 const BAR_HEIGHT: f32 = 2.2;
 /// The vertical step between two bars, in pixels.
 const BAR_STEP_PX: f32 = 8.0;
@@ -267,10 +270,7 @@ pub(super) fn draw_world_bars(
         let base = world_to_scene(unit.pos) + Vec3::Y * (BAR_HEIGHT + height);
         let step =
             world_units_for_pixels(camera, camera_transform, base, Vec2::new(0.0, BAR_STEP_PX)).y;
-        let position = match bar.kind {
-            BarKind::Progress => base + Vec3::Y * step,
-            BarKind::Cargo => base - Vec3::Y * step,
-        };
+        let position = base + Vec3::Y * step;
         let size = world_units_for_pixels(camera, camera_transform, position, look.size);
         let transform = Transform {
             translation: position,

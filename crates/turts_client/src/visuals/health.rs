@@ -29,6 +29,23 @@ pub(super) fn health_bar_visible(mode: HealthMode, selected: bool, current: u64,
     }
 }
 
+/// The width of a health bar in world units. With `world.health_bar.scale_to_footprint` (API 0.2.4,
+/// row H12) the bar is as wide as the footprint of the unit; with it off, the width in pixels of
+/// the style stays (`pixel_width`, already in world units). Age of Empires II and Warcraft III
+/// make the bar of a building as wide as the building.
+pub(super) fn health_bar_width(
+    pixel_width: f32,
+    scale_to_footprint: bool,
+    footprint: &turts_mod_api::Footprint,
+) -> f32 {
+    match footprint {
+        turts_mod_api::Footprint::Circle { radius } if scale_to_footprint && *radius > 0.0 => {
+            2.0 * radius
+        }
+        turts_mod_api::Footprint::Circle { .. } => pixel_width,
+    }
+}
+
 pub(super) fn health_fraction(current: u64, max: u64) -> Option<f32> {
     (max > 0).then(|| (current as f32 / max as f32).clamp(0.0, 1.0))
 }
@@ -89,8 +106,9 @@ pub(super) fn sync_health_bars(
         let position = world_to_scene(unit.pos)
             + Vec3::Y
                 * (2.2 + crate::terrain::render::live_height(terrain, unit.unit_id).unwrap_or(0.));
-        let size =
+        let mut size =
             world_units_for_pixels(camera, camera_transform, position, assets.health_bar_size);
+        size.x = health_bar_width(size.x, assets.health_bar_scale_to_footprint, &def.footprint);
         let id = VisualId {
             kind: VisualKind::HealthBackground,
             unit: health.unit.0,
@@ -205,5 +223,24 @@ pub(super) fn update_health_fills(
         if let Some(fraction) = health_fractions.get(&fill.0) {
             update_health_fill_transform(&mut transform, *fraction);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use turts_mod_api::Footprint;
+
+    /// Red when `scale_to_footprint` is ignored (the bar keeps the width of the style), when it
+    /// is applied with the flag off, or when a footprint of 0 gives a bar of no width.
+    #[test]
+    fn the_bar_is_as_wide_as_the_footprint_only_when_the_style_asks_for_it() {
+        let castle = Footprint::Circle { radius: 2.5 };
+        assert_eq!(health_bar_width(0.9, true, &castle), 5.0);
+        assert_eq!(health_bar_width(0.9, false, &castle), 0.9);
+        assert_eq!(
+            health_bar_width(0.9, true, &Footprint::Circle { radius: 0.0 }),
+            0.9
+        );
     }
 }
