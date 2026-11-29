@@ -98,6 +98,33 @@ impl ObservationBasis {
             .map(|(i, a)| (a.account.clone(), i))
             .collect();
     }
+    /// The enemy units of `contents` that this slot sees now or remembers, each unit once
+    /// (the same figure that the counter rules of a bot read through the queries).
+    fn seen_counts(&self, contents: &[ContentId]) -> SeenCounts {
+        let mut seen = SeenCounts::new();
+        let mut counted = BTreeSet::new();
+        for unit in self.units.iter().filter(|unit| {
+            !unit.site
+                && self.relation(unit.owner_slot, SlotRelation::Enemy)
+                && contents.contains(&unit.content)
+        }) {
+            if counted.insert(unit.unit) {
+                *seen.entry(unit.content.clone()).or_default() += 1;
+            }
+        }
+        if let Some(knowledge) = &self.knowledge {
+            for row in knowledge.remembered_units.iter().filter(|row| {
+                !row.site
+                    && self.relation(row.owner, SlotRelation::Enemy)
+                    && contents.contains(&row.content)
+            }) {
+                if counted.insert(row.unit) {
+                    *seen.entry(row.content.clone()).or_default() += 1;
+                }
+            }
+        }
+        seen
+    }
     fn own_unit(&self, id: UnitId) -> Option<&UnitObservation> {
         self.unit_index
             .get(&id)
@@ -1058,7 +1085,21 @@ impl ProposalVerifier for ObservationVerifier<'_> {
                         .production
                         .iter()
                         .find(|target| target.key == proposal.task.goal && target.role == role.key)
-                        .map(|t| u64::from(t.count))
+                        .map(|t| {
+                            // API 0.2.29: a counter rule raises the target with what the slot saw.
+                            let contents =
+                                turts_bot::counted_contents(&self.profile.knowledge, &t.key);
+                            let seen = if contents.is_empty() {
+                                SeenCounts::new()
+                            } else {
+                                self.current.seen_counts(&contents)
+                            };
+                            u64::from(turts_bot::effective_target_count(
+                                &self.profile.knowledge,
+                                t,
+                                &seen,
+                            ))
+                        })
                 });
                 fulfillment.push(FulfillmentClaim {
                     key: FulfillmentKey::Role(role.key.clone()),

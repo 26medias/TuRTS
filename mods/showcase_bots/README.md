@@ -29,3 +29,10 @@ Look at: the goals `harvest_crystal` (`workers: Some(3)`, `when` an outpost stan
 - Once the Outpost stands the computer keeps three workers on crystal and the rest on ore. Run `cargo test -p turts_server the_computer_splits`.
 - Each Rifleman uses 2 food. The goal `food` orders a Pylon before the units in production use up the headroom
   (`cargo test -p turts_server the_computer_builds_supply` compares it with the same profile with `include_pending: false`).
+
+## Counters (API 0.2.29)
+
+Six Riders of slot 0 stand in the sight of the computer from the first tick. Look at: the `counters` list and the production target `lancers`
+in `bots/opponent.ron`. The computer raises the Lancer target by one for each Rider that it sees (5 at the most). Lance damage is 3 times
+against the `mounted` armour class (`combat.ron`). `cargo test -p turts_server the_computer_trains_the_counter` compares it with a
+profile without the rule.

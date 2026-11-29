@@ -336,6 +336,27 @@ the same idle units, so API 0.2.29 adds a target:
 - Extension point: a hard supply limit or a recipe requirement (other engine work in progress) will give the controllers a reason for a
   refusal. The controllers do not read one yet: the coordinator's refusal reasons stay the diagnostic (`RejectedProposal`).
 
+#### Army composition by counters
+
+The production controller keeps the targets of `knowledge.production`. A counter rule raises one target with what the slot has seen of the enemy:
+
+    roles: [(key: "riders", units: ["mygame:rider"]), (key: "lancers", units: ["mygame:lancer"]), ...],
+    production: [(key: "lancers", role: "lancers", count: 1, recipe: "lancer", priority: 45), ...],
+    counters: [(key: "vs_riders", seen_roles: ["riders"], per: 2, target: "lancers", add: 1, max_add: 5)],
+
+- For every `per` enemy units of the `seen_roles` that the slot has seen, the target `target` grows by `add`; the rule adds `max_add` at the most.
+  With the rule above and 6 riders seen the target `lancers` is 1 + 3 = 4. A target with no rule reads nothing and costs no query.
+- *What counts as seen.* The enemy units in the sight of the slot now, and the enemy units that the slot remembers from its own earlier sight
+  (the memory of the map with fog). A unit counts once, even if it is in both. A unit that died out of sight stays in the memory; a unit
+  that the slot never saw is not counted. A role may list the units of any package of the game (the enemy faction's unit types). This is
+  the fairness rule of the bot interface: the computer learns nothing that a person in its slot could not learn, and the bot tests check
+  the sight of its observations in every tick.
+- The coordinator's cap for the target follows the same count (the host reads the same facts), so two controllers cannot over-order it.
+- Not done: a counter rule only raises a target. It does not lower another target, and a rule does not age out old sightings. Lower the
+  authored `count` of the other targets if the army should shift, not only grow.
+- Needs `engine_api` `^0.2.29`. `mods/showcase_bots`: six enemy Riders stand in the sight of the computer; after 1,700 ticks it had 3 Lancers
+  with the rule and 1 without (`cargo test -p turts_server the_computer_trains_the_counter`).
+
 ## 7. Pack it
 
 Copy the package to a scratch folder first. The packer writes `DIR.tar` next to `DIR`.

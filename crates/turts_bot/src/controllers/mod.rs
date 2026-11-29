@@ -1,5 +1,6 @@
 //! Game-independent stock policies. All names and thresholds come from BotKnowledge.
 mod balance;
+mod counter;
 mod rules;
 mod squads;
 use crate::*;
@@ -520,6 +521,7 @@ impl BotController for StockController {
                     .iter()
                     .enumerate()
                 {
+                    let count = self.target_count(frame, target, queries);
                     self.goal(
                         frame,
                         &turts_mod_api::BotGoal {
@@ -528,7 +530,7 @@ impl BotController for StockController {
                             when: Vec::new(),
                             action: BotGoalAction::EnsureUnits {
                                 role: target.role.clone(),
-                                count: target.count,
+                                count,
                                 recipe: target.recipe.clone(),
                             },
                         },

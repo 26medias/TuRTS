@@ -276,6 +276,13 @@ const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
 /// detection kind that its design row names, and nowhere else. The order is the order of the
 /// first refusal when one package has several problems.
 pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
+    // API 0.2.29: counter rules of a bot profile (a plain field: a RAW row).
+    raw(
+        "knowledge.counters",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "counters"],
+    ),
     // API 0.2.29: placement rules and goal conditions of a bot profile (plain fields: RAW rows).
     raw(
         "knowledge.recipes.placement",

@@ -6,6 +6,7 @@ pub mod budget;
 pub mod controller;
 pub mod controllers;
 pub mod coordinator;
+pub mod counters;
 pub mod proposals;
 pub mod query;
 pub mod registry;
@@ -14,6 +15,7 @@ pub mod selection;
 pub mod types;
 
 pub use budget::{BudgetDimension, BudgetExceeded, BudgetUsage, DecisionBudget};
+pub use counters::{SeenCounts, counted_contents, effective_target_count};
 pub use seed::derive_seed;
 
 pub use controller::*;

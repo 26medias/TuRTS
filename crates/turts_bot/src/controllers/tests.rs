@@ -1227,6 +1227,7 @@ struct Table {
     nodes: Vec<NodeObservation>,
     starts: Vec<StartLocationObservation>,
     accounts: Vec<AccountObservation>,
+    remembered: Vec<turts_mod_api::RememberedUnit>,
     allow: Box<dyn Fn(WorldPos) -> bool>,
     asked: Vec<WorldPos>,
 }
@@ -1237,6 +1238,7 @@ impl Table {
             nodes: vec![],
             starts: vec![],
             accounts: vec![],
+            remembered: vec![],
             allow: Box::new(|_| true),
             asked: vec![],
         }
@@ -1268,6 +1270,10 @@ impl BotQueries for Table {
                     .cloned()
                     .collect(),
             ),
+            Query::RememberedUnits(_) => QueryData::RememberedUnits(RememberedRows {
+                rows: self.remembered.clone(),
+                retention_truncated: false,
+            }),
             Query::RememberedNodes(_) => QueryData::RememberedNodes(RememberedRows {
                 rows: vec![],
                 retention_truncated: false,
@@ -1779,4 +1785,174 @@ fn a_provider_is_ordered_before_the_units_in_production_use_up_the_headroom() {
     };
     assert!(!ask(false), "the old rule sees headroom 4");
     assert!(ask(true), "the work in progress leaves headroom 1");
+}
+
+// ---- API 0.2.29: counter rules ----
+
+fn counter_profile(per: u32, add: u32, max_add: u32) -> BotDef {
+    let mut p = profile();
+    for (key, unit) in [
+        ("trainers", "fixture:trainer"),
+        ("riders", "fixture:rider"),
+        ("lancers", "fixture:lancer"),
+    ] {
+        p.knowledge.roles.push(BotRole {
+            key: key.into(),
+            units: vec![unit.into()],
+            requires: vec![],
+        });
+    }
+    p.knowledge.orders.push(BotOrderBinding {
+        key: "train".into(),
+        order: "fixture:produce".into(),
+        actor_role: "trainers".into(),
+    });
+    p.knowledge.recipes.push(BotRecipeBinding {
+        placement: Default::default(),
+        key: "lancer".into(),
+        recipe: "fixture:train_lancer".into(),
+        actor_role: "trainers".into(),
+        order: "train".into(),
+        kind: BotRecipeKind::Produce,
+    });
+    p.knowledge.production = vec![turts_mod_api::BotProductionTarget {
+        key: "lancer_target".into(),
+        role: "lancers".into(),
+        count: 1,
+        recipe: "lancer".into(),
+        priority: 40,
+    }];
+    p.knowledge.counters = vec![turts_mod_api::BotCounter {
+        key: "vs_riders".into(),
+        seen_roles: vec!["riders".into()],
+        per,
+        target: "lancer_target".into(),
+        add,
+        max_add,
+    }];
+    p
+}
+fn production_controller() -> StockController {
+    let mut c = controller();
+    c.policy = Policy::Production;
+    c
+}
+fn enemy(content: &str, unit_id: u32, x: f32, y: f32) -> UnitObservation {
+    let mut row = at(content, unit_id, x, y);
+    row.owner_slot = 1;
+    row.own = None;
+    row
+}
+
+/// The target grows with the riders that the slot sees: 1 lancer is wanted, and each 2 riders add 1.
+/// Four lancers stand, so the count 1 + 2 = 3 would not order a fifth, but 1 + 3 (six riders) is
+/// not reached either: the controller orders when the count is above the lancers that exist.
+/// Red when the counters are ignored (the count stays 1).
+#[test]
+fn seen_enemy_units_raise_the_production_target_by_the_table() {
+    let ask = |riders: u32, lancers: u32, max_add: u32| {
+        let mut table = Table::new();
+        table.units = vec![at("fixture:trainer", 1, 5., 5.)];
+        for n in 0..riders {
+            table
+                .units
+                .push(enemy("fixture:rider", 100 + n, 40. + n as f32, 40.));
+        }
+        let counts = [RoleCount {
+            role: "lancers".into(),
+            completed: lancers,
+            pending: 0,
+        }];
+        !run_with_metadata(
+            &mut production_controller(),
+            &counter_profile(2, 1, max_add),
+            &mut table,
+            1,
+            &counts,
+            &[],
+        )
+        .is_empty()
+    };
+    // No rider seen: 1 lancer is enough.
+    assert!(!ask(0, 1, 5));
+    assert!(ask(0, 0, 5));
+    // Four riders: target 1 + 4/2 = 3.
+    assert!(ask(4, 2, 5));
+    assert!(!ask(4, 3, 5));
+    // Eleven riders: 1 + min(5, 11/2) = 6, and the cap max_add holds at 6 (not 6.5).
+    assert!(ask(11, 5, 5));
+    assert!(!ask(11, 6, 5));
+    assert!(ask(11, 1, 1));
+    assert!(!ask(11, 2, 1));
+}
+
+/// A remembered unit counts once, and a unit that is both in sight and in the memory counts once.
+/// Red when the memory is not read, or when a unit is counted twice.
+#[test]
+fn remembered_units_count_once_with_the_visible_ones() {
+    let remembered_row = |unit_id: u32| turts_mod_api::RememberedUnit {
+        unit: unit_id,
+        content: id("fixture:rider"),
+        owner: 1,
+        position: WorldPos { x: 60., y: 60. },
+        facing: None,
+        site: false,
+        last_seen_tick: 3,
+        ground_elevation: None,
+    };
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:trainer", 1, 5., 5.),
+        enemy("fixture:rider", 100, 40., 40.),
+    ];
+    // Unit 100 is in sight and in the memory (once); 101 and 102 only in the memory.
+    table.remembered = vec![
+        remembered_row(100),
+        remembered_row(101),
+        remembered_row(102),
+    ];
+    let mut host = table;
+    let counts = [RoleCount {
+        role: "lancers".into(),
+        completed: 3,
+        pending: 0,
+    }];
+    // Three riders in all: target 1 + 3 = 4 (per 1), three lancers stand: one more is ordered.
+    let proposals = run_with_metadata(
+        &mut production_controller(),
+        &counter_profile(1, 1, 9),
+        &mut host,
+        1,
+        &counts,
+        &[],
+    );
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    let counts = [RoleCount {
+        role: "lancers".into(),
+        completed: 4,
+        pending: 0,
+    }];
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:trainer", 1, 5., 5.),
+        enemy("fixture:rider", 100, 40., 40.),
+    ];
+    table.remembered = vec![
+        remembered_row(100),
+        remembered_row(101),
+        remembered_row(102),
+    ];
+    let mut host = table;
+    assert!(
+        run_with_metadata(
+            &mut production_controller(),
+            &counter_profile(1, 1, 9),
+            &mut host,
+            1,
+            &counts,
+            &[]
+        )
+        .is_empty(),
+        "three riders (not four) give 4 lancers"
+    );
 }

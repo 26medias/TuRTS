@@ -255,3 +255,48 @@ fn worker_targets_and_pending_supply_need_api_0_2_29() {
         "{error}"
     );
 }
+
+/// Red when the row of the counter rules is missing, or when a counter rule may name a target that
+/// does not exist (it would never act, and nobody would know why).
+#[test]
+fn counter_rules_need_api_0_2_29_and_name_a_real_target_and_roles() {
+    let mut f = files();
+    assert_eq!(refusal(&f), None);
+    edit(&mut f, "manifest.ron", "^0.2.29", "^0.2.24");
+    let error = refusal(&f).expect("refused below 0.2.29");
+    assert!(
+        error.contains("knowledge.counters") && error.contains("needs engine api 0.2.29"),
+        "{error}"
+    );
+    for (from, to, expect) in [
+        (
+            "target: \"lancers\"",
+            "target: \"nothing\"",
+            "unknown production target",
+        ),
+        (
+            "seen_roles: [\"riders\"]",
+            "seen_roles: [\"nobody\"]",
+            "unknown role",
+        ),
+        (
+            "seen_roles: [\"riders\"]",
+            "seen_roles: []",
+            "must not be empty",
+        ),
+        ("per: 1, target", "per: 0, target", "per and add above 0"),
+        (
+            "add: 1, max_add: 5",
+            "add: 3, max_add: 2",
+            "max_add of at least add",
+        ),
+    ] {
+        let mut f = files();
+        edit(&mut f, "bots/opponent.ron", from, to);
+        let error = refusal(&f).unwrap_or_else(|| panic!("{from} -> {to} must be refused"));
+        assert!(
+            error.contains(expect) && error.contains("counters[0]"),
+            "{from}: {error}"
+        );
+    }
+}

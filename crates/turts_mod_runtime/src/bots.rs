@@ -459,6 +459,47 @@ fn validate_bot(
         }
         check_output(&path, &target.role, &target.recipe)?;
     }
+    let mut counter_keys = BTreeSet::new();
+    for (i, counter) in k.counters.iter().enumerate() {
+        let path = format!("knowledge.counters[{i}]");
+        key(
+            origin,
+            file,
+            &format!("{path}.key"),
+            &counter.key,
+            &mut counter_keys,
+        )?;
+        if counter.seen_roles.is_empty() {
+            return Err(fail(&format!("{path}.seen_roles"), "must not be empty"));
+        }
+        for name in &counter.seen_roles {
+            if !roles.contains_key(name.as_str()) {
+                return Err(unknown_role(
+                    origin,
+                    file,
+                    &format!("{path}.seen_roles"),
+                    name,
+                    &roles,
+                ));
+            }
+        }
+        if !k
+            .production
+            .iter()
+            .any(|target| target.key == counter.target)
+        {
+            return Err(fail(
+                &format!("{path}.target"),
+                "unknown production target; name the key of a target in knowledge.production",
+            ));
+        }
+        if counter.per == 0 || counter.add == 0 || counter.max_add < counter.add {
+            return Err(fail(
+                &path,
+                "requires per and add above 0, and max_add of at least add",
+            ));
+        }
+    }
     for (i, squad) in k.squads.iter().enumerate() {
         let path = format!("knowledge.squads[{i}]");
         key(origin, file, &format!("{path}.key"), &squad.key, &mut seen)?;

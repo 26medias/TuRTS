@@ -20,6 +20,8 @@
    (key: "trainers", units: ["showcase_bots:barracks"], requires: [Producer]),
    (key: "labs", units: ["showcase_bots:lab"], requires: [Research]),
    (key: "rifles", units: ["showcase_bots:rifle"]),
+   (key: "lancers", units: ["showcase_bots:lancer"]),
+   (key: "riders", units: ["showcase_bots:rider"]),
    (key: "army", units: ["showcase_bots:rifle", "showcase_bots:lancer", "showcase_bots:rider"], requires: [Movement, Weapon]),
   ],
   orders: [
@@ -44,6 +46,7 @@
    (key: "lab", recipe: "showcase_bots:build_lab", actor_role: "builders", order: "build", kind: Construct),
    (key: "sharper", recipe: "showcase_bots:sharper", actor_role: "labs", order: "research", kind: Research),
    (key: "rifle", recipe: "showcase_bots:train_rifle", actor_role: "trainers", order: "army_train", kind: Produce),
+   (key: "lancer", recipe: "showcase_bots:train_lancer", actor_role: "trainers", order: "army_train", kind: Produce),
   ],
   opening: [
    (key: "workers", priority: 60, action: EnsureUnits(role: "workers", count: 8, recipe: "worker")),
@@ -64,7 +67,11 @@
    (key: "harvest_ore", priority: 90, action: Gather(role: "workers", resource: "showcase_bots:ore", order: "gather")),
   ],
   production: [
+   (key: "lancers", role: "lancers", count: 1, recipe: "lancer", priority: 45),
    (key: "rifles", role: "rifles", count: 12, recipe: "rifle", priority: 30),
+  ],
+  counters: [
+   (key: "vs_riders", seen_roles: ["riders"], per: 1, target: "lancers", add: 1, max_add: 5),
   ],
   squads: [(key: "main", role: "army", min_units: 10, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 8.0, priority: 50, search_starts: true)],
  ),

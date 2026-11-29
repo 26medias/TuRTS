@@ -115,6 +115,33 @@ pub struct BotKnowledge {
     pub production: Vec<BotProductionTarget>,
     #[serde(default)]
     pub squads: Vec<BotSquadRule>,
+    /// API 0.2.29. Counter rules: the computer reads the enemy unit types that its slot has
+    /// seen (in sight now, or remembered) and raises its production targets by a declared table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<BotCounter>,
+}
+
+/// API 0.2.29. One counter rule: for every `per` enemy units of the `seen_roles` that the slot has
+/// seen, the production target `target` grows by `add`, and by `max_add` at the most. Shipped
+/// computer players do the same: Age of Empires 2 and StarCraft AI scripts train the unit that
+/// counters what they scouted. The count is made of facts that the slot may know: units in its sight
+/// now and units that it remembers from its own earlier sight (each unit once). A unit identifier
+/// never decides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotCounter {
+    pub key: String,
+    /// The roles (of `knowledge.roles`) that list the enemy unit types to count. A role may list
+    /// units of any package of the game.
+    pub seen_roles: Vec<String>,
+    /// One step for every `per` seen units (at least 1).
+    pub per: u32,
+    /// The `key` of a production target in `knowledge.production`.
+    pub target: String,
+    /// What one step adds to the count of the target.
+    pub add: u32,
+    /// The most that this rule adds in all.
+    pub max_add: u32,
 }
 
 /// A role explicitly lists content. It does not infer a faction's game rules.

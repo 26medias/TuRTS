@@ -254,3 +254,35 @@ fn the_computer_builds_supply_before_the_limit_stops_production() {
     eprintln!("ticks with the food short: with the count {with}, without {without}");
     assert!(with < without, "with {with}, without {without}");
 }
+
+fn own_count(app: &App, local: &str) -> usize {
+    own_positions(app, local).len()
+}
+
+/// The computer sees six enemy Riders from its start (they stand in its sight on the map) and the
+/// counter rule adds a Lancer to the target for each one, 5 at the most. The control has no counter
+/// rule: it trains the authored 1. Red when the rule is ignored or the sightings are not counted.
+#[test]
+fn the_computer_trains_the_counter_to_the_enemy_units_it_has_seen() {
+    let with = {
+        let mut app = showcase_app(42, |_| {});
+        for _ in 0..1700 {
+            step(&mut app);
+        }
+        own_count(&app, "lancer")
+    };
+    let without = {
+        let mut app = showcase_app(42, |bot| bot.knowledge.counters.clear());
+        for _ in 0..1700 {
+            step(&mut app);
+        }
+        own_count(&app, "lancer")
+    };
+    eprintln!("lancers after 1700 ticks: with the counter rule {with}, without {without}");
+    assert!(without <= 1, "the authored target is 1: {without}");
+    // One barracks trains one unit at a time, so the count grows by a Lancer every 7 seconds.
+    assert!(
+        with >= without + 2,
+        "six riders in sight raise the target to 6: {with} against {without}"
+    );
+}
