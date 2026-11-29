@@ -9322,8 +9322,16 @@ fn validate_clock_continuity(
     if &advanced == current {
         Ok(())
     } else {
+        let differences = match (
+            serde_json::to_value(&advanced),
+            serde_json::to_value(current),
+        ) {
+            (Ok(left), Ok(right)) => format!("{:?}", audit_differences(&left, &right, "")),
+            _ => String::from("the states cannot be encoded"),
+        };
         Err(format!(
-            "{label} before snapshot is discontinuous from the prior modeled state"
+            "{label} before snapshot is discontinuous from the prior modeled state (tick {} then {}): {differences}",
+            previous.economy.tick, current.economy.tick
         ))
     }
 }

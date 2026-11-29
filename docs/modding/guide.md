@@ -263,6 +263,56 @@ unit goal (`EnsureUnits`, `EnsureSupply`, a production target) does not use a `R
 Not done: the computer does not save money for a technology (no reservation before the order). Put the research goal at a higher
 `priority` than the unit goals only if you want it to be bought first when both are affordable.
 
+#### Where the computer builds (placement rules)
+
+Without a rule, the computer asks the engine about points on rings around its builder (the nearest first) and builds on the first
+point that the engine allows. The engine decides: footprint, build area, resource nodes, other buildings, and sight are all
+checked by the same placement check that a person's order meets. A rule only chooses where to ask. Write it in the recipe binding
+of a `Construct` recipe:
+
+    (key: "barracks", recipe: "mygame:build_barracks", actor_role: "builders", order: "build", kind: Construct,
+     placement: (around: Role(role: "pylons", reach: 8.0), avoid_nodes: 4.0)),
+    (key: "tower", recipe: "mygame:build_tower", actor_role: "builders", order: "build", kind: Construct,
+     placement: (around: Role(role: "home", reach: 10.0), toward: Enemy, keep_apart: [(role: "defenses", distance: 5.0)])),
+    (key: "outpost", recipe: "mygame:build_outpost", actor_role: "builders", order: "build", kind: Construct,
+     placement: (around: Field(resources: ["mygame:crystal"], covered_by: "bases", radius: 20.0))),
+
+- `around` (default `Actor`) says where the candidate points lie. `Actor`: rings around the builder. `Role(role, reach)`: rings around each
+  own unit of the role, up to `reach` from it (use the role of the units that carry a `build_area`, and a pylon grid works: the
+  points lie inside the grid). `Field(resources, covered_by, radius)`: rings around the nearest resource nodes of those resources that
+  have something left and that no own unit of the role `covered_by` stands within `radius` of. This is the site of a second base.
+  Nodes in sight and remembered nodes both count (the slot's own knowledge).
+- `toward` (default `Nothing`) ranks the points. `Nothing`: nearest to the builder first. `Enemy`: nearest to an enemy start
+  location first (the public start locations of the map; with none, as `Nothing`). `Field(...)`: nearest to the nearest uncovered
+  field first; with no uncovered field the rule gives no site. `around: Role` and `toward: Field` together make a forward pylon.
+- `avoid_nodes`: drop a point nearer than this to a resource node that the slot sees. `keep_apart`: drop a point nearer than
+  `distance` to an own unit of `role` (use the role of the same building for a spread).
+- At most 96 points are asked about; the engine's answer for each point costs one query of the controller's quota, so a rule that
+  drops bad points early saves quota. Ties are ranked by coordinates, never by a unit identifier.
+- The packer checks that every role and resource exists, that each distance is a finite number, and that a rule is only on a `Construct`
+  recipe. The field `recipes[n].placement` needs `engine_api` `^0.2.29`.
+- *Open sites.* `open_sites_per_slot` in `match.ron` is the most unfinished building sites that a slot may have at one time (a
+  `Construct` order over it is refused). A constructor with fewer `concurrent_sites` holds the extra order until a site finishes.
+  The computer never keeps a second order for the same goal, so a held order is not a problem for it. (The economy audit does not yet
+  model the hold when it ends in the same tick as a movement: give a constructor as many `concurrent_sites` as the site cap if you
+  audit a match.)
+
+#### Conditions on a goal
+
+A goal in `opening` or `recovery` may have `when: [ ... ]`. The goal acts only when every condition holds:
+
+    (key: "expand", priority: 30, action: EnsureUnits(role: "outposts", count: 1, recipe: "outpost"),
+     when: [RoleAtLeast(role: "workers", count: 6), StockAtLeast(resource: "mygame:metal", amount: 100)]),
+
+- `RoleAtLeast(role, count)` and `RoleBelow(role, count)`: the completed own units of the role.
+- `StockAtLeast(resource, amount)`: the slot balance (a `Balance` resource) that is not reserved.
+- `FieldBelow(resources, near_role, radius, below)`: the nodes of those resources within `radius` of an own unit of `near_role`
+  hold less than `below` together (the amount that the slot sees now, or saw last). It is the rule "the home field runs dry, so expand".
+  With no unit of the role it does not hold.
+
+With a `Field` placement and a `when`, a package says when to build a second base (or a forward pylon) and where. A goal with a
+condition that does not hold proposes nothing, so it costs no quota. Needs `engine_api` `^0.2.29`.
+
 ## 7. Pack it
 
 Copy the package to a scratch folder first. The packer writes `DIR.tar` next to `DIR`.

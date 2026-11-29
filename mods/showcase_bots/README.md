@@ -12,3 +12,12 @@ The map `arena` is 96 by 64 with fog of war. Slot 0 is a person (or an idle side
 Look at: `bots/opponent.ron`, recipe `sharper` (`kind: Research`) and the opening goal `upgrade`
 (`Research(recipe: "sharper")`). The computer builds a Laboratory, then researches `technologies/sharper.ron` when it
 can pay. It asks once: when the slot has the technology the goal stays quiet.
+
+## Where the computer builds (API 0.2.29)
+
+Look at: `bots/opponent.ron`, the `placement` of the recipes `pylon`, `barracks`, `tower` and `outpost`, and the `when` of the goals `towers` and `expand`.
+- The Barracks stands inside the reach of a Pylon (`around: Role(role: "pylons", reach: 8.0)`) and away from ore (`avoid_nodes`).
+- The Towers stand on the side of the enemy start (`toward: Enemy`) and at least 5 units apart (`keep_apart`).
+- The Outpost (a second base) stands at the crystal field that no base covers (`around: Field(...)`). The goal waits until the
+  computer has 6 workers and 100 metal (`when: [RoleAtLeast(...), StockAtLeast(...)]`).
+The Command post has `concurrent_sites: 4`, as many as `open_sites_per_slot` in `match.ron`. Run `cargo test -p turts_server the_computer_builds_where`.

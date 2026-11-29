@@ -7,7 +7,7 @@
     ])),
     producer: Some((recipes: ["showcase_bots:train_worker"], queue_capacity: 5, spawn_offsets: [(x: 0.0, y: 4.0), (x: 4.0, y: 0.0), (x: 0.0, y: -4.0), (x: -4.0, y: 0.0)],
         when_short: [(resource: "showcase_bots:food", effect: Rate((numerator: 1, denominator: 4)))])),
-    constructor: Some((buildings: ["showcase_bots:build_pylon", "showcase_bots:build_barracks", "showcase_bots:build_lab", "showcase_bots:build_tower", "showcase_bots:build_outpost"], concurrent_sites: 2, queue_capacity: 4)),
+    constructor: Some((buildings: ["showcase_bots:build_pylon", "showcase_bots:build_barracks", "showcase_bots:build_lab", "showcase_bots:build_tower", "showcase_bots:build_outpost"], concurrent_sites: 4, queue_capacity: 4)),
     provides: [(resource: "showcase_bots:food", amount: 8)],
     build_area: Some(14.0), health: Some((max: 1500)),
     armour: Some((class: "showcase_bots:structure", flat: 0)),

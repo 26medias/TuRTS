@@ -282,6 +282,23 @@ fn validate_bot(
                 "order behaviour does not match recipe kind",
             ));
         }
+        if !binding.placement.is_default() {
+            let placement_path = format!("{path}.placement");
+            if binding.kind != BotRecipeKind::Construct {
+                return Err(fail(
+                    &placement_path,
+                    "a placement rule needs a recipe of the kind Construct",
+                ));
+            }
+            validate_placement(
+                origin,
+                file,
+                &placement_path,
+                &binding.placement,
+                &roles,
+                catalog,
+            )?;
+        }
         recipes.insert(binding.key.as_str(), binding);
     }
     let check_output = |path: &str, role: &str, recipe: &str| -> Result<(), ModError> {
@@ -313,6 +330,16 @@ fn validate_bot(
         for (i, goal) in goals.iter().enumerate() {
             let path = format!("knowledge.{group}[{i}]");
             key(origin, file, &format!("{path}.key"), &goal.key, &mut seen)?;
+            for (j, condition) in goal.when.iter().enumerate() {
+                validate_condition(
+                    origin,
+                    file,
+                    &format!("{path}.when[{j}]"),
+                    condition,
+                    &roles,
+                    catalog,
+                )?;
+            }
             match &goal.action {
                 BotGoalAction::EnsureUnits {
                     role,
@@ -454,6 +481,205 @@ fn validate_bot(
                 return Err(fail(
                     &path,
                     "squad order has incompatible role or behaviour",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn finite_positive(origin: &PackageId, file: &str, path: &str, value: f32) -> Result<(), ModError> {
+    if !value.is_finite() || value <= 0.0 {
+        return Err(error(origin, file, path, "must be a finite number above 0"));
+    }
+    Ok(())
+}
+
+fn known_resources(
+    origin: &PackageId,
+    file: &str,
+    path: &str,
+    resources: &[String],
+    catalog: &ContentCatalog,
+) -> Result<(), ModError> {
+    if resources.is_empty() {
+        return Err(error(origin, file, path, "must not be empty"));
+    }
+    for (i, resource) in resources.iter().enumerate() {
+        let id = reference(origin, file, &format!("{path}[{i}]"), resource)?;
+        if !catalog.resources.contains_key(&id) {
+            return Err(error(
+                origin,
+                file,
+                &format!("{path}[{i}]"),
+                "unknown resource",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The rules of a placement (API 0.2.29): every role and resource resolves, every distance is a
+/// finite number.
+fn validate_placement(
+    origin: &PackageId,
+    file: &str,
+    path: &str,
+    rule: &turts_mod_api::BotPlacement,
+    roles: &BTreeMap<&str, &turts_mod_api::BotRole>,
+    catalog: &ContentCatalog,
+) -> Result<(), ModError> {
+    use turts_mod_api::{BotPlaceAround, BotToward};
+    let role = |field: &str, name: &str| -> Result<(), ModError> {
+        if roles.contains_key(name) {
+            Ok(())
+        } else {
+            Err(unknown_role(
+                origin,
+                file,
+                &format!("{path}.{field}"),
+                name,
+                roles,
+            ))
+        }
+    };
+    match &rule.around {
+        BotPlaceAround::Actor => {}
+        BotPlaceAround::Role { role: name, reach } => {
+            role("around.role", name)?;
+            finite_positive(origin, file, &format!("{path}.around.reach"), *reach)?;
+        }
+        BotPlaceAround::Field {
+            resources,
+            covered_by,
+            radius,
+        } => {
+            known_resources(
+                origin,
+                file,
+                &format!("{path}.around.resources"),
+                resources,
+                catalog,
+            )?;
+            role("around.covered_by", covered_by)?;
+            finite_positive(origin, file, &format!("{path}.around.radius"), *radius)?;
+        }
+    }
+    if let BotToward::Field {
+        resources,
+        covered_by,
+        radius,
+    } = &rule.toward
+    {
+        known_resources(
+            origin,
+            file,
+            &format!("{path}.toward.resources"),
+            resources,
+            catalog,
+        )?;
+        role("toward.covered_by", covered_by)?;
+        finite_positive(origin, file, &format!("{path}.toward.radius"), *radius)?;
+    }
+    if !rule.avoid_nodes.is_finite() || rule.avoid_nodes < 0.0 {
+        return Err(error(
+            origin,
+            file,
+            &format!("{path}.avoid_nodes"),
+            "must be a finite number, 0 or more",
+        ));
+    }
+    for (i, keep) in rule.keep_apart.iter().enumerate() {
+        role(&format!("keep_apart[{i}].role"), &keep.role)?;
+        finite_positive(
+            origin,
+            file,
+            &format!("{path}.keep_apart[{i}].distance"),
+            keep.distance,
+        )?;
+    }
+    Ok(())
+}
+
+/// The conditions of a goal (API 0.2.29).
+fn validate_condition(
+    origin: &PackageId,
+    file: &str,
+    path: &str,
+    condition: &turts_mod_api::BotCondition,
+    roles: &BTreeMap<&str, &turts_mod_api::BotRole>,
+    catalog: &ContentCatalog,
+) -> Result<(), ModError> {
+    use turts_mod_api::BotCondition;
+    let role = |field: &str, name: &str| -> Result<(), ModError> {
+        if roles.contains_key(name) {
+            Ok(())
+        } else {
+            Err(unknown_role(
+                origin,
+                file,
+                &format!("{path}.{field}"),
+                name,
+                roles,
+            ))
+        }
+    };
+    match condition {
+        BotCondition::RoleAtLeast { role: name, count }
+        | BotCondition::RoleBelow { role: name, count } => {
+            role("role", name)?;
+            if *count == 0 {
+                return Err(error(
+                    origin,
+                    file,
+                    &format!("{path}.count"),
+                    "must be positive",
+                ));
+            }
+        }
+        BotCondition::StockAtLeast { resource, amount } => {
+            let id = reference(origin, file, &format!("{path}.resource"), resource)?;
+            if !matches!(
+                catalog.resources.get(&id),
+                Some(resource) if matches!(resource.kind, turts_mod_api::ResourceKind::Balance)
+            ) {
+                return Err(error(
+                    origin,
+                    file,
+                    &format!("{path}.resource"),
+                    "a stock condition needs a Balance resource",
+                ));
+            }
+            if *amount == 0 {
+                return Err(error(
+                    origin,
+                    file,
+                    &format!("{path}.amount"),
+                    "must be positive",
+                ));
+            }
+        }
+        BotCondition::FieldBelow {
+            resources,
+            near_role,
+            radius,
+            below,
+        } => {
+            known_resources(
+                origin,
+                file,
+                &format!("{path}.resources"),
+                resources,
+                catalog,
+            )?;
+            role("near_role", near_role)?;
+            finite_positive(origin, file, &format!("{path}.radius"), *radius)?;
+            if *below == 0 {
+                return Err(error(
+                    origin,
+                    file,
+                    &format!("{path}.below"),
+                    "must be positive",
                 ));
             }
         }

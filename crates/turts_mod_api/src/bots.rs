@@ -148,7 +148,7 @@ pub enum BotRecipeKind {
 }
 
 /// A recipe binding names its source role and ordinary order binding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BotRecipeBinding {
     pub key: String,
@@ -156,15 +156,123 @@ pub struct BotRecipeBinding {
     pub actor_role: String,
     pub order: String,
     pub kind: BotRecipeKind,
+    /// API 0.2.29. Where the computer puts a building (only with `kind: Construct`). Default: a
+    /// ring around the builder, nearest point first. The engine still checks the site (footprint,
+    /// build area, nodes, occupancy, sight) before the order: a rule only chooses where to ask.
+    #[serde(default, skip_serializing_if = "BotPlacement::is_default")]
+    pub placement: BotPlacement,
+}
+
+/// API 0.2.29. Rules that choose the site of a building. The controller makes a list of
+/// candidate points, drops the points that a rule forbids, ranks the rest, and asks the engine
+/// about them one after the other (the engine's own placement check decides). The list is
+/// bounded: at most `MAX_PLACEMENT_CANDIDATES` points. Shipped computer players do the same:
+/// StarCraft builds around its pylons and at its next base, Age of Empires 2 builds a defence
+/// on the side of the enemy and keeps buildings apart.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotPlacement {
+    /// Where the candidate points lie. Default: around the builder.
+    #[serde(default)]
+    pub around: BotPlaceAround,
+    /// How the candidate points are ranked. Default: nearest to the builder first.
+    #[serde(default)]
+    pub toward: BotToward,
+    /// Drop a point that is nearer than this to a resource node that the slot sees (0: off).
+    /// It keeps a building out of the way of the workers.
+    #[serde(default)]
+    pub avoid_nodes: f32,
+    /// Drop a point that is nearer than `distance` to an own unit of `role`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep_apart: Vec<BotKeepApart>,
+}
+
+impl BotPlacement {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The most candidate points that one placement rule asks the engine about.
+pub const MAX_PLACEMENT_CANDIDATES: usize = 96;
+
+/// Where the candidate points of a placement rule lie.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub enum BotPlaceAround {
+    /// Rings of points around the builder (the behaviour before API 0.2.29).
+    #[default]
+    Actor,
+    /// Rings of points around each own unit of `role`, up to `reach` from it. With a role of
+    /// the units that carry a build area (a grid of pylons), the points lie in that area.
+    Role { role: String, reach: f32 },
+    /// Rings of points around the nearest resource nodes (of `resources`, with something left)
+    /// that no own unit of `covered_by` stands within `radius` of. This is the site of a
+    /// second base.
+    Field {
+        resources: Vec<ContentRef>,
+        covered_by: String,
+        radius: f32,
+    },
+}
+
+/// How a placement rule ranks its candidate points.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub enum BotToward {
+    /// Nearest to the builder first.
+    #[default]
+    Nothing,
+    /// Nearest to an enemy start location first. The start locations are public map knowledge
+    /// (`VisibilityDef::start_locations`). A map with none ranks as `Nothing`.
+    Enemy,
+    /// Nearest to the nearest uncovered resource field first (see `BotPlaceAround::Field`). With
+    /// no uncovered field the rule proposes no site. With `around: Role` this puts a forward
+    /// building (a pylon) toward the next field.
+    Field {
+        resources: Vec<ContentRef>,
+        covered_by: String,
+        radius: f32,
+    },
+}
+
+/// A placement rule: keep at least `distance` from own units of `role`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotKeepApart {
+    pub role: String,
+    pub distance: f32,
+}
+
+/// API 0.2.29. A condition on an authored goal. Every condition of the list must hold for the
+/// goal to act. A condition reads only what the slot may know.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum BotCondition {
+    /// At least `count` completed own units of the role.
+    RoleAtLeast { role: String, count: u32 },
+    /// Fewer than `count` completed own units of the role.
+    RoleBelow { role: String, count: u32 },
+    /// At least `amount` of the slot balance `resource`, not reserved.
+    StockAtLeast { resource: ContentRef, amount: u64 },
+    /// The nodes of `resources` within `radius` of an own unit of `near_role` hold less than
+    /// `below` together (the amount that the slot sees now, or saw last). This is "the home
+    /// field runs dry". With no unit of the role it does not hold.
+    FieldBelow {
+        resources: Vec<ContentRef>,
+        near_role: String,
+        radius: f32,
+        below: u64,
+    },
 }
 
 /// Stable keys identify goals across pending results and profile list order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BotGoal {
     pub key: String,
     pub priority: u32,
     pub action: BotGoalAction,
+    /// API 0.2.29. The goal acts only when every condition holds. Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<BotCondition>,
 }
 
 /// Reusable economic goals. Every string binding resolves within this profile.

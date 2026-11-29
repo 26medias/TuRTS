@@ -40,16 +40,64 @@ fn refusal(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
     archive.content().err().map(|error| error.to_string())
 }
 
+/// A small profile of the showcase package, so that each test names the one feature it checks.
+/// `recipe_tail` goes after the `pylon` recipe fields, `opening` is the opening list.
+fn mini_bot(recipe_tail: &str, opening: &str) -> String {
+    format!(
+        r#"(id: "opponent", name: "Mini", decision_ms: 1000, start_when: MatchRunning,
+ controllers: [(key: "opening", factory: "engine:opening", config: Null, quota: (queries: 4, candidates: 512, rows: 128, proposals: 4))],
+ knowledge: (
+  roles: [
+   (key: "home", units: ["showcase_bots:hq"]),
+   (key: "builders", units: ["showcase_bots:hq"], requires: [Constructor]),
+   (key: "labs", units: ["showcase_bots:lab"], requires: [Research]),
+   (key: "pylons", units: ["showcase_bots:pylon"]),
+   (key: "workers", units: ["showcase_bots:worker"]),
+  ],
+  orders: [
+   (key: "build", order: "showcase_bots:order_construct", actor_role: "builders"),
+   (key: "research", order: "showcase_bots:order_research", actor_role: "labs"),
+  ],
+  recipes: [
+   (key: "sharper", recipe: "showcase_bots:sharper", actor_role: "labs", order: "research", kind: Research),
+   (key: "pylon", recipe: "showcase_bots:build_pylon", actor_role: "builders", order: "build", kind: Construct{recipe_tail}),
+  ],
+  opening: [{opening}],
+ ),
+)
+"#
+    )
+}
+fn with_bot(text: String) -> BTreeMap<String, Vec<u8>> {
+    let mut f = files();
+    f.insert("bots/opponent.ron".into(), text.into_bytes());
+    f
+}
+const PYLON_GOAL: &str = r#"(key: "pylon", priority: 50, action: EnsureUnits(role: "pylons", count: 1, recipe: "pylon"))"#;
+const RESEARCH_GOAL: &str =
+    r#"(key: "upgrade", priority: 40, action: Research(recipe: "sharper"))"#;
+fn refused(text: String) -> String {
+    refusal(&with_bot(text)).expect("the package must be refused")
+}
+
 #[test]
 fn the_showcase_package_loads() {
     assert_eq!(refusal(&files()), None);
+    // The mini profile itself is valid, so a refusal below names its own cause.
+    assert_eq!(
+        refusal(&with_bot(mini_bot(
+            "",
+            &format!("{PYLON_GOAL}, {RESEARCH_GOAL}")
+        ))),
+        None
+    );
 }
 
 /// Red when the row of the recipe kind Research is missing from the version table: a package that
 /// asks its computer to research would load under an engine that cannot do it.
 #[test]
 fn research_needs_api_0_2_29() {
-    let mut f = files();
+    let mut f = with_bot(mini_bot("", RESEARCH_GOAL));
     edit(&mut f, "manifest.ron", "^0.2.29", "^0.2.24");
     let error = refusal(&f).expect("refused below 0.2.29");
     assert!(
@@ -60,42 +108,109 @@ fn research_needs_api_0_2_29() {
     );
 }
 
+/// Red when a row of a plain field is missing: a package that writes a placement rule or a
+/// condition would load under an engine that ignores it.
+#[test]
+fn placement_rules_and_conditions_need_api_0_2_29() {
+    let rule = ", placement: (avoid_nodes: 2.0)";
+    let mut f = with_bot(mini_bot(rule, PYLON_GOAL));
+    edit(&mut f, "manifest.ron", "^0.2.29", "^0.2.24");
+    let error = refusal(&f).expect("refused below 0.2.29");
+    assert!(
+        error.contains("knowledge.recipes.placement") && error.contains("needs engine api 0.2.29"),
+        "{error}"
+    );
+    let goal = r#"(key: "pylon", priority: 50, action: EnsureUnits(role: "pylons", count: 1, recipe: "pylon"), when: [RoleAtLeast(role: "workers", count: 2)])"#;
+    let mut f = with_bot(mini_bot("", goal));
+    edit(&mut f, "manifest.ron", "^0.2.29", "^0.2.24");
+    let error = refusal(&f).expect("refused below 0.2.29");
+    assert!(error.contains("knowledge.opening.when"), "{error}");
+    // At 0.2.29 both load.
+    assert_eq!(refusal(&with_bot(mini_bot(rule, goal))), None);
+}
+
 /// Red when the recipe check still demands a production recipe for every recipe kind.
 #[test]
 fn a_research_recipe_must_name_a_technology() {
-    let mut f = files();
-    edit(
-        &mut f,
-        "bots/opponent.ron",
+    let text = mini_bot("", RESEARCH_GOAL).replace(
         "recipe: \"showcase_bots:sharper\"",
         "recipe: \"showcase_bots:train_rifle\"",
     );
-    let error = refusal(&f).expect("a unit recipe is not a technology");
-    assert!(error.contains("unknown technology"), "{error}");
+    assert!(refused(text).contains("unknown technology"));
 }
 
 /// A goal Research needs a binding of the kind Research, and a unit goal cannot use one.
 #[test]
 fn the_research_goal_and_the_unit_goals_keep_their_own_recipe_kinds() {
-    let mut f = files();
-    edit(
-        &mut f,
-        "bots/opponent.ron",
-        "action: Research(recipe: \"sharper\")",
-        "action: Research(recipe: \"rifle\")",
-    );
-    let error = refusal(&f).expect("Research needs a Research binding");
+    let error = refused(mini_bot(
+        "",
+        r#"(key: "upgrade", priority: 40, action: Research(recipe: "pylon"))"#,
+    ));
     assert!(
         error.contains("the goal Research needs a recipe binding of the kind Research"),
         "{error}"
     );
-    let mut f = files();
-    edit(
-        &mut f,
-        "bots/opponent.ron",
-        "action: Research(recipe: \"sharper\")",
-        "action: EnsureUnits(role: \"labs\", count: 1, recipe: \"sharper\")",
-    );
-    let error = refusal(&f).expect("a unit goal cannot use a Research binding");
+    let error = refused(mini_bot(
+        "",
+        r#"(key: "upgrade", priority: 40, action: EnsureUnits(role: "labs", count: 1, recipe: "sharper"))"#,
+    ));
     assert!(error.contains("makes no unit"), "{error}");
+}
+
+/// Each reference of a placement rule or a condition resolves, and each distance is a finite number.
+#[test]
+fn bad_placement_rules_and_conditions_are_refused_with_their_path() {
+    for (tail, expect) in [
+        (
+            ", placement: (around: Role(role: \"nobody\", reach: 8.0))",
+            "unknown role",
+        ),
+        (
+            ", placement: (around: Role(role: \"pylons\", reach: 0.0))",
+            "finite number above 0",
+        ),
+        (
+            ", placement: (toward: Field(resources: [\"showcase_bots:nothing\"], covered_by: \"home\", radius: 9.0))",
+            "unknown resource",
+        ),
+        (
+            ", placement: (keep_apart: [(role: \"pylons\", distance: -1.0)])",
+            "finite number above 0",
+        ),
+        (", placement: (avoid_nodes: -2.0)", "0 or more"),
+    ] {
+        let error = refused(mini_bot(tail, PYLON_GOAL));
+        assert!(error.contains(expect), "{tail}: {error}");
+        assert!(error.contains("recipes[1].placement"), "{tail}: {error}");
+    }
+    // A placement rule needs a Construct recipe.
+    let text = mini_bot("", RESEARCH_GOAL).replace(
+        "kind: Research)",
+        "kind: Research, placement: (avoid_nodes: 1.0))",
+    );
+    assert!(refused(text).contains("kind Construct"));
+    for (when, expect) in [
+        (r#"RoleAtLeast(role: "nobody", count: 1)"#, "unknown role"),
+        (
+            r#"RoleBelow(role: "workers", count: 0)"#,
+            "must be positive",
+        ),
+        (
+            r#"StockAtLeast(resource: "showcase_bots:ore", amount: 5)"#,
+            "needs a Balance resource",
+        ),
+        (
+            r#"FieldBelow(resources: ["showcase_bots:crystal"], near_role: "home", radius: 0.0, below: 5)"#,
+            "finite number above 0",
+        ),
+    ] {
+        let goal = format!(
+            r#"(key: "pylon", priority: 50, action: EnsureUnits(role: "pylons", count: 1, recipe: "pylon"), when: [{when}])"#
+        );
+        let error = refused(mini_bot("", &goal));
+        assert!(
+            error.contains(expect) && error.contains("opening[0].when[0]"),
+            "{when}: {error}"
+        );
+    }
 }

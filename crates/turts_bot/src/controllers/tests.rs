@@ -54,6 +54,7 @@ fn profile() -> BotDef {
                 actor_role: "workers".into(),
             }],
             recovery: vec![BotGoal {
+                when: vec![],
                 key: "harvest".into(),
                 priority: 90,
                 action: BotGoalAction::Gather {
@@ -321,6 +322,7 @@ fn recovery_profile() -> BotDef {
         actor_role: "trainers".into(),
     });
     p.knowledge.recipes.push(BotRecipeBinding {
+        placement: Default::default(),
         key: "replacement".into(),
         recipe: "fixture:worker_recipe".into(),
         actor_role: "trainers".into(),
@@ -328,6 +330,7 @@ fn recovery_profile() -> BotDef {
         kind: BotRecipeKind::Produce,
     });
     p.knowledge.recovery = vec![BotGoal {
+        when: vec![],
         key: "restore_worker".into(),
         priority: 100,
         action: BotGoalAction::EnsureUnits {
@@ -1141,6 +1144,7 @@ fn research_profile() -> BotDef {
         actor_role: "labs".into(),
     });
     p.knowledge.recipes.push(BotRecipeBinding {
+        placement: Default::default(),
         key: "upgrade".into(),
         recipe: "fixture:sharper".into(),
         actor_role: "labs".into(),
@@ -1148,6 +1152,7 @@ fn research_profile() -> BotDef {
         kind: BotRecipeKind::Research,
     });
     p.knowledge.recovery = vec![BotGoal {
+        when: vec![],
         key: "get_upgrade".into(),
         priority: 80,
         action: BotGoalAction::Research {
@@ -1207,4 +1212,374 @@ fn a_working_station_is_left_alone() {
         PageState::Complete,
     )]));
     assert!(run(&mut controller(), &research_profile(), &mut q).is_empty());
+}
+
+// ---- API 0.2.29: placement rules and goal conditions ----
+
+/// A fake host that answers each query from a small table, so that the order of the queries of
+/// a controller does not matter. A placement query is answered by `allow`.
+struct Table {
+    units: Vec<UnitObservation>,
+    nodes: Vec<NodeObservation>,
+    starts: Vec<StartLocationObservation>,
+    accounts: Vec<AccountObservation>,
+    allow: Box<dyn Fn(WorldPos) -> bool>,
+    asked: Vec<WorldPos>,
+}
+impl Table {
+    fn new() -> Self {
+        Self {
+            units: vec![],
+            nodes: vec![],
+            starts: vec![],
+            accounts: vec![],
+            allow: Box::new(|_| true),
+            asked: vec![],
+        }
+    }
+}
+impl BotQueries for Table {
+    fn pin_basis(&mut self, _: BasisId) -> Result<(), QueryError> {
+        Ok(())
+    }
+    fn release_basis(&mut self, _: BasisId) -> Result<(), QueryError> {
+        Ok(())
+    }
+    fn query(&mut self, q: Query, _: Option<QueryCursor>, _: u32) -> Result<QueryPage, QueryError> {
+        let data = match q {
+            Query::Units(filter) => QueryData::Units(
+                self.units
+                    .iter()
+                    .filter(|u| {
+                        (filter.relation == SlotRelation::Enemy) == (u.owner_slot == 1)
+                            && (filter.content.is_empty() || filter.content.contains(&u.content))
+                    })
+                    .cloned()
+                    .collect(),
+            ),
+            Query::Nodes(filter) => QueryData::Nodes(
+                self.nodes
+                    .iter()
+                    .filter(|n| filter.resources.is_empty() || filter.resources.contains(&n.item))
+                    .cloned()
+                    .collect(),
+            ),
+            Query::RememberedNodes(_) => QueryData::RememberedNodes(RememberedRows {
+                rows: vec![],
+                retention_truncated: false,
+            }),
+            Query::StartLocations(_) => QueryData::StartLocations(self.starts.clone()),
+            Query::Accounts(keys) => QueryData::Accounts(
+                self.accounts
+                    .iter()
+                    .filter(|a| keys.contains(&a.account))
+                    .cloned()
+                    .collect(),
+            ),
+            Query::Placement(request) => {
+                self.asked.push(request.point);
+                QueryData::Placement(Advice::Known(if (self.allow)(request.point) {
+                    PlacementAdvice::Allowed
+                } else {
+                    PlacementAdvice::Blocked
+                }))
+            }
+            other => panic!("unexpected query {other:?}"),
+        };
+        page(data, PageState::Complete)
+    }
+}
+fn at(content: &str, unit_id: u32, x: f32, y: f32) -> UnitObservation {
+    let mut row = unit(unit_id, x, y);
+    row.content = id(content);
+    row
+}
+fn near(point: WorldPos, x: f32, y: f32, within: f32) -> bool {
+    (point.x - x).hypot(point.y - y) <= within
+}
+/// A profile whose one recovery goal builds a `site` with the given rule and conditions.
+fn site_profile(
+    placement: turts_mod_api::BotPlacement,
+    when: Vec<turts_mod_api::BotCondition>,
+) -> BotDef {
+    let mut p = profile();
+    for (key, unit) in [
+        ("home", "fixture:hq"),
+        ("builders", "fixture:hq"),
+        ("pylons", "fixture:pylon"),
+        ("defenses", "fixture:tower"),
+    ] {
+        p.knowledge.roles.push(BotRole {
+            key: key.into(),
+            units: vec![unit.into()],
+            requires: vec![],
+        });
+    }
+    p.knowledge.orders.push(BotOrderBinding {
+        key: "build".into(),
+        order: "fixture:order_construct".into(),
+        actor_role: "builders".into(),
+    });
+    p.knowledge.recipes.push(BotRecipeBinding {
+        key: "site".into(),
+        recipe: "fixture:build_tower".into(),
+        actor_role: "builders".into(),
+        order: "build".into(),
+        kind: BotRecipeKind::Construct,
+        placement,
+    });
+    p.knowledge.recovery = vec![BotGoal {
+        when,
+        key: "site_goal".into(),
+        priority: 50,
+        action: BotGoalAction::EnsureUnits {
+            role: "defenses".into(),
+            count: 1,
+            recipe: "site".into(),
+        },
+    }];
+    p
+}
+fn placed(proposals: &[Proposal]) -> WorldPos {
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    let BotTarget::ContentAtPoint { point, .. } = &proposals[0].order.target else {
+        panic!("not a placement: {:?}", proposals[0]);
+    };
+    *point
+}
+
+/// Red when `around: Role` is ignored: the default ring around the builder holds no allowed point,
+/// because only the area of the pylon allows one.
+#[test]
+fn a_site_rule_builds_inside_the_reach_of_a_unit_of_a_role() {
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:hq", 1, 10., 10.),
+        at("fixture:pylon", 2, 40., 40.),
+    ];
+    table.allow = Box::new(|p| near(p, 40., 40., 8.0));
+    let rule = turts_mod_api::BotPlacement {
+        around: turts_mod_api::BotPlaceAround::Role {
+            role: "pylons".into(),
+            reach: 8.0,
+        },
+        ..Default::default()
+    };
+    let proposals = run(&mut controller(), &site_profile(rule, vec![]), &mut table);
+    assert!(near(placed(&proposals), 40., 40., 8.0));
+    // The control: the default rule asks only around the builder and finds no site.
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:hq", 1, 10., 10.),
+        at("fixture:pylon", 2, 40., 40.),
+    ];
+    table.allow = Box::new(|p| near(p, 40., 40., 8.0));
+    let default_rule = turts_mod_api::BotPlacement::default();
+    assert!(
+        run(
+            &mut controller(),
+            &site_profile(default_rule, vec![]),
+            &mut table
+        )
+        .is_empty()
+    );
+}
+
+/// Red when `toward: Enemy` or `keep_apart` does nothing: the first allowed point would be the
+/// one nearest to the builder, on the far side of the enemy, or on top of the other tower.
+#[test]
+fn a_defence_site_faces_the_enemy_start_and_keeps_apart_from_its_own_kind() {
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:hq", 1, 50., 50.),
+        at("fixture:tower", 3, 41., 50.),
+    ];
+    table.starts = vec![StartLocationObservation {
+        slot: 1,
+        position: WorldPos { x: 0., y: 50. },
+        explored: false,
+    }];
+    let rule = turts_mod_api::BotPlacement {
+        around: turts_mod_api::BotPlaceAround::Role {
+            role: "home".into(),
+            reach: 12.0,
+        },
+        toward: turts_mod_api::BotToward::Enemy,
+        keep_apart: vec![turts_mod_api::BotKeepApart {
+            role: "defenses".into(),
+            distance: 5.0,
+        }],
+        ..Default::default()
+    };
+    let mut profile = site_profile(rule, vec![]);
+    profile.knowledge.recovery[0].action = BotGoalAction::EnsureUnits {
+        role: "defenses".into(),
+        count: 2,
+        recipe: "site".into(),
+    };
+    // One tower stands; the count is 1 of 2 (the host gives the counts).
+    let counts = [RoleCount {
+        role: "defenses".into(),
+        completed: 1,
+        pending: 0,
+    }];
+    let proposals = run_with_metadata(&mut controller(), &profile, &mut table, 1, &counts, &[]);
+    let point = placed(&proposals);
+    assert!(
+        point.x < 50.,
+        "the site faces the enemy start in the west: {point:?}"
+    );
+    assert!(
+        (point.x - 41.).hypot(point.y - 50.) >= 5.0,
+        "the site keeps 5 units from the tower: {point:?}"
+    );
+}
+
+/// Red when `avoid_nodes` is ignored: the ring point nearest to the builder lies on the node.
+#[test]
+fn a_site_rule_keeps_away_from_resource_nodes() {
+    let mut table = Table::new();
+    table.units = vec![at("fixture:hq", 1, 50., 50.)];
+    table.nodes = vec![node(7, 53.5, 50.)];
+    let rule = turts_mod_api::BotPlacement {
+        avoid_nodes: 4.0,
+        ..Default::default()
+    };
+    let proposals = run(&mut controller(), &site_profile(rule, vec![]), &mut table);
+    let point = placed(&proposals);
+    assert!((point.x - 53.5).hypot(point.y - 50.) >= 4.0, "{point:?}");
+}
+
+/// A second base goes near a field that no own unit of the covering role stands near.
+/// Red when `around: Field` takes the covered field (the node at (12, 12)) or no field.
+#[test]
+fn an_expansion_site_lies_at_the_nearest_field_that_no_base_covers() {
+    let mut table = Table::new();
+    table.units = vec![at("fixture:hq", 1, 10., 10.)];
+    table.nodes = vec![node(7, 12., 12.), node(8, 60., 60.), node(9, 30., 10.)];
+    let rule = turts_mod_api::BotPlacement {
+        around: turts_mod_api::BotPlaceAround::Field {
+            resources: vec!["fixture:ore".into()],
+            covered_by: "home".into(),
+            radius: 15.0,
+        },
+        ..Default::default()
+    };
+    let proposals = run(&mut controller(), &site_profile(rule, vec![]), &mut table);
+    // The node at (30, 10) is 20 from the base: uncovered and the nearest of the free fields.
+    assert!(near(placed(&proposals), 30., 10., 8.), "{proposals:?}");
+}
+
+/// A forward building leans toward the next free field. Red when `toward: Field` ranks by the
+/// builder alone.
+#[test]
+fn a_forward_site_leans_toward_the_free_field() {
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:hq", 1, 10., 10.),
+        at("fixture:pylon", 2, 10., 20.),
+    ];
+    table.nodes = vec![node(8, 60., 20.)];
+    table.allow = Box::new(|p| near(p, 10., 20., 9.));
+    let rule = turts_mod_api::BotPlacement {
+        around: turts_mod_api::BotPlaceAround::Role {
+            role: "pylons".into(),
+            reach: 9.0,
+        },
+        toward: turts_mod_api::BotToward::Field {
+            resources: vec!["fixture:ore".into()],
+            covered_by: "home".into(),
+            radius: 15.0,
+        },
+        ..Default::default()
+    };
+    let proposals = run(
+        &mut controller(),
+        &site_profile(rule.clone(), vec![]),
+        &mut table,
+    );
+    let point = placed(&proposals);
+    assert!(
+        point.x > 14.0,
+        "the pylon steps toward the field in the east: {point:?}"
+    );
+    // With every field covered the rule has no site.
+    let mut table = Table::new();
+    table.units = vec![
+        at("fixture:hq", 1, 10., 10.),
+        at("fixture:pylon", 2, 10., 20.),
+    ];
+    table.nodes = vec![node(8, 14., 14.)];
+    assert!(run(&mut controller(), &site_profile(rule, vec![]), &mut table).is_empty());
+}
+
+/// Conditions: the goal acts only when all of them hold. Red when `when` is ignored.
+#[test]
+fn a_goal_acts_only_when_every_condition_holds() {
+    use turts_mod_api::BotCondition::*;
+    let account = |amount: u64| AccountObservation {
+        account: SpendKey {
+            endpoint: SourceEndpoint::SlotBalance(0),
+            resource: id("fixture:credits"),
+        },
+        on_hand: amount,
+        reserved: 0,
+    };
+    let counts = |workers: u32| {
+        [RoleCount {
+            role: "workers".into(),
+            completed: workers,
+            pending: 0,
+        }]
+    };
+    let ask = |when: Vec<turts_mod_api::BotCondition>, workers: u32, credits: u64| {
+        let mut table = Table::new();
+        table.units = vec![
+            at("fixture:hq", 1, 10., 10.),
+            at("fixture:worker", 5, 11., 11.),
+        ];
+        table.nodes = vec![node(7, 14., 10.)];
+        table.accounts = vec![account(credits)];
+        let profile = site_profile(Default::default(), when);
+        !run_with_metadata(
+            &mut controller(),
+            &profile,
+            &mut table,
+            1,
+            &counts(workers),
+            &[],
+        )
+        .is_empty()
+    };
+    let workers_at_least_3 = RoleAtLeast {
+        role: "workers".into(),
+        count: 3,
+    };
+    assert!(!ask(vec![workers_at_least_3.clone()], 2, 500));
+    assert!(ask(vec![workers_at_least_3.clone()], 3, 500));
+    let below = RoleBelow {
+        role: "workers".into(),
+        count: 3,
+    };
+    assert!(ask(vec![below.clone()], 2, 500));
+    assert!(!ask(vec![below], 3, 500));
+    let stock = StockAtLeast {
+        resource: "fixture:credits".into(),
+        amount: 200,
+    };
+    assert!(!ask(vec![stock.clone()], 3, 199));
+    assert!(ask(vec![stock.clone()], 3, 200));
+    assert!(
+        !ask(vec![workers_at_least_3.clone(), stock.clone()], 3, 100),
+        "all must hold"
+    );
+    // The node at (14, 10) holds 100: the home field is dry below 150, not below 100.
+    let dry = |below| FieldBelow {
+        resources: vec!["fixture:ore".into()],
+        near_role: "home".into(),
+        radius: 10.0,
+        below,
+    };
+    assert!(ask(vec![dry(150)], 0, 0));
+    assert!(!ask(vec![dry(100)], 0, 0));
 }

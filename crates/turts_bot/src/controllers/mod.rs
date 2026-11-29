@@ -1,4 +1,5 @@
 //! Game-independent stock policies. All names and thresholds come from BotKnowledge.
+mod rules;
 mod squads;
 use crate::*;
 use std::sync::Arc;
@@ -289,7 +290,7 @@ impl StockController {
             // A technology is ordered like a unit recipe: the same order, a content target.
             BotRecipeKind::Produce | BotRecipeKind::Research => BotTarget::Content(content),
             BotRecipeKind::Construct => {
-                let Some(point) = self.placement(&actor, &recipe, queries) else {
+                let Some(point) = self.placement(frame, &actor, &recipe, queries) else {
                     return;
                 };
                 BotTarget::ContentAtPoint { content, point }
@@ -299,57 +300,6 @@ impl StockController {
             self.propose(frame, goal, rank, priority, &actor, order, out);
         }
     }
-    fn placement(
-        &mut self,
-        actor: &UnitObservation,
-        recipe: &BotRecipeBinding,
-        queries: &mut dyn BotQueries,
-    ) -> Option<WorldPos> {
-        let production = ContentId::parse(&recipe.recipe).ok()?;
-        // This is a geometric search, not game knowledge. Public advice checks footprint,
-        // authored build areas, nodes, and permitted occupancy before an ordinary request.
-        let key = (actor.unit, recipe.key.clone());
-        let mut step = self.placement_steps.get(&key).copied().unwrap_or(0);
-        let offsets = [
-            (1., 0.),
-            (0., 1.),
-            (-1., 0.),
-            (0., -1.),
-            (1., 1.),
-            (-1., 1.),
-            (-1., -1.),
-            (1., -1.),
-        ];
-        for _ in 0..32 {
-            let ring = step / 8 + 1;
-            let (x, y) = offsets[step % 8];
-            let distance = actor.radius + 3.0 * ring as f32;
-            let point = WorldPos {
-                x: actor.position.x + x * distance,
-                y: actor.position.y + y * distance,
-            };
-            let query = Query::Placement(PlacementQuery {
-                actor: actor.unit,
-                production: production.clone(),
-                point,
-            });
-            match self.collect(query, queries) {
-                Some(QueryData::Placement(Advice::Known(PlacementAdvice::Allowed))) => {
-                    self.placement_steps.remove(&key);
-                    return Some(point);
-                }
-                None => {
-                    self.placement_steps.insert(key, step);
-                    return None;
-                }
-                _ => {
-                    step = (step + 1) % 32;
-                    self.placement_steps.insert(key.clone(), step);
-                }
-            }
-        }
-        None
-    }
     fn goal(
         &mut self,
         frame: &BotFrame<'_>,
@@ -358,6 +308,9 @@ impl StockController {
         queries: &mut dyn BotQueries,
         out: &mut dyn ProposalSink,
     ) {
+        if !goal.when.is_empty() && !self.conditions_hold(frame, &goal.when, queries) {
+            return;
+        }
         match &goal.action {
             BotGoalAction::EnsureUnits {
                 role,
@@ -546,6 +499,7 @@ impl BotController for StockController {
                         &turts_mod_api::BotGoal {
                             key: target.key.clone(),
                             priority: target.priority,
+                            when: Vec::new(),
                             action: BotGoalAction::EnsureUnits {
                                 role: target.role.clone(),
                                 count: target.count,

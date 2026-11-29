@@ -71,3 +71,83 @@ fn the_computer_researches_its_technology_once_and_pays_for_it() {
     assert_eq!(orders, 1, "one order for one technology");
     assert!(!researched(&app, 0, "showcase_bots:sharper"));
 }
+
+/// The points of the construct orders that the bot gave: (recipe name, point).
+fn sites(commands: &[EmittedCommand]) -> Vec<(String, WorldPos)> {
+    commands
+        .iter()
+        .filter_map(|command| match &command.order.target {
+            BotTarget::ContentAtPoint { content, point } => Some((content.local.clone(), *point)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn own_positions(app: &App, local: &str) -> Vec<WorldPos> {
+    turts_sim::completed_world(app.world())
+        .units
+        .iter()
+        .filter(|unit| unit.owner_slot == 1 && unit.content_id == format!("showcase_bots:{local}"))
+        .map(|unit| WorldPos {
+            x: unit.pos.x,
+            y: unit.pos.y,
+        })
+        .collect()
+}
+
+fn apart(a: WorldPos, b: WorldPos) -> f32 {
+    (a.x - b.x).hypot(a.y - b.y)
+}
+
+/// The site rules of the profile on the real server path: the barracks inside the reach of a
+/// pylon, away from the nodes; the towers on the side of the enemy start and apart from each
+/// other; the outpost at a crystal field that no base covers. Red when a rule is ignored (the
+/// default ring around the builder gives other points) and when the engine refuses a site.
+#[test]
+fn the_computer_builds_where_its_site_rules_say() {
+    let mut app = showcase_app(42, |_| {});
+    let mut all = Vec::new();
+    for _ in 0..3000 {
+        all.extend(sites(&step(&mut app)));
+        if ended(&app) {
+            break;
+        }
+    }
+    let of = |name: &str| -> Vec<WorldPos> {
+        all.iter()
+            .filter(|(local, _)| local == name)
+            .map(|(_, point)| *point)
+            .collect()
+    };
+    let hq = WorldPos { x: 82., y: 32. };
+    let pylons = own_positions(&app, "pylon");
+    let barracks = of("build_barracks");
+    assert_eq!(barracks.len(), 1, "{all:?}");
+    assert!(
+        pylons.iter().any(|p| apart(*p, barracks[0]) <= 8.0),
+        "the barracks {:?} stands outside the reach of every pylon {pylons:?}",
+        barracks[0]
+    );
+    let towers = of("build_tower");
+    assert!(!towers.is_empty(), "{all:?}");
+    assert!(
+        towers[0].x < hq.x - 4.0,
+        "the first tower faces the enemy start in the west: {:?}",
+        towers[0]
+    );
+    for (i, a) in towers.iter().enumerate() {
+        for b in &towers[i + 1..] {
+            assert!(apart(*a, *b) >= 5.0, "towers {a:?} and {b:?} are too close");
+        }
+    }
+    let outposts = of("build_outpost");
+    assert_eq!(outposts.len(), 1, "{all:?}");
+    let fields = [WorldPos { x: 62., y: 52. }, WorldPos { x: 59., y: 55. }];
+    assert!(
+        fields.iter().any(|f| apart(*f, outposts[0]) <= 12.0),
+        "the outpost {:?} is not at the free crystal field",
+        outposts[0]
+    );
+    // It stands outside the build area of the base (14): a second base, not a building at home.
+    assert!(apart(outposts[0], hq) > 14.0);
+}
