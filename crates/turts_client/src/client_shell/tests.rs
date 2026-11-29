@@ -256,7 +256,8 @@ fn the_existing_menu_action_opens_one_capturing_overlay_with_four_volume_control
         .iter(world)
         .map(|control| control.0)
         .collect::<Vec<_>>();
-    assert_eq!(categories.len(), 4);
+    assert_eq!(categories.len(), 5, "the four levels and the music level");
+    assert!(categories.contains(&VolumeCategory::Music));
     assert!(categories.contains(&VolumeCategory::Master));
     assert!(categories.contains(&VolumeCategory::Voice));
     assert!(categories.contains(&VolumeCategory::Alerts));
@@ -2836,6 +2837,7 @@ fn the_switch_keeps_the_four_levels_across_off_and_on() {
         voice: 0.2,
         alerts: 0.6,
         effects: 0.8,
+        music: 0.4,
     };
     let mut app = start_gate_app_with(running_audio(), levels);
     app.update();

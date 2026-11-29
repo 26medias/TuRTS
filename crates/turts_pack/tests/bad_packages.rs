@@ -1082,6 +1082,197 @@ fn hud3_total_sound_duration_above_300_seconds_is_refused() {
     );
 }
 
+// ---- API 0.2.19: music assets, their limits, the playlist and the sounds of the interface ----
+
+/// The package `hud3` at API 0.2.19 with `music` assets and an interface `music` entry. `tracks`
+/// are `(id, bytes)` pairs; each is written to `assets/<id>.ogg`.
+fn hud3_music_dir(test: &str, tracks: &[(&str, Vec<u8>)], interface: &str) -> PathBuf {
+    let music: Vec<String> = tracks
+        .iter()
+        .map(|(id, _)| format!("(id: \"{id}\", path: \"assets/{id}.ogg\")"))
+        .collect();
+    let dir = hud3_edited_dir(test, &[]);
+    // The `Edit` type holds static text, so the three edits are applied here.
+    for (file, from, to) in [
+        (
+            "manifest.ron",
+            "engine_api: \"^0.2.3\"",
+            "engine_api: \"^0.2.19\"".to_string(),
+        ),
+        (
+            "assets/main.ron",
+            "cursors: [",
+            format!("music: [{}], cursors: [", music.join(", ")),
+        ),
+        (
+            "interface/main.ron",
+            "guide: [],",
+            format!("guide: [], {interface}"),
+        ),
+    ] {
+        let path = dir.join(file);
+        let text = fs::read_to_string(&path).expect("read a fixture file");
+        assert!(text.contains(from), "edit target `{from}` is not in {file}");
+        fs::write(&path, text.replacen(from, &to, 1)).expect("edit a fixture file");
+    }
+    for (id, bytes) in tracks {
+        fs::write(dir.join(format!("assets/{id}.ogg")), bytes).expect("write a music track");
+    }
+    dir
+}
+
+fn pack_dir_ok(test: &str, dir: &Path) {
+    let output = Command::new(env!("CARGO_BIN_EXE_turts-pack"))
+        .arg(dir)
+        .output()
+        .expect("turts-pack starts");
+    assert_eq!(output.status.code(), Some(0), "{test}: {output:?}");
+}
+
+#[test]
+fn music_a_track_of_ten_minutes_packs_where_a_sound_of_31_seconds_does_not() {
+    let dir = hud3_music_dir(
+        "music_long_track",
+        &[("theme", hud3_ogg(600)), ("win", hud3_ogg(31))],
+        r#"music: Some((playlist: ["theme"], order: Shuffle, fade_secs: 4.0, victory: Some("win"), defeat: Some("win"))), ui_sounds: Some((button_click: Some("alert"))),"#,
+    );
+    pack_dir_ok("music_long_track", &dir);
+}
+
+#[test]
+fn music_a_track_over_ten_minutes_is_refused_from_the_ogg_granule() {
+    let dir = hud3_music_dir(
+        "music_track_duration",
+        &[("theme", hud3_ogg(601))],
+        r#"music: Some((playlist: ["theme"])),"#,
+    );
+    refuse_hud3_dir(
+        "music_track_duration",
+        &dir,
+        "zeta/assets/main.ron: music[0].path: music track is 601 seconds; maximum is 600 seconds",
+    );
+}
+
+#[test]
+fn music_a_file_over_12_mib_is_refused() {
+    let mut bytes = hud3_ogg(10);
+    bytes.resize(12 * 1024 * 1024 + 1, 0);
+    let dir = hud3_music_dir(
+        "music_large_file",
+        &[("theme", bytes)],
+        r#"music: Some((playlist: ["theme"])),"#,
+    );
+    refuse_hud3_dir(
+        "music_large_file",
+        &dir,
+        "zeta/assets/main.ron: music[0].path: music file is 12582913 bytes; maximum is 12582912 bytes",
+    );
+}
+
+#[test]
+fn music_the_total_over_30_minutes_is_refused_and_30_minutes_packs() {
+    let tracks: Vec<(String, Vec<u8>)> = (0..4)
+        .map(|index| (format!("t{index}"), hud3_ogg(450)))
+        .collect();
+    let refs = |extra: Option<Vec<u8>>| -> Vec<(String, Vec<u8>)> {
+        let mut all = tracks.clone();
+        all.extend(extra.map(|bytes| ("t4".to_string(), bytes)));
+        all
+    };
+    let run = |test: &str, all: Vec<(String, Vec<u8>)>| {
+        let pairs: Vec<(&str, Vec<u8>)> = all
+            .iter()
+            .map(|(id, bytes)| (id.as_str(), bytes.clone()))
+            .collect();
+        hud3_music_dir(
+            test,
+            &pairs,
+            r#"music: Some((playlist: ["t0", "t1", "t2", "t3"])),"#,
+        )
+    };
+    pack_dir_ok("music_total_ok", &run("music_total_ok", refs(None)));
+    refuse_hud3_dir(
+        "music_total_over",
+        &run("music_total_over", refs(Some(hud3_ogg(1)))),
+        "zeta/assets/main.ron: music: total duration 1801 seconds exceeds the 1800 second package limit",
+    );
+}
+
+#[test]
+fn music_the_playlist_and_the_stingers_name_music_assets_only() {
+    let tracks = [("theme", hud3_ogg(10))];
+    for (test, interface, message) in [
+        (
+            "music_unknown_track",
+            r#"music: Some((playlist: ["theme", "nope"])),"#,
+            "zeta/interface/main.ron: music.playlist[1]: unknown music asset `nope`",
+        ),
+        (
+            "music_sound_in_playlist",
+            r#"music: Some((playlist: ["alert"])),"#,
+            "zeta/interface/main.ron: music.playlist[0]: unknown music asset `alert`",
+        ),
+        (
+            "music_unknown_victory",
+            r#"music: Some((playlist: ["theme"], victory: Some("nope"))),"#,
+            "zeta/interface/main.ron: music.victory: unknown music asset `nope`",
+        ),
+        (
+            "music_unknown_defeat",
+            r#"music: Some((playlist: ["theme"], defeat: Some("alert"))),"#,
+            "zeta/interface/main.ron: music.defeat: unknown music asset `alert`",
+        ),
+        (
+            "music_fade_too_long",
+            r#"music: Some((playlist: ["theme"], fade_secs: 11.0)),"#,
+            "zeta/interface/main.ron: music.fade_secs: must be finite and between 0 and 10, found 11",
+        ),
+        (
+            "music_button_click_is_a_sound",
+            r#"ui_sounds: Some((button_click: Some("theme"))),"#,
+            "zeta/interface/main.ron: ui_sounds.button_click: unknown sound asset `theme`",
+        ),
+    ] {
+        refuse_hud3_dir(test, &hud3_music_dir(test, &tracks, interface), message);
+    }
+}
+
+#[test]
+fn music_an_id_is_not_both_a_sound_and_a_music_track() {
+    let dir = hud3_music_dir(
+        "music_duplicate_id",
+        &[("alert", hud3_ogg(10))],
+        r#"music: Some((playlist: ["alert"])),"#,
+    );
+    refuse_hud3_dir(
+        "music_duplicate_id",
+        &dir,
+        "zeta/assets/main.ron: music[0].id: duplicate sound id `alert`",
+    );
+}
+
+#[test]
+fn music_needs_engine_api_0_2_19() {
+    let dir = hud3_music_dir(
+        "music_old_api",
+        &[("theme", hud3_ogg(10))],
+        r#"music: Some((playlist: ["theme"])),"#,
+    );
+    let manifest = dir.join("manifest.ron");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, text.replace("^0.2.19", "^0.2.18")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_turts-pack"))
+        .arg(&dir)
+        .output()
+        .expect("turts-pack starts");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("engine_api: `music` needs engine api 0.2.19; `^0.2.18` admits 0.2.18 (written in interface/main.ron: music)"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn hud3_ten_pixel_text_warns_without_refusing_the_package() {
     let dir = hud3_edited_dir(

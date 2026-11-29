@@ -530,7 +530,8 @@ Likely mistakes and the real messages:
 What it is for: the screen. One file with the widget list `root` and the settings around it.
 
 Fields: `id`, `root` (widgets), `tooltip_style`, `cursors`, `camera`, `light`, `slot_colours`, `world`, `alerts`, `reasons`, `units`,
-`selection_priority`, `guide`. A widget has `id`, `at` (anchor and offset), `size`, `visible` (conditions such as `PrimaryOwned`,
+`selection_priority`, `guide`. The fields of sound and music (`music`, `ui_sounds`, `effects_voices`, `audible_range`,
+`alert_sound_gap_secs`, and the `responses` of a unit) are in the section "Sound and music" below. A widget has `id`, `at` (anchor and offset), `size`, `visible` (conditions such as `PrimaryOwned`,
 `PrimaryHas(Weapon)`, `SelectionSingle`, `MatchOver`), and `widget`: `Box`, `Image`, `Text`, `Bar`, `Button`, `List`, `Grid`, `Tooltip`, `Cursor`, or `MinimapView`.
 The template HUD has three parts that the game needs for play. The packer warns about the first two (see below). It does not check the third:
 
@@ -794,7 +795,7 @@ Likely mistakes and the real messages:
 What it is for: the ids of your image, font, sound, cursor, and model files.
 
 Fields: `images` (each: `id`, `path`, `nine_slice`), `fonts` and `sounds` (each: `id`, `path`), `cursors` (each: `id`, `image`, `hotspot`),
-`models` (each: `id`, `path`). Write an empty list for a kind that you do not use. The paths are relative to the package folder.
+`models` (each: `id`, `path`), and `music` (each: `id`, `path`; optional, API 0.2.19). Write an empty list for a kind that you do not use. The paths are relative to the package folder.
 The four icons of the template are 1 by 1 pixel placeholder images (the same bytes as `mods/base/assets`).
 
 ```ron
@@ -811,6 +812,86 @@ Likely mistakes and the real messages:
     template/orders/move.ron: icon: unknown image asset `icon_order_mvoe`
     template/assets/assets.ron: images[1].path: asset file `assets/icon_order_stop.png` is missing
     skirmish/assets/assets.ron: models.path: missing model `assets/models/soldier_anim.glb`
+
+## Sound and music
+
+What it is for: the sound of the game. All sound is Ogg Vorbis. **The game is silent until the player turns the sound on**
+(the "Sound" switch on the play screen, or in the F10 menu). In a browser the first click or key press also has to come first.
+A sound that the game asks for while the sound is off is dropped, not kept. The F10 menu has one volume slider for each of:
+Master, Voice, Alerts, Effects and Music. The player's choice stays in the browser (or in the settings file of the desktop client).
+
+**Sound assets.** List each file in `assets/assets.ron`. A short sound goes in `sounds`; the packer limits it to 30 seconds and 32 MiB
+a file, and to 300 seconds in all. Music goes in `music` (API 0.2.19). A `music` file has longer limits, because it is a track and
+not an effect: 600 seconds (ten minutes) and 12 MiB for each file, and 1800 seconds (30 minutes) and 40 MiB in all. A sound id and a
+music id come from one name space: use each id one time. At 128 kbit/s one minute of Vorbis is about 1 MB, so ten minutes fit in 12 MiB.
+Every player downloads the whole package before the match, so keep the total small.
+
+```ron
+sounds: [(id: "ui_click", path: "assets/sounds/ui_click.ogg")],
+music: [(id: "theme_a", path: "assets/music/theme_a.ogg"), (id: "victory", path: "assets/music/victory.ogg")],
+```
+
+**Voice lines.** A unit lists its lines in `interface/hud.ron`, in `units`, as `responses`. The keys are `select`, `order` and `error`.
+Each key takes a list. With two or more lines the client picks one at random each time, and never the line that this list gave
+the time before. With one line it plays that line. The pick is for the ears only: it does not change the match.
+
+```ron
+"pkg:soldier": (icon: None, portrait: None, responses: {"select": ["soldier_select_a", "soldier_select_b"], "error": ["voice_error"]}),
+```
+
+**Music** (API 0.2.19). In `interface/hud.ron`:
+
+```ron
+music: Some((
+    playlist: ["theme_a", "theme_b"],   // ids of `music` assets, at most 64
+    order: Shuffle,                     // InOrder (default) or Shuffle
+    fade_secs: 3.0,                     // 0 to 10; default 2
+    victory: Some("victory"),           // plays when the player wins (optional)
+    defeat: Some("defeat"),             // plays when the player loses (optional)
+)),
+```
+
+The client plays the playlist while the player is in a match and the sound is on. The next track starts `fade_secs` before the end of the
+track that plays, and the two overlap in a fade. At the end of the list it starts again; in `Shuffle` each round has a new order, and a round
+never starts with the track that ended the round before. When the match ends, the playlist fades out and the stinger of the result plays
+(none for a draw). The music then stays off until the next match. When the player turns the sound off, the music stops; with the sound on
+again the same track starts from its start. The player sets the music volume in the F10 menu (the first value is half). The stingers
+are `music` assets too. A list with no tracks and one stinger is allowed. A track shorter than twice `fade_secs` uses half its own length.
+
+**Sound of the interface** (API 0.2.19):
+
+```ron
+ui_sounds: Some((button_click: Some("ui_click"))),   // an id of `sounds`
+```
+
+The click plays when the player activates a button that your `root` widgets place. The menus of the engine have no click sound.
+The sound of a match result is the stinger of `music` (above): there is no other result sound.
+
+**The sounds of effects** (`sound` of a visual effect, in `effects/`) have two limits, both in `interface/hud.ron`:
+
+```ron
+effects_voices: Some(16),     // 1 to 64: most effect sounds at one time. Default 24.
+audible_range: Some(50.0),    // map units from the centre of the view at which an effect sound is silent. Default: no limit.
+```
+
+An effect sound is full at the centre of the view and falls with the distance: the gain is `(1 - distance / audible_range)` squared, and 0 at the
+range. When all `effects_voices` are in use, a new sound replaces the quietest one if it is louder, and is dropped if it is not. A sound
+of a button click or of a voice line does not count.
+```ron
+alert_sound_gap_secs: Some(3.0),   // least seconds between two alert sounds. Default: none.
+```
+
+`alert_sound_gap_secs` holds back an alert sound that comes less than that time after the one before, unless it has a higher `priority`.
+The text of the alert and the minimap ping are not held back.
+
+Likely mistakes and the real messages (from `turts-pack`):
+
+    zeta/interface/main.ron: music.playlist[1]: unknown music asset `nope`
+    zeta/assets/main.ron: music[0].path: music track is 601 seconds; maximum is 600 seconds
+    zeta/assets/main.ron: music: total duration 1801 seconds exceeds the 1800 second package limit
+    zeta/assets/main.ron: music[0].id: duplicate sound id `alert`
+    zeta/interface/main.ron: music.fade_secs: must be finite and between 0 and 10, found 11
+    zeta/interface/main.ron: ui_sounds.button_click: unknown sound asset `theme`
 
 ## effects/
 

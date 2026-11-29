@@ -58,6 +58,8 @@ pub struct PresentationContent {
     pub images: BTreeMap<String, PresentationImage>,
     pub fonts: BTreeMap<String, std::sync::Arc<[u8]>>,
     pub sounds: BTreeMap<String, std::sync::Arc<[u8]>>,
+    /// API 0.2.19: music tracks and stingers (`assets.music`), by qualified id.
+    pub music: BTreeMap<String, std::sync::Arc<[u8]>>,
     pub cursor_assets: BTreeMap<String, (String, (u16, u16))>,
     pub cursors: BTreeMap<String, (String, (u16, u16))>,
 }
@@ -399,6 +401,14 @@ fn merge_asset_bytes(
         presentation
             .sounds
             .insert(qualified_asset_id(&archive.id().0, &sound.id), bytes.into());
+    }
+    for track in assets.music {
+        let bytes = archive
+            .file(&track.path)
+            .ok_or_else(|| format!("{}: missing music asset {}", archive.id().0, track.path))?;
+        presentation
+            .music
+            .insert(qualified_asset_id(&archive.id().0, &track.id), bytes.into());
     }
     for cursor in assets.cursors {
         presentation.cursor_assets.insert(

@@ -122,6 +122,7 @@ fn add_data_order_fixture_inputs(path: &Path, manifest: &mut Manifest) {
             sounds: Vec::new(),
             cursors: Vec::new(),
             models: Vec::new(),
+            music: Vec::new(),
         }
     };
     assets.images.push(ImageAsset {
@@ -249,6 +250,7 @@ fn version_row_fixture(row: &str) -> PathBuf {
                     sounds: Vec::new(),
                     cursors: Vec::new(),
                     models: Vec::new(),
+                    music: Vec::new(),
                 })
                 .expect("serialize empty assets"),
             )

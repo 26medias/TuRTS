@@ -85,14 +85,13 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // UI-HINT: `hints`, `hint_fallback`, `Value::Hint` and `Predicate::HintShown` are built (lane hud);
     // `start_selection` (H18) is not.
     line("start_selection", "UI-HINT"),
-    // UI-ALERT: `alerts[].kind`, `clear_after` (H6), `{unit}` (H17), `focus` (H22),
-    // `alert_sound_gap_secs` (H20). Built (lane hud): `select_on_click`, `sound_when`, and the triggers
+    // UI-ALERT: `alerts[].kind`, `clear_after` (H6), `{unit}` (H17), `focus` (H22).
+    // Built (lane audio): `alert_sound_gap_secs` (H20). Built (lane hud): `select_on_click`, `sound_when`, and the triggers
     // `ConstructionComplete`, `InsufficientFunds`, `GathererIdle`.
     line("alerts.kind", "UI-ALERT"),
     line("alerts.clear_after", "UI-ALERT"),
     use_line("placeholder {unit}", "UI-ALERT"),
     line("alerts.focus", "UI-ALERT"),
-    line("alert_sound_gap_secs", "UI-ALERT"),
     // UI2-CONN: the triggers `SlotDisconnected`, `SlotReconnected` (H4), `Value::Connection`.
     line("AlertTrigger::SlotDisconnected", "UI2-CONN"),
     line("AlertTrigger::SlotReconnected", "UI2-CONN"),
@@ -139,10 +138,9 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // another task; the task that reads the style deletes the line.
     line("world.float_text", "L-FX-PRES"),
     // FX2: `hit`, `hit_reduced`, `damaged` (V4), the effect `sound` (V3), the `world.float_text`
-    // sound (H11), `effects_voices`, `audible_range` (H16).
+    // sound (H11). `effects_voices` and `audible_range` (H16) and `alert_sound_gap_secs` (H20)
+    // are built (the audio lane).
     line("world.float_text.sound", "FX2"),
-    line("effects_voices", "FX2"),
-    line("audible_range", "FX2"),
     // UI2-MC: `Button.font`, `Button.size` (H13).
     line("Button.font", "UI2-MC"),
     line("Button.size", "UI2-MC"),

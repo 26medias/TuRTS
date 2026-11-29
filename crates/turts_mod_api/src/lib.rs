@@ -42,10 +42,11 @@ pub use interface::{
     ActionField, AlertDef, AlertKind, AlertTrigger, Anchor, At, BarStyle, ButtonAction, ButtonIcon,
     CameraDef, CameraStart, Dimension, Direction, Fill, FloatTextStyle, GuidePage, HintCondition,
     HintDef, HintKind, HintTarget, IconField, InterfaceDef, ItemField, LabelShow, LabelStyle,
-    LightDef, LineStyle, OutcomeKind, OutcomeReasonKind, OwnUnitState,
-    Placement as WidgetPlacement, PlacementStyle, Predicate, PrimaryField, Primitive,
-    RepairStateKind, Size, SoundWhen, Source, StatField, SupplySide, TextAlign, TextValue,
-    TooltipStyle, UnitPresentation, Value, Widget, WorldPoint, WorldStyle,
+    LightDef, LineStyle, MAX_MUSIC_FADE_SECS, MAX_PLAYLIST_TRACKS, MusicDef, OutcomeKind,
+    OutcomeReasonKind, OwnUnitState, Placement as WidgetPlacement, PlacementStyle, PlaylistOrder,
+    Predicate, PrimaryField, Primitive, RepairStateKind, Size, SoundWhen, Source, StatField,
+    SupplySide, TextAlign, TextValue, TooltipStyle, UiSoundsDef, UnitPresentation, Value, Widget,
+    WorldPoint, WorldStyle,
 };
 pub use lock::{LockEntry, Lockfile};
 pub use orders::{

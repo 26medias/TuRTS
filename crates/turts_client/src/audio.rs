@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 #[cfg(not(target_family = "wasm"))]
 use crate::volume_settings::SettingsStore;
 use crate::{
+    audio_policy::{
+        DEFAULT_EFFECTS_VOICES, VoiceSlot, alert_gap_allows, attenuation, effect_voice_slot,
+    },
     debug_feed::{AudioFeed, AudioSinkObservation, NoticesFeed, StartedSound},
     feedback::{FeedbackSet, FrameFeedback},
     ingest::ReplicaState,
@@ -20,16 +23,34 @@ use bevy::{
 };
 
 #[derive(Resource, Default)]
-struct SoundCatalog(BTreeMap<String, Handle<AudioSource>>);
+pub(crate) struct SoundCatalog(pub(crate) BTreeMap<String, Handle<AudioSource>>);
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct AudioCategoryPlayer(pub VolumeCategory, pub i16);
 
 #[derive(Component, Clone, Debug)]
-struct AudioIdentity(String);
+pub(crate) struct AudioIdentity(pub(crate) String);
 
 #[derive(Component, Clone, Copy)]
-struct AudioRequestFrame(u64);
+pub(crate) struct AudioRequestFrame(pub(crate) u64);
+
+/// A gain factor on top of the category gain: the fade of a music track.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct FadeLevel(pub(crate) f32);
+
+/// The loudness of an effect sound after the distance from the camera focus (`audible_range`).
+/// Only the sounds of visual effects have it; the cap `effects_voices` counts only them.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct EffectLoudness(pub(crate) f32);
+
+/// Activations of the buttons of the interface of the package since the last frame. A frame with
+/// one or more of them plays the button click sound of the package once.
+#[derive(Resource, Default)]
+struct ButtonClicks(u32);
+
+/// The start time and the priority of the alert sound that started last (`alert_sound_gap_secs`).
+#[derive(Resource, Default)]
+struct AlertGapState(Option<(f64, i16)>);
 
 #[derive(Resource, Default)]
 struct AudioObservationState {
@@ -46,6 +67,18 @@ struct SettingsPersistence {
     controls: Option<crate::client_preferences::ControlSettings>,
     pending_notice: Option<String>,
 }
+
+type LivePlayers<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static AudioCategoryPlayer,
+        Option<&'static FadeLevel>,
+        Option<&'static EffectLoudness>,
+        Option<&'static mut AudioSink>,
+        Option<&'static mut SpatialAudioSink>,
+    ),
+>;
 
 type RealAudioPlayers<'w, 's> = Query<
     'w,
@@ -73,14 +106,23 @@ impl Plugin for AudioPlugin {
             .init_resource::<SoundCatalog>()
             .init_resource::<AudioObservationState>()
             .init_resource::<SettingsPersistence>()
+            .init_resource::<ButtonClicks>()
+            .init_resource::<AlertGapState>()
+            .init_resource::<AudioRules>()
+            .init_resource::<crate::music::MusicRuntime>()
+            .init_resource::<crate::music::MusicInputs>()
+            .add_observer(count_button_click)
             .insert_resource(GlobalVolume::new(Volume::Linear(1.0)));
         register_settings_systems(app);
         app.add_systems(
             Update,
             (
                 load_sound_assets,
+                collect_audio_rules,
                 silence_while_sound_is_off,
                 spawn_requested_sounds,
+                crate::music::collect_music_inputs,
+                crate::music::drive_music,
                 update_live_gains,
             )
                 .chain()
@@ -275,12 +317,7 @@ fn save_settings(
     }
     let mut json = crate::volume_settings::read_web_settings()?;
     if audio_changed {
-        for category in [
-            VolumeCategory::Master,
-            VolumeCategory::Voice,
-            VolumeCategory::Alerts,
-            VolumeCategory::Effects,
-        ] {
+        for category in VolumeCategory::ALL {
             json = Some(crate::volume_settings::set_volume_in_json(
                 json.as_deref(),
                 category,
@@ -319,12 +356,7 @@ fn save_settings(
         .ok_or_else(|| "user settings directory is unavailable".to_string())?;
     let store = SettingsStore::for_path(crate::volume_settings::native_settings_path(&dir));
     if audio_changed {
-        for category in [
-            VolumeCategory::Master,
-            VolumeCategory::Voice,
-            VolumeCategory::Alerts,
-            VolumeCategory::Effects,
-        ] {
+        for category in VolumeCategory::ALL {
             store.set_volume(category, settings.value(category))?;
         }
         store.set_sound_on(settings.sound_on)?;
@@ -395,7 +427,13 @@ fn load_sound_assets(
     mut assets: ResMut<Assets<AudioSource>>,
 ) {
     let Some(packages) = packages else { return };
-    for (id, bytes) in &packages.0.presentation.sounds {
+    for (id, bytes) in packages
+        .0
+        .presentation
+        .sounds
+        .iter()
+        .chain(&packages.0.presentation.music)
+    {
         if !catalog.0.contains_key(id) {
             catalog.0.insert(
                 id.clone(),
@@ -407,21 +445,79 @@ fn load_sound_assets(
     }
 }
 
+/// An activation of a button of the interface of the package. Only the buttons that the mod
+/// placed count (they carry `WidgetButtonAction`); the menus of the engine make no click sound.
+fn count_button_click(
+    trigger: On<bevy::ui_widgets::Activate>,
+    buttons: Query<
+        &crate::widgets::primitives::WidgetEnabled,
+        With<crate::widgets::primitives::WidgetButtonAction>,
+    >,
+    mut clicks: ResMut<ButtonClicks>,
+) {
+    if buttons.get(trigger.entity).is_ok_and(|enabled| enabled.0) {
+        clicks.0 = clicks.0.saturating_add(1);
+    }
+}
+
+/// The sound rules of the interface of the package, read once for each change of the package.
+/// The ids are qualified. A plain resource, so that a test sets the rules without a package.
+#[derive(Resource, Default, Clone, Debug, PartialEq)]
+pub(crate) struct AudioRules {
+    pub(crate) effects_voices: Option<u16>,
+    pub(crate) audible_range: Option<f32>,
+    pub(crate) alert_sound_gap_secs: Option<f32>,
+    pub(crate) button_click: Option<String>,
+}
+
+fn collect_audio_rules(acquired: Option<Res<AcquiredPackages>>, mut rules: ResMut<AudioRules>) {
+    let Some(acquired) = acquired else { return };
+    let presentation = &acquired.0.presentation;
+    let next = presentation
+        .interface
+        .as_ref()
+        .map(|interface| AudioRules {
+            effects_voices: interface.effects_voices,
+            audible_range: interface.audible_range,
+            alert_sound_gap_secs: interface.alert_sound_gap_secs,
+            button_click: interface
+                .ui_sounds
+                .as_ref()
+                .and_then(|sounds| sounds.button_click.as_ref())
+                .map(|id| crate::feedback::qualify_sound(&presentation.interface_package, id)),
+        })
+        .unwrap_or_default();
+    if *rules != next {
+        *rules = next;
+    }
+}
+
+/// Everything that one frame asks to play, with the distance for the sounds of visual effects.
+struct SoundRequest {
+    sound: crate::debug_feed::StartedSound,
+    distance: Option<f32>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_requested_sounds(
     mut commands: Commands,
+    time: Option<Res<Time>>,
     feedback: Res<FrameFeedback>,
     mut effects: Option<ResMut<crate::fx::emitters::EffectSounds>>,
     catalog: Res<SoundCatalog>,
     settings: Res<VolumeSettings>,
     _feed: Res<AudioFeed>,
     frames: Option<Res<crate::core_adapter::FrameFeeds>>,
-    active: Query<(Entity, &AudioCategoryPlayer)>,
+    rules: Res<AudioRules>,
+    mut clicks: ResMut<ButtonClicks>,
+    mut alert_gap: ResMut<AlertGapState>,
+    active: Query<(Entity, &AudioCategoryPlayer, Option<&EffectLoudness>)>,
 ) {
     let effect_requests = effects
         .as_deref_mut()
         .map(|effects| std::mem::take(&mut effects.0))
         .unwrap_or_default();
+    let click_count = std::mem::take(&mut clicks.0);
     // The sound switch is off by default (CEO decision). A request that comes while it is off is
     // dropped here, not queued: the sound is not requested later, and no sink exists to play it
     // when the player turns the switch on. The alert line and the minimap ping are not affected:
@@ -433,26 +529,88 @@ fn spawn_requested_sounds(
     if !browser_contexts_ready(&_feed.context_states, _feed.gesture_seen) {
         return;
     }
+    let audible_range = rules.audible_range;
+    let effects_cap = rules
+        .effects_voices
+        .map_or(DEFAULT_EFFECTS_VOICES, usize::from);
+    let alert_gap_secs = rules.alert_sound_gap_secs;
+    let now = time.map_or(0.0, |time| time.elapsed_secs_f64());
+    let mut requests: Vec<SoundRequest> = feedback
+        .audio_started
+        .iter()
+        .map(|sound| SoundRequest {
+            sound: sound.clone(),
+            distance: None,
+        })
+        .chain(effect_requests.into_iter().map(|request| SoundRequest {
+            sound: request.sound,
+            distance: Some(request.distance),
+        }))
+        .collect();
+    if click_count > 0
+        && let Some(click) = &rules.button_click
+    {
+        requests.push(SoundRequest {
+            sound: crate::debug_feed::StartedSound {
+                id: click.clone(),
+                category: "effects".into(),
+                priority: 0,
+            },
+            distance: None,
+        });
+    }
     let request_frame_index = frames
         .as_deref()
         .map_or(0, |frames| frames.frame_index.saturating_add(1));
     let mut active_voice: Vec<Entity> = active
         .iter()
-        .filter_map(|(entity, category)| (category.0 == VolumeCategory::Voice).then_some(entity))
+        .filter_map(|(entity, category, _)| (category.0 == VolumeCategory::Voice).then_some(entity))
         .collect();
     let mut active_alerts: Vec<(Entity, i16)> = active
         .iter()
-        .filter_map(|(entity, category)| {
+        .filter_map(|(entity, category, _)| {
             (category.0 == VolumeCategory::Alerts).then_some((entity, category.1))
         })
         .collect();
-    for sound in feedback.audio_started.iter().chain(&effect_requests) {
+    // The voices of visual-effect sounds that play now, with their loudness.
+    let mut active_effects: Vec<(Entity, f32)> = active
+        .iter()
+        .filter_map(|(entity, _, loudness)| loudness.map(|loudness| (entity, loudness.0)))
+        .collect();
+    for SoundRequest { sound, distance } in &requests {
         let Some(handle) = catalog.0.get(&sound.id) else {
             continue;
         };
         let Some(category) = parse_category(&sound.category) else {
             continue;
         };
+        // `audible_range`: a sound of a visual effect gets quieter with the distance from the
+        // camera focus, and it is silent at the range.
+        let loudness = distance.map_or(1.0, |distance| attenuation(distance, audible_range));
+        if distance.is_some() {
+            if loudness <= 0.0 {
+                continue;
+            }
+            // `effects_voices`: at most this many effect sounds play at one time. A new sound
+            // takes the place of the quietest one only when it is louder.
+            let loudnesses: Vec<f32> = active_effects
+                .iter()
+                .map(|(_, loudness)| *loudness)
+                .collect();
+            match effect_voice_slot(&loudnesses, effects_cap, loudness) {
+                VoiceSlot::Play => {}
+                VoiceSlot::Drop => continue,
+                VoiceSlot::Steal(index) => {
+                    let (entity, _) = active_effects.remove(index);
+                    commands.entity(entity).despawn();
+                }
+            }
+        }
+        if category == VolumeCategory::Alerts
+            && !alert_gap_allows(alert_gap.0, now, alert_gap_secs, sound.priority)
+        {
+            continue;
+        }
         if category == VolumeCategory::Voice {
             for entity in active_voice.drain(..) {
                 commands.entity(entity).despawn();
@@ -471,20 +629,27 @@ fn spawn_requested_sounds(
             let (entity, _) = active_alerts.remove(lowest_index);
             commands.entity(entity).despawn();
         }
-        let entity = commands
-            .spawn((
-                BevyAudioPlayer(handle.clone()),
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(settings.gain(category))),
-                AudioCategoryPlayer(category, sound.priority),
-                AudioIdentity(sound.id.clone()),
-                AudioRequestFrame(request_frame_index),
-            ))
-            .id();
+        let mut player = commands.spawn((
+            BevyAudioPlayer(handle.clone()),
+            PlaybackSettings::DESPAWN
+                .with_volume(Volume::Linear(settings.gain(category) * loudness)),
+            AudioCategoryPlayer(category, sound.priority),
+            AudioIdentity(sound.id.clone()),
+            AudioRequestFrame(request_frame_index),
+        ));
+        if distance.is_some() {
+            player.insert(EffectLoudness(loudness));
+        }
+        let entity = player.id();
+        if distance.is_some() {
+            active_effects.push((entity, loudness));
+        }
         if category == VolumeCategory::Voice {
             active_voice.push(entity);
         }
         if category == VolumeCategory::Alerts {
             active_alerts.push((entity, sound.priority));
+            alert_gap.0 = Some((now, sound.priority));
         }
     }
 }
@@ -509,23 +674,21 @@ fn parse_category(category: &str) -> Option<VolumeCategory> {
         "voice" => Some(VolumeCategory::Voice),
         "alerts" => Some(VolumeCategory::Alerts),
         "effects" => Some(VolumeCategory::Effects),
+        "music" => Some(VolumeCategory::Music),
         _ => None,
     }
 }
 
-fn update_live_gains(
-    settings: Res<VolumeSettings>,
-    mut players: Query<(
-        &AudioCategoryPlayer,
-        Option<&mut AudioSink>,
-        Option<&mut SpatialAudioSink>,
-    )>,
-) {
+fn update_live_gains(settings: Res<VolumeSettings>, mut players: LivePlayers<'_, '_>) {
     // AudioSink components can arrive after their AudioPlayer was spawned. Keep
     // applying the current value so a sink created after a slider change does
     // not retain the older PlaybackSettings gain.
-    for (category, sink, spatial) in &mut players {
-        let gain = Volume::Linear(settings.gain(category.0));
+    for (category, fade, loudness, sink, spatial) in &mut players {
+        let gain = Volume::Linear(
+            settings.gain(category.0)
+                * fade.map_or(1.0, |fade| fade.0)
+                * loudness.map_or(1.0, |l| l.0),
+        );
         if let Some(mut sink) = sink {
             sink.set_volume(gain);
         }
@@ -642,6 +805,7 @@ fn category_name(category: VolumeCategory) -> &'static str {
         VolumeCategory::Voice => "voice",
         VolumeCategory::Alerts => "alerts",
         VolumeCategory::Effects => "effects",
+        VolumeCategory::Music => "music",
     }
 }
 
@@ -899,6 +1063,321 @@ mod audio_policy_tests {
             "the lower priority live alert is retired"
         );
         assert!(alerts.iter().any(|(_, id)| id == "muster:priority_alert"));
+    }
+
+    // ---- API 0.2.19 and rows H16, H20: the voice cap, the distance, the alert gap, the click ----
+
+    /// An app with the real audio plugin, the switch on, and a catalog of the given ids.
+    fn rules_app(fixture: &Fixture, ids: &[&str], rules: AudioRules) -> App {
+        let mut app = App::new();
+        app.insert_resource(sound_on_root(fixture))
+            .add_plugins(AudioPlugin)
+            .insert_resource(AudioFeed::default())
+            .insert_resource(NoticesFeed::default())
+            .insert_resource(FrameFeedback::default())
+            .insert_resource(crate::fx::emitters::EffectSounds::default())
+            .insert_resource(rules);
+        for id in ids {
+            let handle = app
+                .world_mut()
+                .resource_mut::<Assets<AudioSource>>()
+                .add(AudioSource {
+                    bytes: std::sync::Arc::from(Vec::<u8>::new()),
+                });
+            app.world_mut()
+                .resource_mut::<SoundCatalog>()
+                .0
+                .insert((*id).into(), handle);
+        }
+        app
+    }
+
+    fn effect_request(id: &str, distance: f32) -> crate::fx::emitters::EffectSoundRequest {
+        crate::fx::emitters::EffectSoundRequest {
+            sound: StartedSound {
+                id: id.into(),
+                category: "effects".into(),
+                priority: 0,
+            },
+            distance,
+        }
+    }
+
+    fn players(app: &mut App, category: VolumeCategory) -> Vec<(String, Option<f32>)> {
+        let world = app.world_mut();
+        let mut query = world.query::<(
+            &AudioCategoryPlayer,
+            &AudioIdentity,
+            Option<&EffectLoudness>,
+        )>();
+        let mut found: Vec<_> = query
+            .iter(world)
+            .filter(|(player, _, _)| player.0 == category)
+            .map(|(_, id, loudness)| (id.0.clone(), loudness.map(|loudness| loudness.0)))
+            .collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.partial_cmp(&b.1).unwrap()));
+        found
+    }
+
+    #[test]
+    fn an_effect_sound_falls_with_the_distance_and_is_silent_at_the_audible_range() {
+        let fixture = Fixture::new(SOUND_ON);
+        let mut app = rules_app(
+            &fixture,
+            &["pkg:boom"],
+            AudioRules {
+                audible_range: Some(30.0),
+                ..Default::default()
+            },
+        );
+        app.world_mut()
+            .resource_mut::<crate::fx::emitters::EffectSounds>()
+            .0
+            .extend([
+                effect_request("pkg:boom", 0.0),
+                effect_request("pkg:boom", 15.0),
+                effect_request("pkg:boom", 30.0),
+                effect_request("pkg:boom", 80.0),
+            ]);
+        app.update();
+        let found = players(&mut app, VolumeCategory::Effects);
+        assert_eq!(
+            found,
+            [
+                ("pkg:boom".to_string(), Some(0.25)),
+                ("pkg:boom".to_string(), Some(1.0))
+            ],
+            "the sounds at the range and beyond it are silent, and are not played"
+        );
+    }
+
+    #[test]
+    fn with_no_audible_range_an_effect_sound_keeps_its_full_loudness_at_any_distance() {
+        let fixture = Fixture::new(SOUND_ON);
+        let mut app = rules_app(&fixture, &["pkg:boom"], AudioRules::default());
+        app.world_mut()
+            .resource_mut::<crate::fx::emitters::EffectSounds>()
+            .0
+            .push(effect_request("pkg:boom", 500.0));
+        app.update();
+        assert_eq!(
+            players(&mut app, VolumeCategory::Effects),
+            [("pkg:boom".to_string(), Some(1.0))]
+        );
+    }
+
+    #[test]
+    fn effects_voices_caps_the_effect_sounds_and_a_louder_one_replaces_the_quietest() {
+        let fixture = Fixture::new(SOUND_ON);
+        let mut app = rules_app(
+            &fixture,
+            &["pkg:boom"],
+            AudioRules {
+                effects_voices: Some(2),
+                audible_range: Some(100.0),
+                ..Default::default()
+            },
+        );
+        // Three sounds arrive in one frame: the third is not louder than the quietest of two.
+        app.world_mut()
+            .resource_mut::<crate::fx::emitters::EffectSounds>()
+            .0
+            .extend([
+                effect_request("pkg:boom", 10.0),
+                effect_request("pkg:boom", 20.0),
+                effect_request("pkg:boom", 90.0),
+            ]);
+        app.update();
+        assert_eq!(
+            players(&mut app, VolumeCategory::Effects).len(),
+            2,
+            "the cap is two"
+        );
+        // A sound that is nearer than both takes the place of the quietest.
+        app.world_mut()
+            .resource_mut::<crate::fx::emitters::EffectSounds>()
+            .0
+            .push(effect_request("pkg:boom", 0.0));
+        app.update();
+        app.update();
+        let loudness: Vec<f32> = players(&mut app, VolumeCategory::Effects)
+            .into_iter()
+            .map(|(_, loudness)| loudness.unwrap())
+            .collect();
+        assert_eq!(loudness.len(), 2, "still two voices: {loudness:?}");
+        assert!(
+            loudness.contains(&1.0),
+            "the near sound plays: {loudness:?}"
+        );
+        assert!(
+            loudness
+                .iter()
+                .any(|loudness| (loudness - 0.81).abs() < 1e-6),
+            "the voice at distance 10 stays: {loudness:?}"
+        );
+        assert!(
+            !loudness
+                .iter()
+                .any(|loudness| (loudness - 0.64).abs() < 1e-6),
+            "the quietest voice (distance 20, loudness 0.64) was replaced: {loudness:?}"
+        );
+    }
+
+    #[test]
+    fn the_default_cap_of_effect_voices_is_the_engine_default() {
+        let fixture = Fixture::new(SOUND_ON);
+        let mut app = rules_app(&fixture, &["pkg:boom"], AudioRules::default());
+        app.world_mut()
+            .resource_mut::<crate::fx::emitters::EffectSounds>()
+            .0
+            .extend((0..40).map(|_| effect_request("pkg:boom", 0.0)));
+        app.update();
+        assert_eq!(
+            players(&mut app, VolumeCategory::Effects).len(),
+            DEFAULT_EFFECTS_VOICES
+        );
+    }
+
+    #[test]
+    fn a_button_click_plays_the_sound_of_the_package_once_for_any_number_of_clicks() {
+        let fixture = Fixture::new(SOUND_ON);
+        let mut app = rules_app(
+            &fixture,
+            &["pkg:ui_click"],
+            AudioRules {
+                button_click: Some("pkg:ui_click".into()),
+                ..Default::default()
+            },
+        );
+        app.update();
+        assert!(
+            players(&mut app, VolumeCategory::Effects).is_empty(),
+            "no click, no sound"
+        );
+        app.world_mut().resource_mut::<ButtonClicks>().0 = 3;
+        app.update();
+        assert_eq!(
+            players(&mut app, VolumeCategory::Effects),
+            [("pkg:ui_click".to_string(), None)],
+            "the click is not a visual-effect sound: no loudness, no cap"
+        );
+        assert_eq!(app.world().resource::<ButtonClicks>().0, 0);
+    }
+
+    #[test]
+    fn no_click_plays_when_the_package_declares_none_or_the_sound_is_off() {
+        let fixture = Fixture::new(SOUND_ON);
+        let mut none = rules_app(&fixture, &["pkg:ui_click"], AudioRules::default());
+        none.world_mut().resource_mut::<ButtonClicks>().0 = 1;
+        none.update();
+        assert!(players(&mut none, VolumeCategory::Effects).is_empty());
+        // A settings document with no switch: the sound is off (the first state of the game).
+        let off_fixture = Fixture::new("{}");
+        let mut off = rules_app(
+            &off_fixture,
+            &["pkg:ui_click"],
+            AudioRules {
+                button_click: Some("pkg:ui_click".into()),
+                ..Default::default()
+            },
+        );
+        off.world_mut().resource_mut::<ButtonClicks>().0 = 1;
+        off.update();
+        assert!(players(&mut off, VolumeCategory::Effects).is_empty());
+    }
+
+    #[test]
+    fn the_alert_gap_holds_back_a_second_alert_sound_unless_it_has_a_higher_priority() {
+        let fixture = Fixture::new(SOUND_ON);
+        let mut app = rules_app(
+            &fixture,
+            &["pkg:a", "pkg:b", "pkg:c"],
+            AudioRules {
+                alert_sound_gap_secs: Some(600.0),
+                ..Default::default()
+            },
+        );
+        let alert = |id: &str, priority: i16| FrameFeedback {
+            audio_started: vec![StartedSound {
+                id: id.into(),
+                category: "alerts".into(),
+                priority,
+            }],
+            ..Default::default()
+        };
+        *app.world_mut().resource_mut::<FrameFeedback>() = alert("pkg:a", 5);
+        app.update();
+        *app.world_mut().resource_mut::<FrameFeedback>() = alert("pkg:b", 5);
+        app.update();
+        let ids: Vec<String> = players(&mut app, VolumeCategory::Alerts)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(ids, ["pkg:a"], "the second alert is inside the gap");
+        *app.world_mut().resource_mut::<FrameFeedback>() = alert("pkg:c", 9);
+        app.update();
+        let ids: Vec<String> = players(&mut app, VolumeCategory::Alerts)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(ids, ["pkg:a", "pkg:c"], "a higher priority passes the gap");
+    }
+
+    #[test]
+    fn with_no_alert_gap_two_alert_sounds_in_a_row_both_play() {
+        let fixture = Fixture::new(SOUND_ON);
+        let mut app = rules_app(&fixture, &["pkg:a", "pkg:b"], AudioRules::default());
+        for id in ["pkg:a", "pkg:b"] {
+            *app.world_mut().resource_mut::<FrameFeedback>() = FrameFeedback {
+                audio_started: vec![StartedSound {
+                    id: id.into(),
+                    category: "alerts".into(),
+                    priority: 5,
+                }],
+                ..Default::default()
+            };
+            app.update();
+        }
+        assert_eq!(players(&mut app, VolumeCategory::Alerts).len(), 2);
+    }
+
+    #[test]
+    fn only_an_enabled_button_of_the_package_counts_as_a_click() {
+        use crate::widgets::primitives::{WidgetAction, WidgetButtonAction, WidgetEnabled};
+        let fixture = Fixture::new(SOUND_ON);
+        let mut app = rules_app(&fixture, &[], AudioRules::default());
+        let action = || WidgetButtonAction(WidgetAction::Input { name: "x".into() });
+        let package_button = app.world_mut().spawn((action(), WidgetEnabled(true))).id();
+        let disabled_button = app.world_mut().spawn((action(), WidgetEnabled(false))).id();
+        let engine_button = app.world_mut().spawn_empty().id();
+        for entity in [disabled_button, engine_button] {
+            app.world_mut()
+                .trigger(bevy::ui_widgets::Activate { entity });
+        }
+        assert_eq!(
+            app.world().resource::<ButtonClicks>().0,
+            0,
+            "a menu button or a disabled button is no click"
+        );
+        app.world_mut().trigger(bevy::ui_widgets::Activate {
+            entity: package_button,
+        });
+        app.world_mut().trigger(bevy::ui_widgets::Activate {
+            entity: package_button,
+        });
+        assert_eq!(app.world().resource::<ButtonClicks>().0, 2);
+    }
+
+    #[test]
+    fn music_volume_is_a_category_with_its_own_gain_under_the_master() {
+        let settings = VolumeSettings {
+            master: 0.5,
+            music: 0.4,
+            ..Default::default()
+        };
+        assert!((settings.gain(VolumeCategory::Music) - 0.2).abs() < f32::EPSILON);
+        assert_eq!(category_name(VolumeCategory::Music), "music");
+        assert_eq!(parse_category("music"), Some(VolumeCategory::Music));
     }
 }
 

@@ -50,3 +50,4 @@ Their preparation script and licence notes are in that directory's README.md, CR
 Warrior and tower portraits are static renders of these same models, with the same licence.
 
 The six voice lines in `sounds/` are placeholder speech generated with ElevenLabs text-to-speech on 2026-11-29 and converted to Ogg Vorbis (mono, 44.1 kHz). They are not the final sound of the game.
+The four files `sounds/*_b.ogg` are the same lines with the pitch moved by 7 or 8 percent (ffmpeg `asetrate` and `atempo`), so that each unit has two lines for the random pick. `sounds/ui_click.ogg` and `music/*.ogg` are made with ffmpeg only (`aevalsrc` sine tones with a slow swell or a decay, mono, 44.1 kHz, Ogg Vorbis). The two drones, the two result stingers and the click are placeholders. CC0 1.0. A package that ships real music replaces the four files in `music/`.
