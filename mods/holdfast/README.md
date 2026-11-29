@@ -5,8 +5,7 @@ The computer opponent (the computer package, see below) builds, gathers, trains 
 
 ## The game
 
-- Your five Villagers start the match cutting the nearest tree stand, as the workers of StarCraft 2 do. Each log gives one credit.
-  To send them elsewhere, drag a box around them and right-click another tree stand.
+- Drag a box around your Villagers and right-click a tree stand. Each log gives one credit. The Villagers start idle, as in Age of Empires 2; an alert line says when one is idle.
   The near stands run dry after about ten minutes. Take the stands in the middle of the map.
 - Select the castle. Train Villagers, then build a Barracks and a Tower.
   Right-click a tree stand with the castle selected: that stand is the rally point, and each new Villager goes there and cuts timber with no further order.
@@ -27,7 +26,7 @@ Ctrl and a digit set a group. J jumps to the last attack alert. F1 shows the gui
 
 - Package id `holdfast`. It is a copy of the Skirmish package with new content. The Skirmish package is unchanged.
 - Map `maps/field.ron`: 128 by 96, fog of war (`visibility`), three tree stands for each player and five neutral stands.
-- Both slots start equal: 200 credits, five Villagers (each has a `start_order` to gather from the nearest stand) and one Crossbowman, one Castle (`holdfast:base`, sight radius 26).
+- Both slots start equal: 200 credits, five Villagers and one Crossbowman, one Castle (`holdfast:base`, sight radius 26).
   The build area is 16; a building site needs its whole check area to be visible.
 - Damage has three types and four armour classes (`combat.ron`): pierce, blade and crush against light, medium, heavy and structure.
 - The computer has no map sight and no special castle: both sides use `holdfast:base`.

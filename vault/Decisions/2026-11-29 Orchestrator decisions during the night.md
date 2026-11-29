@@ -77,7 +77,7 @@ Each item has one line of why and the place in the code or the design. The place
 - **Checked again (lane-game, 2026-11-29, engine API 0.2.23): both earlier reports are true, each for its own field.** With
   `start_order` on the ten villager placements and the old profile (no variation, 16 units to attack), a bot against bot match
   had no result in 60,000 ticks (seeds 1 and 2). With `spawn_order` on the villager unit type, the same match ended at tick 25,277
-  (slot 1 won). **This item is replaced by item 8 below: Holdfast now uses `start_order`.**
+  (slot 1 won). **Item 8 below tried `start_order` in Holdfast and then withdrew it (probe red). Holdfast keeps idle start villagers, so this item stands.**
 - Reverse by: add `spawn_order` or `start_order` to the Holdfast data and run the bot-against-bot probe.
 
 
@@ -87,17 +87,32 @@ Status of every item in this section: **orchestrator decision, CEO may reverse.*
 uses the common answer of shipped games. Package data only: no crate code changed. Two test files changed because their expected
 text came from the shipped package (named in each item).
 
-### 8. Holdfast: the computer plays a little differently each match, and the villagers start at work
+### 8. Holdfast: the computer plays a little differently each match (the start-order call was made, measured, and WITHDRAWN)
+
+**Reversal (orchestrator decision, 2026-11-29, CEO may reverse).** The call "villagers start at work" (`start_order`) was built and measured. It was withdrawn
+because the cold-play first-click probe went red (see "Open problem" below) and that probe is a gate the CEO kept; it is not changed while the CEO is away.
+Holdfast keeps IDLE start villagers (Age of Empires 2 practice), with the hint line and the idle-villager alert. The ten `start_order` fields are removed from `mods/holdfast/maps/field.ron`.
+The hints are: "Drag a box around your villagers, then right-click a tree stand.", then "Select the castle, then right-click a tree stand: new villagers go there.", then "With the castle selected, press V to train a villager."
+The F1 guide text is the old text. The bot `variation`, 7 villagers, `min_units: 24` and the army targets 14, 9 and 8 stay. The F1 panel height 416 stays.
+**Proposal for the CEO (option a), not built:** change the probe so that it re-reads the unit place just before the click and accepts the unit under the pointer. Then start orders can come back.
+New numbers with idle start villagers (merged with `release/v1`, API 0.2.24; same method as below; no profile change was needed):
+- Seeds 1 to 16, bot against an idle side: first attack at tick 6660 to 8949 (5.6 to 7.5 minutes); the idle side loses at tick 8007 to 10332 (6.7 to 8.6 minutes); all 16 are inside the limits (5 to 8 and 6 to 11 minutes).
+  Per seed (first attack/end): 1: 8713/10127, 2: 6660/8158, 3: 7831/9335, 4: 7803/9002, 5: 6731/8052, 6: 8949/10332, 7: 7040/8277, 8: 6668/8007, 9: 7382/8692, 10: 7461/8753, 11: 7944/9244, 12: 7429/8810, 13: 6668/8063, 14: 7793/9063, 15: 7984/9430, 16: 8080/9562.
+- Bot against bot, seeds (s, s+100), s = 1 to 32, stop at 60,000 ticks: 27 of 32 ended (no result: seeds 1, 4, 12, 15, 27); 28 different end ticks (the 5 no-result matches count as one value); ended matches last 10,941 to 46,863 ticks.
+  Seeds 1 to 8 with (s, s+8): 6 of 8 ended (no result: seeds 1 and 4). The cause of the no-result matches is the one named below (the bot economy sees only near stands).
+
+The text below is the record of the withdrawn start-order measurement (start orders on). Its numbers do not describe the shipped package.
+
+### 8a. The withdrawn start-order measurement
 
 - Industry practice: shipped computer players vary the start of a build step, the size of the first attack, and the choice
   among equal targets (StarCraft, Age of Empires 2, Warcraft 3). StarCraft 2 workers start mining (2015 and later); Age of Empires 2
   starts them idle. The call: StarCraft 2. A new player sees the economy work in the first second. The hint line then teaches the next step.
-- What changed (`mods/holdfast`): `start_order` (gather, `NearestNode`) on the ten villager placements, equal for both slots; manifest
+- What changed (`mods/holdfast`) in the withdrawn state: `start_order` (gather, `NearestNode`) on the ten villager placements, equal for both slots; manifest
   `engine_api` `^0.2.23`; `bots/opponent.ron` has `variation: (start_delay_ms: 30000, squad_size_percent: 18, choose_ties: true)`,
   seven villagers (was five), `min_units: 24` (was 16) and army targets 14, 9 and 8 for the last three rows (was 10, 7, 6). The slot data stay equal.
   The first hint is now "Your villagers cut timber. Select the castle and press V to train more." The second hint teaches the stand rally.
-  Tests changed: `crates/turts_pack/tests/producer_weapon.rs` (expected `engine_api` text) and `crates/turts_pack/tests/start_orders.rs`
-  (the scratch copy removes the shipped start orders first, so the tests still test the engine field).
+  Test changed (kept): `crates/turts_pack/tests/producer_weapon.rs` (expected `engine_api` text, now `^0.2.24` after the merge). `start_orders.rs` is back to the `release/v1` file.
 - Why the old profile had no result (traced in a variant match, tick log): both armies leave at the same time, meet in the middle and kill each other; the next waves repeat
   it until the near tree stands are empty (about 27 to 29 minutes) and both sides have fewer units than they need to attack. The villagers of the bot
   do not see the middle stands, so they cannot go on. A larger variation breaks the symmetry. This is a property of the bot profile, not of the engine.
@@ -119,7 +134,7 @@ text came from the shipped package (named in each item).
   of bot against bot (9 of 64) still has no result in 60,000 ticks (50 minutes). The cause is the economy of the bot: the node list that a bot gets holds only the stands that its slot sees now (`crates/turts_server/src/bots/projection.rs:214` to `216`, `node_visible`), and no unit of the bot looks at the middle stands, so its villagers stand idle when the near stands are empty. A human can always end such a match.
   I found no profile value that removes it and keeps the first attack after 5 minutes: the two goals pull the army size in opposite directions. The engine capability that would
   fix it is a bot economy that sends villagers to a stand it remembers; that needs a decision (not made here).
-- **Open problem, needs a decision: the cold-play first-click probe is RED with start orders.** On the committed tree the probe
+- **Problem, decided: option (b) (see the reversal at the top of this item). The cold-play first-click probe is RED with start orders.** On the committed tree the probe
   `first-click` fails at 1280x720 (3 of 7 clicks) and at 1024x768 (4 of 7); the probe `buttons` passes. Control: the same probe on the
   parent commit (villagers idle, `32ab729f`) passes 7 of 7 at 1280x720. Cause: the probe reads the centre of a unit, takes a
   screenshot, then clicks (`tests/browser/cold-probe.js:336` to `340`). A working villager walks to the castle and back, and three
@@ -131,9 +146,9 @@ text came from the shipped package (named in each item).
   item is the CEO's own (item 2 of the task), the gate is the standing rule.
 - Also: the F1 guide panel was 440 pixels high and covered the end of the hint line at 1280x720; it is now 416. The hint and the guide text were
   checked in screenshots at 1280x720 and 1024x768 (the hint is inside its box, the guide text ends above its Close button).
-- Audit gap (not blocking the game): the economy audit refuses a host forfeit while villagers work (`crates/turts_audit/src/replay.rs:9326`);
+- Audit gap (not blocking the game; the test now builds a copy of the map with one start-order villager): the economy audit refuses a host forfeit while villagers work (`crates/turts_audit/src/replay.rs:9326`);
   the test `a_disconnect_forfeit_with_working_villagers_validates` in `crates/turts_server/tests/engine_audit.rs` is `#[ignore]` and shows it.
-- Reverse by: remove the `start_order` fields and the `variation` row; restore the old profile numbers (git history of `mods/holdfast`).
+- Reverse by: remove the `variation` row; restore the old profile numbers (git history of `mods/holdfast`).
 
 ### 9. Outpost: a person can win by the hill
 

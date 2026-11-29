@@ -41,19 +41,6 @@ fn holdfast(edits: &[(&str, &str, &str)]) -> PackageArchive {
     package("holdfast", edits)
 }
 
-/// Holdfast with no `start_order` on its villagers (the shipped map gives them one, 2026-11-29). The
-/// audit tests below that are not about working villagers use it, so that their villagers stand still.
-fn holdfast_idle() -> PackageArchive {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/holdfast");
-    let mut source = BTreeMap::new();
-    files(&root, &root, &mut source);
-    let map = String::from_utf8(source["maps/field.ron"].clone()).unwrap();
-    let start = ", start_order: Some((order: \"holdfast:order_gather\", target: NearestNode))";
-    assert!(map.contains(start), "the shipped map lost its start orders");
-    source.insert("maps/field.ron".into(), map.replace(start, "").into_bytes());
-    PackageArchive::parse(&pack_files(&source).unwrap()).unwrap()
-}
-
 fn package(name: &str, edits: &[(&str, &str, &str)]) -> PackageArchive {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../mods")
@@ -326,18 +313,22 @@ fn forfeit_slot_one(world: &mut bevy::prelude::World, mut done: bevy::prelude::L
 /// command. Red when it is not an audited operation: the next record is discontinuous from it.
 #[test]
 fn a_disconnect_forfeit_validates() {
-    run_disconnect_forfeit(&holdfast_idle());
+    run_disconnect_forfeit(&holdfast(&[]));
 }
 
-/// GAP (found 2026-11-29): the same forfeit, with the villagers of the shipped Holdfast at work (their
-/// start orders), is refused by the audit: "operation before snapshot is discontinuous from the prior
+/// GAP (found 2026-11-29): the same forfeit, with a villager of Holdfast at work (a copy of the map
+/// where one villager has a `start_order`; the shipped map has none), is refused by the audit: "operation before snapshot is discontinuous from the prior
 /// modeled state" (`crates/turts_audit/src/replay.rs:9326`, `validate_clock_continuity`). The shipped game is
 /// not blocked (the audit is a test instrument); the gap is in the model of the audit. Run it with
 /// `--ignored` to see the refusal. It must turn green when the audit models a forfeit while units move.
 #[test]
 #[ignore = "audit gap: a host forfeit while villagers work (replay.rs:9326)"]
 fn a_disconnect_forfeit_with_working_villagers_validates() {
-    run_disconnect_forfeit(&holdfast(&[]));
+    run_disconnect_forfeit(&holdfast(&[(
+        "maps/field.ron",
+        "(unit: \"holdfast:worker\", owner_slot: 0, pos: (x: 23.0, y: 44.0), contents: [])",
+        "(unit: \"holdfast:worker\", owner_slot: 0, pos: (x: 23.0, y: 44.0), contents: [], start_order: Some((order: \"holdfast:order_gather\", target: NearestNode)))",
+    )]));
 }
 
 fn run_disconnect_forfeit(archive: &PackageArchive) {
