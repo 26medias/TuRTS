@@ -60,6 +60,17 @@ impl SoloServer {
         }
     }
 
+    /// A stand-in for a running server: the given process, with no folder (tests of the menu).
+    #[cfg(test)]
+    pub(crate) fn from_child(child: Child) -> Self {
+        Self {
+            child,
+            dir: None,
+            http_url: "http://127.0.0.1:1".into(),
+            ws_url: "ws://127.0.0.1:2".into(),
+        }
+    }
+
     /// The process id of the server (the proof reads it from the client log).
     pub fn pid(&self) -> u32 {
         self.child.id()

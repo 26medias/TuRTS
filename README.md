@@ -171,6 +171,10 @@ bash scripts/package-desktop.sh /path/to/turts-desktop   # builds and makes the 
 /path/to/turts-desktop/turts_client --solo games/holdfast.tar   # or play one package directly
 ```
 
+In the menu client the result screen, the failure screen and the lost-connection screen have a "Back to menu" button. It
+stops the local server and shows the menu again in the same window and process, so you can start another game.
+(`--solo` has no menu: those screens keep the "Reload" button, which starts the program again.)
+
 The folder holds `turts_client`, `turts_server`, `games/holdfast.tar`, `games/outpost.tar` and a `README.txt` that lists
 the system libraries. Copy it to another Linux computer and run it. Put more game packages (`.tar` from `turts-pack`) in
 `games/` and the menu lists them. Sound is off at the start. Windows and macOS are not tested. This is the D41 solo form

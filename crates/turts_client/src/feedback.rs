@@ -27,6 +27,12 @@ pub struct FrameFeedback {
 mod alert_connection;
 mod alert_state;
 
+/// The alert and notice state of the last match is dropped (`solo_menu::reset_to_menu`): the previous
+/// replica, the result cursor and the cooldowns belong to one match.
+pub(crate) fn reset_match_state(world: &mut World) {
+    world.insert_resource(FeedbackRuntime::default());
+}
+
 #[derive(Resource, Default)]
 struct FeedbackRuntime {
     previous: Option<Replica>,

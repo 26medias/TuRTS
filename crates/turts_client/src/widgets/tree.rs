@@ -114,7 +114,8 @@ pub(super) fn sync_widget_tree(world: &mut World) {
     let Some(phase) = world.get_resource::<Phase>() else {
         return;
     };
-    if matches!(phase, Phase::Failed(_)) {
+    // The menu (a native client that went back to it) shows no widget of the last match.
+    if matches!(phase, Phase::Failed(_) | Phase::Menu) {
         clear_widget_tree(world);
         return;
     }

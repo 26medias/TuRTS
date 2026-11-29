@@ -18,6 +18,9 @@ use bevy::ui_widgets::{Activate, Button as UiButton};
 use turts_mod_api::PackageKind;
 use turts_mod_runtime::archive::PackageArchive;
 
+use crate::client_screens::{BACK_TO_MENU_ACTION, BackToMenuAvailable, BackToMenuRequested};
+use crate::ingest::ReplicaState;
+
 use crate::ClientOpts;
 use crate::join::Phase;
 use crate::options::SoloOptions;
@@ -130,6 +133,8 @@ pub struct SoloGuard(#[allow(dead_code)] SoloServer);
 enum MenuAction {
     Play(usize),
     Quit,
+    /// The button of the result screen: stop the local server and show this menu again.
+    Back,
 }
 
 /// The column of the menu panel that `rebuild_list` fills.
@@ -141,10 +146,17 @@ pub struct SoloMenuPlugin;
 impl Plugin for SoloMenuPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(SoloMenu::new(games_dir()))
+            .insert_resource(BackToMenuAvailable(true))
             .add_observer(on_menu_button)
             .add_systems(
                 Update,
                 (poll_start, rebuild_list).chain().before(UiPresentationSet),
+            )
+            .add_systems(
+                Update,
+                (sync_result_button, back_to_menu_on_request)
+                    .chain()
+                    .before(UiPresentationSet),
             );
     }
 }
@@ -321,11 +333,15 @@ fn on_menu_button(
     mut menu: ResMut<SoloMenu>,
     opts: Res<ClientOpts>,
     mut exit: MessageWriter<AppExit>,
+    mut back: MessageWriter<BackToMenuRequested>,
 ) {
     let Ok(action) = buttons.get(trigger.entity) else {
         return;
     };
     match *action {
+        MenuAction::Back => {
+            back.write(BackToMenuRequested);
+        }
         MenuAction::Quit => {
             exit.write(AppExit::Success);
         }
@@ -387,6 +403,128 @@ fn poll_start(
     }
 }
 
+/// The "Back to menu" button of the result screen. How shipped RTS games do it: the result
+/// screen ends with a way on (StarCraft II "Leave Game", Age of Empires II "Continue"). The
+/// result box is the package's (D67), so the engine adds only this one button, below the middle
+/// of the screen, while the result of the own slot is known.
+#[derive(Component)]
+struct ResultMenuButton;
+
+fn sync_result_button(
+    phase: Res<Phase>,
+    state: Option<Res<ReplicaState>>,
+    buttons: Query<Entity, With<ResultMenuButton>>,
+    mut commands: Commands,
+) {
+    let wanted =
+        matches!(*phase, Phase::Joined { .. }) && crate::join::own_result_known(state.as_deref());
+    match (wanted, buttons.iter().next()) {
+        (true, None) => {
+            commands.spawn((
+                ResultMenuButton,
+                crate::ui_shared::UiCaptureRoot,
+                AuthoredWidgetId("shell.result.back_to_menu".to_owned()),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Percent(50.0),
+                    top: Val::Percent(64.0),
+                    margin: UiRect::left(Val::Px(-110.0)),
+                    ..default()
+                },
+                ZIndex(i32::MAX - 3),
+                children![button(
+                    MenuAction::Back,
+                    "shell.result.back_to_menu.button".to_owned(),
+                    BACK_TO_MENU_ACTION,
+                    true,
+                )],
+            ));
+        }
+        (false, Some(button)) => commands.entity(button).despawn(),
+        _ => {}
+    }
+}
+
+/// "Back to menu": stop the local server, drop the connection and everything of the last join and
+/// match, and show the menu. The same process goes on, so the window stays. A new "Play" then
+/// starts a new server and a new join by the normal path.
+fn back_to_menu_on_request(world: &mut World) {
+    let requested = world
+        .resource_mut::<Messages<BackToMenuRequested>>()
+        .drain()
+        .count()
+        > 0;
+    if !requested {
+        return;
+    }
+    eprintln!("turts_client: back to the menu");
+    reset_to_menu(world);
+}
+
+/// The reset of `back_to_menu_on_request`. `pub(crate)` for the tests.
+pub(crate) fn reset_to_menu(world: &mut World) {
+    // The server stops on its own thread: it may need some time to exit.
+    if let Some(guard) = world.remove_resource::<SoloGuard>() {
+        std::thread::spawn(move || drop(guard));
+    }
+    let clients: Vec<Entity> = world
+        .query_filtered::<Entity, With<lightyear::prelude::Client>>()
+        .iter(world)
+        .collect();
+    for client in clients {
+        let _ = world.despawn(client);
+    }
+    world.remove_resource::<crate::join::AcquiredPackages>();
+    world.insert_resource(crate::join::Acquisition::default());
+    world.insert_resource(crate::join::JoinState::default());
+    world.insert_resource(crate::rejoin::RejoinController::default());
+    world.insert_resource(ReplicaState::default());
+    world.insert_resource(crate::ingest::IngestHooks::default());
+    world.insert_resource(crate::ingest::IngestCounters::default());
+    world.insert_resource(crate::ingest::CommandResults::default());
+    world.insert_resource(crate::ingest::ReceiptWitnesses::default());
+    world.insert_resource(crate::visibility_ingest::StateTransactions::default());
+    world.insert_resource(crate::commands::PendingCommands::default());
+    world.insert_resource(crate::commands::CommandSequence::default());
+    world.insert_resource(crate::commands::CommandSendStatus::default());
+    world.insert_resource(crate::lobby::ClientLobby::default());
+    world.insert_resource(crate::present::Presented::default());
+    world.insert_resource(crate::ui_shared::Selection::default());
+    world.insert_resource(crate::ui_shared::SelectionRequests::default());
+    // What the last match left in the core and in the presentation: the core (selection, camera,
+    // placement), the camera pose that was latched from the last snapshot, the feeds, the alerts.
+    world.insert_resource(crate::core_adapter::CoreRuntime::default());
+    if let Some(mut camera) = world.get_resource_mut::<crate::camera::CameraConfiguration>() {
+        camera.initial_pose = None;
+        camera.options.authored = None;
+    }
+    {
+        use crate::debug_feed::{
+            AlertPingsFeed, AlertsFeed, GroupsFeed, MarkersShown, NoticesFeed, ResultsFeed,
+            RingsShown, SelectionFeed,
+        };
+        world.insert_resource(SelectionFeed::default());
+        world.insert_resource(GroupsFeed::default());
+        world.insert_resource(ResultsFeed::default());
+        world.insert_resource(NoticesFeed::default());
+        world.insert_resource(AlertsFeed::default());
+        world.insert_resource(AlertPingsFeed::default());
+        world.insert_resource(MarkersShown::default());
+        world.insert_resource(RingsShown::default());
+    }
+    world.insert_resource(crate::feedback::FrameFeedback::default());
+    world.insert_resource(crate::commands::OrderMarkerFeed::default());
+    world.insert_resource(crate::animation::VisualEvents::default());
+    world.insert_resource(crate::fx::CombatPresentation::default());
+    crate::feedback::reset_match_state(world);
+    world.insert_resource(crate::client_screens::ReloadStatus::default());
+    if let Some(mut menu) = world.get_resource_mut::<SoloMenu>() {
+        menu.state = MenuState::Choose;
+        menu.starting = None;
+    }
+    world.insert_resource(Phase::Menu);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,12 +570,134 @@ mod tests {
             .init_resource::<crate::core_adapter::CorePreferences>()
             .insert_resource(crate::volume_settings::VolumeSettings::default())
             .insert_resource(SoloMenu::new(dir))
+            .insert_resource(BackToMenuAvailable(true))
             .add_observer(on_menu_button)
             .add_systems(
                 Update,
                 (poll_start, rebuild_list).chain().before(UiPresentationSet),
+            )
+            .add_systems(
+                Update,
+                (sync_result_button, back_to_menu_on_request)
+                    .chain()
+                    .before(UiPresentationSet),
             );
         app
+    }
+
+    /// A stand-in for the solo server: a process that runs until it is stopped.
+    fn fake_server() -> SoloServer {
+        let child = std::process::Command::new("sleep")
+            .arg("60")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("start sleep");
+        SoloServer::from_child(child)
+    }
+
+    fn process_is_gone(pid: u32) -> bool {
+        !Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    fn state_with_result() -> ReplicaState {
+        use crate::{
+            content::ClientContent,
+            replica::{Replica, ReplicaContext},
+        };
+        let mut replica = Replica::new(20);
+        replica.set_context(ReplicaContext::new(ClientContent::default(), 0));
+        replica.apply_snapshot(
+            &turts_net_protocol::Snapshot {
+                tick: 5,
+                records: turts_net_protocol::SnapshotRecords {
+                    match_state: Some(turts_net_protocol::MatchState {
+                        outcomes: vec![Some(turts_net_protocol::SlotOutcome {
+                            outcome: turts_net_protocol::Outcome::Defeat,
+                            reason: turts_net_protocol::OutcomeReason::Surrendered,
+                            tick: 5,
+                        })],
+                        ..default()
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+            bevy::platform::time::Instant::now(),
+        );
+        ReplicaState {
+            replica: Some(replica),
+            ..default()
+        }
+    }
+
+    /// A join that fails shows "Back to menu" (not "Reload"). The press stops the local server
+    /// and shows the menu in the same app. Red when the screen still says "Reload" (the program
+    /// would start again), when the server process is left running, or when the phase stays.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_failure_screen_goes_back_to_the_menu_and_stops_the_local_server() {
+        let dir = games_folder("back_failed", &["holdfast"]);
+        let mut app = menu_app(dir, "/nonexistent/turts_server");
+        let server = fake_server();
+        let pid = server.pid();
+        app.insert_resource(SoloGuard(server));
+        *app.world_mut().resource_mut::<Phase>() = Phase::Failed("no open slot".into());
+        for _ in 0..4 {
+            app.update();
+        }
+        let content = texts(&mut app);
+        assert!(content.contains(&"Back to menu".to_owned()), "{content:?}");
+        assert!(!content.contains(&"Reload".to_owned()), "{content:?}");
+        let button = button_entity(&mut app, "shell.rejection.reload");
+        app.world_mut().trigger(Activate { entity: button });
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(*app.world().resource::<Phase>(), Phase::Menu);
+        assert!(app.world().get_resource::<SoloGuard>().is_none());
+        let content = texts(&mut app);
+        assert!(content.contains(&"TuRTS".to_owned()), "{content:?}");
+        assert!(!content.contains(&"Back to menu".to_owned()), "{content:?}");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while !process_is_gone(pid) {
+            assert!(std::time::Instant::now() < end, "the server runs 8 s later");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    /// The result screen has a "Back to menu" button only after the result of the own slot is
+    /// known. The press clears the match (the replica) and shows the menu. Red when the button is
+    /// missing, shows during the match, or leaves the replica of the last match.
+    #[test]
+    fn the_result_screen_has_a_back_to_menu_button_that_clears_the_match() {
+        let dir = games_folder("back_result", &["holdfast"]);
+        let mut app = menu_app(dir, "/nonexistent/turts_server");
+        *app.world_mut().resource_mut::<Phase>() = Phase::Joined { slot: 0 };
+        app.insert_resource(ReplicaState::default());
+        for _ in 0..3 {
+            app.update();
+        }
+        let has_button = |app: &mut App| {
+            let world = app.world_mut();
+            let mut query = world.query::<&AuthoredWidgetId>();
+            query
+                .iter(world)
+                .any(|id| id.0 == "shell.result.back_to_menu.button")
+        };
+        assert!(!has_button(&mut app), "no button before the result");
+        app.insert_resource(state_with_result());
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(has_button(&mut app), "the result is known");
+        let button = button_entity(&mut app, "shell.result.back_to_menu.button");
+        app.world_mut().trigger(Activate { entity: button });
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(*app.world().resource::<Phase>(), Phase::Menu);
+        assert!(app.world().resource::<ReplicaState>().replica.is_none());
+        assert!(!has_button(&mut app), "the button leaves with the match");
     }
 
     fn texts(app: &mut App) -> Vec<String> {
