@@ -1,0 +1,15 @@
+(
+    id: "power_line", name: "Power line", carries: "showcase_economy:power",
+    ports: [
+        (unit: "showcase_economy:hq", offset: (x: 0.0, y: 0.0)),
+        (unit: "showcase_economy:barracks", offset: (x: 0.0, y: 0.0)),
+        (unit: "showcase_economy:tower", offset: (x: 0.0, y: 0.0)),
+        (unit: "showcase_economy:generator", offset: (x: 0.0, y: 0.0)),
+    ],
+    depth: (default: 2, min: 1, max: 4), reach: 30.0, max_segment_length: 16.0,
+    exposure: Operate,
+    // G8: ports of one owner within 12 metres are one network. Nobody draws a line.
+    auto_join: Some(12.0),
+    appearance: (colour: "#f2c14e", exposed_colour: "#e0503c", junction: Diamond,
+        labels: (powered: "Powered", short: "Low power", unconnected: "No connection", exposed: "Exposed")),
+)

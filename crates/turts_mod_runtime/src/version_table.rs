@@ -314,6 +314,13 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     variant_0_2_24("StatField::Spent"),
     // API 0.2.25 (lane E economy): G3 a producer that does not start a job while short.
     variant_0_2_25("ShortEffect::BlockStart"),
+    // G8: ports of one owner inside a radius join one network with no route.
+    raw(
+        "utilities.auto_join",
+        "0.2.25",
+        RawGroup::Utilities,
+        &["auto_join"],
+    ),
     // G13: the upkeep of a unit. G15: a unit that needs a source in range.
     raw("upkeep", "0.2.25", RawGroup::Units, &["upkeep"]),
     raw("powered_by", "0.2.25", RawGroup::Units, &["powered_by"]),
@@ -1588,6 +1595,7 @@ pub(crate) mod support {
             RawGroup::Match => "match",
             RawGroup::VisualEffects => "visual_effects",
             RawGroup::Bots => "bots",
+            RawGroup::Utilities => "utilities",
         }
     }
 

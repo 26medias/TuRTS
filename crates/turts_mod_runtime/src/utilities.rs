@@ -151,6 +151,16 @@ fn resolve(
     if !value.reach.is_finite() || value.reach <= 0.0 {
         return Err(error(origin, file, "reach", "must be finite and > 0"));
     }
+    if let Some(radius) = value.auto_join
+        && (!radius.is_finite() || radius <= 0.0 || radius > MAX_UTILITY_SEGMENT_LENGTH)
+    {
+        return Err(error(
+            origin,
+            file,
+            "auto_join",
+            format!("must be finite, > 0 and <= {MAX_UTILITY_SEGMENT_LENGTH}"),
+        ));
+    }
     let carries = local_ref(origin, file, "carries", &value.carries)?;
     let Some(resource) = catalog.resources.get(&carries) else {
         return Err(error(
@@ -285,6 +295,7 @@ fn resolve(
         segment_cost,
         exposure: value.exposure,
         appearance: value.appearance,
+        auto_join: value.auto_join,
     })
 }
 

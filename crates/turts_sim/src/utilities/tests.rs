@@ -68,6 +68,8 @@ pub(super) struct Opts {
     pub(super) consume: u64,
     pub(super) with_enemy: bool,
     pub(super) size: u32,
+    /// G8: the join radius of the power line type.
+    pub(super) auto_join: Option<f32>,
 }
 
 impl Opts {
@@ -85,6 +87,7 @@ impl Opts {
             consume: 6,
             with_enemy: false,
             size: SIZE,
+            auto_join: None,
         }
     }
 }
@@ -203,6 +206,7 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
         },
     };
     let line = ResolvedUtility {
+        auto_join: opts.auto_join,
         id: cid("power_line"),
         name: "Power line".into(),
         carries: cid("power"),
@@ -224,6 +228,7 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
         appearance: appearance.clone(),
     };
     let pipe = ResolvedUtility {
+        auto_join: None,
         id: cid("pipe"),
         name: "Pipe".into(),
         carries: cid("flow"),
@@ -1890,4 +1895,66 @@ fn ut4_a_split_route_to_an_end_of_the_same_segment_is_a_duplicate_pair() {
     // A split joined to a different junction is a new connection.
     yard.ok_route(split(2, 7.0, 5.0), UtilityEndpoint::Node(1));
     assert_eq!(yard.credits(0), credits - 1);
+}
+
+/// G8 (API 0.2.25). Ports of one owner inside the join radius are one network with no route, in a
+/// chain; a port outside the radius is alone; a port of another owner never joins. Without
+/// `auto_join` every unit is alone (the control). Red when the join is missing: the first assert
+/// finds 4 networks for slot 0 where 2 are expected.
+#[test]
+fn g8_ports_inside_the_radius_join_with_no_route() {
+    let build = |auto_join: Option<f32>| {
+        let mut opts = Opts::new(UtilityExposure::Disconnect);
+        opts.auto_join = auto_join;
+        opts.size = 24;
+        opts.units = vec![
+            ("builder", 0, 8.0, 8.0),
+            ("builder", 1, 8.0, 15.0),
+            ("generator", 0, 2.0, 8.0),
+            ("workshop", 0, 6.0, 8.0),
+            ("workshop", 0, 10.0, 8.0),
+            ("workshop", 0, 16.0, 8.0),
+            // Another owner, close to the units of slot 0: it never joins them.
+            ("generator", 1, 6.0, 10.0),
+        ];
+        let mut yard = Yard::build(opts);
+        yard.ticks(3);
+        yard
+    };
+    let mut joined = build(Some(5.0));
+    let rows = normalized(&mut joined);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let chain = rows.iter().find(|row| row.0.len() == 3).expect("the chain");
+    assert_eq!(
+        (chain.1, chain.2, chain.3),
+        (10, 12, true),
+        "one generator, two workshops"
+    );
+    let alone = rows
+        .iter()
+        .find(|row| row.0.len() == 1)
+        .expect("the far workshop");
+    assert_eq!((alone.1, alone.2, alone.3), (0, 6, true));
+    // The control: no `auto_join`, four networks.
+    let mut plain = build(None);
+    assert_eq!(normalized(&mut plain).len(), 4);
+    // The same radius, the units in the other order: the same networks (no unit id decides).
+    let mut reversed = {
+        let mut opts = Opts::new(UtilityExposure::Disconnect);
+        opts.auto_join = Some(5.0);
+        opts.size = 24;
+        opts.units = vec![
+            ("generator", 1, 6.0, 10.0),
+            ("workshop", 0, 16.0, 8.0),
+            ("workshop", 0, 10.0, 8.0),
+            ("workshop", 0, 6.0, 8.0),
+            ("generator", 0, 2.0, 8.0),
+            ("builder", 1, 8.0, 15.0),
+            ("builder", 0, 8.0, 8.0),
+        ];
+        let mut yard = Yard::build(opts);
+        yard.ticks(3);
+        yard
+    };
+    assert_eq!(normalized(&mut reversed), rows);
 }

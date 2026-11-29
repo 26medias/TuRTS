@@ -3,11 +3,11 @@
     movement: None, inventory: None, gatherer: None,
     drop_off: Some((rules: [(item: "showcase_economy:ore", effect: Convert(balance: "showcase_economy:credits", per_item: 1))])),
     // G3: the producer does not start a job while its output would put the slot over its food.
-    provides: [(resource: "showcase_economy:food", amount: 4)],
+    provides: [(resource: "showcase_economy:food", amount: 4), (resource: "showcase_economy:power", amount: 6)],
     producer: Some((recipes: ["showcase_economy:train_worker"], queue_capacity: 5,
         spawn_offsets: [(x: 0.0, y: 4.0), (x: 4.0, y: 0.0), (x: 0.0, y: -4.0), (x: -4.0, y: 0.0)],
         when_short: [(resource: "showcase_economy:food", effect: BlockStart)])),
-    constructor: Some((buildings: ["showcase_economy:build_farm", "showcase_economy:build_armory", "showcase_economy:build_pylon", "showcase_economy:build_tower"], concurrent_sites: 2, queue_capacity: 4)),
+    constructor: Some((buildings: ["showcase_economy:build_farm", "showcase_economy:build_armory", "showcase_economy:build_pylon", "showcase_economy:build_tower", "showcase_economy:build_generator"], concurrent_sites: 2, queue_capacity: 4)),
     build_area: Some(20.0),
     health: Some((max: 800)),
     armour: Some((class: "showcase_economy:structure", flat: 0)),

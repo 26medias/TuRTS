@@ -21,4 +21,6 @@ Watch two bots (see section 9 of the guide): copy the package, change `start_whe
 | G13 upkeep | `units/fighter.ron` (`upkeep`: 1 credit each 5 s, `DisableWeapon`) | Each Fighter costs its owner 1 credit in each 5 seconds. The engine takes the sum for all Fighters in one payment. With no credits left, no Fighter fires until a later payment succeeds. |
 | G15 source in range | `units/tower.ron` (`powered_by`: a Pylon within 10, `DisableWeapon`) | Each side starts with a Tower and no Pylon: the Tower does not fire. Build a Pylon near it (`units/pylon.ron`) and it fires; destroy the Pylon and it stops on the next tick. |
 
+| G8 auto join | `utilities/power_line.ron` (`auto_join: Some(12.0)`), `units/hq.ron` (provides power 6), `units/barracks.ron` and `units/tower.ron` (use power 4 each) | Nobody draws a power line: the Headquarters, the Barracks and the Tower are within 12 metres, so they are one network. 6 power for 8 asked: the Barracks works at 1/4 until a Generator (`units/generator.ron`, power 6) is built near them. |
+
 The computer player (`bots/opponent.ron`) builds an Armory, a Pylon and Farms, then trains Fighters.

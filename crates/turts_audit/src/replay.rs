@@ -9464,10 +9464,23 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
         .catalog
         .as_ref()
         .ok_or("operating state has no catalog")?;
+    // API 0.2.18: a Network supply resource never enters the slot totals; the utility pass counts it.
+    let is_network = |resource: &ContentId| {
+        catalog.resource_kinds.iter().any(|(id, kind)| {
+            id == resource
+                && matches!(
+                    kind,
+                    ResourceKind::Supply {
+                        scope: turts_mod_api::SupplyScope::Network,
+                        ..
+                    }
+                )
+        })
+    };
     let mut supply = BTreeMap::<(u8, ContentId), (u64, u64)>::new();
     for slot in 0..state.claims.len() {
         for (resource, kind) in &catalog.resource_kinds {
-            if matches!(kind, ResourceKind::Supply { .. }) {
+            if matches!(kind, ResourceKind::Supply { .. }) && !is_network(resource) {
                 supply.insert((slot as u8, resource.clone()), (0, 0));
             }
         }
@@ -9501,6 +9514,9 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
             for row in source {
                 let id = ContentId::parse(&row.resource)
                     .map_err(|_| "operating supply reference is invalid")?;
+                if is_network(&id) {
+                    continue;
+                }
                 let entry = rows.entry(id).or_default();
                 if provided {
                     entry.0 = row.amount;

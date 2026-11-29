@@ -45,6 +45,8 @@ pub(crate) enum RawGroup {
     VisualEffects,
     /// The files of `exports.bots` (API 0.2.18 rows).
     Bots,
+    /// The files of `exports.utilities` (API 0.2.25 row `auto_join`).
+    Utilities,
 }
 
 impl RawGroup {
@@ -77,6 +79,7 @@ impl RawGroup {
             Self::Match => &exports.match_files,
             Self::VisualEffects => &exports.visual_effects,
             Self::Bots => &exports.bots,
+            Self::Utilities => &exports.utilities,
         };
         list.iter().map(String::as_str).collect()
     }

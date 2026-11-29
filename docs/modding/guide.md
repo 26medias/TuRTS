@@ -666,6 +666,19 @@ tick the engine does one pass over the units: it collects the sources and the un
 tick that a source is in range again (a new Pylon, or a Pylon that is built nearer). A destroyed source counts as gone on the next tick. A source
 does not need a source itself (no chains). A site is not a unit that works, and a site of a source does not count.
 
+**Ports that join by themselves: `auto_join`** (G8). A utility type (`utilities/*.ron`, API 0.2.18) can say how close two ports must be:
+
+    (id: "power_line", ..., exposure: Operate, auto_join: Some(12.0), ...)
+
+Ports of this utility type that one owner has, and whose port points (unit position plus the port offset) are at most 12 world units apart (inclusive), are one
+network with no route order and no segment. The join is transitive: a chain of ports, each within the radius of the next, is one network. A route
+still joins ports that are farther apart, and a route and the radius together give the union. Ports of two owners never join. The unit id
+decides nothing: the networks are found by position (a sweep over the port points sorted by x), so the same units in any creation order give the same
+networks. The packer needs a finite radius above 0 and at most 64 (the largest segment length). A computer player and a new player get power or
+fuel with no line drawing; the explicit routes of `mods/utility_yard` work as before. The cost is one sort and one sweep over the ports of each
+(slot, utility) pair that has `auto_join`, once a tick, after the utility pass that already visits every port; a utility type with no `auto_join` pays nothing.
+Shipped RTS games do this with a coverage radius (StarCraft II Pylon power field, Command and Conquer power plants that power the base): the field is the join rule here.
+
 ## orders/
 
 What it is for: what the player can tell a unit to do. `rules.ron` says what a right-click means.

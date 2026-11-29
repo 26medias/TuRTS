@@ -7,6 +7,7 @@
         damage_type: Some("showcase_economy:bullet"), ammo: None, targets: (slots: Enemy))),
     acquire: Some((range: 9.0, leash: 0.0)),
     placement: Some((gap: 1.5, node_clearance: 1.5, in_build_area: true, site_health: (numerator: 1, denominator: 4))),
+    consumes: [(resource: "showcase_economy:power", amount: 4)],
     health: Some((max: 400)),
     armour: Some((class: "showcase_economy:structure", flat: 0)),
     removal: Some((by_command: true, contents: Destroy)),

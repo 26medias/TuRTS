@@ -160,10 +160,11 @@ fn capture_live_ports(
     let Some(types) = world.get_resource::<crate::registry::UnitTypes>() else {
         return live;
     };
-    // Unit type -> (utility, Network resource, provided, consumed) of its ports.
-    let mut port_types: BTreeMap<String, Vec<(&ContentId, u64, u64)>> = BTreeMap::new();
+    // Unit type -> (utility, provided, consumed, port offset) of its ports.
+    type PortRow<'a> = (&'a ContentId, u64, u64, (f32, f32));
+    let mut port_types: BTreeMap<String, Vec<PortRow<'_>>> = BTreeMap::new();
     for utility in catalog.utilities.values() {
-        for unit in utility.ports.keys() {
+        for (unit, offset) in &utility.ports {
             let amount = |rows: &[turts_mod_api::SupplyAmount]| {
                 rows.iter()
                     .filter(|row| {
@@ -176,10 +177,12 @@ fn capture_live_ports(
                 .units
                 .get(unit)
                 .map_or((0, 0), |def| (amount(&def.provides), amount(&def.consumes)));
-            port_types
-                .entry(unit.to_string())
-                .or_default()
-                .push((&utility.id, provided, consumed));
+            port_types.entry(unit.to_string()).or_default().push((
+                &utility.id,
+                provided,
+                consumed,
+                (offset.x, offset.y),
+            ));
         }
     }
     let sites = world.get_resource::<crate::economy::construction::ConstructionState>();
@@ -192,6 +195,9 @@ fn capture_live_ports(
         ) else {
             continue;
         };
+        let position = entity
+            .get::<crate::Position>()
+            .map_or((0.0, 0.0), |position| (position.0.x, position.0.y));
         let Some(ports) = types
             .get(kind.0)
             .and_then(|entry| port_types.get(&entry.content_id))
@@ -207,11 +213,12 @@ fn capture_live_ports(
             id.0,
             ports
                 .iter()
-                .map(|(utility, provided, consumed)| network::PortUnit {
+                .map(|(utility, provided, consumed, offset)| network::PortUnit {
                     slot: owner.0.0,
                     utility: (*utility).clone(),
                     provided: *provided,
                     consumed: *consumed,
+                    at: (position.0 + offset.0, position.1 + offset.1),
                 })
                 .collect(),
         );
@@ -258,12 +265,17 @@ pub(crate) fn run_pass(world: &mut World) {
                     tick,
                 },
             );
-            network::run_networks(state, &live, &|utility| {
-                catalog
-                    .utilities
-                    .get(utility)
-                    .map(|def| def.carries.clone())
-            });
+            network::run_networks(
+                state,
+                &live,
+                &|utility| {
+                    catalog
+                        .utilities
+                        .get(utility)
+                        .map(|def| def.carries.clone())
+                },
+                &|utility| catalog.utilities.get(utility).and_then(|def| def.auto_join),
+            );
         },
     );
 }
