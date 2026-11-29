@@ -356,9 +356,21 @@ fn t1x_script_copy_with_a_turts_sim_edge_is_red() {
 #[test]
 fn t1x_script_copy_with_smartstring_is_red_for_the_licence() {
     let root = repo_root();
+    // A local stand-in with the name, the version and the licence of the real crate. The real
+    // crate is not in the lockfile, so a build with no network (CI) cannot fetch it.
+    let stub = std::env::temp_dir().join(format!("turts-smartstring-stub-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stub);
+    std::fs::create_dir_all(stub.join("src")).unwrap();
+    std::fs::write(
+        stub.join("Cargo.toml"),
+        "[package]\nname = \"smartstring\"\nversion = \"1.0.1\"\nedition = \"2021\"\nlicense = \"MPL-2.0+\"\n",
+    )
+    .unwrap();
+    std::fs::write(stub.join("src/lib.rs"), "").unwrap();
     let dependencies = format!(
-        "rune = {{ version = \"=0.14.2\", default-features = false, features = [\"std\"] }}\nturts_mod_api = {{ path = \"{}\" }}\nsmartstring = \"=1.0.1\"\n",
+        "rune = {{ version = \"=0.14.2\", default-features = false, features = [\"std\"] }}\nturts_mod_api = {{ path = \"{}\" }}\nsmartstring = {{ path = \"{}\" }}\n",
         root.join("crates/turts_mod_api").display(),
+        stub.display(),
     );
     let outputs = planted_copy(
         "turts_script",
@@ -366,10 +378,12 @@ fn t1x_script_copy_with_smartstring_is_red_for_the_licence() {
         &["--rule", "no-mpl"],
         &[host_triple().as_str()],
     );
-    assert_red(
-        &outputs[0],
-        "forbidden license: turts_script -> smartstring v1.0.1 MPL-2.0+\n",
+    let expected = format!(
+        "forbidden license: turts_script -> smartstring v1.0.1 ({}) MPL-2.0+\n",
+        stub.display()
     );
+    let _ = std::fs::remove_dir_all(&stub);
+    assert_red(&outputs[0], &expected);
 }
 
 #[test]
