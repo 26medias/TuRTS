@@ -303,6 +303,15 @@ pub fn slot_defeated(world: &World, slot: u8) -> bool {
 /// match is over, the slot is not a participant, or the slot has a result already. The victory rule
 /// of the tick (`run_outcome_check`) then decides the match as for any other defeat.
 pub fn forfeit(world: &mut World, slot: u8, reason: OutcomeReason) -> bool {
+    write_forfeit(world, slot, reason, true)
+}
+
+/// The forfeit of a `Surrender` order. The command is the audit record of the change.
+pub(crate) fn forfeit_by_command(world: &mut World, slot: u8, reason: OutcomeReason) -> bool {
+    write_forfeit(world, slot, reason, false)
+}
+
+fn write_forfeit(world: &mut World, slot: u8, reason: OutcomeReason, own_record: bool) -> bool {
     let Some(rules) = world.get_resource::<MatchRules>() else {
         return false;
     };
@@ -310,23 +319,26 @@ pub fn forfeit(world: &mut World, slot: u8, reason: OutcomeReason) -> bool {
         return false;
     }
     let tick = world.resource::<Tick>().0;
-    let Some(mut outcomes) = world.get_resource_mut::<MatchOutcomes>() else {
+    let Some(outcomes) = world.get_resource::<MatchOutcomes>() else {
         return false;
     };
-    if outcomes.end_tick.is_some() {
+    if outcomes.end_tick.is_some() || outcomes.slots.get(usize::from(slot)) != Some(&None) {
         return false;
     }
-    let Some(entry) = outcomes.slots.get_mut(usize::from(slot)) else {
-        return false;
+    let write = |world: &mut World| {
+        world.resource_mut::<MatchOutcomes>().slots[usize::from(slot)] = Some(SlotOutcome {
+            outcome: Outcome::Defeat,
+            reason,
+            tick,
+        });
     };
-    if entry.is_some() {
-        return false;
+    // A forfeit of the host is one audited operation (the phase `Outcome`). The forfeit of a
+    // surrender is inside its command, and the audit checks it with the rule of the order.
+    if own_record {
+        crate::economy::transaction::capture_outcome_operation(world, write);
+    } else {
+        write(world);
     }
-    *entry = Some(SlotOutcome {
-        outcome: Outcome::Defeat,
-        reason,
-        tick,
-    });
     true
 }
 
@@ -384,5 +396,10 @@ pub(crate) fn run_outcome_check(world: &mut World) {
     if alive.len() <= 1 {
         outcomes.end_tick = Some(tick);
     }
-    world.insert_resource(outcomes);
+    // The write is one audited operation, and only when the table changes.
+    if world.get_resource::<MatchOutcomes>() != Some(&outcomes) {
+        crate::economy::transaction::capture_outcome_operation(world, |world| {
+            world.insert_resource(outcomes);
+        });
+    }
 }

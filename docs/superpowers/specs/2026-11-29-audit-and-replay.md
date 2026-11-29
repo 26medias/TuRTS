@@ -1,0 +1,89 @@
+# Audit gaps, the match record and the replay, the bot seed
+
+Date: 2026-11-29. Track: Foundation (audit, replay, determinism). Status: built on branch `lane/audit`; the
+CEO has not seen it. Spec invariant 15: "a replay of a command log reproduces the match on the same build".
+
+## 1. What logs exist and what each one holds (traced, not assumed)
+
+| Log | Option | Holds | Cannot replay because |
+| --- | --- | --- | --- |
+| Economy log | `--economy-log` | Full audited state before and after each command, operation and tick; the admissions of players and bots (`Actor` records, only when a bot host is installed); slot claims. About 0.85 MB for each tick of a Holdfast match. | Huge. A match of two humans has no `Actor` records, so it holds no human command with its tick in a form that the replay can use. The test replay (`bots/replay.rs`, `cfg(test)`) needs it. |
+| Script log | `--script-log` | The operations that each script call queued, by tick. | Only the script. |
+| Tick log | `--tick-log` | Position of each unit at each tick. | An output, not an input. |
+| Order log | `--order-log` | State changes of unit orders. | An output. |
+
+No log holds, for every kind of match, all the inputs of the match in a small file. That is the gap of item 3.
+
+## 2. Industry practice (one line each)
+
+- StarCraft 2, Age of Empires 2, Warcraft 3: a replay file is the command stream with its ticks plus the match setup; the game runs
+  again and reads the commands. A check sum of the state finds a desynchronisation. We do the same: the engine runs again from the commands.
+- Factorio and Quake keep a demo or a replay of the inputs; the state is derived. Same method.
+
+## 3. The match record (`--record`) and the replay (`--replay`)
+
+Choice: one small JSON-lines file written at the one place where every input of the simulation arrives, and a replay that puts the same
+inputs in the same places of the tick. Not chosen: reuse of the economy log (too large; needs a bot host); a log of wire envelopes
+(the replay would need the server catalog and the admission rules; the sim input is already the converted command).
+
+The inputs of the simulation, found in the code:
+
+| Input | Where it enters | Recorded as |
+| --- | --- | --- |
+| Commands of players, bots, `--command-script` | `CommandQueue`, drained by `drain_commands` (`SimSet::Commands`) | `inputs.commands`, read before `drain_commands` |
+| Operations of the script | `GameOpQueue`, applied by `run_game_ops` (`SimSet::GameOps`) | `inputs.game_ops`, read after `ScriptStep` and before `GameOps` |
+| Slot claims (Hello, lobby, bots at install) | `Slots` | `header.owners` for tick 1, then `inputs.claims` from the change of the owner table |
+| Forfeit of the host (`disconnect.rs`) | `outcome::forfeit` | `inputs.forfeits`, noted by `matchrecord::note_forfeit` |
+| Orders of the engine (start, spawn, rally) | inside the sim | not recorded: derived from package and state |
+| Match id, teams, work receipts of the bot host | resources at boot | `header` |
+
+`check` lines hold the SHA-256 of the JSON of `turts_sim::audit_state`, the end tick and the outcome of each slot. A check is written
+every 20 ticks, at the end tick, and at the tick of `--run-ticks`. The replay compares each one and stops at the first difference.
+The state hash is the same across two processes (proof: the record and the replay are two processes).
+
+Limits (open):
+
+- A package with terrain needs the same `terrain_seed_file` for the record and for the replay.
+- A watched command (the bots watch theirs) keeps `watched` in the record because the origin of a construction site is in the state.
+- A claim that the host made in the middle of a tick (not between two ticks) would replay one stage later. The check finds it (exit 1).
+- The forfeit of the host and an operation of the script have no fixed order inside one tick in the live server
+  (`watch_connections` and `run_game_ops` have no edge). The replay puts the forfeit first. A match with both in one tick may differ.
+- The replay compares the state, so it finds a nondeterministic engine as well: it is the test of invariant 15 on one build.
+
+## 4. Engine orders in the audit
+
+The follow order of a rally on a resource node, the spawn order and the start order are orders that the engine gives. They now take the path
+of a player command (`orders::start::engine_order`, which calls `apply_command` with the audit origin `CommandOrigin::Engine`, slot of the owner,
+sequence 0). `CommandAudit::origin` is the one mechanism that the script work added (`Player`, `Script`); `Engine` is the third value. The audit
+skips the actor witness of a non-player command (replay.rs, the witness index), so a command of the engine never takes the place of a player
+command with the same slot and sequence. The follow orders of a unit that leaves its producer wait until the end of the production step
+(`PendingFollows`, `run_pending_follows`) because the audit checks a command in the state between two operations, not inside the operation that
+made the unit. The walk to a ground rally point is unchanged (a movement transition that the audit already allows).
+
+The audit rules that these orders needed: a `SetRally` order with a node target (policy and operation rules), and `order_policy_audit` (one
+function, in `turts_sim`, for the catalog definition that each order command carries; the server and the engine both call it).
+
+## 5. Surrender and forfeit in the audit
+
+- Surrender: a command with no unit and no target. Rules in `turts_audit/src/outcome.rs`: the result has no unit result; an accepted surrender needs
+  no unit, a running match and a slot with no result, and changes only that slot (Defeat, `Surrendered`, this tick); a refused surrender changes nothing.
+  The command-level refusals `MatchOver` and `SlotDefeated` are checked against the state before.
+- Forfeit of the host and the victory rule: one operation of the new phase `AuditPhase::Outcome` (`capture_outcome_operation`). Rule: only the outcome
+  table changes, a result is never changed or removed, a new result and the end tick carry the tick of the operation, a finished match does not change.
+  Before this change the end of every match failed the audit with "movement transition changed nonmovement state: end_tick, slots/N" (run, 2026-11-29).
+  The audit does not recompute the victory predicate. The replay of the match does (hash).
+
+## 6. Bot seed
+
+Before: `ControllerInit::seed` was derived for each controller and never read (`turts_bot/src/registry.rs`). After: `BotDef::variation` (optional, default none,
+not serialised when default, so the profile hash and every recorded match stay equal) with `start_delay_ms`, `squad_size_percent`, `choose_ties`. The draw is
+`derive_seed(controller seed, profile, slot, instance key, purpose)` modulo a bound: a pure function, no random state, no global source. A seed gives one match.
+API 0.2.21 (new field). `--computer-slot` takes the seed from `match_seed` or the operating system (it was 0).
+The shipped `mods/holdfast` does not declare a `variation` yet. Declaring it needs `engine_api: "^0.2.21"` in its manifest, and two tests of other
+lanes use the manifest text of holdfast as the thing to replace (`turts_pack/tests/producer_weapon.rs`: `engine_api: "^0.2.19"`). It is a game call (the Game Director):
+the computer of the player then differs in each match.
+
+## 7. Version rows
+
+`visibility.start_locations` and `knowledge.squads.search_starts` (commit e3728f06, 2026-11-29 01:08) were added after the release of 0.2.18 (2026-11-16) and before the
+bump to 0.2.19 (ebf2188f, 02:07). Their first API is 0.2.19. The two rows say 0.2.19 now. The row `variation` says 0.2.21.

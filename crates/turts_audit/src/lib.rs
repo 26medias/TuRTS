@@ -1,4 +1,5 @@
 mod format;
+mod outcome;
 mod paid;
 mod replay;
 mod script;

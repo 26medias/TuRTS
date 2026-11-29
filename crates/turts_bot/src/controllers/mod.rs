@@ -4,7 +4,7 @@ use crate::*;
 use std::sync::Arc;
 use turts_mod_api::{
     BotControllerDef, BotDef, BotGoalAction, BotRecipeBinding, BotRecipeKind, BotValue, ContentId,
-    SlotRelation, WorldPos,
+    MAX_VARIATION_DELAY_MS, MAX_VARIATION_PERCENT, SlotRelation, WorldPos,
 };
 
 #[derive(Clone, Copy)]
@@ -44,6 +44,7 @@ impl ControllerFactory for StockFactory {
         self.validate(init.profile, init.instance)?;
         Ok(Box::new(StockController {
             key: init.instance.key.clone(),
+            seed: init.seed,
             policy: self.0,
             scans: Vec::new(),
             basis: None,
@@ -65,12 +66,56 @@ struct Scan {
 }
 struct StockController {
     key: String,
+    /// The seed of this instance (`derive_seed`). It is read only when the profile asks for a
+    /// variation (`BotDef::variation`).
+    seed: u64,
     policy: Policy,
     scans: Vec<Scan>,
     basis: Option<BasisId>,
     placement_steps: std::collections::BTreeMap<(u32, String), usize>,
 }
 impl StockController {
+    /// A seeded number below `bound` for one purpose: the same seed and purpose always give the
+    /// same number. It is 0 when `bound` is 1 or less.
+    fn draw(&self, frame: &BotFrame<'_>, purpose: &str, bound: u64) -> u64 {
+        if bound <= 1 {
+            return 0;
+        }
+        crate::derive_seed(
+            self.seed,
+            &frame.actor.profile,
+            frame.actor.slot,
+            &self.key,
+            Some(purpose),
+        ) % bound
+    }
+
+    /// The ticks that this controller waits before its first proposal (`variation.start_delay_ms`).
+    fn start_delay_ticks(&self, frame: &BotFrame<'_>) -> u64 {
+        let longest = u64::from(
+            frame
+                .profile
+                .variation
+                .start_delay_ms
+                .min(MAX_VARIATION_DELAY_MS),
+        ) * u64::from(frame.tick_hz)
+            / 1000;
+        self.draw(frame, "start", longest + 1)
+    }
+
+    /// The first of `count` equal choices, or one that the seed picks (`variation.choose_ties`).
+    /// `None` when the profile does not ask for it: the caller refuses to choose.
+    fn tie_pick(&self, frame: &BotFrame<'_>, purpose: &str, count: usize) -> Option<usize> {
+        if count <= 1 {
+            return Some(0);
+        }
+        frame
+            .profile
+            .variation
+            .choose_ties
+            .then(|| self.draw(frame, purpose, count as u64) as usize)
+    }
+
     /// Never select a prefix. Incomplete pages retain their exact immutable-basis cursor.
     fn collect(&mut self, query: Query, queries: &mut dyn BotQueries) -> Option<QueryData> {
         let index = self
@@ -382,13 +427,19 @@ impl StockController {
                         distance(actor.position, a.position)
                             .total_cmp(&distance(actor.position, b.position))
                     });
-                    let Some(node) = nodes.first() else { continue };
-                    if nodes.get(1).is_some_and(|n| {
-                        distance(actor.position, n.position)
-                            == distance(actor.position, node.position)
-                    }) {
+                    let Some(first) = nodes.first() else { continue };
+                    let tied = nodes
+                        .iter()
+                        .take_while(|n| {
+                            distance(actor.position, n.position)
+                                == distance(actor.position, first.position)
+                        })
+                        .count();
+                    let Some(pick) = self.tie_pick(frame, &format!("node/{}/{i}", goal.key), tied)
+                    else {
                         continue;
-                    }
+                    };
+                    let node = nodes[pick];
                     if let Some(order) = self.order(frame, order, BotTarget::Node(node.node)) {
                         let _ = out.propose(Proposal {
                             source_basis: self.basis.unwrap_or(frame.basis),
@@ -426,6 +477,9 @@ impl BotController for StockController {
             return;
         }
         self.basis = Some(basis);
+        if frame.active_ticks < self.start_delay_ticks(frame) {
+            return;
+        }
         match self.policy {
             Policy::Opening => {
                 for (rank, goal) in frame.profile.knowledge.opening.clone().iter().enumerate() {

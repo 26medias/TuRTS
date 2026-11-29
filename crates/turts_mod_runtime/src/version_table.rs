@@ -270,6 +270,8 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     raw_0_2_19("music", RawGroup::Interface, &["music"]),
     raw_0_2_19("ui_sounds", RawGroup::Interface, &["ui_sounds"]),
     raw_0_2_19("assets.music", RawGroup::Assets, &["music"]),
+    // API 0.2.23: the seeded variation of a computer player.
+    raw("variation", "0.2.23", RawGroup::Bots, &["variation"]),
     // COMBO row of 0.2.20: a unit with `producer` and `weapon`.
     variant_0_2_20("weapon beside producer"),
     VersionTableRow {
@@ -294,15 +296,16 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Manifest,
         &["exports", "utilities"],
     ),
+    // API 0.2.19 (the commit of these two fields is after the release of 0.2.18).
     raw(
         "visibility.start_locations",
-        "0.2.18",
+        "0.2.19",
         RawGroup::Maps,
         &["visibility", "start_locations"],
     ),
     raw(
         "knowledge.squads.search_starts",
-        "0.2.18",
+        "0.2.19",
         RawGroup::Bots,
         &["knowledge", "squads", "search_starts"],
     ),
@@ -1359,11 +1362,13 @@ mod tests {
         }
     }
 
-    /// Red when a row is missing: the package that writes a start location or a squad search with an
-    /// older `engine_api` range would load, and an engine of an older API would refuse it with an
-    /// unknown-field error and no hint.
+    /// Red when a row is missing or names a release that did not have the field: the package that
+    /// writes a start location or a squad search with an older `engine_api` range would load, and
+    /// an engine of an older API would refuse it with an unknown-field error and no hint. The two
+    /// fields were added after the release of 0.2.18 (commit e3728f06), so the first API that has
+    /// them is 0.2.19; a package that wrote `^0.2.18` for them was wrong.
     #[test]
-    fn start_location_and_squad_search_fields_require_api_0_2_18() {
+    fn start_location_and_squad_search_fields_require_api_0_2_19() {
         use super::support::raw_for;
         let rows = VERSION_TABLE
             .iter()
@@ -1377,17 +1382,41 @@ mod tests {
         assert_eq!(rows.len(), 2);
         for row in rows {
             let single = std::slice::from_ref(row);
-            let (manifest, raw) = raw_for(row, "^0.2.17", true);
-            let error = check_version_table(&manifest, None, &raw, single).unwrap_err();
-            assert!(
-                error.to_string().contains("needs engine api 0.2.18"),
-                "{error}"
-            );
-            let (manifest, raw) = raw_for(row, "^0.2.18", true);
+            for older in ["^0.2.17", "^0.2.18"] {
+                let (manifest, raw) = raw_for(row, older, true);
+                let error = check_version_table(&manifest, None, &raw, single).unwrap_err();
+                assert!(
+                    error.to_string().contains("needs engine api 0.2.19"),
+                    "{older}: {error}"
+                );
+            }
+            let (manifest, raw) = raw_for(row, "^0.2.19", true);
             check_version_table(&manifest, None, &raw, single).unwrap();
-            let (manifest, raw) = raw_for(row, "^0.2.17", false);
+            let (manifest, raw) = raw_for(row, "^0.2.18", false);
             check_version_table(&manifest, None, &raw, single).unwrap();
         }
+    }
+
+    /// Red when the row of `variation` is missing: a package with a seeded computer player would
+    /// load under an API that does not have the field.
+    #[test]
+    fn the_variation_field_requires_api_0_2_23() {
+        use super::support::raw_for;
+        let row = VERSION_TABLE
+            .iter()
+            .find(|row| row.name == "variation")
+            .expect("a row for the field variation");
+        let single = std::slice::from_ref(row);
+        let (manifest, raw) = raw_for(row, "^0.2.22", true);
+        let error = check_version_table(&manifest, None, &raw, single).unwrap_err();
+        assert!(
+            error.to_string().contains("needs engine api 0.2.23"),
+            "{error}"
+        );
+        let (manifest, raw) = raw_for(row, "^0.2.23", true);
+        check_version_table(&manifest, None, &raw, single).unwrap();
+        let (manifest, raw) = raw_for(row, "^0.2.22", false);
+        check_version_table(&manifest, None, &raw, single).unwrap();
     }
 
     #[test]

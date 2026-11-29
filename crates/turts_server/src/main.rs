@@ -15,6 +15,7 @@ mod economylog;
 mod export;
 mod http;
 mod lobby;
+mod matchrecord;
 mod net;
 mod orderlog;
 mod orders;
@@ -138,6 +139,11 @@ fn run() -> Result<(), String> {
     }
     let cli = config::parse_cli(&args)?;
     let cfg = config::read_config(&cli.config)?;
+    // `--replay` runs a recorded match again with no network, no bot and no script.
+    if let Some(record) = cli.replay.as_deref() {
+        println!("{}", matchrecord::run_replay_command(&cfg, record)?);
+        return Ok(());
+    }
     let bytes = std::fs::read(&cfg.game_package)
         .map_err(|error| format!("cannot read `{}`: {error}", cfg.game_package))?;
     let ws_addr: SocketAddr = cfg
@@ -248,6 +254,9 @@ fn run() -> Result<(), String> {
         parent_watch::install(&mut app);
     }
     initialize_completed_world(app.world_mut());
+    if let Some(path) = cli.record.as_deref() {
+        matchrecord::install(&mut app, path, &bytes, cli.run_ticks)?;
+    }
     if let Some(path) = cli.economy_log.as_ref() {
         app.world_mut().resource_mut::<AuditTrail>().enable();
         let initial = audit_state(app.world_mut());
@@ -296,6 +305,13 @@ fn run() -> Result<(), String> {
         .and_then(|sink| sink.error.as_ref())
     {
         return Err(format!("economy log evidence failed: {error}"));
+    }
+    if let Some(error) = app
+        .world()
+        .get_resource::<matchrecord::MatchRecorder>()
+        .and_then(|recorder| recorder.error.as_ref())
+    {
+        return Err(format!("match record failed: {error}"));
     }
     if let Some(error) = app
         .world()

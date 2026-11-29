@@ -23,10 +23,17 @@ pub(crate) fn configuration(
         let Some(profile) = exported.first() else {
             return Err("--computer-slot has no exported public bot profile".into());
         };
+        // A profile with a `variation` plays a different match for each seed, so the seed of the
+        // computer comes from the match seed of server.ron, or from the operating system. A profile
+        // with no variation ignores the seed.
+        let seed = match config.match_seed {
+            Some(seed) => seed,
+            None => getrandom::u64().map_err(|e| format!("cannot obtain a computer seed: {e}"))?,
+        };
         return Ok(vec![BotConfig {
             slot,
             profile: profile.to_string(),
-            seed: 0,
+            seed,
         }]);
     }
     let mut selected = config.bots.clone();

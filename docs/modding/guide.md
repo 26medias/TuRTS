@@ -188,7 +188,31 @@ to walk to the nearest enemy start location that this slot has not explored. The
 unit. A location is explored when the sight of the slot has covered its cell once. Then the squad takes the next
 nearest one. When it sees an enemy it attacks, as before. Two locations at one distance are ranked by their
 coordinates, never by slot number. A map with no fog needs neither field: every unit is seen already.
-Both fields need `engine_api` `^0.2.18`.
+Both fields need `engine_api` `^0.2.19`.
+
+### A computer that plays a little differently each match (API 0.2.23)
+
+Without a `variation`, a computer plays the same match every time: the same data and any seed give the same end tick.
+Shipped computer players vary (StarCraft, Age of Empires 2, Warcraft 3): they change the time of a build step and the size of
+the army that attacks, and they pick among equal targets by chance. Write the same in the profile, in `bots/opponent.ron`:
+
+    variation: (start_delay_ms: 6000, squad_size_percent: 20, choose_ties: true),
+
+- `start_delay_ms`: each stock controller waits a time between 0 and this many milliseconds before its first proposal. The
+  time is counted while the bot is active. The most is 120000 (two minutes).
+- `squad_size_percent`: the `min_units` of each squad rule changes by up to this many percent, up or down, and stays at 1 or
+  more. A larger army attacks later, a smaller one earlier. The most is 50.
+- `choose_ties`: when two targets of a squad, or two nodes of a gather goal, have an equal rank, the seed chooses. Without it the
+  controller chooses nothing for that step (a unit identifier never decides).
+
+All three fields are optional and the default is no variation. `variation` is optional and needs `engine_api` `^0.2.23`. The
+packer refuses a value over the limit (`variation.start_delay_ms: must be at most 120000 (two minutes)`). A seeded draw decides each
+difference, so one seed is one match: the same seed gives the same match two times, on the same build. The seed is the third value of
+`--bot SLOT,PROFILE,SEED`. With `--computer-slot` the seed is `match_seed` of `server.ron`, or a random one from the operating system.
+On a scratch copy of `mods/holdfast` with this `variation` (and `engine_api: "^0.2.23"`), the Holdfast bot against itself ended on six different
+ticks for the seeds 1 to 6 (21680, 16101, 16267, 14249, 24283, 23291), and the same seeds gave the same ticks again. With no
+`variation` every seed gave 16096. The shipped `mods/holdfast` has no `variation` yet.
+To balance a game, run many seeds (see "Run many matches fast").
 
 ## 7. Pack it
 
@@ -296,7 +320,7 @@ servers at one time need two different port pairs in two `server.ron` files):
     done
 
 Each run gave `{"end":4664,"outcomes":["Victory","Defeat"]}`: the outpost bot gave the same match for these three
-seeds.
+seeds, because its profile has no `variation`. A profile with a `variation` (section 6) gives a different match for each seed.
 
 To test one bot against a side that does nothing, add a second profile with no goals, list it in `exports.bots`,
 and start it with `--bot 0,mygame:idle,1`. Its one controller finds no squad rule, so it proposes no order:
@@ -306,7 +330,40 @@ and start it with `--bot 0,mygame:idle,1`. Its one controller finds no squad rul
                     quota: (queries: 1, candidates: 8, rows: 8, proposals: 1))],
      knowledge: ())
 
-On `mods/holdfast` (a map with fog) the Holdfast bot against this side ended at tick 9,219 with Victory for the Holdfast bot and Defeat for the idle side (4.9 seconds of wall time, `--max-speed`). Each `--stats` file also makes a private file `<stats path>.sessions.jsonl` next to it.
+On `mods/holdfast` (a map with fog) the Holdfast bot against this side ended at tick 9,219 with Victory for the Holdfast bot and Defeat for the idle side (4.9 seconds of wall time, `--max-speed`). Each `--stats` file also makes a private file `<stats path>.sessions.jsonl` next to it. Do not use `--economy-log`
+here: it is about 1 GB for 86 seconds of a match.
+
+### Record a match and replay it
+
+`--record PATH` writes the match record: the inputs of the match and a state hash for each second. `--replay PATH` runs the match
+again from the record, with no client, no bot and no script, and compares. Use the same build, the same package and the same
+`server.ron` for both. Example with the Holdfast bot against itself (both profiles have `start_when: MatchRunning` in the scratch copy):
+
+    turts_server "$S/server.ron" --bot 0,holdfast:opponent,1 --bot 1,holdfast:opponent,2 \
+        --max-speed --exit-at-match-end --record "$S/match.rec"
+    turts_server "$S/server.ron" --replay "$S/match.rec"
+
+The match ended on tick 16096 (13 minutes of play) in 4.6 seconds. The record had 277 KB (the economy log of such a match is gigabytes). The
+replay took 3.8 seconds, printed `replay equals the record: 16096 ticks, 805 checks, end tick 16096, state hash sha256:...` and exited
+with 0. Change one command in the record (a target point, or remove a `Produce` command) and the replay exits with 1 and says where:
+`the replay differs at tick 7240: state hash ..., the record says ...`. The tick is the first check after the change: a check is every 20
+ticks (one second), at the end tick of the match, and at the tick of `--run-ticks`.
+
+What the record holds: a header (hash of the package, tick rate, match id, teams, the owner of each slot), one line for each tick with
+an input (slot claims, forfeits of the host, the operations of the script, the commands of players and bots) and the checks. A check holds
+the SHA-256 of the full audited state, the end tick and the outcome of each slot. Orders that the engine gives (start orders, spawn
+orders, the order of a rally on a resource node) are not in the record: the replay derives them from the package and the state. The record
+holds the commands of every player: it is private test evidence. A package with terrain needs the same `terrain_seed_file` in both runs.
+The replay refuses a record of another package (hash) or another tick rate.
+
+### Check a match with the audit
+
+`--economy-log PATH` writes the audit log (about 0.85 MB for each tick of a Holdfast match). The audit (`turts_audit`) validates it:
+`cargo run -p turts_audit --example audit_log -- PATH` prints `AUDIT OK` or the first rule that failed. The audit accepts the orders that the
+engine gives (a command with the origin `Engine`: start orders, spawn orders, the follow order of a rally on a resource node), a
+`Surrender` order, a forfeit of the host (a human who did not come back), and the end of the match (an operation of the phase `Outcome`). It
+checks that an outcome change is recorded, that a result is never changed or removed, and that the end tick is the tick of the change. It does
+not decide whether the victory rule holds: the replay does that.
 
 **A scripted match.** A package with a script runs it in this mode, with the same ticks. Pace and seed do not change the result: the same package, the same seed
 (`match_seed` in `server.ron`, or the one that the stats file reports) and the same orders end on the same tick with the same outcomes, with the
@@ -911,7 +968,9 @@ The likely mistake and the real message:
 What it is for: the computer opponent. The package exports a profile. The host runs it for a slot that you choose
 (`--computer-slot 1`, or `--bot 1,mygame:opponent,42`).
 
-Fields: `id`, `name`, `decision_ms`, `start_when` (`HumanPresent` or `MatchRunning`), `controllers`, `knowledge`.
+Fields: `id`, `name`, `decision_ms`, `start_when` (`HumanPresent` or `MatchRunning`), `controllers`, `knowledge`, and
+the optional `variation` (API 0.2.23: `start_delay_ms`, `squad_size_percent`, `choose_ties`; see section 6, "A computer that plays a little
+differently each match").
 `knowledge` has `roles` (a name for a set of units, with optional `requires` capabilities), `orders`, `recipes`, `opening`,
 `recovery`, `production`, `squads`. A squad rule has `key`, `role`, `min_units`, `anchor_role`, `attack_order`, `move_order`,
 `defend_radius`, `assemble_radius`, `priority`, optional `target_roles` and optional `search_starts` (see section 6, "The computer

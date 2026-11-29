@@ -157,6 +157,15 @@ fn live_archive_edited(
     profile: &str,
     edit: impl FnOnce(&mut turts_mod_api::BotDef),
 ) -> App {
+    live_archive_seeded(archive, profile, 42, edit)
+}
+/// Like `live_archive_edited`, with the seed of the bot.
+fn live_archive_seeded(
+    archive: &PackageArchive,
+    profile: &str,
+    seed: u64,
+    edit: impl FnOnce(&mut turts_mod_api::BotDef),
+) -> App {
     let mut app = turts_sim::headless_app(20);
     turts_pack::load_package(app.world_mut(), archive).unwrap();
     app.insert_resource(ServerCatalog(archive.content().unwrap()));
@@ -195,7 +204,7 @@ fn live_archive_edited(
         &[BotConfig {
             slot: 1,
             profile: profile.to_owned(),
-            seed: 42,
+            seed,
         }],
     )
     .unwrap();
@@ -998,4 +1007,62 @@ fn without_the_search_the_same_bot_never_finds_a_player_it_cannot_see() {
     let run = play_holdfast(false, 16_000);
     assert_eq!((run.first_shot, run.end), (None, None));
     assert_eq!(run.enemy_rows_seen, 0);
+}
+
+/// The tick at which a Holdfast match of the bot against an idle player ends, for one seed of the
+/// bot. `vary` false removes the variation of the profile.
+fn holdfast_end_tick(seed: u64, vary: bool) -> Option<u32> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/holdfast");
+    let archive = PackageArchive::parse(&pack_dir(&root).unwrap()).unwrap();
+    let mut app = live_archive_seeded(&archive, "holdfast:opponent", seed, |bot| {
+        // The package holdfast declares no variation; the test writes the one of the guide.
+        assert!(bot.variation.is_none());
+        if vary {
+            bot.variation = turts_mod_api::BotVariation {
+                start_delay_ms: 6000,
+                squad_size_percent: 20,
+                choose_ties: true,
+            };
+        }
+    });
+    for _ in 0..40_000 {
+        app.update();
+        if let Some(tick) = turts_sim::completed_world(app.world())
+            .match_outcomes
+            .as_ref()
+            .and_then(|outcomes| outcomes.end_tick)
+        {
+            return Some(tick);
+        }
+    }
+    None
+}
+
+/// The seed of a bot with a `variation` makes a different match, the same seed makes the same
+/// match, and a profile with no variation ignores the seed. Red when the controllers do not read
+/// the seed (every seed gives one end tick), when the draw is not a function of the seed (the
+/// same seed gives two end ticks), or when the default reads the seed (the second case).
+#[test]
+fn holdfast_variation_changes_the_match_by_seed_and_repeats_for_a_seed() {
+    let ends: Vec<Option<u32>> = [1, 2, 3, 4]
+        .map(|seed| holdfast_end_tick(seed, true))
+        .into();
+    eprintln!("holdfast end ticks with variation, seeds 1 to 4: {ends:?}");
+    assert!(
+        ends.iter().all(Option::is_some),
+        "every match ends: {ends:?}"
+    );
+    let distinct: std::collections::BTreeSet<_> = ends.iter().collect();
+    assert!(
+        distinct.len() >= 3,
+        "at least 3 different end ticks: {ends:?}"
+    );
+    assert_eq!(
+        holdfast_end_tick(1, true),
+        ends[0],
+        "the same seed, the same match"
+    );
+    let plain = [holdfast_end_tick(1, false), holdfast_end_tick(2, false)];
+    assert!(plain[0].is_some());
+    assert_eq!(plain[0], plain[1], "no variation: the seed changes nothing");
 }

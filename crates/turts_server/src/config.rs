@@ -78,8 +78,26 @@ Options:
   --economy-log PATH
                   Write trusted economy audit JSONL to PATH. The file contains private data
                   for all players and is intended only for local test evidence. The file is
-                  large: about 1 GB for 86 seconds of a bot-against-bot match. Do not use it
-                  for many matches.
+                  large: about 1 GB for 86 seconds of a bot-against-bot match (0.85 MB for
+                  each tick of a Holdfast match). Do not use it for many matches. The audit
+                  accepts the orders that the engine gives (start orders, spawn orders, the
+                  order of a rally on a resource node), a surrender, a forfeit of the host and
+                  the end of the match (an operation of the phase Outcome).
+  --record PATH   Write the match record: a JSON line for the header, for each tick that had
+                  an input (slot claims, forfeits, script operations, the commands of players
+                  and bots) and for a check every second, at the end of the match and at the
+                  tick of --run-ticks. A check holds the SHA-256 of the full audited state,
+                  the end tick and the outcome of each slot. The file is small: a check is 150
+                  bytes (one for each second) and a tick with commands is 1 to 2 KB (277 KB for
+                  a Holdfast match of 13 minutes). The record holds the commands of all players:
+                  it is private test evidence, as the economy log.
+  --replay PATH   Do not serve a match. Boot the package of server.ron, check that it is the
+                  package of the record at PATH (hash) and run the match again from the
+                  recorded inputs, with no client, no bot and no script. Compare the state hash,
+                  the end tick and the outcome of each slot with each check of the record. Print
+                  one line and exit with 0 when all are equal. At the first difference, print
+                  it on stderr and exit with 1. Use the same build and the same server.ron
+                  that made the record. A package with terrain needs the same terrain_seed_file.
   --command-script PATH
                   Apply fixed-tick JSON order envelopes without a network client.
   --order-log PATH
@@ -283,6 +301,10 @@ pub struct Cli {
     /// `--script-log PATH`: one JSON record for each call of the script, with the identity
     /// `Script` and the operations that it queued (design 14.7).
     pub script_log: Option<PathBuf>,
+    /// `--record PATH`: write the match record (the inputs of the match and a state hash for
+    /// each second). `--replay PATH`: run the match of a record again and compare.
+    pub record: Option<PathBuf>,
+    pub replay: Option<PathBuf>,
 }
 
 /// Parse the arguments after the program name.
@@ -304,6 +326,8 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
         max_speed: false,
         exit_when_stdin_closes: false,
         script_log: None,
+        record: None,
+        replay: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -334,6 +358,8 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
             "--max-speed" => cli.max_speed = true,
             "--exit-when-stdin-closes" => cli.exit_when_stdin_closes = true,
             "--script-log" => cli.script_log = Some(PathBuf::from(value(arg)?)),
+            "--record" => cli.record = Some(PathBuf::from(value(arg)?)),
+            "--replay" => cli.replay = Some(PathBuf::from(value(arg)?)),
             option if option.starts_with("--") => {
                 return Err(format!("unknown option `{option}`\n{USAGE}"));
             }

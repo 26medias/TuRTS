@@ -83,6 +83,10 @@ pub enum AuditPhase {
     PostMovementOrders,
     /// A game operation of `SimSet::GameOps` (not an order).
     GameOps,
+    /// A change of the match outcome that is not a command: a forfeit of the host (a human who
+    /// did not come back) or the victory rule at the end of the tick. The audit checks that only
+    /// the outcome table changed, and that no result was changed or removed.
+    Outcome,
     #[default]
     Other,
 }
@@ -145,6 +149,15 @@ pub(crate) fn capture_orders_operation<R>(
 /// checks its state change against its `Script*` events.
 pub(crate) fn capture_game_op<R>(world: &mut World, run: impl FnOnce(&mut World) -> R) -> R {
     capture_operation_phase(world, AuditPhase::GameOps, None, run)
+}
+
+/// One change of the match outcome (`crate::outcome`) is one captured operation of the phase
+/// `Outcome`.
+pub(crate) fn capture_outcome_operation<R>(
+    world: &mut World,
+    run: impl FnOnce(&mut World) -> R,
+) -> R {
+    capture_operation_phase(world, AuditPhase::Outcome, None, run)
 }
 
 /// Run `run` with the origin `origin` for the commands that the audit records.

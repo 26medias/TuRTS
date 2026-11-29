@@ -4,11 +4,10 @@
 //! villagers idle, StarCraft 2 starts its workers already mining. A package chooses with data; the
 //! engine holds no default, so a unit with no start order gets none.
 //!
-//! The engine gives the order through `apply_order` as an engine order, like the follow order of a
-//! rally (`production::follow_output`): sequence 0, no token, no `OrderResult`. A refusal leaves
-//! the unit idle. The economy-log audit (`turts_audit`) does not model engine orders yet: it
-//! refuses the log of a match that uses a start order (run: "actor admission ... does not have one
-//! unique ordinary witness", or a snapshot that is "discontinuous from the prior modeled state").
+//! The engine gives the order through `engine_order`: the same path as a command of a player
+//! (`apply_command`), with sequence 0, no token, no `OrderResult` on the wire, and the audit
+//! origin `Engine` (`CommandOrigin`). The economy-log audit records it as a command and checks it
+//! with the rules of any order; it asks for no witness. A refusal leaves the unit idle.
 //!
 //! - A placed unit gets its order on the first tick of the match, before the commands of that
 //!   tick (`command::drain_commands`). `load_package` copies the `spawn_order` of the type into
@@ -18,8 +17,10 @@
 //!   order (`ground_rally: Ignore`, the only form that is built).
 
 use crate::bootstrap::InstalledCatalog;
+use crate::command::{Command, CommandKind, CommandResult, apply_command};
 use crate::economy::SurfaceNodes;
-use crate::orders::{OrderCommand, OrderTargetSim, QueueMode, apply_order};
+use crate::gameops::CommandOrigin;
+use crate::orders::{OrderCommand, OrderTargetSim, QueueMode, order_policy_audit};
 use crate::registry::UnitTypes;
 use crate::unit_index::unit_entity;
 use crate::{NodeId, Owner, Position, SlotId, UnitType};
@@ -114,6 +115,29 @@ pub(crate) fn apply_pending(world: &mut World) {
     }
 }
 
+/// Apply one order as the engine: a command of `owner` with sequence 0 and the audit origin
+/// `Engine`. It takes the path of a player command, so the validation and the audit record are
+/// the same ones.
+pub(crate) fn engine_order(world: &mut World, owner: SlotId, order: OrderCommand) -> CommandResult {
+    let command = Command {
+        slot: owner,
+        seq: 0,
+        kind: CommandKind::Order(Box::new(order)),
+    };
+    crate::economy::transaction::with_command_origin(world, CommandOrigin::Engine, |world| {
+        apply_command(world, &command)
+    })
+}
+
+/// True when the type of the unit has a `spawn_order`.
+pub(crate) fn has_spawn_order(world: &World, unit: u32) -> bool {
+    content_of(world, unit).is_some_and(|content| {
+        world
+            .get_resource::<SpawnOrders>()
+            .is_some_and(|orders| orders.0.contains_key(&content))
+    })
+}
+
 /// Give a produced unit the `spawn_order` of its type. True when the unit took the order.
 pub(crate) fn apply_spawn_order(world: &mut World, unit: u32, owner: SlotId) -> bool {
     let Some(order) = content_of(world, unit).and_then(|content| {
@@ -138,8 +162,10 @@ fn apply_start(
     let Some(command) = command_for(world, unit, order, target) else {
         return false;
     };
-    let (_, outcomes) = apply_order(world, owner, 0, &command);
-    outcomes.accepted.contains(&unit)
+    engine_order(world, owner, command)
+        .units
+        .accepted
+        .contains(&unit)
 }
 
 fn content_of(world: &World, unit: u32) -> Option<ContentId> {
@@ -163,21 +189,22 @@ fn command_for(
             OrderTargetSim::Node(nearest_node(world, unit, definition.behaviour)?)
         }
     };
+    let queue_depth = catalog
+        .order_queue_depths
+        .get(&order.package)
+        .copied()
+        .unwrap_or(turts_mod_api::DEFAULT_QUEUE_DEPTH);
     Some(OrderCommand {
         order: order.clone(),
         behaviour: definition.behaviour,
         target_kind: definition.target,
-        policy: None,
+        policy: Some(order_policy_audit(catalog, order, definition, queue_depth)),
         units: vec![unit],
         target,
         queue: QueueMode::Replace,
         group: 0,
         allowed_units: definition.units.clone(),
-        queue_depth: catalog
-            .order_queue_depths
-            .get(&order.package)
-            .copied()
-            .unwrap_or(turts_mod_api::DEFAULT_QUEUE_DEPTH),
+        queue_depth,
     })
 }
 

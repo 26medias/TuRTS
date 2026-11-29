@@ -286,12 +286,16 @@ pub struct GameOpQueue(pub Vec<GameOp>);
 pub struct GameOpResults(pub Vec<GameOpResult>);
 
 /// Who made a command. The audit records it. A command of a script is applied in `GameOps` and
-/// its result goes to `GameOpResults`.
+/// its result goes to `GameOpResults`. An order that the engine gives with no player input (a
+/// start order, a spawn order, the order of a rally on a resource node) has the origin `Engine`:
+/// its slot is the owner of the unit and its sequence is 0, so it never replaces the command of
+/// a player with the same slot and sequence (`turts_audit` does not ask for a witness).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CommandOrigin {
     #[default]
     Player,
     Script,
+    Engine,
 }
 
 impl CommandOrigin {

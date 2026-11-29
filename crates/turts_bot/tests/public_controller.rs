@@ -26,6 +26,7 @@ fn profile() -> BotDef {
         name: "External profile".into(),
         decision_ms: 1000,
         start_when: BotStartWhen::MatchRunning,
+        variation: Default::default(),
         knowledge: BotKnowledge::default(),
         controllers: vec![
             definition("economy", "counter"),

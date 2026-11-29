@@ -242,12 +242,12 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         command.operation_id
                     ));
                 }
-                if command.origin == turts_sim::gameops::CommandOrigin::Script
+                if !command.origin.is_player()
                     && !matches!(command.input.kind, turts_sim::CommandKind::Order(_))
                 {
                     return Err(format!(
-                        "script command {} is not an order",
-                        command.operation_id
+                        "{:?} command {} is not an order",
+                        command.origin, command.operation_id
                     ));
                 }
                 if matches!(command.input.kind, turts_sim::CommandKind::Order(_)) {
@@ -378,6 +378,22 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                             movement_pending,
                             operation.phase,
                         )?;
+                    }
+                    turts_sim::economy::transaction::AuditPhase::Outcome => {
+                        if is_command {
+                            return Err(format!(
+                                "command operation {} has Outcome phase",
+                                operation.operation_id
+                            ));
+                        }
+                        validate_operation_phase(
+                            &cursor,
+                            &operation.before,
+                            movement_pending,
+                            operation.phase,
+                        )?;
+                        movement_pending = false;
+                        crate::outcome::validate_outcome_operation(operation)?;
                     }
                     turts_sim::economy::transaction::AuditPhase::Other => {
                         if is_command {
@@ -564,6 +580,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         }
                         turts_sim::economy::transaction::AuditPhase::Other
                         | turts_sim::economy::transaction::AuditPhase::GameOps
+                        | turts_sim::economy::transaction::AuditPhase::Outcome
                         | turts_sim::economy::transaction::AuditPhase::PostMovementOrders => {
                             unreachable!()
                         }
@@ -1187,14 +1204,10 @@ fn validate_actor_records(
     let mut witness_index = BTreeMap::<(u32, u8, u32), Vec<(usize, &EconomyLogRecord)>>::new();
     for (index, record) in records.iter().enumerate() {
         let key = match record {
-            // A command of a script is not an actor submission: it has no witness duty, and it
-            // must not take the place of the command of a player with the same slot and
-            // sequence (design 14.5, A16).
-            EconomyLogRecord::CommandBoundary(command)
-                if command.origin == turts_sim::gameops::CommandOrigin::Script =>
-            {
-                None
-            }
+            // A command of a script or of the engine is not an actor submission: it has no
+            // witness duty, and it must not take the place of the command of a player with the
+            // same slot and sequence (design 14.5, A16).
+            EconomyLogRecord::CommandBoundary(command) if !command.origin.is_player() => None,
             EconomyLogRecord::CommandBoundary(command) => Some((
                 command.before.economy.tick,
                 command.input.slot.0,
@@ -1517,6 +1530,12 @@ fn validate_order_result(command: &CommandAudit) -> Result<(), String> {
     let turts_sim::CommandKind::Order(order) = &command.input.kind else {
         return Ok(());
     };
+    if order.behaviour == turts_mod_api::Behaviour::Surrender {
+        return crate::outcome::validate_surrender_result(command);
+    }
+    if let Some(result) = crate::outcome::command_level_refusal(command) {
+        return result;
+    }
     if order.units.is_empty() {
         return if command.result.units.accepted.is_empty()
             && command.result.units.refused.is_empty()
@@ -2061,6 +2080,11 @@ fn expected_order_refusal(
             {
                 return Ok(Some(R::TargetInvalid));
             }
+        }
+        (turts_mod_api::Behaviour::SetRally, turts_sim::OrderTargetSim::Node(node))
+            if !before.nodes.iter().any(|entry| entry.id == *node) =>
+        {
+            return Ok(Some(R::UnknownNode));
         }
         (turts_mod_api::Behaviour::Move, turts_sim::OrderTargetSim::Point(point))
             if !point.is_finite() =>
@@ -3305,7 +3329,11 @@ fn validate_order_policy(command: &CommandAudit) -> Result<(), String> {
             policy.target == turts_mod_api::TargetKind::None
         }
         turts_mod_api::Behaviour::Gather => policy.target == turts_mod_api::TargetKind::Node,
-        turts_mod_api::Behaviour::SetRally => policy.target == turts_mod_api::TargetKind::Point,
+        // A rally has a point or a resource node as its target (the node form since API 0.2.19).
+        turts_mod_api::Behaviour::SetRally => matches!(
+            policy.target,
+            turts_mod_api::TargetKind::Point | turts_mod_api::TargetKind::Node
+        ),
         turts_mod_api::Behaviour::Produce => policy.target == turts_mod_api::TargetKind::Content,
         turts_mod_api::Behaviour::CancelProduction => {
             policy.target == turts_mod_api::TargetKind::Job
@@ -3317,9 +3345,10 @@ fn validate_order_policy(command: &CommandAudit) -> Result<(), String> {
             policy.target == turts_mod_api::TargetKind::TerrainDesignation
         }
         turts_mod_api::Behaviour::UnloadCargo => policy.target == turts_mod_api::TargetKind::Unit,
+        // A surrender lists no unit and has no target.
+        turts_mod_api::Behaviour::Surrender => policy.target == turts_mod_api::TargetKind::None,
         turts_mod_api::Behaviour::CancelConstruction
         | turts_mod_api::Behaviour::Repair
-        | turts_mod_api::Behaviour::Surrender
         | turts_mod_api::Behaviour::UtilityRoute => false,
     };
     if !target_allowed {
@@ -3533,10 +3562,23 @@ fn validate_order_operation(
     let mut expected_target = before_target;
     match order.behaviour {
         turts_mod_api::Behaviour::SetRally => {
-            let turts_sim::OrderTargetSim::Point(point) = order.target else {
-                return Err("rally target is not a point".into());
+            // A rally on a point, or on a resource node (the node form since API 0.2.19): the
+            // node keeps its id, and the rally point is the position of the node.
+            let (point, node) = match order.target {
+                turts_sim::OrderTargetSim::Point(point) => (point, None),
+                turts_sim::OrderTargetSim::Node(node) => {
+                    let row = operation
+                        .before
+                        .nodes
+                        .iter()
+                        .find(|row| row.id == node)
+                        .ok_or("accepted rally names a node that does not exist")?;
+                    (bevy::math::Vec2::new(row.pos.x, row.pos.y), Some(node))
+                }
+                _ => return Err("rally target is not a point or a node".into()),
             };
             expected_orders.rally = Some(point);
+            expected_orders.rally_node = node;
         }
         turts_mod_api::Behaviour::Move => {
             let point = match &order.target {
@@ -8746,6 +8788,9 @@ fn validate_command_phase_order(
     let turts_sim::CommandKind::Order(order) = &command.input.kind else {
         unreachable!()
     };
+    if order.behaviour == turts_mod_api::Behaviour::Surrender {
+        return crate::outcome::validate_surrender(command, operation);
+    }
     let accepted = &command.result.units.accepted;
     let refused = &command.result.units.refused;
     if accepted.is_empty() {
@@ -9560,7 +9605,8 @@ fn validate_operation_phase(
         turts_sim::economy::transaction::AuditPhase::PostMovementOrders => {
             validate_operation_continuity(previous, current, movement_pending)
         }
-        turts_sim::economy::transaction::AuditPhase::Other => {
+        turts_sim::economy::transaction::AuditPhase::Other
+        | turts_sim::economy::transaction::AuditPhase::Outcome => {
             validate_operation_continuity(previous, current, movement_pending)
         }
     }

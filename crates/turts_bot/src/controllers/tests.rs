@@ -26,6 +26,7 @@ fn unit(unit: u32, x: f32, y: f32) -> UnitObservation {
 }
 fn controller() -> StockController {
     StockController {
+        seed: 0,
         key: "policy".into(),
         policy: Policy::Economy,
         scans: vec![],
@@ -39,6 +40,7 @@ fn profile() -> BotDef {
         name: "Opponent".into(),
         decision_ms: 1000,
         start_when: BotStartWhen::MatchRunning,
+        variation: Default::default(),
         controllers: vec![],
         knowledge: BotKnowledge {
             roles: vec![BotRole {
@@ -784,4 +786,258 @@ fn an_incomplete_start_location_page_selects_nothing() {
         Err(QueryError::Budget),
     ]);
     assert!(run(&mut controller, &search_profile(true), &mut pages).is_empty());
+}
+
+// --- Seeded variation (API 0.2.23, BotDef::variation) ---------------------------------------
+
+fn seeded(seed: u64) -> StockController {
+    let mut controller = controller();
+    controller.seed = seed;
+    controller
+}
+fn squad_controller(seed: u64) -> StockController {
+    let mut controller = seeded(seed);
+    controller.policy = Policy::Squads;
+    controller
+}
+fn tied_targets() -> Vec<UnitObservation> {
+    [1, 99, 7]
+        .into_iter()
+        .map(|id| {
+            let mut target = unit(id, 14., 20.);
+            target.owner_slot = 1;
+            target.own = None;
+            target
+        })
+        .collect()
+}
+fn actor() -> BotActor {
+    BotActor {
+        slot: 0,
+        profile: id("fixture:opponent"),
+    }
+}
+fn frame_for<'a>(
+    profile: &'a BotDef,
+    actor: &'a BotActor,
+    batch: &'a ReconcileBatch,
+) -> BotFrame<'a> {
+    BotFrame {
+        basis: 1,
+        accounting_basis: 1,
+        completed_tick: 1,
+        scheduler_tick: 1,
+        active_ticks: 20,
+        actor,
+        tick_hz: 20,
+        phase: MatchPhase::Running,
+        profile,
+        quota: BotQuota {
+            queries: 32,
+            candidates: 4096,
+            rows: 1024,
+            proposals: 32,
+        },
+        limits: Default::default(),
+        reconciliation: batch,
+        role_counts: &[],
+        supply: &[],
+    }
+}
+fn empty_batch() -> ReconcileBatch {
+    ReconcileBatch {
+        unapplied: vec![],
+        watermark: Watermark {
+            completed_tick: 1,
+            revision: 1,
+        },
+        accounts: vec![],
+        included: vec![],
+        complete: true,
+    }
+}
+
+/// With no variation in the profile, the seed changes nothing: the army size is the authored one
+/// and no controller waits. Red when the default profile reads the seed (every recorded match
+/// would change).
+#[test]
+fn a_profile_with_no_variation_ignores_the_seed() {
+    let profile = squad_profile();
+    let (actor, batch) = (actor(), empty_batch());
+    let frame = frame_for(&profile, &actor, &batch);
+    let rule = &profile.knowledge.squads[0];
+    for seed in 0..32 {
+        let controller = seeded(seed);
+        assert_eq!(
+            controller.squad_min_units(&frame, rule),
+            rule.min_units as usize
+        );
+        assert_eq!(controller.start_delay_ticks(&frame), 0);
+        assert_eq!(controller.tie_pick(&frame, "x", 3), None);
+    }
+}
+
+/// The army size stays in its bounds, is never 0, is the same for the same seed, and differs for
+/// different seeds. Red when the seed is not read, when the bound is wrong, or when the draw is
+/// not a function of the seed.
+#[test]
+fn the_squad_size_varies_inside_its_bounds_and_repeats_for_a_seed() {
+    let mut profile = squad_profile();
+    profile.knowledge.squads[0].min_units = 16;
+    profile.variation.squad_size_percent = 25;
+    let (actor, batch) = (actor(), empty_batch());
+    let frame = frame_for(&profile, &actor, &batch);
+    let rule = &profile.knowledge.squads[0];
+    let sizes: Vec<usize> = (0..64)
+        .map(|seed| seeded(seed).squad_min_units(&frame, rule))
+        .collect();
+    assert!(
+        sizes.iter().all(|size| (12..=20).contains(size)),
+        "{sizes:?}"
+    );
+    assert!(
+        sizes
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            >= 4,
+        "{sizes:?}"
+    );
+    let again: Vec<usize> = (0..64)
+        .map(|seed| seeded(seed).squad_min_units(&frame, rule))
+        .collect();
+    assert_eq!(sizes, again);
+    // A squad of 1 never becomes 0.
+    let mut profile = squad_profile();
+    profile.variation.squad_size_percent = 50;
+    let frame = frame_for(&profile, &actor, &batch);
+    assert!(
+        (0..64).all(|seed| seeded(seed).squad_min_units(&frame, &profile.knowledge.squads[0]) >= 1)
+    );
+}
+
+/// The start delay stays below the limit of the profile and is a function of the seed. Red when
+/// the delay is not bounded by `start_delay_ms`.
+#[test]
+fn the_start_delay_is_bounded_and_repeats_for_a_seed() {
+    let mut profile = profile();
+    profile.variation.start_delay_ms = 5_000;
+    let (actor, batch) = (actor(), empty_batch());
+    let frame = frame_for(&profile, &actor, &batch);
+    let delays: Vec<u64> = (0..64)
+        .map(|seed| seeded(seed).start_delay_ticks(&frame))
+        .collect();
+    assert!(
+        delays.iter().all(|delay| *delay <= 100),
+        "5 s at 20 ticks: {delays:?}"
+    );
+    assert!(
+        delays
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            >= 8,
+        "{delays:?}"
+    );
+    assert_eq!(
+        delays,
+        (0..64)
+            .map(|seed| seeded(seed).start_delay_ticks(&frame))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A controller that has not waited long enough proposes nothing, and proposes after the wait.
+/// Red when the delay is drawn but not applied in `step`.
+#[test]
+fn a_controller_waits_for_its_seeded_start_delay() {
+    let mut delayed = profile();
+    delayed.variation.start_delay_ms = 60_000;
+    let seed = (0..64)
+        .find(|seed| {
+            let (actor, batch) = (actor(), empty_batch());
+            seeded(*seed).start_delay_ticks(&frame_for(&delayed, &actor, &batch)) > 20
+        })
+        .expect("a seed with a wait of more than one second");
+    let queries = || {
+        Pages(VecDeque::from([
+            page(
+                QueryData::Units(vec![unit(10, 0., 0.)]),
+                PageState::Complete,
+            ),
+            page(QueryData::Nodes(vec![node(1, 1., 0.)]), PageState::Complete),
+        ]))
+    };
+    // The helper `run` gives the controller 20 active ticks.
+    assert!(run(&mut seeded(seed), &delayed, &mut queries()).is_empty());
+    assert!(!run(&mut seeded(seed), &profile(), &mut queries()).is_empty());
+}
+
+/// Equal targets: refused by default, chosen by the seed when the profile says so; each target is
+/// chosen by some seed and the same seed always gives the same one. Red when the tie is still
+/// refused with `choose_ties`, or when the identifier of the unit picks the target.
+#[test]
+fn equal_squad_targets_are_chosen_by_the_seed_only_when_the_profile_asks() {
+    let plain = squad_profile();
+    assert!(
+        run(
+            &mut squad_controller(1),
+            &plain,
+            &mut squad_pages(tied_targets())
+        )
+        .is_empty()
+    );
+    let mut chosen = squad_profile();
+    chosen.variation.choose_ties = true;
+    let attacked = |seed| {
+        let proposals = run(
+            &mut squad_controller(seed),
+            &chosen,
+            &mut squad_pages(tied_targets()),
+        );
+        assert_eq!(proposals.len(), 1, "seed {seed}");
+        match &proposals[0].order.target {
+            BotTarget::Unit(unit) => *unit,
+            other => panic!("not an attack: {other:?}"),
+        }
+    };
+    let picks: std::collections::BTreeSet<u32> = (0..64).map(attacked).collect();
+    assert_eq!(
+        picks,
+        [1, 7, 99].into_iter().collect(),
+        "each equal target is chosen by some seed"
+    );
+    assert_eq!(
+        (0..64).map(attacked).collect::<Vec<_>>(),
+        (0..64).map(attacked).collect::<Vec<_>>()
+    );
+}
+
+/// The same for the nodes of a gather goal.
+#[test]
+fn equal_distance_nodes_are_chosen_by_the_seed_only_when_the_profile_asks() {
+    let queries = || {
+        Pages(VecDeque::from([
+            page(
+                QueryData::Units(vec![unit(10, 0., 0.)]),
+                PageState::Complete,
+            ),
+            page(
+                QueryData::Nodes(vec![node(1, -1., 0.), node(99, 1., 0.)]),
+                PageState::Complete,
+            ),
+        ]))
+    };
+    let mut chosen = profile();
+    chosen.variation.choose_ties = true;
+    let picks: std::collections::BTreeSet<_> = (0..64)
+        .flat_map(|seed| run(&mut seeded(seed), &chosen, &mut queries()))
+        .map(|proposal| format!("{:?}", proposal.order.target))
+        .collect();
+    assert_eq!(
+        picks.len(),
+        2,
+        "both nodes are chosen by some seed: {picks:?}"
+    );
+    assert!(run(&mut seeded(3), &profile(), &mut queries()).is_empty());
 }

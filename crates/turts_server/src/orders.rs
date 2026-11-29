@@ -81,43 +81,12 @@ pub fn to_sim(
         order: order_id.clone(),
         behaviour: definition.behaviour,
         target_kind: definition.target,
-        policy: Some(turts_sim::OrderPolicyAudit {
-            id: order_id.clone(),
-            behaviour: definition.behaviour,
-            target: definition.target,
-            fire: definition.fire,
-            engage: definition.engage,
-            units: definition.units.clone(),
+        policy: Some(turts_sim::orders::order_policy_audit(
+            catalog,
+            &order_id,
+            definition,
             queue_depth,
-            unit_capabilities: catalog
-                .units
-                .iter()
-                .map(|(id, unit)| turts_sim::OrderUnitCapabilitiesAudit {
-                    terrain_worker: !unit.terrain_tools.is_empty(),
-                    cargo_unloader: unit.terrain_cargo.is_some(),
-                    unit: id.to_string(),
-                    movement: unit.movement.is_some(),
-                    weapon: unit.weapon.is_some(),
-                    gatherer: unit.gatherer.is_some(),
-                    producer: unit.producer.is_some(),
-                    research: unit.research.is_some(),
-                    removable: unit
-                        .removal
-                        .as_ref()
-                        .is_some_and(|policy| policy.by_command),
-                    toggleable: unit.extractor.is_some()
-                        || unit.inserter.is_some()
-                        || unit.machine.is_some()
-                        || unit.research.is_some()
-                        || unit.producer.is_some()
-                        || unit.weapon.is_some()
-                        || unit.constructor.is_some()
-                        || unit.repairer.is_some()
-                        || !unit.terrain_tools.is_empty()
-                        || unit.terrain_cargo.is_some(),
-                })
-                .collect(),
-        }),
+        )),
         units: order.units.iter().map(|unit| unit.0).collect(),
         target,
         queue: match order.queue {

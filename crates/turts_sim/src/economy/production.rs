@@ -481,6 +481,7 @@ pub(crate) fn run_production(world: &mut World) {
             advance_producer(world, producer);
         }
     }
+    run_pending_follows(world);
 }
 
 fn advance_producer(world: &mut World, producer: u32) {
@@ -1419,10 +1420,43 @@ fn follow_output(world: &mut World, unit: u32, follow: &Follow) -> Result<(), Re
     if !follow.mobile {
         return Ok(());
     }
+    // An order of the engine (the order of a rally on a resource node, the spawn order of the
+    // type) is a command with the audit origin `Engine`. The audit checks a command in the state
+    // between two operations, so it cannot run inside the operation that made the unit: it waits
+    // for the end of the production step (`run_pending_follows`).
+    if follow.rally_node.is_some() || crate::orders::start::has_spawn_order(world, unit) {
+        world
+            .get_resource_or_insert_with(PendingFollows::default)
+            .0
+            .push((unit, *follow));
+        return Ok(());
+    }
+    walk_to_rally(world, unit, follow)
+}
+
+/// The new units that wait for their engine order, in the order in which they left their producers.
+#[derive(Resource, Debug, Default)]
+struct PendingFollows(Vec<(u32, Follow)>);
+
+/// Give the engine orders of the new units of this production step. A refusal leaves the unit
+/// where it is, as the walk to a rally point does.
+fn run_pending_follows(world: &mut World) {
+    let Some(mut pending) = world.get_resource_mut::<PendingFollows>() else {
+        return;
+    };
+    for (unit, follow) in std::mem::take(&mut pending.0) {
+        let _ = apply_follow(world, unit, &follow);
+    }
+}
+
+fn apply_follow(world: &mut World, unit: u32, follow: &Follow) -> Result<(), RejectReason> {
     if let Some(node) = follow.rally_node {
         for command in node_rally_orders(world, unit, follow.producer, node) {
-            let (_, outcomes) = crate::orders::apply_order(world, follow.owner, 0, &command);
-            if outcomes.accepted.contains(&unit) {
+            if crate::orders::start::engine_order(world, follow.owner, command)
+                .units
+                .accepted
+                .contains(&unit)
+            {
                 return Ok(());
             }
         }
@@ -1431,6 +1465,10 @@ fn follow_output(world: &mut World, unit: u32, follow: &Follow) -> Result<(), Re
     if crate::orders::start::apply_spawn_order(world, unit, follow.owner) {
         return Ok(());
     }
+    walk_to_rally(world, unit, follow)
+}
+
+fn walk_to_rally(world: &mut World, unit: u32, follow: &Follow) -> Result<(), RejectReason> {
     crate::command::apply_legacy_unit(
         world,
         follow.owner,
@@ -1512,10 +1550,15 @@ fn node_rally_orders(
         }
         match (order.behaviour, order.target) {
             (Behaviour::Gather, TargetKind::Node) => found.push(crate::orders::OrderCommand {
+                policy: Some(crate::orders::order_policy_audit(
+                    catalog,
+                    &order_id,
+                    order,
+                    queue_depth,
+                )),
                 order: order_id,
                 behaviour: order.behaviour,
                 target_kind: order.target,
-                policy: None,
                 units: vec![unit],
                 target: crate::orders::OrderTargetSim::Node(node),
                 queue: crate::orders::QueueMode::Replace,

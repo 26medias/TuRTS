@@ -355,6 +355,8 @@ mod tests {
             max_speed: false,
             exit_when_stdin_closes: false,
             script_log: None,
+            record: None,
+            replay: None,
         }
     }
 
