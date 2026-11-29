@@ -792,6 +792,18 @@ human lost the connection and when the host will defeat that slot. `SlotAway` is
 (always false in a match against the computer). `Bind(Connection)` is the whole seconds that are left, `null` when nobody is away. `mods/holdfast` shows
 `Text(text: Format("Your opponent is away. The match ends in {0} s if they do not come back.", [Connection]), ...)` in a box with `visible: [SlotAway, Not(MatchOver)]`.
 
+**What the player is or has** (API 0.2.27). Two predicates let one interface file show a different face to each side:
+
+- `SlotOption(option: "faction", is: "machines")` is true when the own slot picked that choice of a lobby option of `match.ron` (see "Lobby options and
+  start sets" in "match.ron"). Put the Human bar in widgets with `visible: [SlotOption(option: "faction", is: "humans")]` and the Machine bar in widgets with
+  `is: "machines"`. This hides a button, a hint or a guide page of the other side: the build menu is the `BuildMenu` list of the selected unit, so give each side its
+  own units, and show an extra button for one side only with the same predicate. No second package is needed.
+- `OwnHas("pkg:barracks")` is true when the own slot has at least one finished unit of the type (a building site does not count). Use it to show a
+  button, a text or a bar only to a player who owns the building: `visible: [OwnHas("pkg:reactor")]`, or `Not(OwnHas(...))` for a "build one" line. The client checks the
+  list of the units that it knows: in a map with fog it sees only what the slot sees, and a slot always sees its own units.
+- The hint condition `SlotOption(option: "faction", is: "machines")` starts or ends a hint for one side only. The packer refuses an option or a choice that
+  `match.ron` does not declare (`unknown option \`side\`; did you mean \`faction\`?`).
+
 **Give up, and the result texts** (API 0.2.4; `mods/holdfast` has both):
 
 - A button to give up. A `Button(..., action: Input("leave_match"), ...)` asks the player "Surrender? Yes / No". A "Yes" sends the
@@ -855,7 +867,7 @@ The conditions (`HintCondition`): `MatchStarted`; `OwnUnits(units: [..], state: 
 `Pending` unit is a building that the castle holds or has accepted and that has no site yet); `OwnJob(production: "pkg:recipe")`
 (a unit in a queue, a held order or a site of this recipe); `OwnRally(unit: "pkg:castle")`; `OrderAccepted(order: "pkg:order",
 target: Point | Unit | Any)`; `SupplyShort("pkg:power")`; `JobOnHold(secs: 10.0)`; `HintDone("id")`; `HintShownFor(id: "id", secs: 5.0)`;
-`Selected(units: [..])`; `StepCurrent("id")`; and `All([..])`, `Any([..])`, `Not(..)`.
+`Selected(units: [..])`; `StepCurrent("id")`; `SlotOption(option: "key", is: "choice")` (API 0.2.27); and `All([..])`, `Any([..])`, `Not(..)`.
 
 ```ron
 hints: [
@@ -1022,7 +1034,7 @@ Likely mistakes and the real messages:
 
 What it is for: the one map of the game: size, the units that each slot starts with, the deposits, and the start money.
 
-Fields: `id`, `size`, `placements` (each: `unit`, `owner_slot`, `pos`, `contents`), `nodes` (each: `node`, `pos`, `remaining`),
+Fields: `id`, `size`, `placements` (each: `unit`, `owner_slot` (0 or 1, or 255 for a neutral unit, API 0.2.27), `pos`, `contents`), `nodes` (each: `node`, `pos`, `remaining`),
 `slot_economy` (each: `slot`, `balances`). Optional: `environment`, `ground` (see [Map environment](../mod-api/environment.md)), `visibility` (fog of war: `cell_size`,
 `sharing`, and `start_locations`; see "The computer on a map with fog of war" in section 6), and `start_order` in a placement (see "orders/").
 
@@ -1062,7 +1074,7 @@ Likely mistakes and the real messages:
 
 What it is for: how the match ends. See also [Lobby start policies](../mod-api/lobby.md).
 
-Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`. Without `victory` the engine never ends the match.
+Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`, and (API 0.2.27) `options`, `start_sets` and `neutral` (see below). Without `victory` the engine never ends the match.
 `victory: Some(LastTeamStanding(defeat: [...]))` takes the clause `KeyUnitsLost(units: [...])` and the clause `DisconnectedFor(secs: N)`
 (see below). Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
 A player who surrenders (see "orders/"), or who is away from a match of two humans for longer than the grace time,
@@ -1088,6 +1100,116 @@ The likely mistake and the real message:
 
     template/match.ron: victory.defeat[0].units[0]: unknown unit `template:hqq`; did you mean `template:hq`? (allowed: template:barracks, template:fighter, template:hq, template:worker)
 
+### Lobby options and start sets (API 0.2.27)
+
+Many strategy games let each player pick a side before the match: the race in StarCraft and Warcraft 3, the civilisation in
+Age of Empires 2. The engine gives the capability. The package decides what each side means. A package declares **lobby options**
+in `match.ron`. Each player picks one choice of each option, for the own slot, before the match starts.
+
+```ron
+(
+    victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["pack:hq"])])),
+    options: [
+        (key: "faction", label: "Faction", default: "humans", distinct: false, choices: [
+            (key: "humans", label: "Humans"),
+            (key: "machines", label: "Machines"),
+        ]),
+    ],
+    start_sets: [
+        (slot: 0, when: (option: "faction", is: "humans"), placements: [
+            (unit: "pack:field_hq", owner_slot: 0, pos: (x: 16.0, y: 48.0), contents: []),
+        ], balances: [(balance: "pack:metals", amount: 200)]),
+        (slot: 0, when: (option: "faction", is: "machines"), placements: [
+            (unit: "pack:compute_core", owner_slot: 0, pos: (x: 16.0, y: 48.0), contents: []),
+        ], balances: [(balance: "pack:metals", amount: 200)]),
+        // the same two sets for slot 1, with its own start place
+    ],
+)
+```
+
+- `options`: at most 4 options. Each has a `key`, a `label` (the text of the lobby), 1 to 8 `choices` (each with a `key` and a `label`),
+  and a `default` (the key of a choice). The choices of all options make at most 8 combinations for one slot (for example 2 options of 2
+  choices and 2 of 1 choice). A key and a label have 1 to 40 characters. `distinct: true` forbids a mirror: two slots cannot hold the same
+  choice of that option. A seat that joins gets the lowest choice that no other seat holds. The default of `distinct` is `false`: a mirror
+  match (both players pick the same side) is legal.
+- `start_sets`: what a slot gets for a choice. A set has the `slot`, a `when` test (`option` and `is`, both keys), and any of `placements` (the
+  same rows as `placements` of the map), `balances` (the same rows as `slot_economy` of the map) and `belts` (the same rows as `belts` of the
+  map). Every placement of a set must have `owner_slot` equal to the `slot` of the set: a choice of one player never changes the units of the other
+  player. The engine adds the sets of the chosen options to the map before it checks and loads the map, so every map rule applies to them (the
+  circle must fit in the map, it must not overlap another unit or a deposit). A map and a start set can both give units to a slot: put the part that
+  does not depend on the choice in the map, and the rest in the sets. The sets are added in the order of the file, never in the order of unit
+  identifiers.
+- The packer loads the package once for each legal combination of the choices of the two slots and names the combination in an error:
+  `... overlaps \`pack:hq\` (for the choices slot 0: faction=machines; slot 1: faction=humans)`.
+- A package that writes no `options` and no `start_sets` loads exactly as before.
+
+**Where the choice is made.** A person in a lobby (`start: AllSeated` or `AllSeatedReady`) picks in the lobby screen before Ready (each change clears
+Ready, as a colour change does). In a match against the computer, the host picks (`Immediate` start):
+
+- `turts_server server.ron --computer-slot 1 --slot-option 0,faction,machines --slot-option 1,faction,humans` (slot, option key, choice key; a slot
+  or an option that you do not name keeps its default; with a `distinct` option the second slot takes the other choice).
+- `turts_client --solo pack.tar --slot-option 0,faction,machines`, and the menu of the client (it shows "You" and "Computer" buttons for each option).
+- The match host (`scripts/host`): `POST /api/match` takes `"options": {"you": {"faction": "machines"}, "computer": {"faction": "humans"}}`. The
+  landing page shows the choices for a match against the computer. A match with a friend has no options in the call: each friend picks in the lobby.
+
+After the start nobody can change a choice, and the claimed slot keeps its choice for the whole match (a slot is never reassigned). The choices are public:
+`Welcome` tells every client the choice of every slot, as a lobby of StarCraft shows the race of the other player. Every client that has the package
+sees the same labels.
+
+**What can read a choice.**
+
+- The map loader: `start_sets` (above).
+- The computer: a bot profile can write `for_option: Some((option: "faction", is: "machines"))`. `--computer-slot N` then takes the one profile whose
+  `for_option` fits the choice of slot N (a profile with no `for_option` fits every choice). With two profiles that fit, or none, the server stops and
+  says so: use `--bot SLOT,PROFILE,SEED`.
+- A script: `game.slots()` gives each slot an `options` object, the key of each option to the key of the choice: `slot.options.faction`. It is ready in
+  `init`.
+- The HUD: the predicate `SlotOption(option: "faction", is: "machines")` and the hint condition `SlotOption(option: ..., is: ...)` (see "interface/").
+
+Likely mistakes and the real messages (`mods/showcase_factions` with one edit):
+
+    showcase_factions/match.ron: start_sets[1].when.is: unknown choice `rusher`; did you mean `rushers`? (allowed: builders, rushers)
+    showcase_factions/match.ron: options[0].default: unknown choice `builder`; did you mean `builders`? (allowed: builders, rushers)
+    showcase_factions/match.ron: start_sets[0].placements[0].owner_slot: a start set of slot 0 places only units of that slot, got 1
+    showcase_factions/maps/duel.ron: placements[9].pos: placement circle overlaps `showcase_factions:barracks` (for the choices slot 0: faction=builders; slot 1: faction=rushers)
+    showcase_factions/interface/hud.ron: root[faction_builders].visible.option: unknown option `side` (allowed: faction)
+    showcase_factions/bots/opponent_rushers.ron: for_option.is: unknown choice `raiders` (allowed: builders, rushers)
+    showcase_factions/match.ron: --slot-option: no option `faction` with the choice `pirates` (allowed: builders, rushers)
+
+The match record (`--record`) keeps the choices, so `--replay` loads the same start. The state hash of a match with the same choices and the same seed is the same.
+Packages with options need `engine_api` `^0.2.27`.
+
+### Neutral units (API 0.2.27)
+
+Strategy games have units that no player owns: the creeps of Warcraft 3, the critters and neutral camps of StarCraft 2, the wild animals of Age of
+Empires 2. The engine gives the capability: the **neutral owner**. A package lists its neutral unit types in `match.ron`, and the map places them with
+`owner_slot: 255`:
+
+```ron
+// match.ron
+neutral: (units: [
+    (unit: "pack:wolf", stance: Hostile),
+    (unit: "pack:deer", stance: Passive),
+]),
+// maps/field.ron, in placements
+(unit: "pack:wolf", owner_slot: 255, pos: (x: 24.0, y: 21.0), contents: []),
+```
+
+- `stance: Hostile`: the unit picks its targets with the `acquire` of its unit type, as the unit of a slot does: it attacks the units of every slot that come within
+  `acquire.range` of its place, chases them at most `acquire.leash` from the place, and walks back. A hostile unit needs `weapon` and `acquire`. It needs no sight of its
+  target: the neutral owner has no fog. The weapon `targets` rule is the normal one (`Enemy` hits the units of every slot).
+- `stance: Passive`: the unit never starts a fight. No unit of a slot picks it by itself (the units would walk into every herd). A player can still attack it with an order.
+- A neutral unit is attackable, and it has `health`. It is an enemy of every slot and of no other neutral unit: two neutral units never fight each other.
+- A neutral unit is never a team, never counts for the victory rule (the key units are the units of the slots), and has no economy: the packer refuses `producer`, `gatherer`,
+  `drop_off`, `inventory`, `provides`, `consumes`, `constructor`, `income`, `spawn_order` and the other work capabilities on a neutral unit type. Only a unit type listed in `neutral`
+  can have `owner_slot: 255`, and a listed unit type must have it: a slot cannot own a creature.
+- Fog is the normal rule: a slot sees a neutral unit only when its own sight covers it. The client draws a neutral unit grey (the model, the ring and the dot on the minimap) and its tooltip says "Neutral".
+- Scripts see the owner 255 in the events (`unit_spawned`, `unit_destroyed` with `owner: 255`) and can query `game.units(#{ owner: 255 })`. `game.slots()` lists only the slots.
+- The computer treats a hostile neutral unit as an enemy of low priority: a squad attacks a neutral unit only when it stands inside the `defend_radius` of the anchor (a camp at the base), always
+  after the units of a slot, and an army never marches to the last place of a neutral unit. The computer has no stance data yet: it can also attack a passive neutral unit inside that radius.
+- The statistics count the kills of neutral units apart: `StatField::NeutralDestroyed` (`Value::MatchStats(NeutralDestroyed)`). They are not in `UnitsDestroyed`.
+- The engine has two player slots; the neutral owner is not a slot. `mods/showcase_factions` has a wolf and a deer.
+
 ## bots/
 
 What it is for: the computer opponent. The package exports a profile. The host runs it for a slot that you choose
@@ -1095,7 +1217,7 @@ What it is for: the computer opponent. The package exports a profile. The host r
 
 Fields: `id`, `name`, `decision_ms`, `start_when` (`HumanPresent` or `MatchRunning`), `controllers`, `knowledge`, and
 the optional `variation` (API 0.2.23: `start_delay_ms`, `squad_size_percent`, `choose_ties`; see section 6, "A computer that plays a little
-differently each match").
+differently each match") and the optional `for_option` (API 0.2.27: the profile plays a slot that holds one lobby choice; see "Lobby options and start sets" in "match.ron").
 `knowledge` has `roles` (a name for a set of units, with optional `requires` capabilities), `orders`, `recipes`, `opening`,
 `recovery`, `production`, `squads`. A squad rule has `key`, `role`, `min_units`, `anchor_role`, `attack_order`, `move_order`,
 `defend_radius`, `assemble_radius`, `priority`, optional `target_roles` and optional `search_starts` (see section 6, "The computer
@@ -1370,7 +1492,7 @@ One call gets at most 1,024 events. Events above that wait for the next tick, in
 | --- | --- |
 | `game.tick()`, `game.seconds()` | The tick and the time in seconds. A script can count ticks with a timer instead. |
 | `game.random(n)` | A whole number from `0` to `n - 1`. It comes from the seed of the match. Use no other source. |
-| `game.slots()` | A list with `#{ slot, team, outcome, controller }` for each slot. `outcome` is `"undecided"`, `"victory"`, `"defeat"` or `"draw"`. `controller` is `"human"`, `"computer"` or `"empty"`. |
+| `game.slots()` | A list with `#{ slot, team, outcome, controller, options }` for each slot. `outcome` is `"undecided"`, `"victory"`, `"defeat"` or `"draw"`. `controller` is `"human"`, `"computer"` or `"empty"`. `options` (API 0.2.27) is an object with the choice of each lobby option: `slot.options.faction` is `"machines"`. It is `#{}` when the package has no option. |
 | `game.balance(slot, resource)` | What the slot can spend: the amount on hand minus the amount that waiting work holds. Errors: `unknown_slot`, `unknown_resource`. |
 | `game.count_units(owner, type, area)` | A count. `-1`, `""` and `""` mean any. An area is a registered id or a shape (`#{ circle: [x, y, r] }`). |
 | `game.units(filter, page)` | One page of at most 64 rows `#{ id, type, owner, position: [x, y], health }`, in order of unit id. A filter is `#{ owner: 1, type: "pack:unit", area: "hill" }`; each key is optional. `page` counts from 0. |

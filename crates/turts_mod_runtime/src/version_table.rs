@@ -241,6 +241,18 @@ const fn variant_0_2_19(name: &'static str) -> VersionTableRow {
     }
 }
 
+/// API 0.2.27 (lane E: lobby options, start sets, neutral owner). The orchestrator renumbers this
+/// number at the merge: it is the only place that names it besides `RELEASED_ENGINE_APIS`.
+const API_LANE_E: &str = "0.2.27";
+
+const fn variant_0_2_27(name: &'static str) -> VersionTableRow {
+    VersionTableRow {
+        name,
+        detect: Detect::Variant(name),
+        since_api: API_LANE_E,
+    }
+}
+
 const fn variant_0_2_24(name: &'static str) -> VersionTableRow {
     VersionTableRow {
         name,
@@ -298,6 +310,16 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     variant_0_2_19("Source::Messages"),
     variant_0_2_19("Source::Objectives"),
     variant_0_2_19("Predicate::OutcomeScriptKeyIs"),
+    // API 0.2.27 (G1, G10, G14): lobby options, start sets, neutral units, the HUD predicates for the
+    // faction and for what the player has, and the bot profile for a choice.
+    raw("options", API_LANE_E, RawGroup::Match, &["options"]),
+    raw("start_sets", API_LANE_E, RawGroup::Match, &["start_sets"]),
+    raw("neutral", API_LANE_E, RawGroup::Match, &["neutral"]),
+    raw("for_option", API_LANE_E, RawGroup::Bots, &["for_option"]),
+    variant_0_2_27("Predicate::SlotOption"),
+    variant_0_2_27("Predicate::OwnHas"),
+    variant_0_2_27("HintCondition::SlotOption"),
+    variant_0_2_27("StatField::NeutralDestroyed"),
     // API 0.2.24: the result table (a list of the slots that have a result, and two more
     // statistics), and the predicate for an away opponent.
     variant_0_2_24("Source::MatchSlots"),
@@ -1407,6 +1429,31 @@ mod tests {
             let (manifest, raw) = raw_for(row, "^0.2.19", true);
             check_version_table(&manifest, None, &raw, single).unwrap();
             let (manifest, raw) = raw_for(row, "^0.2.18", false);
+            check_version_table(&manifest, None, &raw, single).unwrap();
+        }
+    }
+
+    /// Red when a row of the lobby options, the start sets, the neutral owner or the profile of a bot for a
+    /// choice is missing: a package would load on an engine that does not know the field.
+    #[test]
+    fn lobby_option_fields_require_api_0_2_27() {
+        use super::support::raw_for;
+        for name in ["options", "start_sets", "neutral", "for_option"] {
+            let row = VERSION_TABLE
+                .iter()
+                .find(|row| row.name == name)
+                .unwrap_or_else(|| panic!("a row for the field {name}"));
+            let single = std::slice::from_ref(row);
+            // `^0.2.24` admits the released API 0.2.24, which has no such field.
+            let (manifest, raw) = raw_for(row, "^0.2.24", true);
+            let error = check_version_table(&manifest, None, &raw, single).unwrap_err();
+            assert!(
+                error.to_string().contains("needs engine api 0.2.27"),
+                "{name}: {error}"
+            );
+            let (manifest, raw) = raw_for(row, "^0.2.27", true);
+            check_version_table(&manifest, None, &raw, single).unwrap();
+            let (manifest, raw) = raw_for(row, "^0.2.24", false);
             check_version_table(&manifest, None, &raw, single).unwrap();
         }
     }

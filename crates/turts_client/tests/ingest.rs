@@ -364,6 +364,7 @@ fn welcome_gives_the_replica_the_start_tick_of_the_match_clock() {
             start_tick: 7,
             teams: vec![],
             colours: vec![],
+            options: vec![],
         },
     }));
     rig.feed(snapshot(101));

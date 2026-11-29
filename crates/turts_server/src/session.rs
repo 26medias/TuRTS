@@ -178,12 +178,23 @@ fn retire_disconnected_session(
 /// slot is its own team; the colour of a slot is its default palette index, which is the slot
 /// index (a stage-1 seat never has another colour, design 6.7.6). The lobby start step
 /// (`L-MATCH-SRV1`) builds the same record from the room.
+// The Welcome path calls `immediate_match_start_for`; the tests call this form (no choices).
+#[allow(dead_code)]
 pub fn immediate_match_start() -> turts_net_protocol::MatchStart {
+    immediate_match_start_for(None)
+}
+
+/// `immediate_match_start` with the lobby choices of the match (API 0.2.27): the host operator
+/// picked them with `--slot-option`, and each client learns them in `Welcome`.
+pub fn immediate_match_start_for(
+    options: Option<&turts_sim::MatchOptions>,
+) -> turts_net_protocol::MatchStart {
     let slots: Vec<u8> = (0..turts_sim::slots::SLOT_COUNT).collect();
     turts_net_protocol::MatchStart {
         start_tick: 1,
         teams: slots.clone(),
         colours: slots,
+        options: options.map_or_else(Vec::new, |options| options.slots.rows().to_vec()),
     }
 }
 
@@ -247,6 +258,7 @@ type HelloClients<'w, 's> = Query<
 pub struct HelloReplies<'w, 's> {
     welcomes: Query<'w, 's, &'static mut MessageSender<Welcome>>,
     rejections: Query<'w, 's, &'static mut MessageSender<JoinRejected>>,
+    options: Option<Res<'w, turts_sim::MatchOptions>>,
 }
 
 /// Read the `Hello` of each connection. The first `Hello` decides. A connection that already
@@ -372,7 +384,9 @@ pub fn receive_hello(
                             start: lobby
                                 .as_ref()
                                 .and_then(|lobby| lobby.start.clone())
-                                .unwrap_or_else(immediate_match_start),
+                                .unwrap_or_else(|| {
+                                    immediate_match_start_for(replies.options.as_deref())
+                                }),
                         });
                         traffic.record(entity);
                     }
@@ -1455,6 +1469,142 @@ pub(crate) mod tests {
         assert!(app.world().get::<Session>(cb).is_some());
     }
 
+    /// A lobby for the showcase package, which has the option `faction` (API 0.2.27, G1): the package is
+    /// booted with its default choices, as the server does before the lobby.
+    fn lobby_options_app() -> App {
+        let mut app = hello_test_app();
+        app.init_resource::<LobbyRepliesCaptured>().add_systems(
+            PreUpdate,
+            capture_lobby_replies
+                .after(MessageSystems::Receive)
+                .before(receive_hello),
+        );
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/showcase_factions");
+        let bytes = turts_mod_runtime::pack::pack_dir(&path).unwrap();
+        let config = crate::config::HostConfig::from_ron(
+            r#"(game_package:"game.tar",http_listen:"127.0.0.1:1",ws_listen:"127.0.0.1:2",public_url:"http://127.0.0.1:1",tick_hz:20)"#,
+        )
+        .unwrap();
+        let booted =
+            std::sync::Arc::new(crate::boot::boot(app.world_mut(), &config, &bytes).unwrap());
+        app.insert_resource(crate::orders::ServerCatalog(
+            booted.archive.content().unwrap(),
+        ));
+        app.world_mut().remove_resource::<turts_sim::MatchConfig>();
+        let definition = booted.archive.match_defs().unwrap().remove(0).1;
+        app.insert_resource(
+            crate::lobby::HostedLobby::new(
+                turts_mod_api::StartPolicy::AllSeatedReady { countdown_secs: 0 },
+                2,
+            )
+            .with_options(&definition, booted),
+        );
+        turts_sim::initialize_completed_world(app.world_mut());
+        app
+    }
+
+    fn units_of(app: &App, slot: u8, content: &str) -> usize {
+        app.world()
+            .resource::<turts_sim::CompletedWorld>()
+            .0
+            .units
+            .iter()
+            .filter(|unit| unit.owner_slot == slot && unit.content_id == content)
+            .count()
+    }
+
+    /// Red when the lobby start does not load the package again with the seat choices (the world would
+    /// keep the start of the default choice, Builders, for both slots), or when the choices do not
+    /// reach the `Welcome` start record.
+    #[test]
+    fn lobby_choices_decide_the_start_of_each_slot() {
+        let mut app = lobby_options_app();
+        // Before the start the world holds the default load: both slots are Builders.
+        assert_eq!(units_of(&app, 0, "showcase_factions:worker"), 2);
+        assert_eq!(units_of(&app, 0, "showcase_factions:fighter"), 0);
+        let (a, ca) = spawn_hello_peers(&mut app, 1);
+        deliver_hello(&mut app, a, ca, good(7));
+        let (b, cb) = spawn_hello_peers(&mut app, 2);
+        deliver_hello(&mut app, b, cb, good(8));
+        // Player 7 (slot 0) picks Rushers; player 8 (slot 1) keeps Builders.
+        lobby_action(
+            &mut app,
+            a,
+            ca,
+            LobbyActionKind::SetOption {
+                option: 0,
+                choice: 1,
+            },
+        );
+        let seat = |app: &App, index: u8| {
+            app.world()
+                .resource::<crate::lobby::HostedLobby>()
+                .room
+                .seats()
+                .seat(index)
+                .unwrap()
+                .options
+                .clone()
+        };
+        assert_eq!(seat(&app, 0), vec![1]);
+        assert_eq!(seat(&app, 1), vec![0]);
+        lobby_action(&mut app, a, ca, LobbyActionKind::SetReady(true));
+        assert!(!app.world().contains_resource::<turts_sim::MatchConfig>());
+        lobby_action(&mut app, b, cb, LobbyActionKind::SetReady(true));
+        assert!(
+            app.world().contains_resource::<turts_sim::MatchConfig>(),
+            "the match started"
+        );
+        // Slot 0 has the Rushers start; slot 1 has the Builders start.
+        assert_eq!(units_of(&app, 0, "showcase_factions:fighter"), 3);
+        assert_eq!(units_of(&app, 0, "showcase_factions:worker"), 1);
+        assert_eq!(units_of(&app, 1, "showcase_factions:fighter"), 0);
+        assert_eq!(units_of(&app, 1, "showcase_factions:worker"), 2);
+        assert_eq!(units_of(&app, 0, "showcase_factions:hq"), 1);
+        let start = app
+            .world()
+            .resource::<crate::lobby::HostedLobby>()
+            .start
+            .clone()
+            .expect("the start record");
+        assert_eq!(start.options, vec![vec![1], vec![0]]);
+        // The script and the HUD read the same choices from the world.
+        let options = app.world().resource::<turts_sim::MatchOptions>();
+        assert_eq!(options.choice_key(0, "faction"), Some("rushers"));
+        assert_eq!(options.choice_key(1, "faction"), Some("builders"));
+    }
+
+    /// Red when a choice that arrives after the start still changes the world: a slot would change
+    /// side in the middle of the match (D25).
+    #[test]
+    fn a_choice_after_the_start_changes_nothing() {
+        let mut app = lobby_options_app();
+        let (a, ca) = spawn_hello_peers(&mut app, 1);
+        deliver_hello(&mut app, a, ca, good(7));
+        let (b, cb) = spawn_hello_peers(&mut app, 2);
+        deliver_hello(&mut app, b, cb, good(8));
+        lobby_action(&mut app, a, ca, LobbyActionKind::SetReady(true));
+        lobby_action(&mut app, b, cb, LobbyActionKind::SetReady(true));
+        assert!(app.world().contains_resource::<turts_sim::MatchConfig>());
+        lobby_action(
+            &mut app,
+            a,
+            ca,
+            LobbyActionKind::SetOption {
+                option: 0,
+                choice: 1,
+            },
+        );
+        assert_eq!(units_of(&app, 0, "showcase_factions:fighter"), 0);
+        assert_eq!(
+            app.world()
+                .resource::<turts_sim::MatchOptions>()
+                .choice_key(0, "faction"),
+            Some("builders")
+        );
+    }
+
     #[test]
     fn lobby_waits_cancels_and_claims_once_with_authoritative_colours() {
         let mut app = lobby_app();
@@ -1666,7 +1816,7 @@ pub(crate) mod tests {
     /// Older clients receive a clear refusal before they can claim a slot.
     #[test]
     fn older_protocols_are_refused_before_a_slot_is_claimed() {
-        assert_eq!(turts_net_protocol::NET_PROTOCOL_VERSION, 13);
+        assert_eq!(turts_net_protocol::NET_PROTOCOL_VERSION, 14);
         let mut slots = Slots::new(2);
         for version in [4, 5, 6, 7, 8, 9, 10, 11, 12] {
             assert_eq!(
@@ -1680,7 +1830,7 @@ pub(crate) mod tests {
     #[test]
     fn unknown_protocols_are_refused_before_a_slot_is_claimed() {
         let mut slots = Slots::new(2);
-        for version in [0, 14, u32::MAX] {
+        for version in [0, 15, u32::MAX] {
             assert_eq!(
                 judge_hello(&hello(7, version, HASH), &advertised(), &mut slots, false),
                 Err("protocol version mismatch")

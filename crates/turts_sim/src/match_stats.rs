@@ -39,6 +39,9 @@ pub struct SlotStatistics {
     pub units_trained: u32,
     pub units_lost: u32,
     pub units_destroyed: u32,
+    /// API 0.2.27 (G10): units of the neutral owner that this slot killed. They are not in
+    /// `units_destroyed` or `structures_destroyed`: a kill of a creature is not a kill of an opponent.
+    pub neutral_destroyed: u32,
     pub structures_completed: u32,
     pub structures_lost: u32,
     pub structures_destroyed: u32,
@@ -129,6 +132,11 @@ pub(crate) fn record(world: &mut World, batch: &CommittedTick, events: &[GameEve
                     }
                 }
                 if let Some(killer) = killer_slot
+                    && crate::neutral::is_neutral_owner(*owner)
+                    && let Some(row) = stats.slot(*killer)
+                {
+                    row.neutral_destroyed += 1;
+                } else if let Some(killer) = killer_slot
                     && team(config, *killer) != team(config, *owner)
                     && let Some(row) = stats.slot(*killer)
                 {

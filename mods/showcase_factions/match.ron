@@ -1,0 +1,43 @@
+(
+    victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["showcase_factions:hq"])])),
+    // API 0.2.27 (G1): each player picks one choice of each option in the lobby, for the own slot.
+    // API 0.2.27 (G10): the unit types that the neutral owner (no slot) can have, and how each one behaves.
+    // The map places them with `owner_slot: 255`. They are never a team and never count for the win.
+    neutral: (units: [
+        (unit: "showcase_factions:wolf", stance: Hostile),
+        (unit: "showcase_factions:deer", stance: Passive),
+    ]),
+    options: [
+        (key: "faction", label: "Faction", choices: [
+            (key: "builders", label: "Builders"),
+            (key: "rushers", label: "Rushers"),
+        ], default: "builders"),
+    ],
+    // What a slot gets for its choice. The map gives both slots a Headquarters; the start set adds the rest.
+    start_sets: [
+        (slot: 0, when: (option: "faction", is: "builders"), placements: [
+            (unit: "showcase_factions:barracks", owner_slot: 0, pos: (x: 13.0, y: 9.0), contents: []),
+            (unit: "showcase_factions:worker", owner_slot: 0, pos: (x: 12.0, y: 20.0), contents: []),
+            (unit: "showcase_factions:worker", owner_slot: 0, pos: (x: 14.0, y: 22.0), contents: []),
+        ], balances: [(balance: "showcase_factions:credits", amount: 250)]),
+        (slot: 0, when: (option: "faction", is: "rushers"), placements: [
+            (unit: "showcase_factions:barracks", owner_slot: 0, pos: (x: 13.0, y: 9.0), contents: []),
+            (unit: "showcase_factions:worker", owner_slot: 0, pos: (x: 12.0, y: 20.0), contents: []),
+            (unit: "showcase_factions:fighter", owner_slot: 0, pos: (x: 12.0, y: 14.0), contents: []),
+            (unit: "showcase_factions:fighter", owner_slot: 0, pos: (x: 12.0, y: 17.0), contents: []),
+            (unit: "showcase_factions:fighter", owner_slot: 0, pos: (x: 14.0, y: 15.5), contents: []),
+        ], balances: [(balance: "showcase_factions:credits", amount: 100)]),
+        (slot: 1, when: (option: "faction", is: "builders"), placements: [
+            (unit: "showcase_factions:barracks", owner_slot: 1, pos: (x: 35.0, y: 23.0), contents: []),
+            (unit: "showcase_factions:worker", owner_slot: 1, pos: (x: 36.0, y: 12.0), contents: []),
+            (unit: "showcase_factions:worker", owner_slot: 1, pos: (x: 34.0, y: 10.0), contents: []),
+        ], balances: [(balance: "showcase_factions:credits", amount: 250)]),
+        (slot: 1, when: (option: "faction", is: "rushers"), placements: [
+            (unit: "showcase_factions:barracks", owner_slot: 1, pos: (x: 35.0, y: 23.0), contents: []),
+            (unit: "showcase_factions:worker", owner_slot: 1, pos: (x: 36.0, y: 12.0), contents: []),
+            (unit: "showcase_factions:fighter", owner_slot: 1, pos: (x: 36.0, y: 14.0), contents: []),
+            (unit: "showcase_factions:fighter", owner_slot: 1, pos: (x: 36.0, y: 17.0), contents: []),
+            (unit: "showcase_factions:fighter", owner_slot: 1, pos: (x: 34.0, y: 15.5), contents: []),
+        ], balances: [(balance: "showcase_factions:credits", amount: 100)]),
+    ],
+)

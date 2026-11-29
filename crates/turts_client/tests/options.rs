@@ -18,7 +18,8 @@ fn solo_options_parse_with_defaults_and_exclude_the_server_options() {
         solo.solo,
         Some(SoloOptions {
             package: PathBuf::from("games/holdfast.tar"),
-            computer_slot: 1
+            computer_slot: 1,
+            slot_options: Vec::new()
         })
     );
     assert!(solo.server_url.is_empty() && solo.ws_url.is_empty() && !solo.menu);

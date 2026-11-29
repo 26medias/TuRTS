@@ -1,0 +1,1 @@
+(target: Unit("showcase_factions:deer"), shape: Capsule(radius: 0.4, height: 1.3))

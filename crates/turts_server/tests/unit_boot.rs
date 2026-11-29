@@ -203,6 +203,7 @@ fn boot_refuses_a_root_with_a_dependency() {
 fn synthetic_cli(count: u32) -> config::Cli {
     config::Cli {
         computer_slot: None,
+        slot_options: Vec::new(),
         bots: vec![],
         config: PathBuf::from("server.ron"),
         tick_log: None,

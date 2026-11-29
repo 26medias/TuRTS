@@ -27,6 +27,7 @@ fn profile() -> BotDef {
         decision_ms: 1000,
         start_when: BotStartWhen::MatchRunning,
         variation: Default::default(),
+        for_option: None,
         knowledge: BotKnowledge::default(),
         controllers: vec![
             definition("economy", "counter"),

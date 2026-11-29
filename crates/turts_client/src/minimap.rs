@@ -112,6 +112,11 @@ fn sync_minimap(world: &mut World) {
                     Color::srgb_u8(r, g, b)
                 })
         })
+        .chain(std::iter::once({
+            // The last entry is the neutral owner (API 0.2.27, G10).
+            let [r, g, b] = crate::palette::NEUTRAL_RGB;
+            Color::srgb_u8(r, g, b)
+        }))
         .collect::<Vec<_>>();
     let node_colour = Color::srgb_u8(242, 204, 96);
 
@@ -202,7 +207,11 @@ fn sync_minimap(world: &mut World) {
                     (
                         *id,
                         local,
-                        slot_colours[usize::from(*slot).min(slot_colours.len() - 1)],
+                        slot_colours[crate::palette::owner_palette_index(
+                            *slot,
+                            slot_colours.len(),
+                        )
+                        .min(slot_colours.len() - 1)],
                     )
                 })
             })

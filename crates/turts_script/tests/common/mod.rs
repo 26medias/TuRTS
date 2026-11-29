@@ -98,12 +98,14 @@ impl GameHost for MockHost {
                 team: 0,
                 outcome: Outcome::Undecided,
                 controller: Controller::Human,
+                options: vec![("faction".into(), "humans".into())],
             },
             SlotInfo {
                 slot: 1,
                 team: 1,
                 outcome: Outcome::Undecided,
                 controller: Controller::Computer,
+                options: vec![("faction".into(), "machines".into())],
             },
         ]
     }

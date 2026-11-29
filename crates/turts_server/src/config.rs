@@ -83,6 +83,13 @@ Options:
                   Repeat this option for different bot slots.
   --computer-slot SLOT
                   Select the sole exported public bot profile. Ambiguous profiles are refused.
+  --slot-option SLOT,OPTION,CHOICE
+                  Pick a lobby choice for a slot, for example 1,faction,machines (API 0.2.27).
+                  The package declares the options in match.ron. Repeat for more choices. A slot
+                  or an option that the command line does not name keeps the default choice.
+                  A person in a lobby (AllSeated, AllSeatedReady) picks their own choice there;
+                  with the Immediate policy this option is the only way to pick. With
+                  --computer-slot, the profile of the computer fits the choice of its slot.
   --script-log PATH
                   Write one JSON line for each call of the package script (init or on_events):
                   identity \"Script\", tick, call, events and the operations that the call
@@ -209,6 +216,29 @@ pub struct BotConfig {
     pub seed: u64,
 }
 
+/// One `--slot-option SLOT,OPTION,CHOICE` request. The names are checked against `match.ron` at boot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotOptionRequest {
+    pub slot: u8,
+    pub option: String,
+    pub choice: String,
+}
+
+fn parse_slot_option(value: &str) -> Result<SlotOptionRequest, String> {
+    let fields = value.split(',').collect::<Vec<_>>();
+    if fields.len() != 3 || fields.iter().any(|field| field.trim().is_empty()) {
+        return Err("--slot-option needs SLOT,OPTION,CHOICE".into());
+    }
+    let slot = fields[0]
+        .parse::<u8>()
+        .map_err(|_| "--slot-option slot must fit in a slot number")?;
+    Ok(SlotOptionRequest {
+        slot,
+        option: fields[1].into(),
+        choice: fields[2].into(),
+    })
+}
+
 /// Operator limits. Controller quotas must fit the selected decision limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -302,6 +332,8 @@ pub fn read_config(path: &Path) -> Result<HostConfig, String> {
 pub struct Cli {
     pub computer_slot: Option<u8>,
     pub bots: Vec<BotConfig>,
+    /// `--slot-option SLOT,OPTION,CHOICE` (API 0.2.27, G1), in the order of the command line.
+    pub slot_options: Vec<SlotOptionRequest>,
     pub config: PathBuf,
     pub tick_log: Option<PathBuf>,
     pub stats: Option<PathBuf>,
@@ -332,6 +364,7 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
     let mut cli = Cli {
         computer_slot: None,
         bots: Vec::new(),
+        slot_options: Vec::new(),
         config: PathBuf::new(),
         tick_log: None,
         stats: None,
@@ -356,6 +389,7 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
         };
         match arg.as_str() {
             "--bot" => cli.bots.push(parse_bot(value(arg)?)?),
+            "--slot-option" => cli.slot_options.push(parse_slot_option(value(arg)?)?),
             "--computer-slot" => {
                 if cli.computer_slot.is_some() {
                     return Err("--computer-slot may appear only once".into());

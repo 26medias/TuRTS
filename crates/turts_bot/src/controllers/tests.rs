@@ -41,6 +41,7 @@ fn profile() -> BotDef {
         decision_ms: 1000,
         start_when: BotStartWhen::MatchRunning,
         variation: Default::default(),
+        for_option: None,
         controllers: vec![],
         knowledge: BotKnowledge {
             roles: vec![BotRole {
@@ -545,6 +546,103 @@ fn equidistant_squad_targets_use_geometry_after_id_and_registration_inversion() 
         }
     }
 }
+/// The proposals of the squad rule for these target rows (the home is at 54, 24; the army at 50, 28).
+fn squad_targets(rows: Vec<UnitObservation>) -> Vec<Proposal> {
+    squad_targets_with_memory(rows, vec![])
+}
+
+fn squad_targets_with_memory(
+    rows: Vec<UnitObservation>,
+    remembered: Vec<turts_mod_api::RememberedUnit>,
+) -> Vec<Proposal> {
+    let p = squad_profile();
+    let actor = BotActor {
+        slot: 0,
+        profile: id("fixture:opponent"),
+    };
+    let mut registry = ControllerRegistry::new();
+    registry
+        .register(
+            id("engine:squads"),
+            std::sync::Arc::new(StockFactory(Policy::Squads)),
+        )
+        .unwrap();
+    let mut controllers = registry
+        .activate(
+            &actor,
+            &p,
+            42,
+            turts_mod_api::BotQuota {
+                queries: 32,
+                candidates: 4096,
+                rows: 1024,
+                proposals: 32,
+            },
+        )
+        .unwrap();
+    run_with_metadata(
+        controllers[0].controller.as_mut(),
+        &p,
+        &mut {
+            let mut pages = squad_pages(rows);
+            pages.0.push_back(page(
+                QueryData::RememberedUnits(RememberedRows {
+                    rows: remembered,
+                    retention_truncated: false,
+                }),
+                PageState::Complete,
+            ));
+            pages
+        },
+        1,
+        &[],
+        &[],
+    )
+}
+
+fn neutral_unit(id: u32, x: f32, y: f32) -> UnitObservation {
+    let mut row = unit(id, x, y);
+    row.owner_slot = turts_mod_api::NEUTRAL_OWNER;
+    row.own = None;
+    row
+}
+
+/// API 0.2.27 (G10): a neutral unit is an enemy of low priority. Red when the rank puts the near
+/// neutral unit before the far unit of a slot, when a far neutral unit draws the army away from its
+/// base, or when a neutral unit inside the defend radius is not a target at all.
+#[test]
+fn a_neutral_unit_is_a_target_of_low_priority_inside_the_defend_radius_only() {
+    // A wolf at 4.5 m from the home and an enemy of slot 1 at 40 m: the slot unit comes first.
+    let mut enemy = unit(5, 14., 20.);
+    enemy.owner_slot = 1;
+    enemy.own = None;
+    let proposals = squad_targets(vec![neutral_unit(6, 56., 26.), enemy]);
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(
+        proposals[0].order.target,
+        BotTarget::Unit(5),
+        "a slot unit ranks before a neutral one"
+    );
+    // Only a wolf inside the defend radius (18 m): the army defends against it.
+    let proposals = squad_targets(vec![neutral_unit(6, 56., 26.)]);
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].order.target, BotTarget::Unit(6));
+    // Only a wolf far away (outside the defend radius): the army stays home.
+    assert!(squad_targets(vec![neutral_unit(6, 14., 20.)]).is_empty());
+    // A remembered neutral unit never draws the army out of the base.
+    let remembered = turts_mod_api::RememberedUnit {
+        unit: 6,
+        content: id("fixture:unit"),
+        owner: turts_mod_api::NEUTRAL_OWNER,
+        position: WorldPos { x: 14., y: 20. },
+        facing: None,
+        site: false,
+        last_seen_tick: 1,
+        ground_elevation: None,
+    };
+    assert!(squad_targets_with_memory(vec![], vec![remembered]).is_empty());
+}
+
 #[test]
 fn complete_physical_target_ties_remain_refused_with_inverted_ids() {
     for ids in [[1, 99], [99, 1]] {

@@ -256,6 +256,13 @@ pub(super) fn predicate_matches(
         Predicate::Placing => sources::place::predicate_placing(context),
         Predicate::HintShown => sources::hint::predicate_hint_shown(context),
         Predicate::SlotAway => sources::connection::predicate_slot_away(context),
+        // API 0.2.27 (G14).
+        Predicate::OwnHas(unit) => context.replica.own_has_finished(context.owner_slot, unit),
+        Predicate::SlotOption { option, is } => context
+            .replica
+            .slot_option_pairs()
+            .iter()
+            .any(|(key, choice)| key == option && choice == is),
     }
 }
 

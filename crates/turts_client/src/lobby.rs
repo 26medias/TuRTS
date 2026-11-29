@@ -17,6 +17,8 @@ pub struct ClientLobby {
     pub state: Option<LobbyState>,
     desired_ready: Option<bool>,
     desired_colour: Option<u8>,
+    /// API 0.2.27 (G1): the latest choice that the player made, as (option, choice).
+    desired_option: std::collections::BTreeMap<u8, u8>,
     last_sent: Option<(u32, LobbyActionKind)>,
     notice: Option<String>,
 }
@@ -98,9 +100,18 @@ pub fn receive_states(
                     lobby.desired_colour = None;
                     lobby.notice = Some("This colour is unavailable.".into());
                 }
+                LobbyRefusal::OptionUnknown => {
+                    lobby.desired_option.clear();
+                    lobby.notice = Some("This choice is unavailable.".into());
+                }
+                LobbyRefusal::OptionTaken => {
+                    lobby.desired_option.clear();
+                    lobby.notice = Some("Another player has this choice.".into());
+                }
                 LobbyRefusal::NotInLobby => {
                     lobby.desired_ready = None;
                     lobby.desired_colour = None;
+                    lobby.desired_option.clear();
                     lobby.notice = Some("This lobby has closed.".into());
                 }
             }
@@ -118,20 +129,37 @@ pub fn send_intent(
     if !matches!(*phase, Phase::Lobby) {
         return;
     }
-    let Some((revision, ready, colour)) = lobby.state.as_ref().and_then(|state| {
+    let Some((revision, ready, colour, options)) = lobby.state.as_ref().and_then(|state| {
         state
             .you
             .and_then(|you| state.seats.get(usize::from(you)))
-            .map(|seat| (state.revision, seat.ready, seat.colour))
+            .map(|seat| {
+                (
+                    state.revision,
+                    seat.ready,
+                    seat.colour,
+                    seat.options.clone(),
+                )
+            })
     }) else {
         return;
     };
     // Keep the latest local choice even when an older snapshot already matches it.
     // An opposite action can still be in flight and arrive in the next revision.
     let action = lobby
-        .desired_colour
-        .filter(|value| *value != colour)
-        .map(LobbyActionKind::SetColour)
+        .desired_option
+        .iter()
+        .find(|(option, choice)| options.get(usize::from(**option)) != Some(*choice))
+        .map(|(option, choice)| LobbyActionKind::SetOption {
+            option: *option,
+            choice: *choice,
+        })
+        .or_else(|| {
+            lobby
+                .desired_colour
+                .filter(|value| *value != colour)
+                .map(LobbyActionKind::SetColour)
+        })
         .or_else(|| {
             lobby
                 .desired_ready
@@ -157,6 +185,11 @@ pub fn send_intent(
 pub(crate) enum LobbyButton {
     Ready,
     Colour(u8),
+    /// API 0.2.27 (G1): the choice `choice` of the lobby option `option`.
+    Option {
+        option: u8,
+        choice: u8,
+    },
 }
 
 pub(crate) fn activate(
@@ -170,16 +203,28 @@ pub(crate) fn activate(
     if !enabled.0 {
         return;
     }
-    let Some((ready, colour)) = lobby.state.as_ref().and_then(|state| {
+    let Some((ready, colour, options)) = lobby.state.as_ref().and_then(|state| {
         state
             .you
             .and_then(|you| state.seats.get(usize::from(you)))
-            .map(|seat| (seat.ready, seat.colour))
+            .map(|seat| (seat.ready, seat.colour, seat.options.clone()))
     }) else {
         return;
     };
     lobby.notice = None;
     match button {
+        LobbyButton::Option { option, choice } => {
+            let held = options.get(usize::from(*option)) == Some(choice);
+            if !held
+                || lobby
+                    .desired_option
+                    .get(option)
+                    .is_some_and(|pending| pending != choice)
+            {
+                lobby.desired_ready = Some(false);
+                lobby.desired_option.insert(*option, *choice);
+            }
+        }
         LobbyButton::Ready => lobby.desired_ready = Some(!lobby.desired_ready.unwrap_or(ready)),
         LobbyButton::Colour(value)
             if *value != colour
@@ -297,6 +342,54 @@ mod title_tests {
     }
 }
 
+/// The line of a seat: "Player 2 (you): Machines, Ready". The choices of the lobby options come before
+/// the state (API 0.2.27); a package with no option has the old line.
+fn seat_line(
+    seat: &turts_net_protocol::Seat,
+    you: u8,
+    options: &[turts_mod_api::LobbyOptionDef],
+) -> String {
+    if matches!(seat.occupant, SeatOccupant::Open) {
+        return format!("Player {}: Waiting for player", seat.index + 1);
+    }
+    let picks = options
+        .iter()
+        .zip(&seat.options)
+        .filter_map(|(option, choice)| option.choices.get(usize::from(*choice)))
+        .map(|choice| choice.label.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "Player {}{}: {}{}",
+        seat.index + 1,
+        if seat.index == you { " (you)" } else { "" },
+        if picks.is_empty() {
+            String::new()
+        } else {
+            format!("{picks}, ")
+        },
+        if seat.ready { "Ready" } else { "Not ready" }
+    )
+}
+
+/// True when the lobby option `option` is `distinct` and another seat holds the choice `choice`.
+fn option_taken(
+    state: &LobbyState,
+    you: u8,
+    options: &[turts_mod_api::LobbyOptionDef],
+    option: u8,
+    choice: u8,
+) -> bool {
+    options
+        .get(usize::from(option))
+        .is_some_and(|def| def.distinct)
+        && state.seats.iter().any(|seat| {
+            seat.index != you
+                && !matches!(seat.occupant, SeatOccupant::Open)
+                && seat.options.get(usize::from(option)) == Some(&choice)
+        })
+}
+
 pub(crate) fn sync_ui(
     phase: Option<Res<Phase>>,
     lobby: Option<Res<ClientLobby>>,
@@ -349,6 +442,10 @@ pub(crate) fn sync_ui(
     let you = state.you.unwrap();
     let ready = state.seats[usize::from(you)].ready;
     let title = lobby_title(acquired.as_deref());
+    let option_defs = acquired
+        .as_deref()
+        .map(|acquired| acquired.0.content.lobby_options.clone())
+        .unwrap_or_default();
     ui.root = Some(
         commands
             .spawn((
@@ -385,21 +482,16 @@ pub(crate) fn sync_ui(
                         label(
                             panel,
                             "lobby.instructions",
-                            "Choose a colour. Press Ready when you want to start.".into(),
+                            if option_defs.is_empty() {
+                                "Choose a colour. Press Ready when you want to start."
+                            } else {
+                                "Choose your side and a colour. Press Ready when you want to start."
+                            }
+                            .into(),
                             16.0,
                         );
                         for seat in &state.seats {
-                            let text = match &seat.occupant {
-                                SeatOccupant::Open => {
-                                    format!("Player {}: Waiting for player", seat.index + 1)
-                                }
-                                _ => format!(
-                                    "Player {}{}: {}",
-                                    seat.index + 1,
-                                    if seat.index == you { " (you)" } else { "" },
-                                    if seat.ready { "Ready" } else { "Not ready" }
-                                ),
-                            };
+                            let text = seat_line(seat, you, &option_defs);
                             let colour = colours
                                 .get(usize::from(seat.colour))
                                 .and_then(|hex| crate::widgets::primitives::parse_colour(hex))
@@ -423,6 +515,76 @@ pub(crate) fn sync_ui(
                                         bevy::picking::Pickable::IGNORE,
                                     ));
                                     label(row, &format!("lobby.seat.{}", seat.index), text, 19.0);
+                                });
+                        }
+                        for (option_index, option) in option_defs.iter().enumerate() {
+                            let option_index = option_index as u8;
+                            panel
+                                .spawn(Node {
+                                    flex_direction: FlexDirection::Row,
+                                    column_gap: Val::Px(10.0),
+                                    align_items: AlignItems::Center,
+                                    flex_wrap: FlexWrap::Wrap,
+                                    ..default()
+                                })
+                                .with_children(|row| {
+                                    label(
+                                        row,
+                                        &format!("lobby.option.{option_index}"),
+                                        format!("{}:", option.label),
+                                        19.0,
+                                    );
+                                    for (choice_index, choice) in option.choices.iter().enumerate() {
+                                        let choice_index = choice_index as u8;
+                                        let enabled = !option_taken(
+                                            state,
+                                            you,
+                                            &option_defs,
+                                            option_index,
+                                            choice_index,
+                                        );
+                                        let mut button = row.spawn((
+                                            UiButton,
+                                            LobbyButton::Option {
+                                                option: option_index,
+                                                choice: choice_index,
+                                            },
+                                            WidgetEnabled(enabled),
+                                            AuthoredWidgetId(format!(
+                                                "lobby.option.{option_index}.{choice_index}"
+                                            )),
+                                            Node {
+                                                padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
+                                                border: UiRect::all(Val::Px(2.0)),
+                                                ..default()
+                                            },
+                                            BorderColor::all(
+                                                if state.seats[usize::from(you)]
+                                                    .options
+                                                    .get(usize::from(option_index))
+                                                    == Some(&choice_index)
+                                                {
+                                                    Color::WHITE
+                                                } else {
+                                                    Color::srgb(0.2, 0.2, 0.2)
+                                                },
+                                            ),
+                                            BackgroundColor(Color::srgb(0.15, 0.30, 0.25)),
+                                        ));
+                                        if !enabled {
+                                            button.insert(bevy::ui::InteractionDisabled);
+                                        }
+                                        button.with_children(|button| {
+                                            label(
+                                                button,
+                                                &format!(
+                                                    "lobby.option.{option_index}.{choice_index}.label"
+                                                ),
+                                                choice.label.clone(),
+                                                19.0,
+                                            );
+                                        });
+                                    }
                                 });
                         }
                         panel
@@ -533,6 +695,10 @@ pub(crate) fn update_ui(
     let Some(own) = state.seats.get(usize::from(you)) else {
         return;
     };
+    let option_defs = acquired
+        .as_deref()
+        .map(|acquired| acquired.0.content.lobby_options.clone())
+        .unwrap_or_default();
     let colours = acquired
         .as_deref()
         .and_then(|acquired| acquired.0.presentation.interface.as_ref())
@@ -551,7 +717,10 @@ pub(crate) fn update_ui(
             if lobby.desired_ready.is_some_and(|value| value != own.ready)
                 || lobby
                     .desired_colour
-                    .is_some_and(|value| value != own.colour) =>
+                    .is_some_and(|value| value != own.colour)
+                || lobby.desired_option.iter().any(|(option, choice)| {
+                    own.options.get(usize::from(*option)) != Some(choice)
+                }) =>
         {
             "Waiting for the server.".into()
         }
@@ -566,15 +735,10 @@ pub(crate) fn update_ui(
             id.0.strip_prefix("lobby.seat.")
                 .and_then(|index| index.parse::<usize>().ok())
         {
-            state.seats.get(index).map(|seat| match seat.occupant {
-                SeatOccupant::Open => format!("Player {}: Waiting for player", seat.index + 1),
-                _ => format!(
-                    "Player {}{}: {}",
-                    seat.index + 1,
-                    if seat.index == you { " (you)" } else { "" },
-                    if seat.ready { "Ready" } else { "Not ready" }
-                ),
-            })
+            state
+                .seats
+                .get(index)
+                .map(|seat| seat_line(seat, you, &option_defs))
         } else {
             None
         };
@@ -611,6 +775,34 @@ pub(crate) fn update_ui(
             if *border != value {
                 *border = value;
             }
+        } else if let LobbyButton::Option { option, choice } = action {
+            let available = !option_taken(state, you, &option_defs, *option, *choice);
+            if enabled.0 != available {
+                enabled.0 = available;
+                if available {
+                    commands
+                        .entity(entity)
+                        .remove::<bevy::ui::InteractionDisabled>();
+                } else {
+                    commands
+                        .entity(entity)
+                        .insert(bevy::ui::InteractionDisabled);
+                }
+            }
+            // The own choice has a white border; a pick that waits for the server shows it at once.
+            let shown = lobby
+                .desired_option
+                .get(option)
+                .copied()
+                .or_else(|| own.options.get(usize::from(*option)).copied());
+            let value = BorderColor::all(if shown == Some(*choice) {
+                Color::WHITE
+            } else {
+                Color::srgb(0.2, 0.2, 0.2)
+            });
+            if *border != value {
+                *border = value;
+            }
         }
     }
     for (seat, mut background) in &mut swatches {
@@ -639,12 +831,14 @@ mod tests {
                     },
                     ready: false,
                     colour: 0,
+                    options: Vec::new(),
                 },
                 turts_net_protocol::Seat {
                     index: 1,
                     occupant: SeatOccupant::Open,
                     ready: false,
                     colour: 1,
+                    options: Vec::new(),
                 },
             ],
             settings: Vec::new(),

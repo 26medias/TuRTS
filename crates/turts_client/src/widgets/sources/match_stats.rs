@@ -44,6 +44,7 @@ pub(in crate::widgets) fn value_match_stats(
         StatField::StructuresCompleted => serde_json::json!(row.structures_completed),
         StatField::StructuresLost => serde_json::json!(row.structures_lost),
         StatField::StructuresDestroyed => serde_json::json!(row.structures_destroyed),
+        StatField::NeutralDestroyed => serde_json::json!(row.neutral_destroyed),
         StatField::Gathered(resource) => serde_json::json!(amount(&row.gathered, resource)),
         StatField::Spent(resource) => serde_json::json!(amount(&row.spent, resource)),
     }

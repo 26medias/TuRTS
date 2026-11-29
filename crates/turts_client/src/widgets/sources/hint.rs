@@ -94,6 +94,7 @@ pub(in crate::widgets) fn observe(
     };
     let mut facts = Facts {
         match_started: replica.last_applied_tick.is_some(),
+        slot_options: replica.slot_option_pairs(),
         ..Default::default()
     };
     for (&id, unit) in replica

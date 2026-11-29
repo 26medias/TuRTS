@@ -80,6 +80,8 @@ struct WeaponParameters {
 struct ObservedOwner {
     slot: u8,
     sight: Option<[bool; turts_mod_api::SLOT_COUNT as usize]>,
+    /// A passive neutral unit (API 0.2.27): no unit picks it as an automatic target.
+    passive_neutral: bool,
 }
 
 struct CombatIndex<'a> {
@@ -113,6 +115,7 @@ pub(crate) fn run_combat(world: &mut World) {
         ) else {
             continue;
         };
+        let passive_neutral = crate::neutral::is_passive_neutral(world, entity.id());
         let radius = entity
             .get::<UnitType>()
             .and_then(|kind| world.resource::<UnitTypes>().get(kind.0))
@@ -131,6 +134,7 @@ pub(crate) fn run_combat(world: &mut World) {
                 sight: sight.as_ref().map(|basis| {
                     std::array::from_fn(|viewer| basis.unit_permitted(viewer as u8, id.0))
                 }),
+                passive_neutral,
             },
         );
         positions.insert(id.0, position.0);
@@ -249,6 +253,8 @@ pub(crate) fn run_combat(world: &mut World) {
         });
         let target = if suppressed_by_fire_policy
             || suppressed_by_engage
+            // A passive neutral unit never fires by itself (API 0.2.27).
+            || crate::neutral::is_passive_neutral(world, entity)
             || !power::weapon_enabled(world, weapon)
             || super::repair::active_action(world, weapon)
         {
@@ -492,14 +498,16 @@ fn choose_target(
         // itself until the match config gives teams.
         let relation_matches =
             crate::rules_adapter::holds_own_team(parameters.targets, parameters.owner, owner);
-        if !relation_matches
-            || target.sight.as_ref().is_some_and(|slots| {
-                !slots
+        // A neutral owner has no fog (API 0.2.27): its units need no sight of a target. A passive
+        // neutral unit is never an automatic target (`focus` is an order or an acquired target).
+        let sees = crate::neutral::is_neutral_owner(parameters.owner)
+            || target.sight.as_ref().is_none_or(|slots| {
+                slots
                     .get(usize::from(parameters.owner))
                     .copied()
                     .unwrap_or(false)
-            })
-        {
+            });
+        if !relation_matches || !sees || (target.passive_neutral && focus != Some(id)) {
             return None;
         }
         let health = healths.get(&id)?;
@@ -879,6 +887,96 @@ mod tests {
                 .acquired
                 .is_none()
         );
+    }
+
+    /// A shooter at 5, 5 and a target at 10, 5, with the owners and the neutral stances of the test
+    /// (API 0.2.27, G10). The target has health and no weapon.
+    fn neutral_fixture(
+        shooter_owner: u8,
+        target_owner: u8,
+        stances: &[(&str, turts_mod_api::NeutralStance)],
+    ) -> bevy_app::App {
+        let mut shooter = weapon(100, 10);
+        shooter.movement = Some(turts_mod_api::MovementDef { speed: 4. });
+        shooter.acquire = Some(turts_mod_api::AcquireDef {
+            range: 8.,
+            leash: 6.,
+        });
+        let def = shooter.weapon.as_mut().unwrap();
+        def.range = 1.2;
+        def.range_mode = turts_mod_api::WeaponRangeMode::TargetSurface;
+        def.ammo = None;
+        let mut app = app_with_units(
+            20,
+            vec![shooter, unit(TARGET, Some(1000))],
+            vec![
+                placement(WEAPON, shooter_owner, 5., 5.),
+                placement(TARGET, target_owner, 10., 5.),
+            ],
+            BTreeMap::new(),
+        );
+        app.insert_resource(crate::neutral::NeutralRules::new(
+            &turts_mod_api::NeutralDef {
+                units: stances
+                    .iter()
+                    .map(|(unit, stance)| turts_mod_api::NeutralUnitDef {
+                        unit: (*unit).into(),
+                        stance: *stance,
+                    })
+                    .collect(),
+            },
+        ));
+        app
+    }
+
+    fn target_health_after(mut app: bevy_app::App) -> u64 {
+        for _ in 0..80 {
+            app.update();
+        }
+        app.world().resource::<Healths>().0[&2]
+    }
+
+    /// Red when a hostile neutral unit does not acquire (the fixture has no fog, so only the owner
+    /// rule matters: owner 255 is an enemy of slot 0 by `turts_rules::relation`).
+    #[test]
+    fn a_hostile_neutral_unit_attacks_the_units_of_a_slot() {
+        use turts_mod_api::NeutralStance::Hostile;
+        let health = target_health_after(neutral_fixture(255, 0, &[(WEAPON, Hostile)]));
+        assert!(health < 1000, "the wolf did not attack: {health}");
+    }
+
+    /// Red when the stance is ignored: a passive neutral unit would start a fight.
+    #[test]
+    fn a_passive_neutral_unit_never_starts_a_fight() {
+        use turts_mod_api::NeutralStance::Passive;
+        assert_eq!(
+            target_health_after(neutral_fixture(255, 0, &[(WEAPON, Passive)])),
+            1000
+        );
+    }
+
+    /// Red when the units of a slot pick a passive neutral unit by themselves (they would walk into
+    /// every herd), or when they ignore a hostile one (a camp would never be answered).
+    #[test]
+    fn a_unit_of_a_slot_picks_a_hostile_neutral_unit_but_not_a_passive_one() {
+        use turts_mod_api::NeutralStance::{Hostile, Passive};
+        assert!(target_health_after(neutral_fixture(0, 255, &[(TARGET, Hostile)])) < 1000);
+        assert_eq!(
+            target_health_after(neutral_fixture(0, 255, &[(TARGET, Passive)])),
+            1000
+        );
+    }
+
+    /// Red when two neutral units fight each other: the neutral owner is allied with itself only.
+    #[test]
+    fn neutral_units_do_not_attack_each_other() {
+        use turts_mod_api::NeutralStance::Hostile;
+        let health = target_health_after(neutral_fixture(
+            255,
+            255,
+            &[(WEAPON, Hostile), (TARGET, Hostile)],
+        ));
+        assert_eq!(health, 1000);
     }
 
     #[test]

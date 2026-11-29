@@ -140,6 +140,9 @@ pub struct Seat {
     pub occupant: SeatOccupant,
     pub ready: bool,
     pub colour: u8,
+    /// Protocol 14 (G1): the choice of each lobby option of the package, as the index of the choice
+    /// in the order of `match.ron`. Empty when the package declares no option.
+    pub options: Vec<u8>,
 }
 
 /// A seat never carries a `player_id` (design 6.8): the id is a bearer value.
@@ -177,6 +180,12 @@ pub struct LobbyState {
 pub enum LobbyActionKind {
     SetReady(bool),
     SetColour(u8),
+    /// Protocol 14 (G1): pick the choice `choice` of the lobby option `option` (both are indexes in the
+    /// order of `match.ron`) for the own seat.
+    SetOption {
+        option: u8,
+        choice: u8,
+    },
 }
 
 /// A lobby action. Client to server, reliable.
@@ -197,6 +206,10 @@ pub enum LobbyRefusal {
     ColourUnknown,
     LobbyChanged,
     NotInLobby,
+    /// Protocol 14: the option or the choice does not exist in the package.
+    OptionUnknown,
+    /// Protocol 14: the option is `distinct` and another seat holds the choice.
+    OptionTaken,
 }
 
 impl LobbyRefusal {
@@ -205,6 +218,8 @@ impl LobbyRefusal {
         Self::ColourUnknown,
         Self::LobbyChanged,
         Self::NotInLobby,
+        Self::OptionUnknown,
+        Self::OptionTaken,
     ];
     /// The shell text key. These are not mod `reasons` keys.
     pub const fn as_str(self) -> &'static str {
@@ -213,6 +228,8 @@ impl LobbyRefusal {
             Self::ColourUnknown => "colour_unknown",
             Self::LobbyChanged => "lobby_changed",
             Self::NotInLobby => "not_in_lobby",
+            Self::OptionUnknown => "option_unknown",
+            Self::OptionTaken => "option_taken",
         }
     }
 }
@@ -224,13 +241,17 @@ pub struct LobbyRefused {
     pub reason: LobbyRefusal,
 }
 
-/// The start of a match: a part of `Welcome` (design 6.7.13). `teams` and `colours` are
+/// The start of a match: a part of `Welcome` (design 6.7.13). `teams`, `colours` and `options` are
 /// indexed by slot.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MatchStart {
     pub start_tick: u32,
     pub teams: Vec<u8>,
     pub colours: Vec<u8>,
+    /// Protocol 14 (G1): for each slot, the choice of each lobby option of the package (the index in
+    /// the order of `match.ron`). Empty when the package declares no option. Public: every
+    /// player sees which faction the other player picked, as in a StarCraft lobby.
+    pub options: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +320,9 @@ pub struct SlotStats {
     pub units_trained: u32,
     pub units_lost: u32,
     pub units_destroyed: u32,
+    /// Protocol 14 (G10): the units of the neutral owner that this slot killed. They are not in
+    /// `units_destroyed`.
+    pub neutral_destroyed: u32,
     pub structures_completed: u32,
     pub structures_lost: u32,
     /// Protocol 13: the structures of the other teams that this slot destroyed.

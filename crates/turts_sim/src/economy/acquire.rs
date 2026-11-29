@@ -17,6 +17,8 @@ struct Actor {
     alive: bool,
     sight: Option<[bool; turts_mod_api::SLOT_COUNT as usize]>,
     capability: Option<(AcquireDef, f32, WeaponRangeMode, SlotRelation)>,
+    /// The stance of the unit type when it is a neutral type (API 0.2.27, G10).
+    stance: Option<turts_mod_api::NeutralStance>,
 }
 
 /// Build one spatial index from this tick's positions. Explicit player orders always take priority.
@@ -36,6 +38,7 @@ pub(crate) fn run_acquire(world: &mut World) {
     {
         return;
     }
+    let neutral_rules = world.get_resource::<crate::neutral::NeutralRules>();
     // Resolve immutable capability data once per type, rather than parsing an ID per actor.
     let type_info = types
         .entries()
@@ -56,7 +59,8 @@ pub(crate) fn run_acquire(world: &mut World) {
                         weapon.targets.slots,
                     )
                 });
-            Some((kind.radius, capability))
+            let stance = neutral_rules.and_then(|rules| rules.stance_of(&kind.content_id));
+            Some((kind.radius, capability, stance))
         })
         .collect::<Vec<_>>();
     let sight = crate::visibility::active_basis_shared(world);
@@ -64,14 +68,20 @@ pub(crate) fn run_acquire(world: &mut World) {
         .iter_entities()
         .filter_map(|entity| {
             let id = entity.get::<UnitId>()?.0;
-            let (radius, capability) = type_info
+            let (radius, capability, stance) = type_info
                 .get(entity.get::<UnitType>()?.0.0 as usize)
                 .copied()
                 .flatten()?;
+            let owner = entity.get::<Owner>()?.0.0;
+            // A neutral unit looks for a target only when its stance is Hostile.
+            let capability = capability.filter(|_| {
+                !crate::neutral::is_neutral_owner(owner)
+                    || stance == Some(turts_mod_api::NeutralStance::Hostile)
+            });
             Some(Actor {
                 id,
                 entity: entity.id(),
-                owner: entity.get::<Owner>()?.0.0,
+                owner,
                 position: entity.get::<Position>()?.0,
                 radius,
                 alive: healths.0.get(&id).is_some_and(|health| *health > 0),
@@ -79,6 +89,7 @@ pub(crate) fn run_acquire(world: &mut World) {
                     std::array::from_fn(|viewer| basis.unit_permitted(viewer as u8, id))
                 }),
                 capability,
+                stance,
             })
         })
         .collect::<Vec<_>>();
@@ -178,12 +189,17 @@ pub(crate) fn run_acquire(world: &mut World) {
             target.alive
                 && target.id != actor.id
                 && crate::rules_adapter::holds_own_team(relation, actor.owner, target.owner)
-                && target.sight.as_ref().is_none_or(|slots| {
-                    slots
-                        .get(usize::from(actor.owner))
-                        .copied()
-                        .unwrap_or(false)
-                })
+                // A neutral owner has no fog (it has no sight to cover); a slot sees by its own sight.
+                && (crate::neutral::is_neutral_owner(actor.owner)
+                    || target.sight.as_ref().is_none_or(|slots| {
+                        slots
+                            .get(usize::from(actor.owner))
+                            .copied()
+                            .unwrap_or(false)
+                    }))
+                // A unit never picks a passive neutral unit by itself (an order can still name it).
+                && !(crate::neutral::is_neutral_owner(target.owner)
+                    && target.stance == Some(turts_mod_api::NeutralStance::Passive))
                 && target.position.distance_squared(home) <= (acquire.leash + reach(target)).powi(2)
         };
         let in_range = |target: &Actor| {

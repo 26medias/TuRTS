@@ -12,8 +12,10 @@ pub mod harness;
 pub mod ids;
 pub mod map;
 pub mod match_config;
+pub mod match_options;
 pub mod match_stats;
 pub mod movement;
+pub mod neutral;
 pub mod orders;
 pub mod outcome;
 pub mod plugin;
@@ -42,8 +44,8 @@ pub const DEFAULT_TICK_HZ: u16 = 20; // prototype constant: measure at M1
 
 pub use bevy_math::Vec2;
 pub use bootstrap::{
-    InstalledMapIdentity, InstalledStartLocations, StagedPackage, install_package, stage_package,
-    stage_package_with_map_identity, stage_package_with_terrain,
+    InstalledMapIdentity, InstalledStartLocations, StagedPackage, clear_installed_package,
+    install_package, stage_package, stage_package_with_map_identity, stage_package_with_terrain,
 };
 pub use command::{
     Applied, Command, CommandKind, CommandQueue, CommandResult, CommandResults, RejectReason,
@@ -69,7 +71,9 @@ pub use harness::headless_app;
 pub use ids::{IdAllocators, JobId, NodeId};
 pub use map::load_map;
 pub use match_config::{MatchConfig, MatchSetting, match_started};
+pub use match_options::MatchOptions;
 pub use match_stats::{MatchStatistics, SlotStatistics};
+pub use neutral::NeutralRules;
 pub use orders::{
     Order, OrderCommand, OrderFailure, OrderPolicyAudit, OrderTargetSim,
     OrderUnitCapabilitiesAudit, QueueMode, SpawnOrders, UnitOrders, UnitOutcomes,

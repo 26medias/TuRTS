@@ -1,0 +1,24 @@
+(
+    id: "duel",
+    size: (x: 48.0, y: 32.0),
+    // Fog of war: a slot sees what its own units see. A neutral unit is seen by the same rule.
+    visibility: Some((cell_size: 2.0, sharing: OwnSlot, memory_limit: Some(4096),
+        start_locations: [(slot: 0, pos: (x: 8.0, y: 16.0)), (slot: 1, pos: (x: 40.0, y: 16.0))])),
+    // Only the shared part: a Headquarters for each slot. The rest of each start comes from the
+    // faction that the slot picked (`start_sets` in match.ron).
+    placements: [
+        (unit: "showcase_factions:hq", owner_slot: 0, pos: (x: 8.0, y: 16.0), contents: []),
+        (unit: "showcase_factions:hq", owner_slot: 1, pos: (x: 40.0, y: 16.0), contents: []),
+        // Neutral units (owner 255): a pack of wolves guards the ore in the middle, two deer graze in the north and the south.
+        (unit: "showcase_factions:wolf", owner_slot: 255, pos: (x: 24.0, y: 21.0), contents: []),
+        (unit: "showcase_factions:wolf", owner_slot: 255, pos: (x: 26.5, y: 20.0), contents: []),
+        (unit: "showcase_factions:deer", owner_slot: 255, pos: (x: 24.0, y: 5.0), contents: []),
+        (unit: "showcase_factions:deer", owner_slot: 255, pos: (x: 24.0, y: 27.0), contents: []),
+    ],
+    nodes: [
+        (node: "showcase_factions:ore_patch", pos: (x: 14.0, y: 24.0), remaining: 1500),
+        (node: "showcase_factions:ore_patch", pos: (x: 34.0, y: 8.0), remaining: 1500),
+        (node: "showcase_factions:ore_patch", pos: (x: 24.0, y: 16.0), remaining: 1500),
+    ],
+    slot_economy: [],
+)

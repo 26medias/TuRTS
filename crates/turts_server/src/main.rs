@@ -41,7 +41,6 @@ mod ticklog;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bevy::app::{App, AppExit, FixedLast, Last, PluginGroup, ScheduleRunnerPlugin};
@@ -164,13 +163,21 @@ fn run() -> Result<(), String> {
         app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
     }
 
-    let booted = boot::boot(app.world_mut(), &cfg, &bytes).map_err(|error| error.to_string())?;
+    let booted = std::sync::Arc::new(
+        boot::boot_with_options(app.world_mut(), &cfg, &bytes, &cli.slot_options)
+            .map_err(|error| error.to_string())?,
+    );
     let server_catalog = booted
         .archive
         .content()
         .map_err(|error| error.to_string())?;
-    let bot_configuration =
-        computer::configuration(&cfg, &cli, &server_catalog, &booted.archive.manifest.id)?;
+    let bot_configuration = computer::configuration(
+        &cfg,
+        &cli,
+        &server_catalog,
+        &booted.archive.manifest.id,
+        app.world().get_resource::<turts_sim::MatchOptions>(),
+    )?;
     if cli.max_speed {
         config::check_max_speed(&bot_configuration)?;
     }
@@ -212,7 +219,17 @@ fn run() -> Result<(), String> {
             .map(|(_, interface)| &interface.slot_colours)
             .ok_or("a lobby needs an interface palette")?;
         turts_mod_runtime::content::validate_lobby_palette(colours)?;
-        app.insert_resource(lobby::HostedLobby::new(policy, colours.len() as u8));
+        let mut hosted = lobby::HostedLobby::new(policy, colours.len() as u8);
+        if let Some((_, definition)) = booted
+            .archive
+            .match_defs()
+            .map_err(|error| error.to_string())?
+            .first()
+            .filter(|(_, definition)| !definition.options.is_empty())
+        {
+            hosted = hosted.with_options(definition, booted.clone());
+        }
+        app.insert_resource(hosted);
     }
     if let Some(config) = app
         .world()
@@ -236,7 +253,7 @@ fn run() -> Result<(), String> {
     // The HTTP thread runs for the life of the process; the app loop below keeps the process up.
     drop(http::spawn_http(
         cfg.http_addr(),
-        Arc::new(booted),
+        booted.clone(),
         static_dir,
     ));
 

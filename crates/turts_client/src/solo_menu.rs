@@ -36,6 +36,9 @@ pub struct GameEntry {
     pub version: String,
     /// The `title` of the manifest (API 0.2.22).
     pub title: Option<String>,
+    /// The lobby options of the package (API 0.2.27, G1): the menu lets the player pick them for
+    /// the own slot (slot 0) and for the computer (slot 1) before the match starts.
+    pub options: Vec<turts_mod_api::LobbyOptionDef>,
 }
 
 impl GameEntry {
@@ -73,6 +76,12 @@ pub fn scan_games(dir: &Path) -> (Vec<GameEntry>, Vec<String>) {
                 id: archive.manifest.id.clone(),
                 version: archive.manifest.version.clone(),
                 title: Some(archive.manifest.title.clone()).filter(|title| !title.is_empty()),
+                options: archive
+                    .match_defs()
+                    .ok()
+                    .and_then(|files| files.into_iter().next())
+                    .map(|(_, definition)| definition.options)
+                    .unwrap_or_default(),
             }),
             Ok(_) => skipped.push(format!(
                 "{}: a library cannot be the root of a match",
@@ -107,6 +116,9 @@ pub struct SoloMenu {
     pub games_dir: PathBuf,
     pub games: Vec<GameEntry>,
     pub state: MenuState,
+    /// For each game, for each slot (0 is the player, 1 is the computer), the index of the picked
+    /// choice of each lobby option. It starts with the defaults of the package.
+    pub picks: Vec<Vec<Vec<u8>>>,
     starting: Option<Mutex<Receiver<Result<SoloServer, String>>>>,
 }
 
@@ -116,10 +128,23 @@ impl SoloMenu {
         for line in skipped {
             eprintln!("turts_client: skipped {line}");
         }
+        let picks = games
+            .iter()
+            .map(|game| {
+                let definition = turts_mod_api::MatchDef {
+                    options: game.options.clone(),
+                    ..Default::default()
+                };
+                turts_mod_api::SlotOptions::defaults(&definition, 2)
+                    .rows()
+                    .to_vec()
+            })
+            .collect();
         Self {
             games_dir,
             games,
             state: MenuState::Choose,
+            picks,
             starting: None,
         }
     }
@@ -132,6 +157,13 @@ pub struct SoloGuard(#[allow(dead_code)] SoloServer);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuAction {
     Play(usize),
+    /// API 0.2.27 (G1): pick the choice `choice` of the lobby option `option` of `game` for `slot`.
+    Pick {
+        game: usize,
+        slot: u8,
+        option: u8,
+        choice: u8,
+    },
     Quit,
     /// The button of the result screen: stop the local server and show this menu again.
     Back,
@@ -258,6 +290,42 @@ fn button(action: MenuAction, id: String, text: &str, enabled: bool) -> impl Bun
     )
 }
 
+/// A small button for one choice of a lobby option. The picked choice has a light background.
+fn choice_button(
+    action: MenuAction,
+    id: String,
+    text: &str,
+    enabled: bool,
+    picked: bool,
+) -> impl Bundle {
+    (
+        UiButton,
+        action,
+        Node {
+            min_height: Val::Px(30.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(4.0)),
+            border: UiRect::all(Val::Px(2.0)),
+            ..default()
+        },
+        BorderColor::all(if picked {
+            Color::WHITE
+        } else {
+            Color::srgb(0.2, 0.23, 0.27)
+        }),
+        BackgroundColor(if !enabled {
+            Color::srgb(0.2, 0.23, 0.27)
+        } else if picked {
+            Color::srgb(0.16, 0.42, 0.58)
+        } else {
+            Color::srgb(0.11, 0.2, 0.28)
+        }),
+        AuthoredWidgetId(id),
+        children![label(text, 15.0, Color::WHITE)],
+    )
+}
+
 /// Fill the list again when the menu data changes, and once for a new list entity.
 fn rebuild_list(
     menu: Res<SoloMenu>,
@@ -291,6 +359,46 @@ fn rebuild_list(
                     20.0,
                     Color::srgb(0.82, 0.86, 0.91),
                 ));
+                for (option_index, option) in game.options.iter().enumerate() {
+                    for (slot, who) in [(0u8, "You"), (1u8, "Computer")] {
+                        let picked = menu
+                            .picks
+                            .get(index)
+                            .and_then(|slots| slots.get(usize::from(slot)))
+                            .and_then(|row| row.get(option_index))
+                            .copied();
+                        list.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(8.0),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            row.spawn(label(
+                                format!("{who}: {}", option.label),
+                                15.0,
+                                Color::srgb(0.7, 0.75, 0.82),
+                            ));
+                            for (choice_index, choice) in option.choices.iter().enumerate() {
+                                row.spawn(choice_button(
+                                    MenuAction::Pick {
+                                        game: index,
+                                        slot,
+                                        option: option_index as u8,
+                                        choice: choice_index as u8,
+                                    },
+                                    format!(
+                                        "shell.menu.pick.{}.{slot}.{}.{}",
+                                        game.id, option.key, choice.key
+                                    ),
+                                    &choice.label,
+                                    enabled,
+                                    picked == Some(choice_index as u8),
+                                ));
+                            }
+                        });
+                    }
+                }
                 list.spawn(button(
                     MenuAction::Play(index),
                     format!("shell.menu.play.{}", game.id),
@@ -345,6 +453,42 @@ fn on_menu_button(
         MenuAction::Quit => {
             exit.write(AppExit::Success);
         }
+        MenuAction::Pick {
+            game,
+            slot,
+            option,
+            choice,
+        } => {
+            if matches!(menu.state, MenuState::Starting(_)) {
+                return;
+            }
+            let distinct = menu
+                .games
+                .get(game)
+                .and_then(|entry| entry.options.get(usize::from(option)))
+                .is_some_and(|entry| entry.distinct);
+            let Some(slots) = menu.picks.get_mut(game) else {
+                return;
+            };
+            let Some(old) = slots
+                .get(usize::from(slot))
+                .and_then(|row| row.get(usize::from(option)))
+                .copied()
+            else {
+                return;
+            };
+            if old == choice {
+                return;
+            }
+            // A `distinct` option has no mirror: the other side takes the choice that this side left.
+            if distinct
+                && let Some(other) = slots.get_mut(usize::from(1 - slot.min(1)))
+                && other.get(usize::from(option)) == Some(&choice)
+            {
+                other[usize::from(option)] = old;
+            }
+            slots[usize::from(slot)][usize::from(option)] = choice;
+        }
         MenuAction::Play(index) => {
             if matches!(menu.state, MenuState::Starting(_)) {
                 return;
@@ -353,9 +497,26 @@ fn on_menu_button(
                 return;
             };
             let name = game.display_name();
+            let picks = menu.picks.get(index).cloned().unwrap_or_default();
+            let slot_options = picks
+                .iter()
+                .enumerate()
+                .flat_map(|(slot, row)| {
+                    game.options
+                        .iter()
+                        .zip(row)
+                        .filter_map(move |(option, choice)| {
+                            option
+                                .choices
+                                .get(usize::from(*choice))
+                                .map(|choice| (slot as u8, option.key.clone(), choice.key.clone()))
+                        })
+                })
+                .collect();
             let solo = SoloOptions {
                 package: game.path,
                 computer_slot: 1,
+                slot_options,
             };
             let server_bin = opts.0.server_bin.clone();
             let (sender, receiver) = channel();

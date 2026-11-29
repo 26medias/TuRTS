@@ -1,0 +1,10 @@
+(
+    id: "hq", name: "Headquarters", vision: Some((radius: 9.0)), footprint: Circle(radius: 2.0),
+    movement: None, inventory: None, gatherer: None,
+    drop_off: Some((rules: [(item: "showcase_factions:ore", effect: Convert(balance: "showcase_factions:credits", per_item: 1))])),
+    producer: Some((recipes: ["showcase_factions:train_worker"], queue_capacity: 5,
+        spawn_offsets: [(x: 0.0, y: 4.0), (x: 4.0, y: 0.0), (x: 0.0, y: -4.0), (x: -4.0, y: 0.0)])),
+    health: Some((max: 800)),
+    armour: Some((class: "showcase_factions:structure", flat: 0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)
