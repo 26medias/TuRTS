@@ -581,13 +581,14 @@ read the state of your slot are:
 - `ProductionComplete` with `sound_when: QueueEmpty`: the line shows for each unit; the sound plays only when the producer has no
   job left. The default is `sound_when: Always`.
 
-A line leaves the alert list after 20 seconds. A notice (the red line for an order that a unit cannot do) leaves the screen
+A rule makes one line for each event unit, unless the units are closer than `coalesce_radius`: write a large radius (for example 400.0) when one line for all units is enough. A line leaves the alert list after 20 seconds.
+The list shows the oldest lines first, and only `max_items` of them, so give the list as many items as the HUD can carry (holdfast: 5). A notice (the red line for an order that a unit cannot do) leaves the screen
 after 6 seconds, in `Bind(LastNotice)` and in the list `List(source: Notices, ...)`. The list shows the notices that are on the
 screen, the newest first. Each row has `Item(Name)`, `Item(Title)` and `Item(Body)`; all three hold the text.
 
 ```ron
 (id: "idle_villager", trigger: GathererIdle(8.0), select_on_click: true, sound: Some("voice_villager_select"),
-    text: "A villager is idle. Click here, then right-click a tree stand.", minimap_ping: true, cooldown: 30.0, priority: 6, coalesce_radius: 0.0),
+    text: "A villager is idle. Click to select it.", minimap_ping: true, cooldown: 30.0, priority: 6, coalesce_radius: 400.0),
 (id: "no_credits", trigger: InsufficientFunds("holdfast:credits"), sound: Some("voice_error"), text: "Not enough credits.",
     minimap_ping: false, cooldown: 4.0, priority: 8, coalesce_radius: 0.0),
 ```

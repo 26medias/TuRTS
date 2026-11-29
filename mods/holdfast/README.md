@@ -15,6 +15,10 @@ The computer opponent (the computer package, see below) builds, gathers, trains 
 - Lose your castle and you lose the match. Destroy the enemy castle to win.
 
 Keys: left-click selects, drag a box for a group, right-click moves, gathers or attacks.
+With the castle selected: V trains a Villager, B places a Barracks, T places a Tower. With a Barracks selected: X trains a
+Crossbowman, W a Swordsman, F a Warrior. The key shows on each button. A hint line at the bottom of the map teaches the first
+steps and goes away when you did them. An alert line says when a Villager is idle (a click selects it), when a building is
+finished, when a training queue is empty, and when you cannot pay ("Not enough credits.").
 Arrow keys or the screen edge pan. The wheel zooms. Space centres on the selection.
 Ctrl and a digit set a group. J jumps to the last attack alert. F1 shows the guide. F10 opens the menu.
 
