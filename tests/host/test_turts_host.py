@@ -894,5 +894,73 @@ class Games(HttpCase):
         self.assertNotIn("innerHTML", text, "game texts must not be inserted as HTML")
 
 
+
+class SlowClients(HttpCase):
+    """L4: a client that sends half a request must not hold a thread for ever."""
+
+    CAP = 16
+    config_args = {"rate_per_minute": 100, "max_matches": 8, "per_address_matches": 20,
+                   "request_timeout": 2.0, "max_handler_threads": CAP}
+
+    def start_http(self):
+        self.httpd = th.QuietServer(("127.0.0.1", 0), th.make_handler(self.host), self.CAP)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    @staticmethod
+    def handler_threads():
+        return sum(1 for thread in threading.enumerate() if "process_request_thread" in thread.name)
+
+    def test_half_sent_requests_hold_at_most_the_thread_cap_and_the_timeout_frees_them(self):
+        # Red on a launcher with no socket timeout and no thread cap: 26 idle connections hold 26
+        # threads (above the cap of 16) and none of them is closed by the server.
+        cap = self.CAP
+        port = self.httpd.server_address[1]
+        sockets = []
+        for _ in range(cap + 10):
+            sock = socket.create_connection(("127.0.0.1", port))
+            sock.sendall(b"GET /api/games HTTP/1.1\r\nHost: x\r\n")  # no blank line: the request is not complete
+            sockets.append(sock)
+        self.addCleanup(lambda: [sock.close() for sock in sockets])
+        time.sleep(0.4)
+        self.assertLessEqual(self.handler_threads(), cap, "the thread cap")
+        time.sleep(2.0 + 1.5)
+        self.assertEqual(self.handler_threads(), 0, "the timeout frees every thread")
+        open_sockets = 0
+        for sock in sockets:
+            sock.settimeout(0.05)
+            try:
+                sock.recv(1024)  # b"" (closed) or the 503 of a connection over the cap
+            except socket.timeout:
+                open_sockets += 1
+            except OSError:
+                pass
+        self.assertEqual(open_sockets, 0, "the server closed every idle connection")
+        status, _, _ = self.request("/api/games")
+        self.assertEqual(status, 200, "a normal request works after the idle ones are gone")
+
+    def test_a_connection_over_the_cap_gets_503_at_once(self):
+        # Red when the cap is missing: the extra connection waits with no answer.
+        cap = self.CAP
+        port = self.httpd.server_address[1]
+        holders = []
+        for _ in range(cap):
+            sock = socket.create_connection(("127.0.0.1", port))
+            sock.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n")
+            holders.append(sock)
+        self.addCleanup(lambda: [sock.close() for sock in holders])
+        time.sleep(0.2)
+        deadline = time.monotonic() + 3.0
+        while self.handler_threads() < cap and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(self.handler_threads(), cap, "every holder has a thread")
+        extra = socket.create_connection(("127.0.0.1", port))
+        self.addCleanup(extra.close)
+        extra.settimeout(0.5)
+        self.assertTrue(extra.recv(1024).startswith(b"HTTP/1.1 503"))
+
+
 if __name__ == "__main__":
     unittest.main()

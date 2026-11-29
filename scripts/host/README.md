@@ -66,6 +66,8 @@ Caddy can reach only the ports that the launcher names. The Caddyfile answers 40
   command line names the `server.ron` of a folder under `--out`).
 - Limits: `--max-matches` (default 8) answers "All tables are busy" with status 503;
   `--per-address-matches` (default 3) and `--rate-per-minute` (default 6 for each address) answer 429.
+- Slow clients: a connection that sends no complete request in 15 seconds is closed, and the launcher serves at most 64 connections at one time.
+  A connection over the cap gets 503 at once and holds no thread (`Config.request_timeout`, `Config.max_handler_threads`).
   Measure before you raise them (spec 13.2, D58: 4 vCPU and 8 GB; capacity is not known).
 - The match servers get a clean environment (PATH, LANG, LC_ALL, RUST_LOG, RUST_BACKTRACE only).
 
