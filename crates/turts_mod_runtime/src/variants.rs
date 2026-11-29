@@ -203,6 +203,9 @@ fn unit_uses(uses: &mut Uses, file: &str, unit: &UnitDef) {
     if unit.constructor.is_some() && unit.producer.is_some() {
         uses.push("constructor beside producer", file, "constructor");
     }
+    if unit.weapon.is_some() && unit.producer.is_some() {
+        uses.push("weapon beside producer", file, "weapon");
+    }
 }
 
 /// The part of an id after the last `:`: the local id.

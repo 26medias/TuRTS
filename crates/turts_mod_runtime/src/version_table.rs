@@ -225,10 +225,20 @@ const fn variant_0_2_19(name: &'static str) -> VersionTableRow {
     }
 }
 
+const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
+    VersionTableRow {
+        name,
+        detect: Detect::Variant(name),
+        since_api: "0.2.20",
+    }
+}
+
 /// Add one row for each new feature of a released API. A later API adds its rows here with the
 /// detection kind that its design row names, and nowhere else. The order is the order of the
 /// first refusal when one package has several problems.
 pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
+    // COMBO row of 0.2.20: a unit with `producer` and `weapon`.
+    variant_0_2_20("weapon beside producer"),
     raw(
         "exports.scripts",
         "0.2.19",

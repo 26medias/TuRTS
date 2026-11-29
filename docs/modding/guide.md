@@ -357,6 +357,15 @@ A unit with no `health` cannot be killed. A key unit of the win rule needs `heal
 )
 ```
 
+**A building that shoots and trains (API 0.2.20).** A unit can have `producer` and `weapon` together: a Town Center or a
+fortress with a bow that also trains units. The two do not share state. The weapon keeps its own cooldown and ammo; the
+producer keeps its queue; one does not stop the other. The unit also keeps `constructor` beside them. The rule "at most one
+work capability" still holds for every other pair: `weapon` beside `gatherer`, `machine`, `research`, `extractor`,
+`inserter` or `conveyor` is refused, and so is `producer` beside those. The pair needs `engine_api: "^0.2.20"`; a package that
+says `^0.2.19` or lower gets `\`weapon beside producer\` needs engine api 0.2.20`. An armed building with `movement: None`
+shoots what is in `weapon.range`; give it `acquire` to make it pick targets on its own, as a tower does. A `Stop` or
+`Hold` order does not cancel its queue. A manual `SetEnabled` order that switches the unit off stops the weapon and the queue.
+
 Likely mistakes and the real messages:
 
     template/units/fighter.ron: unknown field `helth` at line 5 column 5; did you mean `health`? (allowed: ...)

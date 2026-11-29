@@ -411,7 +411,11 @@ pub(crate) fn validate_m3(manifest: &Manifest, catalog: &ContentCatalog) -> Resu
         if unit.conveyor.is_some() {
             work.push("conveyor");
         }
-        if unit.weapon.is_some() {
+        // API 0.2.20: a weapon beside `producer` is allowed (the combination row
+        // `weapon beside producer` of the version table). The weapon keeps its own state
+        // (`Weapons`, the cooldown and the ammo) and the producer keeps its queue, so the two
+        // never share a queue. A weapon beside any other work capability is still refused.
+        if unit.weapon.is_some() && unit.producer.is_none() {
             work.push("weapon");
         }
         // API 0.2.4, row K1: `constructor` is not in this list, because the resolved unit does not
