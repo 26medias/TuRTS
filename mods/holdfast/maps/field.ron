@@ -18,11 +18,12 @@
   (unit: "holdfast:worker", owner_slot: 0, pos: (x: 21.0, y: 41.0), contents: []),
   (unit: "holdfast:soldier", owner_slot: 0, pos: (x: 21.0, y: 56.0), contents: []),
   (unit: "holdfast:worker", owner_slot: 0, pos: (x: 27.0, y: 45.0), contents: []),
-  (unit: "holdfast:keep", owner_slot: 1, pos: (x: 110.0, y: 48.0), contents: []),
+  (unit: "holdfast:base", owner_slot: 1, pos: (x: 110.0, y: 48.0), contents: []),
   (unit: "holdfast:worker", owner_slot: 1, pos: (x: 105.0, y: 44.0), contents: []),
   (unit: "holdfast:worker", owner_slot: 1, pos: (x: 105.0, y: 52.0), contents: []),
   (unit: "holdfast:worker", owner_slot: 1, pos: (x: 103.0, y: 48.0), contents: []),
   (unit: "holdfast:worker", owner_slot: 1, pos: (x: 107.0, y: 41.0), contents: []),
+  (unit: "holdfast:worker", owner_slot: 1, pos: (x: 101.0, y: 45.0), contents: []),
   (unit: "holdfast:soldier", owner_slot: 1, pos: (x: 107.0, y: 56.0), contents: [])],
  nodes: [
  (node: "holdfast:trees", pos: (x: 26.0, y: 41.0), remaining: 1500),
@@ -38,4 +39,4 @@
  (node: "holdfast:trees", pos: (x: 64.0, y: 48.0), remaining: 3000),
  (node: "holdfast:trees", pos: (x: 64.0, y: 16.0), remaining: 2500),
  (node: "holdfast:trees", pos: (x: 64.0, y: 80.0), remaining: 2500),
- ], slot_economy: [(slot: 0, balances: [(balance: "holdfast:credits", amount: 200)]), (slot: 1, balances: [(balance: "holdfast:credits", amount: 150)])])
+ ], slot_economy: [(slot: 0, balances: [(balance: "holdfast:credits", amount: 200)]), (slot: 1, balances: [(balance: "holdfast:credits", amount: 200)])])

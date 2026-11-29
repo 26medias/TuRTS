@@ -8,11 +8,11 @@
  ],
  knowledge: (
   roles: [
-   (key: "home", units: ["holdfast:keep"]),
+   (key: "home", units: ["holdfast:base", "holdfast:keep"]),
    (key: "workers", units: ["holdfast:worker"], requires: [Gatherer]),
-   (key: "builders", units: ["holdfast:keep"], requires: [Constructor]),
+   (key: "builders", units: ["holdfast:base", "holdfast:keep"], requires: [Constructor]),
    (key: "trainers", units: ["holdfast:barracks"], requires: [Producer]),
-   (key: "worker_trainers", units: ["holdfast:keep"], requires: [Producer]),
+   (key: "worker_trainers", units: ["holdfast:base", "holdfast:keep"], requires: [Producer]),
    (key: "defenses", units: ["holdfast:tower"]),
    (key: "ranged", units: ["holdfast:soldier"]),
    (key: "melee", units: ["holdfast:swordsman"]),
@@ -26,8 +26,6 @@
    (key: "gather", order: "holdfast:order_gather", actor_role: "workers"),
    (key: "attack", order: "holdfast:order_attack", actor_role: "army"),
    (key: "move", order: "holdfast:order_move", actor_role: "army"),
-   (key: "raid_attack", order: "holdfast:order_attack", actor_role: "heavy"),
-   (key: "raid_move", order: "holdfast:order_move", actor_role: "heavy"),
   ],
   recipes: [
    (key: "worker", recipe: "holdfast:train_worker", actor_role: "worker_trainers", order: "worker_train", kind: Produce),
@@ -58,6 +56,6 @@
    (key: "melee_c", role: "melee", count: 7, recipe: "melee", priority: 30),
    (key: "heavy_c", role: "heavy", count: 6, recipe: "heavy", priority: 25),
   ],
-  squads: [(key: "raiders", role: "heavy", min_units: 3, anchor_role: "home", attack_order: "raid_attack", move_order: "raid_move", defend_radius: 18.0, assemble_radius: 8.0, priority: 45), (key: "main_army", role: "army", min_units: 12, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 10.0, priority: 50)],
+  squads: [(key: "main_army", role: "army", min_units: 16, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 10.0, priority: 50)],
  ),
 )

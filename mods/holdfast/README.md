@@ -1,7 +1,7 @@
 # Holdfast
 
 A short castle skirmish for the browser. Build up, hold the first attack, then destroy the enemy castle.
-The computer opponent builds, gathers, trains a mixed army, and attacks in waves. A match lasts about 8 to 15 minutes.
+The computer opponent (the computer package, see below) builds, gathers, trains a mixed army, and attacks in waves. A match lasts about 8 to 15 minutes.
 
 ## The game
 
@@ -22,11 +22,22 @@ Ctrl and a digit set a group. J jumps to the last attack alert. F1 shows the gui
 
 - Package id `holdfast`. It is a copy of the Skirmish package with new content. The Skirmish package is unchanged.
 - Map `maps/field.ron`: 128 by 96, fog of war (`visibility`), three tree stands for each player and five neutral stands.
-- The player starts with 200 credits, five Villagers and one Crossbowman. The computer starts with 150 credits and four Villagers.
+- Both slots start equal: 200 credits, five Villagers and one Crossbowman, one Castle (`holdfast:base`, sight radius 26).
+  The build area is 16; a building site needs its whole check area to be visible.
 - Damage has three types and four armour classes (`combat.ron`): pierce, blade and crush against light, medium, heavy and structure.
-- The computer's castle is the unit `holdfast:keep`. It looks and acts like the castle, but its sight radius is 100.
-  The bot API has no scouting goal, so a computer with normal sight would never find a player who sits still.
-  The player's castle sees 26 (the build area is 16; a building site needs its whole check area to be visible).
-- The computer profile (`bots/opponent.ron`) builds two Barracks, keeps five Villagers, and sends its army when it has 12 units.
-  A second squad sends three Warriors as a raid. After a failed wave it rebuilds and attacks again.
+- The computer profile (`bots/opponent.ron`) builds a Barracks, a Tower and a second Barracks, keeps five Villagers,
+  and sends its whole army when it has 16 units. After a failed wave it rebuilds and attacks again. The profile is the only
+  place that sets how hard the computer is. The slot data (`maps/field.ron`) is equal for both slots.
+- The computer cannot scout: the bot API has no scouting goal and no fixed attack target. A squad moves only to a
+  target that its slot sees or remembers (`crates/turts_bot/src/controllers/squads.rs`, lines 91 to 103). A computer with the
+  normal castle never sees a player who sits still. So there are two packages from one source:
+  - **Friend package** (`mods/holdfast` as it is): two equal Castles, sight 26 each. Use it for "Play with a friend".
+    The computer button of this package gives a computer that builds and defends but never attacks. Do not offer it.
+  - **Computer package**: the same files, but the computer's castle is the unit `holdfast:keep` (same look, same rules,
+    sight radius 100). Make it with the commands below. A package has exactly one map, so a second package is the only way.
+    A person who joins slot 1 of this package sees the whole map: use it for the computer match only.
+
+        S=$(mktemp -d); cp -a mods/holdfast "$S/holdfast"
+        sed -i 's/(unit: "holdfast:base", owner_slot: 1/(unit: "holdfast:keep", owner_slot: 1/' "$S/holdfast/maps/field.ron"
+        turts-pack "$S/holdfast"   # writes $S/holdfast.tar
 - Art sources and licences are in `assets/CREDITS.md`.
