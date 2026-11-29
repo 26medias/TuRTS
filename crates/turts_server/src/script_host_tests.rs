@@ -1002,7 +1002,7 @@ fn a13_bounty_messages_and_the_key_buildings() {
     let (messages, _) = notice_texts(&app, 0);
     assert_eq!(
         messages,
-        ["Hold the hill in the middle of the map for 60 seconds to win."]
+        ["Hold the hill in the middle for 60 seconds to win."]
     );
     run(&mut app, 300);
     let credits = |slot: u8| {
@@ -1022,7 +1022,7 @@ fn a13_bounty_messages_and_the_key_buildings() {
     assert!(
         messages
             .iter()
-            .any(|text| text.starts_with("Wave 1: the hill is open")),
+            .any(|text| text.starts_with("Wave 1: hold the hill")),
         "{messages:?}"
     );
     // The beacon of slot 1 goes: the built-in rule ends the match, slot 0 wins.

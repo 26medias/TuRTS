@@ -35,7 +35,7 @@ pub fn on_events(state, game, events) {
     for e in events {
         match e.kind {
             "match_started" => {
-                game.message([0, 1], "Hold the hill in the middle of the map for 60 seconds to win.", 12);
+                game.message([0, 1], "Hold the hill in the middle for 60 seconds to win.", 45);
                 show_hill(state, game);
             }
             "area_entered" if e.area == "hill" => {
@@ -49,7 +49,7 @@ pub fn on_events(state, game, events) {
             }
             "timer" if e.id == "wave" => {
                 state.wave += 1;
-                game.message([0, 1], `Wave ${state.wave}: the hill is open. Hold it for 60 seconds to win.`, 8);
+                game.message([0, 1], `Wave ${state.wave}: hold the hill for 60 seconds.`, 8);
             }
             "unit_destroyed" if e.killer_slot >= 0 && e.killer_slot != e.owner => {
                 let bounty = bounty_for(e.type);
