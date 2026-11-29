@@ -70,3 +70,34 @@ The 4,664 ticks are 38 ticks more than the 4,626 of the match with no script (th
 (p50 tick 237 us and 315 us): the script adds no measurable cost. The script made 353 calls in the opponent-against-opponent match, with no fault.
 The hill rows end at tick 1,262: 5 ticks to give the order, about 100 ticks to walk to the hill, 60 seconds (1,200 ticks) of count, and the tick of the event.
 The three bot seeds of the first rows gave the same match (the same end tick and outcomes).
+
+## A12: the browser, Outpost against the computer (real Chrome, WebGPU, own X display, silent)
+
+The match host (`scripts/host/turts_host.py`, one HTTP call: `POST /api/match {"mode":"computer","game":"outpost"}`) started the match; the page is the prepared client of this commit
+(`mp1-play.sh --prepare`, head 992bb283 with later changes to packages only). Chrome: `--alsa-output-device=null --mute-audio`, own profile, own Xvfb display, one Chrome at a time. The driver sends real mouse events.
+
+| What a person sees | Evidence |
+| --- | --- |
+| Outpost as shipped (60 s): the objective line "Hold the hill for 60 seconds", then "You hold the hill: 3 / 60 s" when a worker stands in the hill | `lane-script-host-play/shots/a12-s3.png` |
+| The start message line "Hold the hill in the middle for 60 seconds to win." (top right) and the objective line | `shots/a12-t1.png` |
+| "The hill is contested" and the worker at 36 of 50 health: an enemy lancer reaches the hill about 10 s after the start | `shots/a12-t3.png` |
+| The result screen: "Victory" and the reason "Hill held", with the final objective line "You held the hill for 3 seconds" | `shots/a12-x0.png` |
+
+Two limits of this proof. (1) The result screen is from a scratch copy of Outpost with a hold of 3 seconds and a hill radius of 9 (a copy of `scripts/main.rn`, nothing else changed): the opponent bot sends a
+lancer to the hill about 10 s after the match starts, and a lone worker cannot hold the hill for 60 s against it. The path (the script ends the match with `end_match_reason`, the final snapshot carries the reason and the notices, the result box shows both) is the same for
+60 s; the 60 s rule itself ends a match in the real binary (A13 table) and in `script_host_tests::a13_*`. (2) A person who waits 2 s after the result sees the engine screen "Connection lost" over the result box: the server exits 2 s
+after the end (`--exit-at-match-end`) and the client then shows its reconnect screen. That is the behaviour of every game of this host, not of the script. The screenshot was taken at the moment of the result (a poll of the UI record, 60 ms).
+
+## Cold-play probes (docs/qa/cold-play.md section 3), each on a fresh game, 2026-11-29, tool commit 1e37ea22
+
+| Package | Probe | Result |
+| --- | --- | --- |
+| outpost | first click, 1280x720 | PASS (P1 4 of 4 units, P3 3 of 3 orders, P4 4 of 4) |
+| outpost | first click, 1024x768 | PASS (same counts) |
+| outpost | buttons | PASS (no visible button after the start click; nothing to click) |
+| holdfast | first click, 1280x720 | PASS (7 of 7 units, 8 of 8 orders, 4 of 4 extras) |
+| holdfast | first click, 1024x768 | PASS (same counts) |
+| holdfast | buttons | FAIL F8s: "the first click on surrender_button changed nothing: the start overlay took it" (also sound_switch_off, guide_close) |
+
+The holdfast buttons FAIL is not from this change. The same probe on the older prepared build of release/v1 (`release-v1-play-holdfast`) gave the same FAIL with the same three buttons (`cold/baseline-holdfast-buttons`); `docs/qa/cold-play.md` lists it as the open F8s item.
+Evidence folders: `/home/julien/Data/work-dir/TuRTS/lane-script-host-play/cold/*` (session records, shots, UI records).
