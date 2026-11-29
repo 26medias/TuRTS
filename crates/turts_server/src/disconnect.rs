@@ -34,7 +34,14 @@ impl DisconnectGrace {
     }
 }
 
+/// `secs` is the `disconnect_grace_secs` of `server.ron`. A package that writes the clause
+/// `DisconnectedFor(secs: N)` in its match file (the world resource `DisconnectedForSecs`) sets
+/// the grace time itself: the rule of the mod comes before the default of the host.
 pub fn install(app: &mut App, secs: u32, tick_hz: u16) {
+    let secs = app
+        .world()
+        .get_resource::<turts_sim::outcome::DisconnectedForSecs>()
+        .map_or(secs, |package| package.0);
     app.insert_resource(DisconnectGrace::new(secs, tick_hz));
     app.add_systems(
         FixedPreUpdate,

@@ -87,23 +87,26 @@ pub fn load_package_with_terrain_seed(
             let key_groups = victory
                 .defeat()
                 .iter()
-                .map(|clause| match clause {
-                    turts_mod_api::DefeatClause::KeyUnitsLost { units } => units
-                        .iter()
-                        .map(|id| {
-                            turts_mod_api::ContentId::parse(id).map_err(|message| {
-                                ModError::new(&archive.manifest.id, "victory", message)
+                .filter_map(|clause| match clause {
+                    turts_mod_api::DefeatClause::KeyUnitsLost { units } => Some(
+                        units
+                            .iter()
+                            .map(|id| {
+                                turts_mod_api::ContentId::parse(id).map_err(|message| {
+                                    ModError::new(&archive.manifest.id, "victory", message)
+                                })
                             })
-                        })
-                        .collect(),
-                    turts_mod_api::DefeatClause::DisconnectedFor { .. } => Err(ModError::new(
-                        &archive.manifest.id,
-                        "victory",
-                        "disconnection defeat is not supported in this engine build",
-                    )),
+                            .collect(),
+                    ),
+                    turts_mod_api::DefeatClause::DisconnectedFor { .. } => None,
                 })
-                .collect::<Result<Vec<Vec<_>>, _>>()?;
-            Ok(key_groups)
+                .collect::<Result<Vec<Vec<_>>, ModError>>()?;
+            // The validator allows the clause at most once (`DisconnectedFor` secs above 0).
+            let disconnected_for = victory.defeat().iter().find_map(|clause| match clause {
+                turts_mod_api::DefeatClause::DisconnectedFor { secs } => Some(*secs),
+                turts_mod_api::DefeatClause::KeyUnitsLost { .. } => None,
+            });
+            Ok::<_, ModError>((key_groups, disconnected_for))
         })
         .transpose()?;
     install_package(world, staged);
@@ -111,7 +114,10 @@ pub fn load_package_with_terrain_seed(
     if let Some(limit) = construction_limit {
         world.insert_resource(turts_sim::economy::construction::ConstructionLimit(limit));
     }
-    if let Some(key_groups) = match_rules {
+    if let Some((key_groups, disconnected_for)) = match_rules {
+        if let Some(secs) = disconnected_for {
+            world.insert_resource(turts_sim::outcome::DisconnectedForSecs(secs));
+        }
         if scripted {
             turts_sim::outcome::install_scripted_rule(world, key_groups);
         } else {

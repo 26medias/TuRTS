@@ -944,12 +944,15 @@ Likely mistakes and the real messages:
 What it is for: how the match ends. See also [Lobby start policies](../mod-api/lobby.md).
 
 Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`. Without `victory` the engine never ends the match.
-`victory: Some(LastTeamStanding(defeat: [...]))` takes the clause `KeyUnitsLost(units: [...])`. (The schema has a second clause, `DisconnectedFor(secs: N)`;
-it is not built, see below.) Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
-A player who surrenders (see "orders/"), or who is away from a match of two humans for longer than the host's grace time
-(`disconnect_grace_secs` of `server.ron`, default 45 seconds), is Defeated for the reason `Surrendered` or `Disconnected`; the
-units of that slot no longer keep the team alive. The last team standing wins. `DisconnectedFor(secs: N)` in the package is not built:
-the packer refuses it as unbuilt, and the grace time of the host is the rule that runs.
+`victory: Some(LastTeamStanding(defeat: [...]))` takes the clause `KeyUnitsLost(units: [...])` and the clause `DisconnectedFor(secs: N)`
+(see below). Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
+A player who surrenders (see "orders/"), or who is away from a match of two humans for longer than the grace time,
+is Defeated for the reason `Surrendered` or `Disconnected`; the units of that slot no longer keep the team alive. The last team standing wins.
+The grace time is the `secs` of the clause `DisconnectedFor(secs: N)` (API 0.2.4; N above 0; at most one clause). With no clause, the grace
+time is the `disconnect_grace_secs` of the host's `server.ron` (default 45 seconds). A reload inside the time takes the slot back.
+The slot stays with its player (the result is Defeat, the slot is not given away). A match with one human and bots never forfeits a human
+for being away. Age of Empires II and StarCraft II also let the rules of the match, and not the engine, decide when a player who left is lost.
+`mods/holdfast/match.ron` has `DisconnectedFor(secs: 60)`.
 `victory: Some(Scripted(defeat: [...]))` (API 0.2.19) takes the same clauses and needs `exports.scripts`: a script
 decides the outcomes (see "scripts/", "How a script ends the match"). An empty list has no built-in defeat and no built-in end.
 `mods/outpost/match.ron` has two groups: lose your Headquarters or your Signal beacon and you lose.

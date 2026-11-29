@@ -3958,6 +3958,15 @@ mod admission_tests {
     /// rule is "the last team with a key unit", and the disconnect watch has a grace time of 2
     /// seconds (40 ticks). One fixed tick runs for each `app.update()`.
     fn two_human_match() -> (App, Entity, Entity) {
+        two_human_match_with_grace(2, None)
+    }
+
+    /// The same match, with the `disconnect_grace_secs` of the host and the optional
+    /// `DisconnectedFor` clause of the package.
+    fn two_human_match_with_grace(
+        server_secs: u32,
+        package_secs: Option<u32>,
+    ) -> (App, Entity, Entity) {
         let (mut app, first) = app();
         let unit_type = *app
             .world_mut()
@@ -3998,7 +4007,11 @@ mod admission_tests {
             });
         app.world_mut()
             .insert_resource(turts_sim::outcome::MatchOutcomes::default());
-        crate::disconnect::install(&mut app, 2, 20);
+        if let Some(secs) = package_secs {
+            app.world_mut()
+                .insert_resource(turts_sim::outcome::DisconnectedForSecs(secs));
+        }
+        crate::disconnect::install(&mut app, server_secs, 20);
         turts_sim::initialize_completed_world(app.world_mut());
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             50,
@@ -4169,6 +4182,50 @@ mod admission_tests {
                 .owner_of(turts_sim::SlotId(0)),
             Some(1),
             "the slot still belongs to its owner (D25)"
+        );
+    }
+
+    /// Red when the host ignores the clause `DisconnectedFor(secs: 3)` of the package: with
+    /// `disconnect_grace_secs` of 45 the human would stay in the match for 900 ticks, not 60.
+    #[test]
+    fn the_package_clause_sets_the_grace_time_before_the_host_default() {
+        use turts_sim::outcome::{Outcome, OutcomeReason};
+        let (mut app, first, _second) = two_human_match_with_grace(45, Some(3));
+        assert_eq!(
+            app.world()
+                .resource::<crate::disconnect::DisconnectGrace>()
+                .ticks,
+            60
+        );
+        app.update();
+        app.world_mut().entity_mut(first).remove::<Session>();
+        for _ in 0..59 {
+            app.update();
+        }
+        assert!(
+            outcomes(&app).slots.iter().all(Option::is_none),
+            "inside 3 seconds nothing is decided"
+        );
+        for _ in 0..4 {
+            app.update();
+        }
+        let state = outcomes(&app);
+        let away = state.slots[0].expect("the absent human is defeated after 3 seconds");
+        assert_eq!(
+            (away.outcome, away.reason),
+            (Outcome::Defeat, OutcomeReason::Disconnected)
+        );
+    }
+
+    /// Red when a package with no clause changes the host default: `server.ron` still rules.
+    #[test]
+    fn with_no_clause_the_host_default_stays() {
+        let (app, _first, _second) = two_human_match_with_grace(45, None);
+        assert_eq!(
+            app.world()
+                .resource::<crate::disconnect::DisconnectGrace>()
+                .ticks,
+            900
         );
     }
 

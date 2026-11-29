@@ -73,8 +73,8 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // (`turts_sim::orders::start`). `ground_rally: ApplyFirst` stays below, with L-RLY.
     // L-MATCH-SRV1: `exports.match` (A2) with `AllSeated(countdown_secs: 0)` and `KeyUnitsLost`.
     // L-LOBBY2-SRV: `AllSeated` above 0, `AllSeatedReady` (M2).
-    // L-MATCH-SIM2: `DisconnectedFor` (M1). `Surrender` (O9) is built: the order forfeits its slot.
-    use_line("DisconnectedFor", "L-MATCH-SIM2"),
+    // L-MATCH-SIM2 is built: `DisconnectedFor` (M1) sets the grace time of the host
+    // (`turts_server::disconnect::install`) and `Surrender` (O9) forfeits its slot.
     // L-CON3: `CancelConstruction` (O2).
     // L-RLY: `SetRally` (O3), `rally` (O7), `ground_rally: ApplyFirst` (U8), smart `Ground` with
     // `needs: Producer` (O6).
