@@ -1427,6 +1427,10 @@ fn follow_output(world: &mut World, unit: u32, follow: &Follow) -> Result<(), Re
             }
         }
     }
+    // The spawn order of the unit type (design 6.5, row U8): a ground rally does not apply to it.
+    if crate::orders::start::apply_spawn_order(world, unit, follow.owner) {
+        return Ok(());
+    }
     crate::command::apply_legacy_unit(
         world,
         follow.owner,

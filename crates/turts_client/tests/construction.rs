@@ -262,6 +262,7 @@ fn an_unfinished_convert_dropoff_cannot_receive_cargo() {
         worker.gatherer = Some(ResolvedGatherer {
             items: vec![cid("ore")],
             gather_per_second: 20,
+            gather_per_second_milli: None,
             unload_per_second: 20,
             interaction_range: 1.0,
         });

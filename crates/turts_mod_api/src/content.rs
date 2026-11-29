@@ -22,7 +22,10 @@ pub struct ResolvedInventory {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedGatherer {
     pub items: Vec<ContentId>,
+    /// Whole items each second. It is 0 when `gather_per_second_milli` is set.
     pub gather_per_second: u64,
+    /// API 0.2.20: thousandths of an item each second. When it is set, it is the rate.
+    pub gather_per_second_milli: Option<u64>,
     pub unload_per_second: u64,
     pub interaction_range: f32,
 }

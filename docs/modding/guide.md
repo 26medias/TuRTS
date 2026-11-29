@@ -362,6 +362,33 @@ A unit with no `health` cannot be killed. A key unit of the win rule needs `heal
 )
 ```
 
+**A gather rate that is not whole (API 0.2.20).** `gatherer.gather_per_second` takes whole items each second. For a finer rate write
+`gather_per_second_milli` instead: thousandths of an item each second, so `1500` is 1.5 items each second and `333` is a third. Write one
+of the two fields, not both:
+
+```ron
+gatherer: Some((items: ["template:wood"], gather_per_second_milli: Some(1500), unload_per_second: 10, interaction_range: 0.8)),
+```
+
+The server pays the rate tick by tick and keeps the exact remainder, so no income is lost or invented: after any number of ticks the
+total is the rate times the time, rounded down once (a unit that gathers for 10,000 ticks at 20 ticks a second with `1500` takes
+exactly 750 items). The engine
+keeps the remainder only while the unit gathers; a trip to the drop-off starts the count again, as it does for a whole rate. The
+field needs `engine_api: "^0.2.20"`. `unload_per_second` stays whole. Messages:
+
+    template/units/worker.ron: gatherer.gather_per_second_milli: write `gather_per_second` or `gather_per_second_milli`, not both
+    template/units/worker.ron: gatherer.gather_per_second_milli: must be positive
+    template/manifest.ron: engine_api: `gatherer.gather_per_second_milli` needs engine api 0.2.20; `^0.2.19` admits 0.2.19
+
+**A building that shoots and trains (API 0.2.20).** A unit can have `producer` and `weapon` together: a Town Center or a
+fortress with a bow that also trains units. The two do not share state. The weapon keeps its own cooldown and ammo; the
+producer keeps its queue; one does not stop the other. The unit also keeps `constructor` beside them. The rule "at most one
+work capability" still holds for every other pair: `weapon` beside `gatherer`, `machine`, `research`, `extractor`,
+`inserter` or `conveyor` is refused, and so is `producer` beside those. The pair needs `engine_api: "^0.2.20"`; a package that
+says `^0.2.19` or lower gets `\`weapon beside producer\` needs engine api 0.2.20`. An armed building with `movement: None`
+shoots what is in `weapon.range`; give it `acquire` to make it pick targets on its own, as a tower does. A `Stop` or
+`Hold` order does not cancel its queue. A manual `SetEnabled` order that switches the unit off stops the weapon and the queue.
+
 Likely mistakes and the real messages:
 
     template/units/fighter.ron: unknown field `helth` at line 5 column 5; did you mean `health`? (allowed: ...)
@@ -450,8 +477,29 @@ order: the rows are your data. To let the player set a node rally with a right-c
 ```
 
 Put that row before the rows `ResourceNodeAccepted` and `Node` with `needs: Movement`; a producer has no `Gatherer` and no `Movement`, so
-those rows do not apply to it. Package `holdfast` is the example. The fields `spawn_order`, `start_order` and the
-`rally` list of `rules.ron` are not built yet: the packer refuses them.
+those rows do not apply to it. Package `holdfast` is the example. The `rally` list of `rules.ron` and `ground_rally: ApplyFirst`
+are not built yet: the packer refuses them.
+
+**Units that start with an order (`start_order`, `spawn_order`).** Some games start their workers idle (Age of Empires 2); some start them
+already at work (StarCraft 2). The engine has no default: your package chooses with data. A unit with no start order gets none.
+
+- `start_order` on a map placement: that unit begins the match with the order, on the first tick, before any player command.
+  `maps/field.ron`: `(unit: "holdfast:worker", owner_slot: 0, pos: (x: 23.0, y: 44.0), contents: [], start_order: Some((order: "holdfast:order_gather", target: NearestNode)))`.
+  `target` is `Node(i)` (the place `i` in the `nodes` list of the map), `Point((x: 1.0, y: 2.0))`, or `NearestNode`: the nearest node that has
+  something left, that the unit can gather, and that its slot can see. A tie goes to the lower node number; the unit number decides nothing.
+- `spawn_order` on a unit type (`units/worker.ron`): `spawn_order: Some((order: "holdfast:order_gather", target: NearestNode))`. A unit type is not
+  bound to a map, so only `NearestNode` is allowed. Every placed unit of the type that has no `start_order` of its own gets it on the first tick,
+  and every unit of the type that a producer trains gets it when it appears. A ground rally of the producer does not apply to such a unit. A rally on
+  a resource node (above) applies in place of the spawn order: the unit gathers from the node of the rally.
+- The order must exist, must list the unit type in `units`, and must take the kind of target (a `Gather` order takes `Node`). If the engine
+  cannot give the order (no node left, or none in sight), the unit stays idle; nothing else happens.
+
+Messages:
+
+    holdfast/units/worker.ron: spawn_order.target: a unit type takes `NearestNode` only, found `Node(3)`
+    holdfast/units/worker.ron: spawn_order.order: `holdfast:order_gather` does not list `holdfast:soldier`
+    holdfast/maps/field.ron: placements[1].start_order.target: node index 40 is outside the 13 map nodes
+    holdfast/maps/field.ron: placements[1].start_order.ground_rally: a map unit has no rally, found `ApplyFirst`
 
 **Surrender (API 0.2.4).** An order with `behaviour: Surrender` lets the player give up the match. Write `target: None` and `units: []`
 (a unit list is an error). The server then marks the slot of the player Defeated with the reason `Surrendered`, and the victory rule

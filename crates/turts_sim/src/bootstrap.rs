@@ -62,6 +62,8 @@ pub struct StagedPackage {
     rate_q: u64,
     income_periods: IncomePeriods,
     income_clocks: Vec<(u32, IncomeActivation)>,
+    /// The start orders of the placements (design 6.5, row M3).
+    start_orders: Vec<crate::orders::start::PendingStart>,
 }
 
 /// Validate and own a complete package install without changing `world`.
@@ -577,6 +579,22 @@ pub fn stage_package_with_terrain(
             ));
         }
     }
+    // A placement `start_order` (row M3): resolved against the map nodes now, given on the first tick.
+    let mut start_orders = Vec::new();
+    for (index, (placement, (unit_id, _, owner, _))) in
+        map.placements.iter().zip(&units).enumerate()
+    {
+        if let Some(start) = &placement.start_order {
+            let field = format!("placements[{index}].start_order");
+            let package = ContentId::parse(&placement.unit)
+                .map_err(|m| error(&field, m))?
+                .package;
+            start_orders.push(
+                crate::orders::start::pending(*unit_id, SlotId(*owner), start, &package, &nodes)
+                    .map_err(|m| error(&field, m))?,
+            );
+        }
+    }
     let m3 = boot_m3::stage_m3_map(
         &catalog,
         map,
@@ -695,6 +713,7 @@ pub fn stage_package_with_terrain(
         }
     }
     Ok(StagedPackage {
+        start_orders,
         map_identity,
         start_locations: map
             .visibility
@@ -760,6 +779,10 @@ pub fn install_package(world: &mut World, staged: StagedPackage) {
     world.remove_resource::<crate::outcome::MatchRules>();
     world.remove_resource::<crate::outcome::MatchOutcomes>();
     boot_m3::initialize_m3_resources(world);
+    world.insert_resource(crate::orders::start::PendingStartOrders(
+        staged.start_orders,
+    ));
+    world.remove_resource::<crate::orders::SpawnOrders>();
     world.insert_resource(staged.types);
     world.insert_resource(staged.bounds);
     world.insert_resource(staged.allocators);

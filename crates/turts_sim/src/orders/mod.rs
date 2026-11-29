@@ -5,6 +5,7 @@ mod behaviours;
 mod pending;
 mod plain;
 mod run;
+pub(crate) mod start;
 #[cfg(test)]
 mod tests;
 pub mod writer;
@@ -22,6 +23,7 @@ pub(crate) use plain::{
     forget_plain_move_identity, plain_move_has_no_prior_order_state, plain_move_reservation_exists,
 };
 pub(crate) use run::run_orders;
+pub use start::{SpawnOrders, install_spawn_orders, qualified as qualified_order};
 
 use crate::{JobId, NodeId, SlotId};
 use bevy_ecs::prelude::Component;

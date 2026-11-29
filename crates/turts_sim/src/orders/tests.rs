@@ -121,6 +121,7 @@ fn gatherer_app() -> (bevy_app::App, bevy_ecs::entity::Entity) {
                 gatherer: Some(GathererDef {
                     items: vec![],
                     gather_per_second: 1,
+                    gather_per_second_milli: None,
                     unload_per_second: 1,
                     interaction_range: 1.0,
                 }),
@@ -199,6 +200,7 @@ fn gatherer_app() -> (bevy_app::App, bevy_ecs::entity::Entity) {
             gatherer: Some(turts_mod_api::ResolvedGatherer {
                 items: vec![],
                 gather_per_second: 1,
+                gather_per_second_milli: None,
                 unload_per_second: 1,
                 interaction_range: 1.0,
             }),

@@ -257,13 +257,32 @@ fn validate_content_m2(
                 let inventory = inventory
                     .as_ref()
                     .ok_or_else(|| error(origin, &file, "gatherer", "requires inventory"))?;
-                if x.gather_per_second == 0 {
-                    return Err(error(
-                        origin,
-                        &file,
-                        "gatherer.gather_per_second",
-                        "must be positive",
-                    ));
+                match (x.gather_per_second, x.gather_per_second_milli) {
+                    (0, None) => {
+                        return Err(error(
+                            origin,
+                            &file,
+                            "gatherer.gather_per_second",
+                            "must be positive (or write `gather_per_second_milli`)",
+                        ));
+                    }
+                    (0, Some(0)) => {
+                        return Err(error(
+                            origin,
+                            &file,
+                            "gatherer.gather_per_second_milli",
+                            "must be positive",
+                        ));
+                    }
+                    (_, Some(_)) if x.gather_per_second != 0 => {
+                        return Err(error(
+                            origin,
+                            &file,
+                            "gatherer.gather_per_second_milli",
+                            "write `gather_per_second` or `gather_per_second_milli`, not both",
+                        ));
+                    }
+                    _ => {}
                 }
                 if x.unload_per_second == 0 {
                     return Err(error(
@@ -306,6 +325,7 @@ fn validate_content_m2(
                 Ok(ResolvedGatherer {
                     items,
                     gather_per_second: x.gather_per_second,
+                    gather_per_second_milli: x.gather_per_second_milli,
                     unload_per_second: x.unload_per_second,
                     interaction_range: x.interaction_range,
                 })

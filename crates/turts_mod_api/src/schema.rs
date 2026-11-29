@@ -199,7 +199,15 @@ pub struct InventoryDef {
 #[serde(deny_unknown_fields)]
 pub struct GathererDef {
     pub items: Vec<ContentRef>,
+    /// Whole items each second. Write this or `gather_per_second_milli`, not both.
+    #[serde(default)]
     pub gather_per_second: u64,
+    /// API 0.2.20: thousandths of an item each second (1500 is 1.5 items each second), for a
+    /// rate that is not whole. The sim adds the rate each tick with an exact remainder, so the
+    /// total after any number of ticks is the exact product of the rate and the time, rounded
+    /// down once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gather_per_second_milli: Option<u64>,
     pub unload_per_second: u64,
     pub interaction_range: f32,
 }

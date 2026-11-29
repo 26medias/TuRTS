@@ -495,6 +495,8 @@ pub fn drain_commands(world: &mut World) {
         world.resource_mut::<CommandResults>().0.clear();
         return;
     }
+    // The start orders of the placed units come before the commands of the first tick (6.5).
+    crate::orders::start::apply_pending(world);
     let batch = std::mem::take(&mut world.resource_mut::<CommandQueue>().0);
     world.resource_mut::<CommandResults>().0.clear();
     for command in batch {

@@ -192,6 +192,13 @@ fn target_surface(_: &Manifest, content: &ParsedMcContent) -> bool {
         })
     })
 }
+fn gather_milli(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.units.iter().any(|(_, unit)| {
+        unit.gatherer
+            .as_ref()
+            .is_some_and(|gatherer| gatherer.gather_per_second_milli.is_some())
+    })
+}
 fn armour_modifier(_: &Manifest, content: &ParsedMcContent) -> bool {
     content.technologies.iter().any(|(_, technology)| {
         technology
@@ -234,6 +241,14 @@ const fn variant_0_2_19(name: &'static str) -> VersionTableRow {
     }
 }
 
+const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
+    VersionTableRow {
+        name,
+        detect: Detect::Variant(name),
+        since_api: "0.2.20",
+    }
+}
+
 /// Add one row for each new feature of a released API. A later API adds its rows here with the
 /// detection kind that its design row names, and nowhere else. The order is the order of the
 /// first refusal when one package has several problems.
@@ -242,6 +257,13 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     raw_0_2_19("music", RawGroup::Interface, &["music"]),
     raw_0_2_19("ui_sounds", RawGroup::Interface, &["ui_sounds"]),
     raw_0_2_19("assets.music", RawGroup::Assets, &["music"]),
+    // COMBO row of 0.2.20: a unit with `producer` and `weapon`.
+    variant_0_2_20("weapon beside producer"),
+    VersionTableRow {
+        name: "gatherer.gather_per_second_milli",
+        detect: Detect::Parsed(gather_milli),
+        since_api: "0.2.20",
+    },
     raw(
         "exports.scripts",
         "0.2.19",

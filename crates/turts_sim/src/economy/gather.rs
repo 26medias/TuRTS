@@ -75,24 +75,42 @@ impl GatherStage {
 /// Gathering and Unloading stages.
 pub(crate) const BLOCKED_RETRY_TICKS: u16 = 10;
 
+/// The rest of a rate that a tick could not pay out. The unit is `1 / tick_hz` of an item for a
+/// whole rate, and `1 / (1000 * tick_hz)` of an item for a rate in thousandths (below 65,535,000
+/// at the largest clock: the `u32` holds it).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RateCarry(u16);
+pub struct RateCarry(u32);
 
 impl RateCarry {
-    pub(crate) fn remainder(self) -> u16 {
+    pub(crate) fn remainder(self) -> u32 {
         self.0
     }
 
     pub fn take_budget(&mut self, per_second: u64, tick_hz: u16) -> Result<u64, RejectReason> {
+        self.take(per_second, 1, tick_hz)
+    }
+
+    /// API 0.2.20: the budget of one tick for a rate of `milli_per_second` thousandths of an item
+    /// each second. The sum over any number of ticks is exact: no tick loses a fraction.
+    pub fn take_budget_milli(
+        &mut self,
+        milli_per_second: u64,
+        tick_hz: u16,
+    ) -> Result<u64, RejectReason> {
+        self.take(milli_per_second, 1000, tick_hz)
+    }
+
+    fn take(&mut self, numerator: u64, scale: u128, tick_hz: u16) -> Result<u64, RejectReason> {
         if tick_hz == 0 {
             return Err(RejectReason::InvalidAmount);
         }
-        let numerator = u128::from(per_second)
+        let numerator = u128::from(numerator)
             .checked_add(u128::from(self.0))
             .ok_or(RejectReason::ArithmeticOverflow)?;
-        let hz = u128::from(tick_hz);
-        let budget = numerator / hz;
-        self.0 = u16::try_from(numerator % hz).map_err(|_| RejectReason::ArithmeticOverflow)?;
+        let denominator = scale * u128::from(tick_hz);
+        let budget = numerator / denominator;
+        self.0 =
+            u32::try_from(numerator % denominator).map_err(|_| RejectReason::ArithmeticOverflow)?;
         u64::try_from(budget).map_err(|_| RejectReason::ArithmeticOverflow)
     }
 }
@@ -376,7 +394,7 @@ fn retry_blocked_trip(
             return;
         };
         let waited = order.carry.0.saturating_add(1);
-        if waited < BLOCKED_RETRY_TICKS {
+        if waited < u32::from(BLOCKED_RETRY_TICKS) {
             order.carry = RateCarry(waited);
             return;
         }
@@ -746,7 +764,7 @@ fn gather_one_tick(
     {
         return;
     }
-    let budget = match take_budget(world, unit, gatherer.gather_per_second) {
+    let budget = match take_gather_budget(world, unit, gatherer) {
         Ok(value) => value,
         Err(_) => return,
     };
@@ -1345,6 +1363,25 @@ fn approach_position(
             .clamp(unit_radius, (bounds.y - unit_radius).max(unit_radius));
     }
     target
+}
+
+/// The budget of one gather tick: the whole rate, or the rate in thousandths (API 0.2.20).
+fn take_gather_budget(
+    world: &mut World,
+    unit: u32,
+    gatherer: &turts_mod_api::ResolvedGatherer,
+) -> Result<u64, RejectReason> {
+    let hz = world.resource::<SimClock>().tick_hz;
+    let mut orders = world.resource_mut::<EconomyOrders>();
+    let carry = &mut orders
+        .0
+        .get_mut(&unit)
+        .ok_or(RejectReason::MissingCapability)?
+        .carry;
+    match gatherer.gather_per_second_milli {
+        Some(milli) => carry.take_budget_milli(milli, hz),
+        None => carry.take_budget(gatherer.gather_per_second, hz),
+    }
 }
 
 fn take_budget(world: &mut World, unit: u32, rate: u64) -> Result<u64, RejectReason> {

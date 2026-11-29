@@ -2449,7 +2449,8 @@ fn valid_economy(
         };
 
         // The server keeps producer, machine, and research jobs in one per-unit queue map.
-        // Package validation guarantees that a unit has at most one work capability.
+        // Package validation guarantees that a unit has at most one of producer, machine and
+        // research (they share the one queue map). A weapon beside a producer has its own state.
         let producer_def = unit_def.producer.as_ref();
         let machine_def = unit_def.machine.as_ref();
         let research_def = unit_def.research.as_ref();

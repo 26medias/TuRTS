@@ -69,9 +69,8 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // comes first, as in the version table.
     // L-DES: `health without removal` (K7), `removal with a queue` (K8),
     // `cancel_refunds.destroyed` (K5).
-    // L-STO: `start_order` (M3), `spawn_order` (U8) with `ground_rally: Ignore`.
-    line("start_order", "L-STO"),
-    line("spawn_order", "L-STO"),
+    // L-STO is built: `start_order` (M3) and `spawn_order` (U8) with `ground_rally: Ignore`
+    // (`turts_sim::orders::start`). `ground_rally: ApplyFirst` stays below, with L-RLY.
     // L-MATCH-SRV1: `exports.match` (A2) with `AllSeated(countdown_secs: 0)` and `KeyUnitsLost`.
     // L-LOBBY2-SRV: `AllSeated` above 0, `AllSeatedReady` (M2).
     // L-MATCH-SIM2: `DisconnectedFor` (M1). `Surrender` (O9) is built: the order forfeits its slot.

@@ -950,7 +950,9 @@ impl Pack {
             ("extractor", unit.extractor.is_some()),
             ("inserter", unit.inserter.is_some()),
             ("conveyor", unit.conveyor.is_some()),
-            ("weapon", unit.weapon.is_some()),
+            // A weapon beside `producer` is allowed (API 0.2.20); a constructor with a weapon and
+            // no producer is still refused.
+            ("weapon", unit.weapon.is_some() && unit.producer.is_none()),
         ];
         if let Some((name, _)) = others.iter().find(|(_, present)| *present) {
             return Err(self.fail(
