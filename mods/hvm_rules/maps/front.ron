@@ -1,31 +1,10 @@
-// Map "front": 256 x 192 m, flat, fog of war. Slot 0 = Humans (west), slot 1 = Machines (east).
-// Start placements for each faction (a block for each, so a later faction choice can swap them):
-// Slot 0 (Humans), start place (32, 96). Offsets from the start place (x is mirrored for slot 1):
-//   field_hq: (0, 0)
-//   supply_truck: (20, 0)
-//   supply_truck: (14, 9)
-//   supply_truck: (14, -9)
-// Slot 1 (Machines), start place (224, 96). Offsets from the start place (x is mirrored for slot 1):
-//   compute_core: (0, 0)
-//   hauler: (-20, 0)
-//   hauler: (-14, 9)
-//   hauler: (-14, -9)
+// Map "front": 256 x 192 m, flat, fog of war. Start places: slot 0 west (32, 96), slot 1 east (224, 96).
+// The start units and balances of each slot come from the faction choice (start_sets in match.ron).
 (
  id: "front", size: (x: 256.0, y: 192.0),
  visibility: Some((cell_size: 4.0, sharing: OwnSlot, memory_limit: Some(4096),
   start_locations: [(slot: 0, pos: (x: 32.0, y: 96.0)), (slot: 1, pos: (x: 224.0, y: 96.0))])),
- placements: [
-  // --- Humans, slot 0, offsets from (32, 96)
-  (unit: "hvm_rules:field_hq", owner_slot: 0, pos: (x: 32.0, y: 96.0), contents: []),
-  (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 52.0, y: 96.0), contents: []),
-  (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 46.0, y: 105.0), contents: []),
-  (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 46.0, y: 87.0), contents: []),
-  // --- Machines, slot 1, offsets from (224, 96), x mirrored
-  (unit: "hvm_rules:compute_core", owner_slot: 1, pos: (x: 224.0, y: 96.0), contents: []),
-  (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 204.0, y: 96.0), contents: []),
-  (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 210.0, y: 105.0), contents: []),
-  (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 210.0, y: 87.0), contents: []),
- ],
+ placements: [],
  nodes: [
   (node: "hvm_rules:metal_ore_node", pos: (x: 52.0, y: 72.0), remaining: 2000),
   (node: "hvm_rules:metal_ore_node", pos: (x: 52.0, y: 120.0), remaining: 2000),
@@ -42,5 +21,5 @@
   (node: "hvm_rules:metal_ore_node", pos: (x: 108.0, y: 96.0), remaining: 2500),
   (node: "hvm_rules:metal_ore_node", pos: (x: 148.0, y: 96.0), remaining: 2500),
  ],
- slot_economy: [(slot: 0, balances: [(balance: "hvm_rules:metals", amount: 400)]), (slot: 1, balances: [(balance: "hvm_rules:metals", amount: 400)])],
+ slot_economy: [],
 )

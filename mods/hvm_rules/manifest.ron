@@ -1,5 +1,5 @@
 (
- id: "hvm_rules", title: "Humans against Machines (rules)", version: "0.1.0", kind: Game, engine_api: "^0.2.24", dependencies: {},
+ id: "hvm_rules", title: "Humans against Machines (rules)", version: "0.1.0", kind: Game, engine_api: "^0.2.27", dependencies: {},
  exports: (
   bots: ["bots/humans.ron", "bots/machines.ron"],
   units: ["units/field_hq.ron", "units/supply_truck.ron", "units/farm.ron", "units/barracks.ron", "units/vehicle_workshop.ron", "units/gun_turret.ron", "units/rifle_infantry.ron", "units/emp_sapper.ron", "units/battle_tank.ron", "units/compute_core.ron", "units/hauler.ron", "units/pylon.ron", "units/power_plant.ron", "units/assembler.ron", "units/beam_turret.ron", "units/humanoid_robot.ron", "units/robot_dog.ron", "units/sentient_tank.ron"],
