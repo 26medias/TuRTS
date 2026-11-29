@@ -589,38 +589,59 @@ raw_case!(
 raw_case!(
     h2_cursor_place,
     "cursors.place",
-    "UI-PLACE",
+    "",
     HUD,
     "cursors.place",
-    &[(
-        HUD,
-        "    cursors: {},",
-        r#"    cursors: {"place": "icon_order_move"},"#
-    )]
+    &[
+        (
+            HUD,
+            "    cursors: {},",
+            r#"    cursors: {"place": "cur"},"#
+        ),
+        (
+            ASSETS,
+            "cursors: [])",
+            r#"cursors: [(id: "cur", image: "icon_order_move", hotspot: (0, 0))])"#
+        )
+    ]
 );
 raw_case!(
     h2_cursor_repair,
     "cursors.repair",
-    "UI2-HUD",
+    "",
     HUD,
     "cursors.repair",
-    &[(
-        HUD,
-        "    cursors: {},",
-        r#"    cursors: {"repair": "icon_order_move"},"#
-    )]
+    &[
+        (
+            HUD,
+            "    cursors: {},",
+            r#"    cursors: {"repair": "cur"},"#
+        ),
+        (
+            ASSETS,
+            "cursors: [])",
+            r#"cursors: [(id: "cur", image: "icon_order_move", hotspot: (0, 0))])"#
+        )
+    ]
 );
 raw_case!(
     h2_cursor_rally,
     "cursors.rally",
-    "UI2-HUD",
+    "",
     HUD,
     "cursors.rally",
-    &[(
-        HUD,
-        "    cursors: {},",
-        r#"    cursors: {"rally": "icon_order_move"},"#
-    )]
+    &[
+        (
+            HUD,
+            "    cursors: {},",
+            r#"    cursors: {"rally": "cur"},"#
+        ),
+        (
+            ASSETS,
+            "cursors: [])",
+            r#"cursors: [(id: "cur", image: "icon_order_move", hotspot: (0, 0))])"#
+        )
+    ]
 );
 raw_case!(
     h6_alert_kind,

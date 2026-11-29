@@ -55,7 +55,7 @@
         (id: "sound_switch_on", at: Some((anchor: TopRight, offset: (-300.0, 4.0), pivot: None)), size: (w: Px(112.0), h: Px(24.0)), layer: 50, visible: [SoundOn], widget: Button(icon: None, label: Some(Bind(SoundState)), action: Input("toggle_sound"), hotkey_label: false))
     ],
     tooltip_style: (background: "#0c0a07", colour: "#ffffff", font: None, size: 14),
-    cursors: {},
+    cursors: {"default": "cursor_default", "move": "cursor_move", "attack": "cursor_attack", "gather": "cursor_gather", "forbidden": "cursor_forbidden", "place": "cursor_place", "rally": "cursor_rally"},
     camera: (pitch: 0.7, yaw: 0.0, field_of_view: 60.0, minimum: 10.0, maximum: 64.0,
         start: OwnedCentre, height: 22.0, margin: 0.0, pan_speed: 100.0, edge_band: true),
     light: None,

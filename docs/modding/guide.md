@@ -825,6 +825,21 @@ has not seen yet (fog of war): the client cannot check it, so it refuses the cli
 in `reasons`, the engine words are used ("Something is in the way", "You cannot see that spot well enough to build there").
 The checks use the rules of the server, never the mesh that the player sees.
 
+### Cursors
+
+`cursors: {"attack": "cursor_attack", ...}` in `interface/hud.ron` maps a context to a cursor of `assets/assets.ron` (`cursors: [(id: "cursor_attack", image: "cursor_attack", hotspot: (16, 16))]`; the image is a PNG of `images`). The pointer changes with the context:
+
+| Context | The pointer shows it when |
+| --- | --- |
+| `default` | nothing else holds; it is also the fallback for a context with no cursor |
+| `select` | the pointer is over an own unit and no own unit is selected |
+| `move`, `attack`, `gather`, `repair`, `rally` | an own unit is selected and the smart rule of `orders/rules.ron` for this target gives a `Move`, `Attack`, `Gather`, `Repair` or `SetRally` order |
+| `place` | the placement ghost follows the pointer and the spot is accepted by the client's checks |
+| `forbidden` | no order fits the target, or the ghost is on a spot that the client refuses (only when the package writes a `place` cursor) |
+
+A package that writes no `place` cursor keeps the cursor it had before while it places a building. `mods/holdfast` has seven cursors (the files are in `assets/cursors/`).
+Age of Empires II, Warcraft III and StarCraft II also change the pointer for each of these contexts.
+
 ### Alerts and notices
 
 An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.

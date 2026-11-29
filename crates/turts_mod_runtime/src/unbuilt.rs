@@ -98,7 +98,7 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // UI-PLACE: `world.progress_bar` (H11) and the cursor context `place` (H2). Built (lane hud):
     // `world.placement`, `world.build_area_ring`, `world.gap_ring`, `Predicate::Placing`.
     line("world.progress_bar", "UI-PLACE"),
-    line("cursors.place", "UI-PLACE"),
+    // `cursors.place` is built (`turts_client::widgets::cursor`).
     // UI-LABEL: `world.unit_labels` (H24, errata E10, E22).
     line("world.unit_labels", "UI-LABEL"),
     // UI-HUD: `role` (H19), `card` (O10), `Value::Supply`, the list sources `ConstructionQueue`,
@@ -127,8 +127,7 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("world.cargo_bar", "UI2-HUD"),
     line("world.health_bar.scale_to_footprint", "UI2-HUD"),
     line("world.rally", "UI2-HUD"),
-    line("cursors.repair", "UI2-HUD"),
-    line("cursors.rally", "UI2-HUD"),
+    // `cursors.repair` and `cursors.rally` are built (`turts_client::widgets::cursor`).
     // L-FX-PRES: `exports.visual_effects` (A3), the visual `effects` with `fire` and `death`
     // (V3, V4), and `world.float_text` (H11). L3 of the review of `L0-API1`: no plan task reads the
     // `float_text` style. Plan 5.3 gives only its `sound` to `FX2`, and the block of `L-FX-PRES`
