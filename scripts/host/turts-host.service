@@ -1,0 +1,43 @@
+# systemd unit for turts_host.py. Copy it to /etc/systemd/system/turts-host.service, change the
+# paths and the user, then: systemctl daemon-reload && systemctl enable --now turts-host
+#
+# Layout that this file assumes:
+#   /opt/turts/host/turts_host.py   and   /opt/turts/host/landing.html   (from scripts/host/)
+#   /opt/turts/play/                the prepared folder: bin/turts_server, pack/skirmish.tar, dist/
+[Unit]
+Description=TuRTS public match host
+After=network.target
+
+[Service]
+Type=simple
+User=turts
+Group=turts
+# StateDirectory gives /var/lib/turts-host, owned by the user above. The match folders go there.
+StateDirectory=turts-host
+ExecStart=/usr/bin/python3 /opt/turts/host/turts_host.py \
+    --prepared /opt/turts/play \
+    --out /var/lib/turts-host \
+    --port 8080 \
+    --routing prefix \
+    --public-origin https://play.example.org \
+    --trust-forwarded \
+    --max-matches 8
+Restart=on-failure
+RestartSec=3
+# On stop, systemd sends SIGTERM to the launcher. The launcher stops its match servers. The default
+# KillMode=control-group then ends any process that is left in this unit.
+TimeoutStopSec=30
+# Limits for one 4 vCPU, 8 GB machine. Measure before you raise max-matches (spec 13.2, D58).
+MemoryMax=7G
+TasksMax=512
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

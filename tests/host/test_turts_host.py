@@ -1,0 +1,714 @@
+"""Tests of the public match host (scripts/host/turts_host.py). Python 3 standard library only.
+
+Run: python3 -B -m unittest discover -s tests/host -v
+Each test names the defect that turns it red. The match servers here are tests/host/fake_server.py:
+the launcher logic runs for real, with real processes, ports and files.
+"""
+import gzip
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/host"))
+import turts_host as th  # noqa: E402
+
+FAKE = Path(__file__).resolve().parent / "fake_server.py"
+BASE = 31000  # a port range that the real launcher does not use (HTTP 31000.., WebSocket 32000..)
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+def make_fake_server(directory):
+    """An executable that runs fake_server.py with this Python."""
+    path = directory / "turts_server"
+    path.write_text(f"#!/bin/sh\nexec {sys.executable} -B {FAKE} \"$@\"\n")
+    path.chmod(0o755)
+    return path
+
+
+class HostCase(unittest.TestCase):
+    """A launcher with a fake match server, a fake clock and a private state folder."""
+
+    config_args = {}
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="turts-host-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        (self.tmp / "dist").mkdir()
+        (self.tmp / "dist/index.html").write_text("<html><body>game</body></html>")
+        (self.tmp / "landing.html").write_text("<html>landing</html>")
+        (self.tmp / "pack").mkdir()
+        (self.tmp / "pack/skirmish.tar").write_bytes(b"x")
+        self.clock = Clock()
+        args = dict(port_base=BASE, port_count=20, server_bin=make_fake_server(self.tmp),
+                    landing=self.tmp / "landing.html", start_timeout=15.0, reap_interval=3600)
+        args.update(self.config_args)
+        self.config = th.Config(self.tmp, self.tmp / "out", **args)
+        self.host = th.Host(self.config, clock=self.clock)
+        self.host.log = lambda text: None
+        self.addCleanup(self.host.close)
+
+    def match(self, match_id):
+        return self.host.matches[match_id]
+
+    def set_clients(self, match_id, count):
+        """Write the checkpoint line that turts_server writes once a second (active_epochs)."""
+        line = json.dumps({"event": "owner_checkpoint", "active_epochs": [{"slot": i} for i in range(count)]})
+        with open(self.match(match_id).sessions_path, "a") as handle:
+            handle.write(line + "\n")
+
+    def alive(self, match):
+        return match.process.poll() is None
+
+
+class TablesAndPorts(HostCase):
+    config_args = {"max_matches": 8}
+
+    def test_ports_are_distinct_in_range_and_the_ws_port_follows_the_rule(self):
+        # Red if a pair that another match uses is handed out again, or the range or the offset is wrong.
+        made = [self.host.create_match("computer", f"a{i}") for i in range(8)]
+        ports = [(m.http_port, m.ws_port) for m in self.host.matches.values()]
+        self.assertEqual(len(made), 8)
+        self.assertEqual(len({p for p, _ in ports}), 8)
+        for http_port, ws_port in ports:
+            self.assertTrue(BASE <= http_port < BASE + 20)
+            self.assertEqual(ws_port, http_port + 1000)
+            self.assertTrue(th.Host._advertised(http_port))
+
+    def test_all_tables_busy_answer_and_a_stopped_match_frees_a_table(self):
+        # Red if the limit is not checked (a 3rd server starts) or a stopped match keeps its table.
+        self.config.max_matches = 2
+        first = self.host.create_match("computer", "a")
+        self.host.create_match("computer", "b")
+        with self.assertRaises(th.HostError) as raised:
+            self.host.create_match("computer", "c")
+        self.assertEqual(raised.exception.status, 503)
+        self.assertEqual(raised.exception.code, "busy")
+        self.assertIn("All tables are busy", raised.exception.message)
+        self.assertEqual(len(self.host.matches), 2)
+        self.host._stop(self.match(first["match_id"]), "test")
+        self.host.create_match("computer", "c")
+
+    def test_range_exhausted_before_the_match_limit(self):
+        # Red if an exhausted port range crashes, or leaves a reserved table behind.
+        self.config.port_count = 1
+        self.host.create_match("computer", "a")
+        with self.assertRaises(th.HostError) as raised:
+            self.host.create_match("computer", "b")
+        self.assertEqual(raised.exception.code, "busy")
+        self.assertEqual(len(self.host.matches), 1)
+
+    def test_one_address_cannot_take_all_tables(self):
+        # Red if the per-address limit is missing: one visitor could fill the host.
+        self.config.per_address_matches = 2
+        self.host.create_match("computer", "same")
+        self.host.create_match("friend", "same")
+        with self.assertRaises(th.HostError) as raised:
+            self.host.create_match("computer", "same")
+        self.assertEqual(raised.exception.status, 429)
+        self.host.create_match("computer", "other")
+
+    def test_failed_start_leaves_no_table_no_process_no_folder(self):
+        # Red if a server that exits during start keeps its table (the host would fill with dead matches).
+        broken = self.tmp / "broken"
+        broken.write_text("#!/bin/sh\necho boom\nexit 3\n")
+        broken.chmod(0o755)
+        self.config.server_bin = broken
+        with self.assertRaises(th.HostError) as raised:
+            self.host.create_match("computer", "a")
+        self.assertEqual(raised.exception.code, "start")
+        self.assertEqual(self.host.matches, {})
+        self.assertEqual(list((self.config.out / "matches").iterdir()), [])
+
+    def test_port_taken_between_check_and_start_is_retried(self):
+        # Red if there is no retry: a port race would turn into an error for the visitor.
+        (self.config.out / "matches").mkdir(parents=True)
+        (self.config.out / "matches/fail_once").write_text("")
+        result = self.host.create_match("computer", "a")
+        self.assertEqual(len(self.host.matches), 1)
+        self.assertTrue(result["url"].startswith("http://127.0.0.1:8080/play.html?"))
+
+    def test_unknown_mode_is_refused_before_any_process_starts(self):
+        # Red if a bad mode starts a server.
+        with self.assertRaises(th.HostError) as raised:
+            self.host.create_match("tournament", "a")
+        self.assertEqual(raised.exception.status, 400)
+        self.assertEqual(self.host.matches, {})
+
+
+class ServerConfig(HostCase):
+    def record(self, match):
+        return json.loads((match.dir / "record.json").read_text())
+
+    def test_computer_mode_starts_at_once_with_the_computer_in_slot_1(self):
+        # Red if the modes are swapped: a computer match must not wait in a lobby (the server refuses a
+        # public bot with a lobby policy, crates/turts_server/src/main.rs).
+        result = self.host.create_match("computer", "a")
+        record = self.record(self.match(result["match_id"]))
+        self.assertIn("start_policy: Immediate", record["config"])
+        self.assertEqual(record["argv"][record["argv"].index("--computer-slot") + 1], "1")
+        self.assertIsNone(result["share_url"])
+
+    def test_friend_mode_waits_for_two_ready_humans_and_has_no_computer(self):
+        # Red if a friend match has a computer player, or starts before both humans are ready.
+        result = self.host.create_match("friend", "a")
+        record = self.record(self.match(result["match_id"]))
+        self.assertIn("start_policy: AllSeatedReady(countdown_secs: 3)", record["config"])
+        self.assertNotIn("--computer-slot", record["argv"])
+        self.assertEqual(result["share_url"], result["url"])
+
+    def test_match_runs_in_its_own_folder_with_a_clean_environment(self):
+        # Red if the match runs in the launcher folder (private terrain files would collide) or if the
+        # environment of the launcher, with its secrets, reaches the match process.
+        os.environ["TURTS_HOST_TEST_SECRET"] = "s3cret"
+        self.addCleanup(os.environ.pop, "TURTS_HOST_TEST_SECRET", None)
+        result = self.host.create_match("computer", "a")
+        record = self.record(self.match(result["match_id"]))
+        self.assertEqual(Path(record["cwd"]).resolve(), self.match(result["match_id"]).dir.resolve())
+        self.assertNotIn("TURTS_HOST_TEST_SECRET", record["env"])
+
+    def test_prefix_routing_puts_the_port_in_the_path_and_uses_wss_behind_https(self):
+        # Red if the public address has the wrong prefix, or a page on https gets a ws:// address
+        # (the browser blocks mixed content).
+        self.config.routing = "prefix"
+        self.config.public_origin = "https://play.example.org"
+        result = self.host.create_match("computer", "a")
+        match = self.match(result["match_id"])
+        record = self.record(match)
+        self.assertIn(f'public_url: "https://play.example.org/m/{match.token}"', record["config"])
+        self.assertIn("server=https%3A%2F%2Fplay.example.org%2Fm%2F" + match.token, result["url"])
+        self.assertIn("ws=wss%3A%2F%2Fplay.example.org%2Fw%2F" + match.token + "%2F", result["url"])
+        self.assertTrue(result["url"].startswith("https://play.example.org/play.html?"))
+        # The server still listens on 127.0.0.1 only.
+        self.assertIn(f'http_listen: "127.0.0.1:{match.http_port}"', record["config"])
+
+
+class Reaper(HostCase):
+    config_args = {"idle_minutes": 5, "first_join_minutes": 15, "max_match_minutes": 180}
+
+    def test_a_match_that_nobody_joins_is_stopped_after_the_first_join_time(self):
+        # Red if the reaper never stops an empty match (cost), or stops it before the time (a friend is late).
+        match = self.match(self.host.create_match("friend", "a")["match_id"])
+        self.clock.advance(14 * 60)
+        self.host.reap()
+        self.assertTrue(self.alive(match))
+        self.clock.advance(2 * 60)
+        self.host.reap()
+        self.assertEqual(self.host.matches, {})
+        self.assertFalse(self.alive(match))
+
+    def test_a_connected_match_is_never_stopped_for_idleness(self):
+        # Red if the reaper ignores the presence: a running match would be killed under the players.
+        match = self.match(self.host.create_match("computer", "a")["match_id"])
+        self.set_clients(match.id, 1)
+        for _ in range(12):
+            self.clock.advance(10 * 60)
+            self.host.reap()
+        self.assertTrue(self.alive(match))
+        self.assertIn(match.id, self.host.matches)
+
+    def test_a_match_is_stopped_after_the_idle_time_when_the_last_client_leaves(self):
+        # Red if idle time counts from creation, not from the last client, or the idle time is ignored.
+        match = self.match(self.host.create_match("computer", "a")["match_id"])
+        self.set_clients(match.id, 2)
+        self.clock.advance(60 * 60)
+        self.host.reap()
+        self.set_clients(match.id, 0)
+        self.clock.advance(60)
+        self.host.reap()
+        self.clock.advance(4 * 60)
+        self.host.reap()
+        self.assertTrue(self.alive(match), "4 minutes after the last client left: still inside the idle time")
+        self.clock.advance(2 * 60)
+        self.host.reap()
+        self.assertEqual(self.host.matches, {})
+        self.assertFalse(self.alive(match))
+
+    def test_a_client_in_the_lobby_counts_as_connected_before_it_has_a_session(self):
+        # Red if only the session file counts: two friends who wait in the lobby (no session yet,
+        # traced run) would lose their match after the first-join time.
+        match = self.match(self.host.create_match("friend", "a")["match_id"])
+        client = socket.create_connection(("127.0.0.1", match.ws_port))
+        self.addCleanup(client.close)
+        time.sleep(0.2)
+        self.clock.advance(40 * 60)
+        self.host.reap()
+        self.assertTrue(self.alive(match))
+        self.assertTrue(match.ever_connected)
+        client.close()
+        time.sleep(0.2)
+        self.clock.advance(60)
+        self.host.reap()
+        self.clock.advance(6 * 60)
+        self.host.reap()
+        self.assertEqual(self.host.matches, {}, "the match ends after the idle time when the client is gone")
+
+    def test_a_returning_client_resets_the_idle_time(self):
+        # Red if a reconnect (same identity gets its slot back) does not keep the match.
+        match = self.match(self.host.create_match("computer", "a")["match_id"])
+        self.set_clients(match.id, 1)
+        self.host.reap()
+        self.set_clients(match.id, 0)
+        self.clock.advance(4 * 60)
+        self.host.reap()
+        self.set_clients(match.id, 1)
+        self.clock.advance(60)
+        self.host.reap()
+        self.set_clients(match.id, 0)
+        self.clock.advance(4 * 60)
+        self.host.reap()
+        self.assertTrue(self.alive(match))
+
+    def test_the_longest_match_time_stops_even_a_connected_match(self):
+        # Red if there is no upper bound: a client that never leaves would hold a table forever.
+        match = self.match(self.host.create_match("computer", "a")["match_id"])
+        for _ in range(19):
+            self.set_clients(match.id, 1)
+            self.clock.advance(10 * 60)
+            self.host.reap()
+        self.assertEqual(self.host.matches, {})
+        self.assertFalse(self.alive(match))
+
+    def test_a_server_that_exited_frees_its_table(self):
+        # Red if a crashed match server keeps its table.
+        match = self.match(self.host.create_match("computer", "a")["match_id"])
+        os.killpg(match.process.pid, signal.SIGKILL)
+        match.process.wait()
+        self.host.reap()
+        self.assertEqual(self.host.matches, {})
+
+    def test_a_stopped_match_deletes_its_folder_unless_kept(self):
+        # Red if match folders (with private terrain data) pile up on the disk.
+        match = self.match(self.host.create_match("computer", "a")["match_id"])
+        self.assertTrue(match.dir.is_dir())
+        self.host._stop(match, "test")
+        self.assertFalse(match.dir.exists())
+
+    def test_the_sessions_reader(self):
+        # Red if the reader takes the first checkpoint instead of the newest, miscounts, or fails on a cut line.
+        path = self.tmp / "s.jsonl"
+        self.assertIsNone(th.active_sessions(path))
+        lines = [json.dumps({"event": "boot_start"}),
+                 json.dumps({"event": "owner_checkpoint", "active_epochs": [1, 2]}),
+                 json.dumps({"event": "session_removed"}),
+                 json.dumps({"event": "owner_checkpoint", "active_epochs": [1]})]
+        path.write_text("\n".join(lines) + "\n")
+        self.assertEqual(th.active_sessions(path), 1)
+        path.write_text("\n".join(lines[:2]) + "\n")
+        self.assertEqual(th.active_sessions(path), 2)
+        path.write_text('{"event": "owner_checkpoint", "active_e')  # a cut line only
+        self.assertIsNone(th.active_sessions(path))
+        # A file larger than the tail: the first line is cut, the newest checkpoint still reads.
+        path.write_text("x" * 5000 + "\n" + lines[1] + "\n")
+        self.assertEqual(th.active_sessions(path, tail_bytes=300), 2)
+
+
+def spawn_bystander(argv):
+    return subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class Ownership(HostCase):
+    def test_close_stops_only_the_processes_that_the_launcher_started(self):
+        # Red if close() kills by name or pattern (pkill): a copy of the same server that another
+        # operator or another launcher runs must survive.
+        started = [self.match(self.host.create_match("computer", f"a{i}")["match_id"]) for i in range(3)]
+        other_dir = self.tmp / "foreign"
+        other_dir.mkdir()
+        (other_dir / "server.ron").write_text(
+            f'http_listen: "127.0.0.1:{BASE + 40}"\nws_listen: "127.0.0.1:{BASE + 1040}"\n')
+        foreign = subprocess.Popen([str(self.config.server_bin), str(other_dir / "server.ron")], cwd=other_dir,
+                                   start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sleeper = spawn_bystander(["sleep", "300"])
+        self.addCleanup(lambda: (foreign.kill(), sleeper.kill(), foreign.wait(), sleeper.wait()))
+        time.sleep(0.5)
+        self.host.close()
+        for match in started:
+            self.assertFalse(self.alive(match))
+        self.assertIsNone(foreign.poll(), "a server of another operator was stopped")
+        self.assertIsNone(sleeper.poll())
+        with self.assertRaises(th.HostError):
+            self.host.create_match("computer", "late")  # a closing host starts nothing
+
+    def test_stale_servers_of_an_earlier_run_are_stopped_but_a_reused_pid_is_not(self):
+        # Red if the stale reaper trusts the pid file alone: it would kill an unrelated process
+        # that got the pid by reuse.
+        root = self.config.out / "matches"
+        stale_dir, reused_dir = root / "stale", root / "reused"
+        for directory in (stale_dir, reused_dir):
+            directory.mkdir(parents=True)
+        (stale_dir / "server.ron").write_text(
+            f'http_listen: "127.0.0.1:{BASE + 41}"\nws_listen: "127.0.0.1:{BASE + 1041}"\n')
+        stale = subprocess.Popen([str(self.config.server_bin), str(stale_dir / "server.ron")], cwd=stale_dir,
+                                 start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        innocent = spawn_bystander(["sleep", "300"])
+        self.addCleanup(lambda: (stale.kill(), innocent.kill(), stale.wait(), innocent.wait()))
+        (stale_dir / "server.pid").write_text(f"{stale.pid}\n")
+        (reused_dir / "server.pid").write_text(f"{innocent.pid}\n")
+        time.sleep(0.5)
+        stopped = self.host.reap_stale()
+        self.assertEqual(stopped, [stale.pid])
+        stale.wait(timeout=5)
+        self.assertIsNone(innocent.poll())
+        self.assertEqual(list(root.iterdir()), [])
+
+
+class HttpCase(HostCase):
+    """A launcher that also answers HTTP on a free local port."""
+
+    config_args = {"rate_per_minute": 100, "max_matches": 8, "per_address_matches": 20}
+
+    def setUp(self):
+        super().setUp()
+        self.start_http()
+
+    def start_http(self):
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), th.make_handler(self.host))
+        self.httpd.daemon_threads = True
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def request(self, path, method="GET", body=None, headers=None):
+        request = urllib.request.Request(self.base + path, data=body, method=method, headers=headers or {})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return response.status, dict(response.headers), response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, dict(error.headers), error.read()
+
+    def post(self, value, headers=None):
+        data = value if isinstance(value, bytes) else json.dumps(value).encode()
+        merged = {"Content-Type": "application/json", **(headers or {})}
+        return self.request("/api/match", "POST", data, merged)
+
+
+class Http(HttpCase):
+    def test_landing_page_has_both_buttons_and_the_webgpu_check(self):
+        # Red if the real landing page lacks a button or the WebGPU check (a visitor without WebGPU
+        # would start a match and see a black page).
+        self.config.landing = ROOT / "scripts/host/landing.html"
+        status, headers, body = self.request("/")
+        text = body.decode()
+        self.assertEqual(status, 200)
+        for needle in ("Play against the computer", "Play with a friend", "navigator.gpu", "requestAdapter",
+                       "WebGPU"):
+            self.assertIn(needle, text)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+
+    def test_post_computer_returns_a_play_url_whose_server_answers(self):
+        # Red if the launcher answers before the match server runs: the first fetch of the browser would fail.
+        status, _, body = self.post({"mode": "computer"})
+        self.assertEqual(status, 201)
+        result = json.loads(body)
+        self.assertRegex(result["url"], r"^http://127\.0\.0\.1:\d+/play\.html\?server=")
+        match = self.match(result["match_id"])
+        self.assertTrue(th.Host._advertised(match.http_port))
+
+    def test_bad_requests_are_refused_and_start_nothing(self):
+        # Red if a bad mode, a form post (cross-site CSRF), or a large body can start or stall a match.
+        self.assertEqual(self.post({"mode": "x"})[0], 400)
+        self.assertEqual(self.post({"nomode": 1})[0], 400)
+        self.assertEqual(self.post(b"not json")[0], 400)
+        self.assertEqual(self.post(b"[1]")[0], 400)
+        self.assertEqual(self.request("/api/match", "POST", b"mode=computer",
+                                      {"Content-Type": "application/x-www-form-urlencoded"})[0], 415)
+        self.assertEqual(self.post(b"{" + b" " * 2000 + b"}")[0], 413)
+        self.assertEqual(self.request("/api/match", "GET")[0], 404)
+        self.assertEqual(self.host.matches, {})
+
+    def test_busy_answer_over_http_is_503_with_the_plain_message(self):
+        # Red if "all tables are busy" is not shown to the visitor as a clear answer.
+        self.config.max_matches = 1
+        self.assertEqual(self.post({"mode": "computer"})[0], 201)
+        status, headers, body = self.post({"mode": "friend"}, {"X-Forwarded-For": "9.9.9.9"})
+        self.assertEqual(status, 503)
+        self.assertIn("All tables are busy", json.loads(body)["error"]["message"])
+        self.assertIn("Retry-After", headers)
+
+    def test_rate_limit_for_each_address_and_a_spoofed_header_does_not_help(self):
+        # Red if the limit is missing, is shared by all addresses, or trusts X-Forwarded-For when the
+        # launcher is not behind a proxy (anyone could pick a new "address" for each request).
+        self.host.limiter.limit = 6
+        codes = [self.post({"mode": "x"}, {"X-Forwarded-For": f"1.2.3.{i}"})[0] for i in range(7)]
+        self.assertEqual(codes[:6], [400] * 6)
+        self.assertEqual(codes[6], 429, "the 7th request in one minute must be refused")
+        status, headers, _ = self.post({"mode": "x"}, {"X-Forwarded-For": "7.7.7.7"})
+        self.assertEqual(status, 429)
+        self.assertGreater(int(headers["Retry-After"]), 0)
+        self.clock.advance(61)
+        self.assertEqual(self.post({"mode": "x"})[0], 400, "the window has passed")
+
+    def test_behind_a_proxy_each_forwarded_address_has_its_own_limit(self):
+        # Red if all visitors behind the proxy share one bucket (the proxy address): one visitor
+        # would lock out the others.
+        self.config.trust_forwarded = True
+        self.host.limiter.limit = 6
+        for _ in range(6):
+            self.assertEqual(self.post({"mode": "x"}, {"X-Forwarded-For": "5.5.5.5"})[0], 400)
+        self.assertEqual(self.post({"mode": "x"}, {"X-Forwarded-For": "5.5.5.5"})[0], 429)
+        self.assertEqual(self.post({"mode": "x"}, {"X-Forwarded-For": "6.6.6.6"})[0], 400)
+        # The last entry is the one that our proxy added; an earlier entry is client-controlled.
+        self.assertEqual(self.post({"mode": "x"}, {"X-Forwarded-For": "8.8.8.8, 5.5.5.5"})[0], 429)
+
+    def test_play_page_is_the_client_page_plus_the_play_again_link(self):
+        # Red if the player has no way back after Victory or Defeat.
+        status, _, body = self.request("/play.html")
+        self.assertEqual(status, 200)
+        self.assertIn(b'<script src="/__host/after.js"></script></body>', body)
+        status, _, js = self.request("/__host/after.js")
+        self.assertIn(b"Victory", js)
+
+    def test_static_files_gzip_types_and_no_path_escape(self):
+        # Red if a path escapes the client folder (a read of any file of the computer), if gzip is
+        # served to a client that did not ask, or if wasm gets a wrong type (the browser refuses it).
+        dist = self.config.dist
+        (dist / "game.wasm").write_bytes(b"\0asm" + b"a" * 5000)
+        (dist / "game.wasm.gz").write_bytes(gzip.compress(b"\0asm" + b"a" * 5000))
+        (self.tmp / "secret.txt").write_text("secret")
+        status, headers, body = self.request("/game.wasm", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual((status, headers["Content-Encoding"], headers["Content-Type"]),
+                         (200, "gzip", "application/wasm"))
+        self.assertEqual(gzip.decompress(body), b"\0asm" + b"a" * 5000)
+        status, headers, body = self.request("/game.wasm", headers={"Accept-Encoding": "identity"})
+        self.assertNotIn("Content-Encoding", headers)
+        self.assertEqual(body, b"\0asm" + b"a" * 5000)
+        status, headers, body = self.request("/game.wasm", headers={"Accept-Encoding": "gzip;q=0"})
+        self.assertNotIn("Content-Encoding", headers)
+        for path in ("/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "//etc/passwd", "/nope",
+                     "/dist/../../secret.txt"):
+            self.assertEqual(self.request(path)[0], 404, path)
+        raw_status = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--path-as-is",
+                                     self.base + "/../secret.txt"], capture_output=True, text=True).stdout
+        self.assertEqual(raw_status, "404")
+
+
+class TokenRouting(HttpCase):
+    """The public address of a match holds a secret token. The proxy asks the launcher which port it is."""
+
+    config_args = {"rate_per_minute": 100, "max_matches": 8, "per_address_matches": 20, "port_count": 1}
+
+    def make(self, mode="computer", owner="a"):
+        self.config.routing = "prefix"
+        self.config.public_origin = "https://play.example.org"
+        result = self.host.create_match(mode, owner)
+        return self.match(result["match_id"]), result
+
+    def test_only_the_exact_token_routes_and_every_other_token_is_refused(self):
+        # Red if any token other than the exact one is accepted: a prefix compare, a compare of the first
+        # characters only, a port number, the match id, or "no token check" would let a stranger join.
+        match, _ = self.make()
+        token = match.token
+        self.assertEqual(self.host.resolve("m", token), match.http_port)
+        self.assertEqual(self.host.resolve("w", token), match.ws_port)
+        wrong = [token[:-1], token[:-1] + ("A" if token[-1] != "A" else "B"), token + "A", token[1:], "",
+                 "x" * len(token), str(match.http_port), str(match.ws_port), match.id, token.lower() + "!",
+                 token[:22], token + "/", "../" + token, None, 12345, b"bytes"]
+        for position in range(len(token)):  # one character wrong, at each position
+            flipped = "A" if token[position] != "A" else "B"
+            wrong.append(token[:position] + flipped + token[position + 1:])
+        for bad in wrong:
+            for kind in ("m", "w"):
+                self.assertIsNone(self.host.resolve(kind, bad), (kind, bad))
+        self.assertIsNone(self.host.resolve("x", token), "an unknown kind")
+        self.assertIsNone(self.host.resolve(None, token))
+        # The same through the HTTP path that the proxy uses.
+        status, headers, _ = self.request(f"/__auth/m/{token}")
+        self.assertEqual((status, headers["X-Turts-Port"]), (200, str(match.http_port)))
+        status, headers, _ = self.request(f"/__auth/w/{token}")
+        self.assertEqual((status, headers["X-Turts-Port"]), (200, str(match.ws_port)))
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        for path in (f"/__auth/m/{token[:-1]}A", f"/__auth/m/{match.http_port}", "/__auth/m/", "/__auth/m",
+                     "/__auth/", "/__auth", f"/__auth/q/{token}", f"/__auth/m/{token}/extra", f"/__auth/m//{token}"):
+            status, headers, _ = self.request(path)
+            self.assertEqual(status, 404, path)
+            self.assertNotIn("X-Turts-Port", headers, path)
+
+    def test_the_token_of_an_ended_match_never_routes_again_even_when_its_ports_are_reused(self):
+        # Red if a token outlives its match: a stale token -> port map would route a stranger, who kept an
+        # old link, into the next match that gets the same ports (port_count is 1, so the ports are reused).
+        first, _ = self.make()
+        old = first.token
+        old_port = first.http_port
+        self.assertEqual(self.host.resolve("m", old), old_port)  # the proxy asks while the match lives
+        self.assertEqual(self.host.resolve("w", old), first.ws_port)
+        self.assertEqual(self.request(f"/__auth/m/{old}")[0], 200)
+        self.host._stop(first, "test")
+        self.assertIsNone(self.host.resolve("m", old))
+        self.assertEqual(self.request(f"/__auth/m/{old}")[0], 404)
+        second, _ = self.make(owner="b")
+        self.assertEqual(second.http_port, old_port, "the test needs the same ports")
+        self.assertNotEqual(second.token, old)
+        self.assertIsNone(self.host.resolve("m", old))
+        self.assertIsNone(self.host.resolve("w", old))
+        self.assertEqual(self.request(f"/__auth/w/{old}")[0], 404)
+        self.assertEqual(self.host.resolve("m", second.token), old_port)
+
+    def test_a_match_that_stopped_but_is_not_reaped_yet_does_not_route(self):
+        # Red if resolve trusts the table alone: after a crash the proxy would send visitors to a dead port
+        # (or to another program that took it) until the reaper pass.
+        match, _ = self.make()
+        os.killpg(match.process.pid, signal.SIGKILL)
+        match.process.wait()
+        self.assertIn(match.id, self.host.matches)
+        self.assertIsNone(self.host.resolve("m", match.token))
+
+    def test_a_match_that_is_still_starting_does_not_route(self):
+        # Red if a token routes before the server answers.
+        match, _ = self.make()
+        match.ready = False
+        self.assertIsNone(self.host.resolve("m", match.token))
+
+    def test_the_token_is_long_random_unique_and_the_only_selector_in_the_public_address(self):
+        # Red if the token is short (guessable), repeats, or the port is still in the public address.
+        self.config.port_count = 20
+        self.config.max_matches = 8
+        tokens = set()
+        for i in range(6):
+            match, result = self.make(owner=f"o{i}")
+            self.assertRegex(match.token, r"^[A-Za-z0-9_-]{32}$")  # 24 random bytes, 192 bits
+            tokens.add(match.token)
+            query = dict(part.split("=", 1) for part in result["url"].split("?", 1)[1].split("&"))
+            server = urllib.parse.unquote(query["server"])
+            ws = urllib.parse.unquote(query["ws"])
+            self.assertEqual(server, f"https://play.example.org/m/{match.token}")
+            self.assertEqual(ws, f"wss://play.example.org/w/{match.token}/")
+            self.assertNotIn(f"/m/{match.http_port}", server)
+            self.assertNotIn(str(match.ws_port) + "/", ws)
+        self.assertEqual(len(tokens), 6)
+
+    def test_the_proxy_file_asks_the_launcher_and_names_no_port(self):
+        # Red if the Caddyfile routes by a port in the path again, drops the check with the launcher,
+        # lets a visitor reach the auth path, or deletes the port header after the check (Caddy runs
+        # request_header after forward_auth, which made every valid token a 502 in the first run).
+        text = (ROOT / "scripts/host/Caddyfile").read_text()
+        code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
+        self.assertEqual(code.count("forward_auth"), 2)
+        self.assertEqual(code.count("copy_headers X-Turts-Port"), 2)
+        self.assertIn("uri /__auth/m/{re.match.1}", code)
+        self.assertIn("uri /__auth/w/{re.ws.1}", code)
+        self.assertNotIn("request_header", code)
+        self.assertRegex(code, r"@internal path /__auth /__auth/\*\s+handle @internal \{\s+respond 404")
+        self.assertNotRegex(code, r"2[12]0[0-9]{2}", "no match port range in the proxy file")
+        self.assertNotIn("re.match.1}\n", code.split("reverse_proxy", 1)[1].split("\n")[0])
+
+    def test_the_proxy_expressions_accept_exactly_token_shaped_paths(self):
+        # Red if the regular expression is wider than a token (a port number or a short word would reach
+        # the check), or narrower than the tokens that the launcher makes.
+        text = (ROOT / "scripts/host/Caddyfile").read_text()
+        found = dict(re.findall(r"path_regexp (\w+) (\S+)", text))
+        http_re, ws_re = re.compile(found["match"]), re.compile(found["ws"])
+        import secrets
+        for _ in range(300):
+            token = secrets.token_urlsafe(th.TOKEN_BITS_BYTES)
+            self.assertTrue(http_re.match(f"/m/{token}/advertisement.json"), token)
+            self.assertTrue(ws_re.match(f"/w/{token}/"), token)
+        for path in ("/m/21005/a", "/m/short/a", "/m/" + "a" * 21 + "/a", "/m/" + "a" * 65 + "/a", "/m/" + "a" * 32,
+                     "/m//a", "/m/" + "a" * 31 + ".x/a", "/x/m/" + "a" * 32 + "/a", "/m/" + "a" * 32 + "x"):
+            self.assertFalse(http_re.match(path), path)
+            self.assertFalse(ws_re.match(path.replace("/m/", "/w/", 1)), path)
+
+
+class Games(HttpCase):
+    """The launcher takes a list of games. Each has a name, a title, a description and a package."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("one", "two"):
+            (self.tmp / "pack" / f"{name}.tar").write_bytes(b"x" * 10)
+        self.config.games = [th.Game("one", "Game One", "The first game.", self.tmp / "pack/one.tar"),
+                             th.Game("two", "Game Two", "The second game.", self.tmp / "pack/two.tar")]
+        self.config.game_by_name = {game.name: game for game in self.config.games}
+
+    def test_each_game_starts_its_own_package(self):
+        # Red if every match gets the first package, or the response names the wrong game.
+        for name in ("one", "two"):
+            status, _, body = self.post({"mode": "computer", "game": name})
+            self.assertEqual(status, 201, body)
+            result = json.loads(body)
+            self.assertEqual(result["game"], name)
+            record = json.loads((self.match(result["match_id"]).dir / "record.json").read_text())
+            self.assertIn(f'game_package: "{self.tmp}/pack/{name}.tar"', record["config"])
+
+    def test_an_unknown_or_missing_game_is_a_400_and_starts_nothing(self):
+        # Red if an unknown game falls back to another game, or is a 500, or a missing name picks a game
+        # when several exist.
+        for body in ({"mode": "computer", "game": "nope"}, {"mode": "computer", "game": ""},
+                     {"mode": "computer", "game": 7}, {"mode": "computer", "game": ["one"]},
+                     {"mode": "computer", "game": "../one"}, {"mode": "computer"}):
+            status, _, raw = self.post(body)
+            self.assertEqual(status, 400, body)
+            self.assertIn(json.loads(raw)["error"]["code"], ("unknown_game", "game_required"))
+        self.assertEqual(self.host.matches, {})
+
+    def test_one_game_may_be_left_out_of_the_request(self):
+        # Red if the single default game stops working without a "game" field.
+        self.config.games = self.config.games[:1]
+        self.config.game_by_name = {"one": self.config.games[0]}
+        status, _, body = self.post({"mode": "friend"})
+        self.assertEqual(status, 201)
+        self.assertEqual(json.loads(body)["game"], "one")
+
+    def test_the_list_of_games_shows_texts_and_never_a_path(self):
+        # Red if the package path of the server (private) reaches the landing page.
+        status, _, body = self.request("/api/games")
+        self.assertEqual(status, 200)
+        games = json.loads(body)["games"]
+        self.assertEqual([g["name"] for g in games], ["one", "two"])
+        self.assertEqual(games[0], {"name": "one", "title": "Game One", "description": "The first game."})
+        self.assertNotIn(str(self.tmp), body.decode())
+        self.assertNotIn("package", body.decode())
+
+    def test_game_values_are_checked_and_the_command_line_builds_the_list(self):
+        # Red if a bad name (path characters, upper case) is accepted: the name is used in the API only,
+        # but a name must stay a plain word. Also red if the repeated --game option is lost.
+        for bad in ("", "One", "a/b", "../x", "x" * 33, "-x", "a b"):
+            with self.assertRaises(ValueError, msg=bad):
+                th.Game(bad, "T", "D", "p.tar")
+        with self.assertRaises(ValueError):
+            th.Game("ok", " ", "D", "p.tar")
+        argv = ["--prepared", str(self.tmp), "--game", "one", "One", "First.", "a.tar",
+                "--game", "two", "Two", "Second.", "b.tar"]
+        args = th.parse_args(argv)
+        self.assertEqual([g.name for g in args.games], ["one", "two"])
+        self.assertEqual(args.games[1].package.name, "b.tar")
+        with self.assertRaises(SystemExit):  # two games with one name
+            th.parse_args(["--prepared", str(self.tmp), "--game", "one", "A", "a", "a.tar",
+                           "--game", "one", "B", "b", "b.tar"])
+        self.assertEqual([g.name for g in th.Config(self.tmp, self.tmp / "o").games], ["skirmish"])
+
+    def test_the_landing_page_builds_a_card_with_both_buttons_for_each_game(self):
+        # Red if the page does not read the list of games, or does not send the game name with the request.
+        text = (ROOT / "scripts/host/landing.html").read_text()
+        for needle in ("/api/games", "Play against the computer", "Play with a friend", "JSON.stringify({mode, game})", "textContent"):
+            self.assertIn(needle, text)
+        self.assertNotIn("innerHTML", text, "game texts must not be inserted as HTML")
+
+
+if __name__ == "__main__":
+    unittest.main()

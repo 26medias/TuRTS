@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TuRTS - play</title>
+<style>
+  body { margin: 0; background: #14231a; color: #f2f2f2; font: 18px/1.5 system-ui, sans-serif; }
+  main { max-width: 34rem; margin: 0 auto; padding: 3rem 1.25rem; }
+  h1 { font-size: 2rem; margin: 0 0 .25rem; }
+  p { margin: .75rem 0; }
+  button, a.button { display: block; width: 100%; box-sizing: border-box; margin: .75rem 0; padding: .9rem 1rem;
+    font: inherit; font-weight: 600; text-align: center; text-decoration: none; color: #fff; background: #215537;
+    border: 2px solid #fff; border-radius: 6px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .box { border: 2px solid #e8b04a; border-radius: 6px; padding: .5rem 1rem; background: #2a2412; }
+  .error { color: #ff9b8a; }
+  code, input { font: 14px monospace; }
+  input { width: 100%; box-sizing: border-box; padding: .5rem; }
+  [hidden] { display: none !important; }
+  small { color: #b9c7bd; }
+  .card { border: 1px solid #3c5a47; border-radius: 6px; padding: .25rem 1rem 0.5rem; margin: 1rem 0; }
+  .card h2 { margin: .5rem 0 0; font-size: 1.3rem; }
+  a { color: #9ad1ff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>TuRTS</h1>
+  <p>A real-time strategy game that you play in the browser. A match takes about 15 minutes.
+     You need a computer with a keyboard and a mouse.</p>
+
+  <div id="nogpu" class="box" hidden>
+    <p><strong>Your browser cannot run this game yet.</strong>
+       The game needs a graphics feature that is called WebGPU, and this browser does not offer it
+       (<span id="why"></span>).</p>
+    <p>What to do:</p>
+    <ul>
+      <li>Open this page in an up-to-date <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong>
+          on a Windows, Mac or Chromebook computer.</li>
+      <li>Update your browser and your graphics driver, then reload this page.</li>
+      <li>On Linux, or in a browser that has WebGPU turned off, WebGPU may need a setting.
+          Look in <code>chrome://flags</code> for "WebGPU".</li>
+      <li>The game needs a keyboard and a mouse. A phone or a tablet will not work well.</li>
+    </ul>
+    <p><small>If you know your browser supports WebGPU, you can <a href="#" id="override">try anyway</a>.</small></p>
+  </div>
+
+  <div id="choices"></div>
+  <p id="message" class="error" role="alert" hidden></p>
+
+  <div id="friendbox" class="box" hidden>
+    <p>Your match is ready. Send this link to your friend. Both of you open it. When both players are in the
+       match, each of you presses Ready.</p>
+    <input id="link" readonly aria-label="Link for your friend">
+    <button id="copy" type="button">Copy the link</button>
+    <a id="go" class="button" href="#">Open the game</a>
+    <p><small>The match closes when nobody has been connected for a few minutes.</small></p>
+  </div>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  let buttons = [];
+  let gpuOk = false;
+
+  function show(text) { $('message').textContent = text; $('message').hidden = !text; }
+  function lock(disabled) { buttons.forEach(b => b.disabled = disabled); }
+
+  // One card for each game of the host. The texts come from /api/games and go in as text, never as HTML.
+  function addCard(game) {
+    const card = document.createElement('section');
+    card.className = 'card';
+    card.dataset.game = game.name;
+    const title = document.createElement('h2');
+    title.textContent = game.title;
+    const about = document.createElement('p');
+    about.textContent = game.description;
+    card.append(title, about);
+    for (const [mode, label] of [['computer', 'Play against the computer'], ['friend', 'Play with a friend']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.mode = mode;
+      button.textContent = label;
+      button.onclick = () => start(game.name, mode);
+      buttons.push(button);
+      card.append(button);
+    }
+    $('choices').append(card);
+  }
+
+  async function loadGames() {
+    try {
+      const response = await fetch('/api/games');
+      const data = await response.json();
+      data.games.forEach(addCard);
+    } catch (_) {
+      show('The host cannot be reached. Reload this page in a minute.');
+    }
+  }
+
+  // The first request for an adapter can fail while the browser starts its graphics process.
+  // Ask up to three times before the page tells the visitor that WebGPU is missing.
+  async function checkGpu() {
+    let why = 'navigator.gpu is missing';
+    for (let attempt = 0; attempt < 3 && navigator.gpu; attempt++) {
+      try {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (adapter) return true;
+        why = 'the browser found no graphics adapter';
+      } catch (error) {
+        why = 'the check failed';
+      }
+      await new Promise(resolve => setTimeout(resolve, 800));
+    }
+    $('why').textContent = why;
+    return false;
+  }
+
+  async function start(game, mode) {
+    show('');
+    lock(true);
+    try {
+      const response = await fetch('/api/match', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mode, game}),
+      });
+      let data = {};
+      try { data = await response.json(); } catch (_) { /* no body */ }
+      if (!response.ok) {
+        const text = data.error && data.error.message;
+        show(text || 'The match could not start. Try again in a minute.');
+        lock(false);
+        return;
+      }
+      if (mode === 'computer') { location.href = data.url; return; }
+      $('link').value = data.share_url;
+      $('go').href = data.url;
+      $('friendbox').hidden = false;
+      $('choices').hidden = true;
+    } catch (_) {
+      show('The host cannot be reached. Check your connection and try again.');
+      lock(false);
+    }
+  }
+
+  $('copy').onclick = async () => {
+    $('link').select();
+    try { await navigator.clipboard.writeText($('link').value); $('copy').textContent = 'Copied'; }
+    catch (_) { document.execCommand('copy'); }
+  };
+  $('override').onclick = event => { event.preventDefault(); $('nogpu').hidden = true; lock(false); };
+
+  loadGames().then(() => {
+    lock(true);
+    return checkGpu();
+  }).then(ok => {
+    gpuOk = ok;
+    $('nogpu').hidden = ok;
+    lock(!ok);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+# Caddy v2 reverse proxy for turts_host.py. One public address with TLS.
+#
+#   /m/<token>/...  goes to the HTTP port of one match server  (advertisement, lockfile, package)
+#   /w/<token>/...  goes to the WebSocket port of that match   (the game connection)
+#   everything else goes to the launcher (landing page, /api/match, the browser client)
+#
+# The token is a secret of 192 bits that the launcher makes for each match. The port of a match is
+# never in a public address. For every /m/ and /w/ request Caddy first asks the launcher
+# (forward_auth, path /__auth/<kind>/<token>). The launcher answers 404 for a wrong token or for a
+# match that has ended, and Caddy sends that 404 to the visitor. For a live match it answers 200 and
+# the header X-Turts-Port: <port>, and Caddy uses that header as the port of the upstream address.
+# So a new match needs no change in Caddy, and Caddy can only reach the ports that the launcher names.
+# Match servers listen on 127.0.0.1 only. Open only ports 80 and 443 on the firewall.
+#
+# Run: TURTS_SITE=play.example.org caddy run --config Caddyfile
+# A domain name gets a TLS certificate from Caddy by itself. For a test on this computer use
+# TURTS_SITE=http://127.0.0.1:8443 (no TLS). TURTS_LAUNCHER_PORT is the --port of the launcher.
+
+{$TURTS_SITE:localhost} {
+    # The auth path is for Caddy only. A visitor never reaches it.
+    @internal path /__auth /__auth/*
+    handle @internal {
+        respond 404
+    }
+
+    @match path_regexp match ^/m/([A-Za-z0-9_-]{22,64})(/.*)$
+    handle @match {
+        # copy_headers first deletes any X-Turts-Port that the visitor sent, then sets the answer of the
+        # launcher. (Do not add request_header -X-Turts-Port here: Caddy runs it after forward_auth.)
+        forward_auth 127.0.0.1:{$TURTS_LAUNCHER_PORT:8080} {
+            uri /__auth/m/{re.match.1}
+            copy_headers X-Turts-Port
+        }
+        rewrite * {re.match.2}
+        reverse_proxy 127.0.0.1:{http.request.header.X-Turts-Port}
+    }
+
+    @ws path_regexp ws ^/w/([A-Za-z0-9_-]{22,64})(/.*)$
+    handle @ws {
+        forward_auth 127.0.0.1:{$TURTS_LAUNCHER_PORT:8080} {
+            uri /__auth/w/{re.ws.1}
+            copy_headers X-Turts-Port
+        }
+        rewrite * {re.ws.2}
+        # Caddy proxies the WebSocket upgrade itself. Keep an open game when Caddy reloads its config.
+        reverse_proxy 127.0.0.1:{http.request.header.X-Turts-Port} {
+            stream_close_delay 5m
+        }
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:{$TURTS_LAUNCHER_PORT:8080}
+    }
+}
