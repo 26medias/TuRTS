@@ -119,6 +119,20 @@ text came from the shipped package (named in each item).
   of bot against bot (9 of 64) still has no result in 60,000 ticks (50 minutes). The cause is the economy of the bot: the node list that a bot gets holds only the stands that its slot sees now (`crates/turts_server/src/bots/projection.rs:214` to `216`, `node_visible`), and no unit of the bot looks at the middle stands, so its villagers stand idle when the near stands are empty. A human can always end such a match.
   I found no profile value that removes it and keeps the first attack after 5 minutes: the two goals pull the army size in opposite directions. The engine capability that would
   fix it is a bot economy that sends villagers to a stand it remembers; that needs a decision (not made here).
+- **Open problem, needs a decision: the cold-play first-click probe is RED with start orders.** On the committed tree the probe
+  `first-click` fails at 1280x720 (3 of 7 clicks) and at 1024x768 (4 of 7); the probe `buttons` passes. Control: the same probe on the
+  parent commit (villagers idle, `32ab729f`) passes 7 of 7 at 1280x720. Cause: the probe reads the centre of a unit, takes a
+  screenshot, then clicks (`tests/browser/cold-probe.js:336` to `340`). A working villager walks to the castle and back, and three
+  villagers stand on one stand and overlap on the screen, so the click hits empty ground or the neighbour (selection `[]` or `[4]`).
+  A spread of the start orders over the two near stands (3 and 2 villagers) did not fix it (2 of 7 failed), so it was not kept.
+  Options: (a) keep the start orders and change the probe (read the unit again just before the click, retry once); this touches a QA instrument
+  that the CEO kept (pixels-only driver rule), so it needs the CEO; (b) remove the ten `start_order` fields (the probe passes again; the hint line
+  and guide text then need the old wording and the bot numbers above need a new measurement); (c) start only some villagers at work. I did not choose: the call in this
+  item is the CEO's own (item 2 of the task), the gate is the standing rule.
+- Also: the F1 guide panel was 440 pixels high and covered the end of the hint line at 1280x720; it is now 416. The hint and the guide text were
+  checked in screenshots at 1280x720 and 1024x768 (the hint is inside its box, the guide text ends above its Close button).
+- Audit gap (not blocking the game): the economy audit refuses a host forfeit while villagers work (`crates/turts_audit/src/replay.rs:9326`);
+  the test `a_disconnect_forfeit_with_working_villagers_validates` in `crates/turts_server/tests/engine_audit.rs` is `#[ignore]` and shows it.
 - Reverse by: remove the `start_order` fields and the `variation` row; restore the old profile numbers (git history of `mods/holdfast`).
 
 ### 9. Outpost: a person can win by the hill
