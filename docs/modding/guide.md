@@ -472,8 +472,29 @@ order: the rows are your data. To let the player set a node rally with a right-c
 ```
 
 Put that row before the rows `ResourceNodeAccepted` and `Node` with `needs: Movement`; a producer has no `Gatherer` and no `Movement`, so
-those rows do not apply to it. Package `holdfast` is the example. The fields `spawn_order`, `start_order` and the
-`rally` list of `rules.ron` are not built yet: the packer refuses them.
+those rows do not apply to it. Package `holdfast` is the example. The `rally` list of `rules.ron` and `ground_rally: ApplyFirst`
+are not built yet: the packer refuses them.
+
+**Units that start with an order (`start_order`, `spawn_order`).** Some games start their workers idle (Age of Empires 2); some start them
+already at work (StarCraft 2). The engine has no default: your package chooses with data. A unit with no start order gets none.
+
+- `start_order` on a map placement: that unit begins the match with the order, on the first tick, before any player command.
+  `maps/field.ron`: `(unit: "holdfast:worker", owner_slot: 0, pos: (x: 23.0, y: 44.0), contents: [], start_order: Some((order: "holdfast:order_gather", target: NearestNode)))`.
+  `target` is `Node(i)` (the place `i` in the `nodes` list of the map), `Point((x: 1.0, y: 2.0))`, or `NearestNode`: the nearest node that has
+  something left, that the unit can gather, and that its slot can see. A tie goes to the lower node number; the unit number decides nothing.
+- `spawn_order` on a unit type (`units/worker.ron`): `spawn_order: Some((order: "holdfast:order_gather", target: NearestNode))`. A unit type is not
+  bound to a map, so only `NearestNode` is allowed. Every placed unit of the type that has no `start_order` of its own gets it on the first tick,
+  and every unit of the type that a producer trains gets it when it appears. A ground rally of the producer does not apply to such a unit. A rally on
+  a resource node (above) applies in place of the spawn order: the unit gathers from the node of the rally.
+- The order must exist, must list the unit type in `units`, and must take the kind of target (a `Gather` order takes `Node`). If the engine
+  cannot give the order (no node left, or none in sight), the unit stays idle; nothing else happens.
+
+Messages:
+
+    holdfast/units/worker.ron: spawn_order.target: a unit type takes `NearestNode` only, found `Node(3)`
+    holdfast/units/worker.ron: spawn_order.order: `holdfast:order_gather` does not list `holdfast:soldier`
+    holdfast/maps/field.ron: placements[1].start_order.target: node index 40 is outside the 13 map nodes
+    holdfast/maps/field.ron: placements[1].start_order.ground_rally: a map unit has no rally, found `ApplyFirst`
 
 **Surrender (API 0.2.4).** An order with `behaviour: Surrender` lets the player give up the match. Write `target: None` and `units: []`
 (a unit list is an error). The server then marks the slot of the player Defeated with the reason `Surrendered`, and the victory rule

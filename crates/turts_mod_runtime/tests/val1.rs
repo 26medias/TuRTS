@@ -118,7 +118,7 @@ fn content_refuses_the_package_val1_only_as_unbuilt() {
     .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "val1/maps/field.ron: placements.start_order: `start_order` is not built in this engine build; leave it out until an engine build supports it"
+        "val1/orders/rules.ron: rally: `rally` is not built in this engine build; leave it out until an engine build supports it"
     );
 }
 

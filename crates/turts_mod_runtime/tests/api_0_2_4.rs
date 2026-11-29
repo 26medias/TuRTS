@@ -417,7 +417,7 @@ raw_case!(
 raw_case!(
     u8_spawn_order,
     "spawn_order",
-    "L-STO",
+    "",
     WORKER,
     "spawn_order",
     &[(
@@ -497,7 +497,7 @@ raw_case!(
 raw_case!(
     m3_start_order,
     "start_order",
-    "L-STO",
+    "",
     MAP,
     "placements.start_order",
     &[(

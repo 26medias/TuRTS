@@ -39,12 +39,29 @@ pub fn load_package_with_terrain_seed(
     let origin = turts_mod_api::PackageId(archive.manifest.id.clone());
     turts_mod_runtime::terrain::validate_terrain_catalog(&origin, &catalog)?;
     let terrain = turts_mod_runtime::terrain::validate_terrain_map(&origin, file, map, &catalog)?;
+    // Start orders (design 6.5, rows M3 and U8): a placed unit with no `start_order` of its own
+    // gets the `spawn_order` of its type. A produced unit gets it at its spawn tick.
+    let spawn_orders = spawn_orders(archive, &origin)?;
+    let mut staged_map = map.clone();
+    for placement in &mut staged_map.placements {
+        if placement.start_order.is_none()
+            && let Some(order) = turts_mod_api::ContentId::parse(&placement.unit)
+                .ok()
+                .and_then(|unit| spawn_orders.get(&unit))
+        {
+            placement.start_order = Some(turts_mod_api::StartOrder {
+                order: order.to_string(),
+                target: turts_mod_api::StartTarget::NearestNode,
+                ground_rally: turts_mod_api::GroundRally::Ignore,
+            });
+        }
+    }
     let staged = stage_package_with_terrain(
         world,
         catalog,
         SourceDef {
             file: file.clone(),
-            value: map.clone(),
+            value: staged_map,
         },
         tick_hz,
         turts_mod_api::ContentId {
@@ -92,6 +109,7 @@ pub fn load_package_with_terrain_seed(
         })
         .transpose()?;
     install_package(world, staged);
+    turts_sim::install_spawn_orders(world, spawn_orders);
     if let Some(limit) = construction_limit {
         world.insert_resource(turts_sim::economy::construction::ConstructionLimit(limit));
     }
@@ -104,6 +122,25 @@ pub fn load_package_with_terrain_seed(
         turts_sim::initialize_completed_world(world);
     }
     Ok(())
+}
+
+/// The `spawn_order` of each unit type of the package: unit type, then the id of its order.
+fn spawn_orders(
+    archive: &PackageArchive,
+    origin: &turts_mod_api::PackageId,
+) -> Result<std::collections::BTreeMap<turts_mod_api::ContentId, turts_mod_api::ContentId>, ModError>
+{
+    let mut found = std::collections::BTreeMap::new();
+    for (file, unit) in archive.units()? {
+        let Some(start) = unit.spawn_order else {
+            continue;
+        };
+        let order = turts_sim::qualified_order(&start.order, origin).map_err(|message| {
+            ModError::new(&archive.manifest.id, "spawn_order.order", message).with_file(&file)
+        })?;
+        found.insert(turts_mod_api::ContentId::new(origin, &unit.id), order);
+    }
+    Ok(found)
 }
 
 /// Refuse a bot profile whose controller factory the host does not register. The server

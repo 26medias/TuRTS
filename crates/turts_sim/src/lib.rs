@@ -69,7 +69,8 @@ pub use map::load_map;
 pub use match_config::{MatchConfig, MatchSetting, match_started};
 pub use orders::{
     Order, OrderCommand, OrderFailure, OrderPolicyAudit, OrderTargetSim,
-    OrderUnitCapabilitiesAudit, QueueMode, UnitOrders, UnitOutcomes,
+    OrderUnitCapabilitiesAudit, QueueMode, SpawnOrders, UnitOrders, UnitOutcomes,
+    install_spawn_orders, qualified_order,
 };
 pub use plugin::SimPlugin;
 pub use plugin::SimSet;
