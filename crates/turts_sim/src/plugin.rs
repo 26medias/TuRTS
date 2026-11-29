@@ -129,6 +129,10 @@ impl Plugin for SimPlugin {
             .init_resource::<PendingEconomyEvents>()
             .init_resource::<NextEventOrdinal>()
             .init_resource::<SpawnedThisTick>()
+            .init_resource::<crate::economy::events::OwnerChangesThisTick>()
+            .init_resource::<crate::economy::status::StatusEffects>()
+            .init_resource::<crate::economy::convert::ConvertChannels>()
+            .init_resource::<crate::economy::field::FieldEffects>()
             .init_resource::<RemovedThisTick>()
             .init_resource::<crate::gameops::GameOpQueue>()
             .init_resource::<crate::gameops::ScriptSpawnLimits>()
@@ -502,6 +506,11 @@ fn publish_completed_tick(world: &mut World) {
         research: m3_changes.research,
         enabled: m3_changes.enabled,
         effects: crate::economy::events::visual_effects(&events),
+        owner_changes: std::mem::take(
+            &mut world
+                .resource_mut::<crate::economy::events::OwnerChangesThisTick>()
+                .0,
+        ),
         events,
         unit_orders: order_list.records,
         orders_cleared: order_list.cleared,

@@ -5,7 +5,7 @@ use bevy_ecs::world::World;
 use bevy_math::Vec2;
 use bevy_time::{Fixed, Time};
 
-use super::frame::MovementFrame;
+use super::frame::{MovementFrame, MovementFrameOutput};
 use super::plain::PlainMoveProgress;
 use super::{MoveProgress, MovementPools, PhysicalEscape};
 use crate::registry::UnitTypes;
@@ -16,6 +16,13 @@ use crate::world::{MoveTarget, Position, UnitType};
 pub(crate) fn integrate_movement(world: &mut World) {
     let delta = world.resource::<Time<Fixed>>().delta_secs();
     let types = world.resource::<UnitTypes>();
+    let air_layer: std::collections::BTreeSet<u32> = types
+        .entries()
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.is_air())
+        .map(|(index, _)| index as u32)
+        .collect();
     let mut units: Vec<_> = world
         .iter_entities()
         .filter_map(|entity| {
@@ -53,7 +60,7 @@ pub(crate) fn integrate_movement(world: &mut World) {
     let tick_hz = world
         .get_resource::<crate::SimClock>()
         .map_or(20, |clock| clock.tick_hz);
-    let recovery = world
+    let recovery: std::collections::BTreeMap<u32, super::RecoverySearch> = world
         .iter_entities()
         .filter_map(|entity| {
             Some((
@@ -62,15 +69,63 @@ pub(crate) fn integrate_movement(world: &mut World) {
             ))
         })
         .collect();
+    // API 0.2.26 (status effects): a slowed unit moves at a share of its speed. A stunned unit
+    // does not move: the flock sees it as a body that stands still, and its own target, progress
+    // and recovery state stay as they were.
+    let (stunned, slowed) = crate::economy::status::movement_effects(world);
+    let held: std::collections::BTreeMap<u32, _> = units
+        .iter()
+        .filter(|(id, ..)| stunned.contains(id))
+        .map(|(id, _, unit)| (*id, unit.clone()))
+        .collect();
+    for (id, _, unit) in &mut units {
+        if stunned.contains(id) {
+            unit.target = None;
+        } else if let (Some(percent), Some(speed)) = (slowed.get(id), unit.speed.as_mut()) {
+            *speed *= f32::from(*percent) / 100.0;
+        }
+    }
+    // API 0.2.26 (flight): an air unit leaves the frame of the flock. It is not an obstacle to a
+    // ground unit and no ground rule moves it (`air::step`).
+    let (air, ground): (Vec<_>, Vec<_>) = units
+        .iter()
+        .map(|(_, _, unit)| unit.clone())
+        .partition(|unit| air_layer.contains(&unit.unit_type));
+    let frame_recovery = recovery.clone();
     let frame = MovementFrame {
         recovery,
         bounds,
         tick_hz,
-        units: units.iter().map(|(_, _, unit)| unit.clone()).collect(),
+        units: ground,
         pools: world.resource::<MovementPools>().0.clone(),
     };
-    let (outputs, terrain_waiting) = crate::terrain::navigation::step(world, &frame, delta);
-    for ((id, entity, _), output) in units.into_iter().zip(outputs) {
+    let (ground_outputs, terrain_waiting) = crate::terrain::navigation::step(world, &frame, delta);
+    let mut outputs: std::collections::BTreeMap<u32, _> = ground_outputs
+        .into_iter()
+        .map(|output| (output.unit_id, output))
+        .collect();
+    outputs.extend(
+        super::air::step(&air, bounds, delta)
+            .into_iter()
+            .map(|output| (output.unit_id, output)),
+    );
+    for (id, entity, _) in units {
+        let Some(mut output) = outputs.remove(&id) else {
+            continue;
+        };
+        if let Some(before) = held.get(&id) {
+            output = MovementFrameOutput {
+                unit_id: id,
+                position: before.position,
+                target: before.target,
+                progress: before.progress.clone(),
+                plain_progress: before.plain_progress.clone(),
+                physical_escape: before.physical_escape.clone(),
+                failed_blocked: false,
+                arrival_slot: None,
+                recovery: frame_recovery.get(&id).map(|job| Box::new(*job)),
+            };
+        }
         let mut entity_mut = world.entity_mut(entity);
         if terrain_waiting.contains(&id) {
             entity_mut.insert(crate::terrain::navigation::TerrainMotionWait);

@@ -27,7 +27,7 @@ fn app_with_two_units_on(size: MapSize) -> bevy_app::App {
         vision: None,
         id: "walker".to_string(),
         name: "Walker".to_string(),
-        movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+        movement: Some(turts_mod_api::MovementDef::ground(3.0)),
         inventory: None,
         gatherer: None,
         drop_off: None,
@@ -52,6 +52,7 @@ fn app_with_two_units_on(size: MapSize) -> bevy_app::App {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     app.world_mut()
         .resource_mut::<UnitTypes>()
@@ -197,7 +198,7 @@ fn map_owner_slot_decides_who_may_move_a_unit() {
         vision: None,
         id: "walker".to_string(),
         name: "Walker".to_string(),
-        movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+        movement: Some(turts_mod_api::MovementDef::ground(3.0)),
         inventory: None,
         gatherer: None,
         drop_off: None,
@@ -222,6 +223,7 @@ fn map_owner_slot_decides_who_may_move_a_unit() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     app.world_mut()
         .resource_mut::<UnitTypes>()
@@ -457,7 +459,7 @@ fn move_to_mixed_mobile_and_static_units_move_per_unit() {
         id: "walker".into(),
         name: "Walker".into(),
         footprint: Footprint::Circle { radius: 0.5 },
-        movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+        movement: Some(turts_mod_api::MovementDef::ground(3.0)),
         inventory: None,
         gatherer: None,
         drop_off: None,
@@ -481,6 +483,7 @@ fn move_to_mixed_mobile_and_static_units_move_per_unit() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     let static_def = UnitDef {
         terrain_class: None,
@@ -515,6 +518,7 @@ fn move_to_mixed_mobile_and_static_units_move_per_unit() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     let mut types = app.world_mut().resource_mut::<UnitTypes>();
     types.register_unit_type(&origin, mobile).unwrap();

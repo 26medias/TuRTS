@@ -142,6 +142,7 @@ pub fn alert_state() -> (ReplicaState, AcquiredPackages) {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         },
     );
 

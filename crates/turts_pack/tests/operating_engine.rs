@@ -47,7 +47,7 @@ fn bare(base: &ResolvedUnit, local: &str, mobile: bool) -> ResolvedUnit {
     unit.footprint = Footprint::Circle {
         radius: if mobile { 0.5 } else { 1.0 },
     };
-    unit.movement = mobile.then_some(MovementDef { speed: 3.0 });
+    unit.movement = mobile.then_some(MovementDef::ground(3.0));
     unit.inventory = None;
     unit.gatherer = None;
     unit.drop_off = None;

@@ -270,6 +270,9 @@ struct DenseUnit {
     capabilities: Vec<Capability>,
     gather_items: HashSet<u32>,
     target_slots: Option<SlotRelation>,
+    /// API 0.2.26: the layers that the weapon hits, and whether this unit type flies.
+    target_layers: turts_mod_api::TargetLayers,
+    air: bool,
     repairer: Option<turts_mod_api::RepairerDef>,
     armour_class: Option<String>,
     max_health: Option<u64>,
@@ -660,16 +663,19 @@ impl WorldView for FrameWorld {
                     .is_some_and(|class| actor.classes.contains(class)))
     }
     fn can_weapon_target(&self, unit: &UnitView, target: &UnitView) -> bool {
-        let relation = self
+        let facts = self.index.units.get(&unit.content_id);
+        let relation = facts.and_then(|facts| facts.target_slots);
+        let layers = facts.map_or_else(Default::default, |facts| facts.target_layers);
+        let target_air = self
             .index
             .units
-            .get(&unit.content_id)
-            .and_then(|facts| facts.target_slots);
+            .get(&target.content_id)
+            .is_some_and(|facts| facts.air);
         // One rule for every relation (`turts_rules::relation`); the team of a slot is the slot
         // itself until the match config gives teams.
         relation.is_some_and(|relation| {
             crate::relation::holds_own_team(relation, unit.owner_slot.0, target.owner_slot.0)
-        })
+        }) && layers.hits(target_air)
     }
 }
 
@@ -748,6 +754,11 @@ fn content_index(state: &ReplicaState, acquired: Option<&AcquiredPackages>) -> C
                     capabilities,
                     gather_items,
                     target_slots: unit.weapon.as_ref().map(|w| w.targets.slots),
+                    target_layers: unit
+                        .weapon
+                        .as_ref()
+                        .map_or_else(Default::default, |w| w.targets.layers),
+                    air: unit.movement.as_ref().is_some_and(|m| m.is_air()),
                     repairer: unit.repairer.clone(),
                     armour_class: unit.armour.as_ref().map(|armour| armour.class.clone()),
                     max_health: unit.health.as_ref().map(|health| health.max),

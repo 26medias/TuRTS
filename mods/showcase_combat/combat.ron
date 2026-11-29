@@ -1,0 +1,14 @@
+(
+    damage_types: ["bullet", "shell"],
+    armour_classes: ["body", "machine", "structure"],
+    tags: ["organic"],
+    minimum: 1,
+    cells: [
+        (damage: "showcase_combat:bullet", armour: "showcase_combat:body", ratio: (numerator: 1, denominator: 1)),
+        (damage: "showcase_combat:bullet", armour: "showcase_combat:machine", ratio: (numerator: 1, denominator: 2)),
+        (damage: "showcase_combat:bullet", armour: "showcase_combat:structure", ratio: (numerator: 1, denominator: 4)),
+        (damage: "showcase_combat:shell", armour: "showcase_combat:body", ratio: (numerator: 1, denominator: 2)),
+        (damage: "showcase_combat:shell", armour: "showcase_combat:machine", ratio: (numerator: 1, denominator: 1)),
+        (damage: "showcase_combat:shell", armour: "showcase_combat:structure", ratio: (numerator: 1, denominator: 2)),
+    ],
+)

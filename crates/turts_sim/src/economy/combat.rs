@@ -49,9 +49,16 @@ pub(crate) struct Healths(pub(crate) BTreeMap<u32, u64>);
 pub(crate) fn install(app: &mut App) {
     app.add_systems(
         FixedUpdate,
-        run_combat
-            .in_set(crate::plugin::SimSet::Combat)
-            .run_if(not_stopped),
+        (
+            // API 0.2.26: the fields of this tick (and their repair) come before the weapons use them.
+            super::field::run_fields
+                .in_set(crate::plugin::SimSet::Combat)
+                .before(run_combat)
+                .run_if(not_stopped),
+            run_combat
+                .in_set(crate::plugin::SimSet::Combat)
+                .run_if(not_stopped),
+        ),
     );
 }
 
@@ -74,12 +81,23 @@ struct WeaponParameters {
     cooldown_ticks: Result<u32, RejectReason>,
     ammo: Option<(ContentId, u64)>,
     targets: SlotRelation,
+    /// API 0.2.26: the movement layers that the weapon can hit.
+    layers: turts_mod_api::TargetLayers,
+    /// API 0.2.26: the effects of a hit, with their duration in ticks (a duration that does not
+    /// fit in ticks drops the effect).
+    on_hit: Vec<(turts_mod_api::OnHitDef, u32)>,
+    /// API 0.2.26: the conversion channel, with its length in ticks.
+    convert: Option<(turts_mod_api::ConvertDef, u32)>,
 }
 
 #[derive(Clone, Copy)]
 struct ObservedOwner {
     slot: u8,
     sight: Option<[bool; turts_mod_api::SLOT_COUNT as usize]>,
+    /// The unit moves in the Air layer (API 0.2.26).
+    air: bool,
+    /// The unit type (an index of `UnitTypes`), for the armour names.
+    kind: usize,
 }
 
 struct CombatIndex<'a> {
@@ -87,6 +105,21 @@ struct CombatIndex<'a> {
     points: &'a [crate::grid::GridPoint],
     targets: &'a [(ObservedOwner, bevy_math::Vec2, f32)],
     max_radius: f32,
+    /// The armour class and tags of each unit type, when a weapon uses them (`on_hit`, `convert`).
+    armour_names: &'a [Vec<String>],
+}
+
+impl CombatIndex<'_> {
+    /// The target `id` has an armour class or tag in `list` (empty: any).
+    fn names_match(&self, id: u32, list: &[String]) -> bool {
+        list.is_empty()
+            || self
+                .points
+                .binary_search_by_key(&id, |point| point.id)
+                .ok()
+                .and_then(|index| self.armour_names.get(self.targets[index].0.kind))
+                .is_some_and(|names| super::field::matches_names(names, list))
+    }
 }
 
 /// Run each enabled weapon once, in coordinate order. Identity never gives firing priority.
@@ -113,10 +146,11 @@ pub(crate) fn run_combat(world: &mut World) {
         ) else {
             continue;
         };
-        let radius = entity
+        let entry = entity
             .get::<UnitType>()
-            .and_then(|kind| world.resource::<UnitTypes>().get(kind.0))
-            .map_or(0.0, |kind| kind.radius);
+            .and_then(|kind| world.resource::<UnitTypes>().get(kind.0));
+        let radius = entry.map_or(0.0, |kind| kind.radius);
+        let air = entry.is_some_and(crate::registry::UnitTypeEntry::is_air);
         radii.insert(id.0, radius);
         max_radius = max_radius.max(radius);
         entities.insert(id.0, entity.id());
@@ -131,11 +165,14 @@ pub(crate) fn run_combat(world: &mut World) {
                 sight: sight.as_ref().map(|basis| {
                     std::array::from_fn(|viewer| basis.unit_permitted(viewer as u8, id.0))
                 }),
+                air,
+                kind: entity.get::<UnitType>().map_or(0, |kind| kind.0.0 as usize),
             },
         );
         positions.insert(id.0, position.0);
     }
     points.sort_unstable_by_key(|point| point.id);
+    super::convert::retain_live(world, |weapon| entities.contains_key(&weapon));
     let cell_size = world
         .resource::<InstalledCatalog>()
         .0
@@ -151,11 +188,29 @@ pub(crate) fn run_combat(world: &mut World) {
         .iter()
         .map(|point| (owners[&point.id], positions[&point.id], radii[&point.id]))
         .collect::<Vec<_>>();
+    let armour_names: Vec<Vec<String>> = {
+        let catalog = &world.resource::<InstalledCatalog>().0;
+        if catalog.units.values().any(|unit| {
+            unit.weapon
+                .as_ref()
+                .is_some_and(|weapon| !weapon.on_hit.is_empty() || weapon.convert.is_some())
+        }) {
+            world
+                .resource::<UnitTypes>()
+                .entries()
+                .iter()
+                .map(|entry| super::field::armour_names(catalog, &entry.content_id))
+                .collect()
+        } else {
+            Vec::new()
+        }
+    };
     let combat_index = CombatIndex {
         grid: &grid,
         points: &points,
         targets: &targets,
         max_radius,
+        armour_names: &armour_names,
     };
     let mut weapon_ids = world
         .resource::<Weapons>()
@@ -170,6 +225,7 @@ pub(crate) fn run_combat(world: &mut World) {
             .total_cmp(&right.x)
             .then_with(|| left.y.total_cmp(&right.y))
     });
+    let mut pending_effects: Vec<PendingEffects> = Vec::new();
     for weapon in weapon_ids {
         if world.resource::<Disabled>().0.contains(&weapon) {
             continue;
@@ -247,9 +303,13 @@ pub(crate) fn run_combat(world: &mut World) {
                 .filter(|state| !state.returning)
                 .map(|state| state.target)
         });
+        // A weapon acts only when the supply rule, the repair action and the status effects of
+        // the unit (a stun or a disabled weapon, API 0.2.26) all allow it.
+        let usable =
+            power::weapon_enabled(world, weapon) && !super::status::weapon_blocked(world, weapon);
         let target = if suppressed_by_fire_policy
             || suppressed_by_engage
-            || !power::weapon_enabled(world, weapon)
+            || !usable
             || super::repair::active_action(world, weapon)
         {
             None
@@ -273,18 +333,42 @@ pub(crate) fn run_combat(world: &mut World) {
                 },
             );
         }
-        let hit = target
-            .filter(|_| {
-                world
-                    .resource::<Weapons>()
-                    .0
-                    .get(&weapon)
-                    .is_some_and(|state| state.cooldown <= 1)
+        // API 0.2.26 (take control): a weapon with `convert` does not shoot. It channels.
+        if let Some((convert, channel_ticks)) = &parameters.convert {
+            if let Some(done) = super::convert::advance(
+                world,
+                weapon,
+                target,
+                *channel_ticks,
+                convert.break_on_damage,
+            ) {
+                // A refusal (a busy target) ends the channel and changes nothing.
+                let _ = crate::gameops::convert_unit(world, done, parameters.owner, weapon);
+            }
+            continue;
+        }
+        let ready = target.filter(|_| {
+            world
+                .resource::<Weapons>()
+                .0
+                .get(&weapon)
+                .is_some_and(|state| state.cooldown <= 1)
+        });
+        let hit = ready.map(|target| resolve_hit(world, target, &parameters));
+        // API 0.2.26 (status effects): the effects of this hit that apply to this target.
+        let on_hit: Vec<(turts_mod_api::StatusEffect, u32)> = ready
+            .map(|target| {
+                parameters
+                    .on_hit
+                    .iter()
+                    .filter(|(row, _)| combat_index.names_match(target, &row.against))
+                    .map(|(row, ticks)| (row.effect, *ticks))
+                    .collect()
             })
-            .map(|target| resolve_hit(world, target, &parameters));
-        let fire_enabled =
-            power::weapon_enabled(world, weapon) && !super::repair::active_action(world, weapon);
-        let _ = transaction::transact(world, |tx| {
+            .unwrap_or_default();
+        let mut applies = false;
+        let fire_enabled = usable && !super::repair::active_action(world, weapon);
+        let fired = transaction::transact(world, |tx| {
             tx.mark_m3();
             let mut state = tx.weapon_state(weapon)?;
             // Attack-move needs acquisition state even when cooldown or ammo
@@ -318,7 +402,59 @@ pub(crate) fn run_combat(world: &mut World) {
                 &mut state,
                 ordered_attack && focus == Some(target),
                 hit.ok_or(RejectReason::UnknownUnit)?,
+                &on_hit,
+                &mut applies,
             )
+        });
+        if fired.is_ok()
+            && applies
+            && let Some(target) = ready
+        {
+            pending_effects.push((target, parameters.owner, on_hit));
+        }
+    }
+    apply_pending_effects(world, pending_effects);
+}
+
+/// The effects of one hit, applied at the end of the phase: the target, the owner of the weapon,
+/// and the effects with their duration in ticks.
+type PendingEffects = (u32, u8, Vec<(turts_mod_api::StatusEffect, u32)>);
+
+/// Put the effects of this tick's hits on their targets, in one transaction each (API 0.2.26).
+fn apply_pending_effects(world: &mut World, pending: Vec<PendingEffects>) {
+    let now = world.resource::<crate::Tick>().0;
+    for (target, source_owner, effects) in pending {
+        // A target that died later in the phase takes nothing.
+        if !world
+            .resource::<Healths>()
+            .0
+            .get(&target)
+            .is_some_and(|health| *health > 0)
+        {
+            continue;
+        }
+        let set = effects.iter().fold(
+            super::status::set_of(world, target),
+            |set, (effect, ticks)| set.applied(*effect, now, *ticks),
+        );
+        let before = super::status::set_of(world, target);
+        let _ = transaction::transact(world, |tx| {
+            tx.stage_status(target, set);
+            // One event for each effect that the hit changed (a refresh that changes nothing
+            // gives none), for the audit log and for tools.
+            for (effect, until) in set.rows(now) {
+                if !before.rows(now).contains(&(effect, until)) {
+                    tx.stage_event(
+                        source_owner,
+                        EconomyEventKind::StatusApplied {
+                            target,
+                            effect,
+                            until_tick: until,
+                        },
+                    )?;
+                }
+            }
+            Ok(())
         });
     }
 }
@@ -347,7 +483,18 @@ fn weapon_parameters(
         owner,
         &unit_def,
         WeaponStat::Damage,
-    );
+    )
+    // API 0.2.26: the fields that reach the unit add to the damage of its hits.
+    .and_then(|research| {
+        let unit = entity
+            .get::<UnitId>()
+            .ok_or(RejectReason::IntegrityViolation)?
+            .0;
+        let field = super::field::weapon_damage(world, unit)?;
+        research
+            .checked_add(field)
+            .ok_or(RejectReason::ArithmeticOverflow)
+    });
     Some(WeaponParameters {
         owner,
         range: weapon_def.range,
@@ -363,6 +510,19 @@ fn weapon_parameters(
             .as_ref()
             .map(|ammo| (ammo.item.clone(), ammo.per_shot)),
         targets: weapon_def.targets.slots,
+        layers: weapon_def.targets.layers,
+        on_hit: weapon_def
+            .on_hit
+            .iter()
+            .filter_map(|row| {
+                let ticks = crate::boot_m3::try_weapon_cooldown_ticks(row.duration_ms, tick_hz)?;
+                Some((row.clone(), ticks))
+            })
+            .collect(),
+        convert: weapon_def.convert.as_ref().and_then(|convert| {
+            let ticks = crate::boot_m3::try_weapon_cooldown_ticks(convert.channel_ms, tick_hz)?;
+            Some((convert.clone(), ticks.max(1)))
+        }),
     })
 }
 
@@ -493,6 +653,11 @@ fn choose_target(
         let relation_matches =
             crate::rules_adapter::holds_own_team(parameters.targets, parameters.owner, owner);
         if !relation_matches
+            || !parameters.layers.hits(target.air)
+            || parameters
+                .convert
+                .as_ref()
+                .is_some_and(|(convert, _)| !candidates.names_match(id, &convert.against))
             || target.sight.as_ref().is_some_and(|slots| {
                 !slots
                     .get(usize::from(parameters.owner))
@@ -572,6 +737,8 @@ fn resolve_hit(
         owner,
         &ContentId::parse(&unit.content_id).map_err(|_| RejectReason::IntegrityViolation)?,
     )?;
+    // API 0.2.26: the fields that reach the target change its armour.
+    let armour = super::field::overlay_armour(world, target, armour)?;
     let mut bonus = 0_u64;
     for row in &parameters.bonus {
         if armour
@@ -642,6 +809,8 @@ fn fire(
     state: &mut WeaponState,
     ordered_attack: bool,
     hit: Result<u64, RejectReason>,
+    on_hit: &[(turts_mod_api::StatusEffect, u32)],
+    applies: &mut bool,
 ) -> Result<(), RejectReason> {
     let ammo_amount = if let Some((item, per_shot)) = &parameters.ammo {
         tx.inventory(Endpoint::Inventory(weapon))?;
@@ -678,6 +847,9 @@ fn fire(
         .ok_or(RejectReason::IntegrityViolation)?;
 
     tx.stage_health(target, remaining);
+    // A hit that kills applies no effect. The effects apply at the end of the phase, so no weapon
+    // of this tick reads an effect that another weapon of this tick put on it.
+    *applies = remaining > 0 && !on_hit.is_empty();
     state.cooldown = parameters.cooldown_ticks?;
     state.status = if state.cooldown == 0 {
         WeaponStatus::Ready
@@ -818,7 +990,7 @@ mod tests {
 
     fn acquisition_fixture(mobile: bool, leash: f32, distance: f32) -> bevy_app::App {
         let mut shooter = weapon(100, 10);
-        shooter.movement = mobile.then_some(turts_mod_api::MovementDef { speed: 4. });
+        shooter.movement = mobile.then_some(turts_mod_api::MovementDef::ground(4.));
         shooter.acquire = Some(turts_mod_api::AcquireDef { range: 8., leash });
         let def = shooter.weapon.as_mut().unwrap();
         def.range = if mobile { 1.2 } else { 7.5 };
@@ -1285,6 +1457,7 @@ mod tests {
                 by_command: false,
                 contents: turts_mod_api::ContentsPolicy::Destroy,
             }),
+            field: None,
         }
     }
 
@@ -1306,9 +1479,9 @@ mod tests {
                 item: cid(AMMO),
                 per_shot: 1,
             }),
-            targets: TargetFilter {
-                slots: SlotRelation::Other,
-            },
+            targets: TargetFilter::new(SlotRelation::Other),
+            convert: None,
+            on_hit: Vec::new(),
         });
         result
     }
@@ -1702,7 +1875,7 @@ mod tests {
     #[test]
     fn mobile_unit_attack_approaches_until_it_can_fire() {
         let mut attacker = weapon(1000, 5);
-        attacker.movement = Some(turts_mod_api::MovementDef { speed: 3.0 });
+        attacker.movement = Some(turts_mod_api::MovementDef::ground(3.0));
         let mut app = app_with_units(
             20,
             vec![attacker, unit(TARGET, Some(200))],
@@ -1744,7 +1917,7 @@ mod tests {
     /// `target`. Unit 1 has an Attack order on unit 2.
     fn approach_app(start: bevy_math::Vec2, target: bevy_math::Vec2, range: f32) -> bevy_app::App {
         let mut attacker = weapon(1000, 5);
-        attacker.movement = Some(turts_mod_api::MovementDef { speed: 3.0 });
+        attacker.movement = Some(turts_mod_api::MovementDef::ground(3.0));
         attacker.weapon.as_mut().unwrap().range = range;
         let mut app = app_with_units(
             20,
@@ -1768,7 +1941,7 @@ mod tests {
                 let angle = bearing as f32 * std::f32::consts::TAU / 16.0;
                 let start = target + bevy_math::Vec2::new(angle.cos(), angle.sin()) * 9.0;
                 let mut sword = weapon(800, 25);
-                sword.movement = Some(turts_mod_api::MovementDef { speed: 4.5 });
+                sword.movement = Some(turts_mod_api::MovementDef::ground(4.5));
                 sword.footprint = Footprint::Circle { radius: 0.6 };
                 let w = sword.weapon.as_mut().unwrap();
                 w.range = 0.6;
@@ -1829,7 +2002,7 @@ mod tests {
     #[test]
     fn mixed_surface_and_centre_attackers_keep_their_separate_reaches() {
         let mut sword = weapon(800, 25);
-        sword.movement = Some(turts_mod_api::MovementDef { speed: 4.5 });
+        sword.movement = Some(turts_mod_api::MovementDef::ground(4.5));
         sword.footprint = Footprint::Circle { radius: 0.6 };
         let w = sword.weapon.as_mut().unwrap();
         w.range = 0.6;
@@ -2332,7 +2505,7 @@ mod tests {
     #[test]
     fn ordered_target_firing_survives_distractor_shots_before_target_loss() {
         let mut attacker = weapon(0, 5);
-        attacker.movement = Some(turts_mod_api::MovementDef { speed: 3.0 });
+        attacker.movement = Some(turts_mod_api::MovementDef::ground(3.0));
         let mut app = app_with_units(
             20,
             vec![attacker, unit(TARGET, Some(200)), unit(TARGET, Some(200))],
@@ -2522,7 +2695,7 @@ mod tests {
     #[test]
     fn attack_move_stays_paused_on_acquired_target_without_ammo() {
         let mut attacker = weapon(0, 5);
-        attacker.movement = Some(turts_mod_api::MovementDef { speed: 10.0 });
+        attacker.movement = Some(turts_mod_api::MovementDef::ground(10.0));
         let mut app = app_with_units(
             20,
             vec![attacker, unit(TARGET, Some(200))],
@@ -2689,7 +2862,7 @@ mod tests {
     #[test]
     fn attack_move_stays_paused_when_a_second_target_remains_in_range() {
         let mut attacker = weapon(0, 250);
-        attacker.movement = Some(turts_mod_api::MovementDef { speed: 3.0 });
+        attacker.movement = Some(turts_mod_api::MovementDef::ground(3.0));
         let mut app = app_with_units(
             20,
             vec![attacker, unit(TARGET, Some(200)), unit(TARGET, Some(200))],
@@ -3414,7 +3587,7 @@ mod tests {
             }],
         });
         let mut gatherer = unit("combat_fixture:gatherer", None);
-        gatherer.movement = Some(turts_mod_api::MovementDef { speed: 1.0 });
+        gatherer.movement = Some(turts_mod_api::MovementDef::ground(1.0));
         gatherer.inventory = Some(ResolvedInventory {
             capacity: 4,
             accepts: vec![cid(AMMO)],
@@ -4088,5 +4261,656 @@ mod tests {
             .push(state);
         app.update();
         assert!(listed(&app).contains(&9));
+    }
+    // ---- API 0.2.26 (flight): the layers that a weapon can hit ----------------------------
+
+    /// The health of a target after a few ticks, when a weapon with `layers` stands next to a
+    /// target that is in the Air layer (`target_air`) or on the ground.
+    fn health_after_shots(layers: turts_mod_api::TargetLayers, target_air: bool) -> u64 {
+        let mut shooter = weapon(100, 10);
+        shooter.weapon.as_mut().unwrap().targets = TargetFilter {
+            slots: SlotRelation::Other,
+            layers,
+        };
+        let mut target = unit(TARGET, Some(200));
+        if target_air {
+            target.movement = Some(turts_mod_api::MovementDef {
+                speed: 3.0,
+                layer: turts_mod_api::MovementLayer::Air { height: 4.0 },
+            });
+        }
+        let mut app = app_with_units(
+            20,
+            vec![shooter, target],
+            vec![
+                placement(WEAPON, 0, 5.0, 5.0),
+                placement(TARGET, 1, 6.0, 5.0),
+            ],
+            BTreeMap::new(),
+        );
+        for _ in 0..10 {
+            app.world_mut().run_schedule(bevy_app::FixedUpdate);
+        }
+        app.world().resource::<Healths>().0[&2]
+    }
+
+    /// Red when the weapon ignores `layers` (every row below the first two would then hit).
+    #[test]
+    fn a_weapon_hits_only_the_layers_that_it_declares() {
+        use turts_mod_api::TargetLayers::{Air, Both, Ground};
+        assert!(
+            health_after_shots(Ground, false) < 200,
+            "Ground hits ground"
+        );
+        assert_eq!(
+            health_after_shots(Ground, true),
+            200,
+            "Ground does not hit air"
+        );
+        assert_eq!(
+            health_after_shots(Air, false),
+            200,
+            "Air does not hit ground"
+        );
+        assert!(health_after_shots(Air, true) < 200, "Air hits air");
+        assert!(health_after_shots(Both, false) < 200, "Both hits ground");
+        assert!(health_after_shots(Both, true) < 200, "Both hits air");
+    }
+
+    // ---- API 0.2.26: status effects, take control and fields ------------------------------
+
+    const MACHINE: &str = "combat_fixture:machine";
+    const BODY: &str = "combat_fixture:body";
+
+    fn armour_of(class: &str) -> turts_mod_api::ArmourDef {
+        turts_mod_api::ArmourDef {
+            class: class.into(),
+            flat: 0,
+            points: 0,
+            tags: vec![],
+            flat_by_type: vec![],
+        }
+    }
+
+    /// A shooter (unit 1, slot 0) with the given `on_hit` rows that hits a victim (unit 2, slot 1,
+    /// a mobile unit that fires back with a weak weapon) once. The victim has the armour class
+    /// `class`.
+    fn status_app(
+        on_hit: Vec<turts_mod_api::OnHitDef>,
+        class: &str,
+        victim_health: u64,
+    ) -> bevy_app::App {
+        let mut shooter = weapon(100_000, 1);
+        let weapon_def = shooter.weapon.as_mut().unwrap();
+        weapon_def.on_hit = on_hit;
+        weapon_def.ammo = None;
+        let mut victim = weapon(100, 1);
+        victim.id = cid(TARGET);
+        victim.health = Some(turts_mod_api::HealthDef { max: victim_health });
+        victim.armour = Some(armour_of(class));
+        victim.movement = Some(turts_mod_api::MovementDef::ground(3.0));
+        victim.weapon.as_mut().unwrap().ammo = None;
+        victim.inventory = None;
+        let mut app = app_with_units(
+            20,
+            vec![shooter, victim],
+            vec![
+                placement(WEAPON, 0, 5.0, 5.0),
+                placement(TARGET, 1, 8.0, 5.0),
+            ],
+            BTreeMap::new(),
+        );
+        // The shooter is unit 1 with 100 health, so a weak victim shot never kills it.
+        app.world_mut().resource_mut::<Healths>().0.insert(1, 100);
+        app
+    }
+
+    fn row(
+        effect: turts_mod_api::StatusEffect,
+        duration_ms: u64,
+        against: &[&str],
+    ) -> turts_mod_api::OnHitDef {
+        turts_mod_api::OnHitDef {
+            effect,
+            duration_ms,
+            against: against.iter().map(|name| (*name).into()).collect(),
+        }
+    }
+
+    /// One whole simulation tick (the harness runs one fixed tick for each `update`).
+    fn tick(app: &mut bevy_app::App) {
+        app.update();
+    }
+
+    fn status_of(app: &bevy_app::App, unit: u32) -> crate::economy::status::StatusSet {
+        app.world()
+            .resource::<crate::economy::status::StatusEffects>()
+            .units
+            .get(&unit)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Red when the `against` filter is ignored (the body would be stunned too) or when a hit
+    /// never applies its effect (the machine would not be).
+    #[test]
+    fn an_on_hit_effect_applies_only_to_a_target_that_matches_against() {
+        for (class, stunned) in [(MACHINE, true), (BODY, false)] {
+            let mut app = status_app(
+                vec![row(turts_mod_api::StatusEffect::Stun, 1000, &[MACHINE])],
+                class,
+                1000,
+            );
+            tick(&mut app);
+            assert_eq!(
+                status_of(&app, 2).stunned(2),
+                stunned,
+                "a victim of class {class}"
+            );
+        }
+    }
+
+    /// Red when a stun does not stop the weapon: the shooter would lose health in the stun.
+    /// Red when a stun does not end: the shooter would not lose health after it.
+    #[test]
+    fn a_stun_stops_the_weapon_and_the_movement_and_then_ends() {
+        let mut app = status_app(
+            vec![row(turts_mod_api::StatusEffect::Stun, 1000, &[])],
+            MACHINE,
+            1000,
+        );
+        tick(&mut app); // tick 1: both fire; the hit stuns the victim until tick 21.
+        let after_first = app.world().resource::<Healths>().0[&1];
+        assert_eq!(after_first, 99, "the victim fired once in tick 1");
+        app.world_mut()
+            .resource_mut::<crate::CommandQueue>()
+            .0
+            .push_back(crate::Command {
+                slot: crate::SlotId(1),
+                seq: 1,
+                kind: crate::CommandKind::MoveTo {
+                    unit_ids: vec![2],
+                    target: bevy_math::Vec2::new(30.0, 5.0),
+                },
+            });
+        let start_x = app
+            .world()
+            .entity(entity_of(&app, 2))
+            .get::<Position>()
+            .unwrap()
+            .0
+            .x;
+        for _ in 2..=21 {
+            tick(&mut app);
+            assert_eq!(
+                app.world().resource::<Healths>().0[&1],
+                after_first,
+                "a stunned victim must not fire (tick {})",
+                app.world().resource::<crate::Tick>().0
+            );
+        }
+        let held_x = app
+            .world()
+            .entity(entity_of(&app, 2))
+            .get::<Position>()
+            .unwrap()
+            .0
+            .x;
+        assert_eq!(held_x, start_x, "a stunned unit must not move");
+        for _ in 22..=40 {
+            tick(&mut app);
+        }
+        let later_x = app
+            .world()
+            .entity(entity_of(&app, 2))
+            .get::<Position>()
+            .unwrap()
+            .0
+            .x;
+        assert!(
+            later_x > start_x + 1.0,
+            "the unit moves after the stun: {later_x}"
+        );
+        assert!(
+            app.world().resource::<Healths>().0[&1] < after_first,
+            "the victim fires again after the stun"
+        );
+    }
+
+    /// Red when a slow does not scale the speed.
+    #[test]
+    fn a_slow_scales_the_speed() {
+        let mut slowed = status_app(
+            vec![row(
+                turts_mod_api::StatusEffect::Slow { percent: 50 },
+                60_000,
+                &[],
+            )],
+            MACHINE,
+            1000,
+        );
+        let mut free = status_app(vec![], MACHINE, 1000);
+        for app in [&mut slowed, &mut free] {
+            tick(app);
+            app.world_mut()
+                .resource_mut::<crate::CommandQueue>()
+                .0
+                .push_back(crate::Command {
+                    slot: crate::SlotId(1),
+                    seq: 1,
+                    kind: crate::CommandKind::MoveTo {
+                        unit_ids: vec![2],
+                        target: bevy_math::Vec2::new(30.0, 5.0),
+                    },
+                });
+            for _ in 0..40 {
+                tick(app);
+            }
+        }
+        let travelled = |app: &bevy_app::App| {
+            app.world()
+                .entity(entity_of(app, 2))
+                .get::<Position>()
+                .unwrap()
+                .0
+                .x
+                - 8.0
+        };
+        let (slow, fast) = (travelled(&slowed), travelled(&free));
+        assert!(fast > 3.0, "the free unit moves: {fast}");
+        assert!(
+            (slow / fast - 0.5).abs() < 0.06,
+            "half speed: slowed {slow}, free {fast}"
+        );
+    }
+
+    /// Red when a hit that kills still leaves an effect on the dead unit.
+    #[test]
+    fn a_hit_that_kills_applies_no_effect() {
+        let mut app = status_app(
+            vec![row(turts_mod_api::StatusEffect::Stun, 1000, &[])],
+            MACHINE,
+            1,
+        );
+        tick(&mut app);
+        assert!(
+            app.world()
+                .resource::<Healths>()
+                .0
+                .get(&2)
+                .is_none_or(|health| *health == 0)
+        );
+        assert!(
+            app.world()
+                .resource::<crate::economy::status::StatusEffects>()
+                .units
+                .is_empty()
+        );
+    }
+
+    fn convert_app(break_on_damage: bool, victim_damage: u64) -> bevy_app::App {
+        let mut converter = weapon(100, 1);
+        converter.id = cid(WEAPON);
+        let weapon_def = converter.weapon.as_mut().unwrap();
+        weapon_def.ammo = None;
+        weapon_def.damage = 0;
+        weapon_def.convert = Some(turts_mod_api::ConvertDef {
+            channel_ms: 1000,
+            break_on_damage,
+            against: vec![MACHINE.into()],
+        });
+        let mut victim = weapon(100, victim_damage);
+        victim.id = cid(TARGET);
+        victim.armour = Some(armour_of(MACHINE));
+        victim.weapon.as_mut().unwrap().ammo = None;
+        victim.inventory = None;
+        victim.movement = Some(turts_mod_api::MovementDef::ground(3.0));
+        let mut ally = weapon(100, 1);
+        ally.id = cid("combat_fixture:ally");
+        ally.weapon.as_mut().unwrap().ammo = None;
+        ally.inventory = None;
+        ally.movement = Some(turts_mod_api::MovementDef::ground(3.0));
+        let mut app = app_with_units(
+            20,
+            vec![converter, victim, ally],
+            vec![
+                placement(WEAPON, 0, 5.0, 5.0),
+                placement(TARGET, 1, 8.0, 5.0),
+                placement("combat_fixture:ally", 0, 5.0, 9.0),
+            ],
+            BTreeMap::new(),
+        );
+        app.world_mut().resource_mut::<Healths>().0.insert(1, 1000);
+        app.world_mut().resource_mut::<Healths>().0.insert(2, 1000);
+        app
+    }
+
+    fn owner_of(app: &bevy_app::App, unit: u32) -> u8 {
+        app.world()
+            .entity(entity_of(app, unit))
+            .get::<crate::Owner>()
+            .unwrap()
+            .0
+            .0
+    }
+
+    /// Red when the channel is too short or too long (the owner flips at the wrong tick), when it
+    /// never completes, or when the old orders of the unit survive.
+    #[test]
+    fn a_channel_of_one_second_converts_the_target_at_tick_20() {
+        let mut app = convert_app(false, 1);
+        for _ in 0..19 {
+            tick(&mut app);
+        }
+        assert_eq!(owner_of(&app, 2), 1, "still the old owner after 19 ticks");
+        tick(&mut app);
+        assert_eq!(owner_of(&app, 2), 0, "the new owner after 20 ticks");
+        let batch = crate::economy::events::committed_tick(app.world());
+        assert_eq!(
+            batch.owner_changes,
+            vec![(2, 0)],
+            "the change goes to the wire"
+        );
+        assert!(
+            batch.events.iter().any(|event| matches!(
+                event.kind,
+                crate::economy::events::EconomyEventKind::UnitConverted {
+                    unit: 2,
+                    from: 1,
+                    to: 0,
+                    by: 1
+                }
+            )),
+            "the audit sees one UnitConverted event"
+        );
+    }
+
+    /// Red when `break_on_damage` is ignored: the channel would complete although the victim
+    /// shoots the converter each tick.
+    #[test]
+    fn break_on_damage_keeps_a_shot_converter_from_finishing() {
+        let mut shot = convert_app(true, 1);
+        let mut free = convert_app(false, 1);
+        for _ in 0..40 {
+            tick(&mut shot);
+            tick(&mut free);
+        }
+        assert_eq!(
+            owner_of(&shot, 2),
+            1,
+            "a converter under fire never finishes"
+        );
+        assert_eq!(
+            owner_of(&free, 2),
+            0,
+            "the control without the rule converts"
+        );
+    }
+
+    /// Red when an ally's Attack order on the converted unit survives the change.
+    #[test]
+    fn orders_against_a_converted_unit_end_with_target_invalid() {
+        let mut app = convert_app(false, 1);
+        install_attack_order(&mut app);
+        let accepted = apply_command(
+            app.world_mut(),
+            &crate::Command {
+                slot: SlotId(0),
+                seq: 1,
+                kind: crate::CommandKind::Order(Box::new(attack_command(vec![3], 2))),
+            },
+        );
+        assert_eq!(accepted.units.accepted, vec![3]);
+        for _ in 0..25 {
+            tick(&mut app);
+        }
+        assert_eq!(owner_of(&app, 2), 0);
+        let orders = app
+            .world()
+            .entity(entity_of(&app, 3))
+            .get::<UnitOrders>()
+            .unwrap();
+        assert!(
+            orders.current.is_none(),
+            "the order on a now-friendly unit ended"
+        );
+        assert_eq!(
+            orders.last_failure.as_ref().map(|failure| failure.reason),
+            Some(RejectReason::TargetInvalid)
+        );
+    }
+
+    fn attack_command(units: Vec<u32>, target: u32) -> crate::OrderCommand {
+        crate::OrderCommand {
+            order: cid("combat_fixture:attack"),
+            behaviour: Behaviour::Attack,
+            target_kind: turts_mod_api::TargetKind::Unit,
+            policy: None,
+            units,
+            target: OrderTargetSim::Unit(target),
+            queue: crate::QueueMode::Replace,
+            group: 1,
+            allowed_units: Vec::new(),
+            queue_depth: 16,
+        }
+    }
+
+    fn pylon(id: &str, field: turts_mod_api::FieldDef) -> ResolvedUnit {
+        let mut pylon = unit(id, Some(500));
+        pylon.field = Some(field);
+        // The fixture gives the ammunition to unit 1, so it needs an inventory.
+        pylon.inventory = Some(ResolvedInventory {
+            capacity: 10,
+            accepts: vec![cid(AMMO)],
+        });
+        pylon
+    }
+
+    fn field_def(radius: f32) -> turts_mod_api::FieldDef {
+        turts_mod_api::FieldDef {
+            radius,
+            slots: SlotRelation::Same,
+            affects: vec![],
+            weapon_damage: 0,
+            armour: vec![],
+            repair: None,
+        }
+    }
+
+    /// Red when a field reaches units outside its radius, units of the wrong side, or units that
+    /// the `affects` list does not name; or when two sources of one type add up.
+    #[test]
+    fn a_field_reaches_the_right_units_once_for_each_source_type() {
+        let mut near = unit("combat_fixture:near", Some(100));
+        near.armour = Some(armour_of(MACHINE));
+        let mut far = unit("combat_fixture:far", Some(100));
+        far.armour = Some(armour_of(MACHINE));
+        let mut person = unit("combat_fixture:person", Some(100));
+        person.armour = Some(armour_of(BODY));
+        let mut grid = field_def(6.0);
+        grid.weapon_damage = 5;
+        grid.affects = vec![MACHINE.into()];
+        let mut beacon = field_def(6.0);
+        beacon.weapon_damage = 2;
+        let mut app = app_with_units(
+            20,
+            vec![
+                pylon("combat_fixture:grid", grid),
+                pylon("combat_fixture:beacon", beacon),
+                near,
+                far,
+                person,
+            ],
+            vec![
+                placement("combat_fixture:grid", 0, 10.0, 10.0),
+                placement("combat_fixture:grid", 0, 10.0, 12.0),
+                placement("combat_fixture:beacon", 0, 12.0, 10.0),
+                placement("combat_fixture:near", 0, 8.0, 10.0),
+                placement("combat_fixture:far", 0, 25.0, 10.0),
+                placement("combat_fixture:person", 0, 9.0, 11.0),
+                placement("combat_fixture:near", 1, 11.0, 10.0),
+            ],
+            BTreeMap::new(),
+        );
+        tick(&mut app);
+        let world = app.world();
+        // ids: 1,2 grid; 3 beacon; 4 near; 5 far; 6 person; 7 enemy near.
+        let damage = |unit| crate::economy::field::weapon_damage(world, unit).unwrap();
+        assert_eq!(
+            damage(4),
+            5 + 2,
+            "two grid pylons count once, the beacon adds"
+        );
+        assert_eq!(damage(5), 0, "outside the radius");
+        assert_eq!(damage(6), 2, "a person is not a machine: only the beacon");
+        assert_eq!(
+            damage(7),
+            0,
+            "an enemy unit gets nothing from the field of the other side"
+        );
+    }
+
+    /// Red when the armour rows of a field do not change the hit, or when they reach a target
+    /// outside the field.
+    #[test]
+    fn a_field_changes_the_armour_of_a_hit() {
+        for (inside, expected) in [(true, 1000 - 11), (false, 1000 - 15)] {
+            let mut shooter = weapon(0, 15);
+            shooter.weapon.as_mut().unwrap().damage_type = Some("combat_fixture:pierce".into());
+            let mut target = unit(TARGET, Some(1000));
+            target.armour = Some(turts_mod_api::ArmourDef {
+                class: "combat_fixture:light".into(),
+                flat: 0,
+                points: 0,
+                tags: vec![],
+                flat_by_type: vec![],
+            });
+            let mut shield = field_def(6.0);
+            shield.armour = vec![turts_mod_api::FieldArmour {
+                stat: turts_mod_api::ArmourStat::Flat,
+                add: 4,
+            }];
+            let mut app = app_with_units(
+                20,
+                vec![shooter, target, pylon("combat_fixture:shield", shield)],
+                vec![
+                    placement(WEAPON, 0, 5.0, 5.0),
+                    placement(TARGET, 1, 8.0, 5.0),
+                    placement(
+                        "combat_fixture:shield",
+                        1,
+                        if inside { 10.0 } else { 28.0 },
+                        5.0,
+                    ),
+                ],
+                BTreeMap::new(),
+            );
+            app.world_mut().resource_mut::<InstalledCatalog>().0.combat =
+                Some(turts_mod_api::CombatDef {
+                    damage_types: vec!["pierce".into()],
+                    armour_classes: vec!["light".into()],
+                    tags: vec![],
+                    curve: turts_mod_api::ArmourCurve::None,
+                    cells: vec![],
+                    minimum: 1,
+                });
+            tick(&mut app);
+            assert_eq!(
+                app.world().resource::<Healths>().0[&2],
+                expected,
+                "target inside the field: {inside}"
+            );
+        }
+    }
+
+    /// Red when the repair of a field never runs, runs in every tick, or goes over the largest
+    /// health.
+    #[test]
+    fn a_field_repairs_at_its_period_and_never_over_the_maximum() {
+        let mut medic = field_def(6.0);
+        medic.repair = Some(turts_mod_api::FieldRepair {
+            amount: 10,
+            period_ms: 1000,
+        });
+        let wounded = unit("combat_fixture:wounded", Some(100));
+        let mut app = app_with_units(
+            20,
+            vec![pylon("combat_fixture:medic", medic), wounded],
+            vec![
+                placement("combat_fixture:medic", 0, 10.0, 10.0),
+                placement("combat_fixture:wounded", 0, 12.0, 10.0),
+                placement("combat_fixture:wounded", 0, 30.0, 10.0),
+            ],
+            BTreeMap::new(),
+        );
+        app.world_mut().resource_mut::<Healths>().0.insert(2, 50);
+        app.world_mut().resource_mut::<Healths>().0.insert(3, 50);
+        for _ in 0..19 {
+            tick(&mut app);
+        }
+        assert_eq!(
+            app.world().resource::<Healths>().0[&2],
+            50,
+            "no repair before tick 20"
+        );
+        tick(&mut app);
+        assert_eq!(
+            app.world().resource::<Healths>().0[&2],
+            60,
+            "one repair at tick 20"
+        );
+        assert_eq!(
+            app.world().resource::<Healths>().0[&3],
+            50,
+            "a unit outside gets none"
+        );
+        for _ in 0..20 * 6 {
+            tick(&mut app);
+        }
+        assert_eq!(
+            app.world().resource::<Healths>().0[&2],
+            100,
+            "never over the maximum"
+        );
+    }
+    /// Red when a unit with `acquire` chases a target in a layer that its weapon cannot hit.
+    #[test]
+    fn acquisition_ignores_a_target_in_a_layer_that_the_weapon_cannot_hit() {
+        use turts_mod_api::TargetLayers::{Air, Ground};
+        for (layers, chases) in [(Ground, false), (Air, true)] {
+            let mut shooter = weapon(100, 10);
+            let weapon_def = shooter.weapon.as_mut().unwrap();
+            weapon_def.targets = TargetFilter {
+                slots: SlotRelation::Other,
+                layers,
+            };
+            weapon_def.ammo = None;
+            shooter.movement = Some(turts_mod_api::MovementDef::ground(3.0));
+            shooter.acquire = Some(turts_mod_api::AcquireDef {
+                range: 14.0,
+                leash: 18.0,
+            });
+            let mut target = unit(TARGET, Some(200));
+            target.movement = Some(turts_mod_api::MovementDef {
+                speed: 3.0,
+                layer: turts_mod_api::MovementLayer::Air { height: 4.0 },
+            });
+            let mut app = app_with_units(
+                20,
+                vec![shooter, target],
+                vec![
+                    placement(WEAPON, 0, 5.0, 5.0),
+                    placement(TARGET, 1, 17.0, 5.0),
+                ],
+                BTreeMap::new(),
+            );
+            tick(&mut app);
+            let chasing = app
+                .world()
+                .entity(entity_of(&app, 1))
+                .get::<crate::world::MoveTarget>()
+                .is_some();
+            assert_eq!(chasing, chases, "weapon layers {layers:?}");
+        }
     }
 }

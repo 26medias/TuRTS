@@ -24,7 +24,7 @@ fn app(blockers: bool, mobile_producer: bool) -> bevy_app::App {
     // Queue length only: submit all thirty jobs once; all physical parameters stay unchanged.
     barracks.producer.as_mut().unwrap().queue_capacity = 64;
     if mobile_producer {
-        barracks.movement = Some(MovementDef { speed: 4.0 });
+        barracks.movement = Some(MovementDef::ground(4.0));
     }
     let (file, mut map) = archive.maps().unwrap().remove(0);
     map.placements.clear();

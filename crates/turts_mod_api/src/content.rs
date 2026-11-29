@@ -89,6 +89,10 @@ pub struct ResolvedWeapon {
     pub ammo: Option<ResolvedAmmo>,
     pub targets: TargetFilter,
     pub when_short: Vec<WhenShort>,
+    /// API 0.2.26: effects of a hit.
+    pub on_hit: Vec<crate::OnHitDef>,
+    /// API 0.2.26: the weapon channels a conversion instead of shooting.
+    pub convert: Option<crate::ConvertDef>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedUnit {
@@ -127,6 +131,8 @@ pub struct ResolvedUnit {
     pub consumes: Vec<SupplyAmount>,
     /// Validated balance reference. The server converts its period at boot.
     pub income: Option<IncomeDef>,
+    /// API 0.2.26: the field that the unit gives to the units near it.
+    pub field: Option<crate::FieldDef>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedNode {

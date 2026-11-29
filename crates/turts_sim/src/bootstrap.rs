@@ -372,6 +372,7 @@ pub fn stage_package_with_terrain(
     let mut allocators = *world.resource::<IdAllocators>();
     let mut units = Vec::with_capacity(map.placements.len());
     let mut spatial: Vec<(Vec2, f32, String)> = Vec::new();
+    let mut air_spatial: Vec<(Vec2, f32, String)> = Vec::new();
     let mut economy = EconomyLedger::default();
     let mut orders = EconomyOrders::default();
     let mut queues = ProductionQueues::default();
@@ -449,8 +450,18 @@ pub fn stage_package_with_terrain(
         };
         check_circle_bounds(pos, radius, map.size.x, map.size.y)
             .map_err(|m| error(&field("pos"), m))?;
-        check_overlap(pos, radius, &spatial).map_err(|m| error(&field("pos"), m))?;
-        spatial.push((pos, radius, id.to_string()));
+        // API 0.2.26: an air unit overlaps nothing on the ground, only another air unit.
+        if def
+            .movement
+            .as_ref()
+            .is_some_and(turts_mod_api::MovementDef::is_air)
+        {
+            check_overlap(pos, radius, &air_spatial).map_err(|m| error(&field("pos"), m))?;
+            air_spatial.push((pos, radius, id.to_string()));
+        } else {
+            check_overlap(pos, radius, &spatial).map_err(|m| error(&field("pos"), m))?;
+            spatial.push((pos, radius, id.to_string()));
+        }
         if def.inventory.is_none() && !placement.contents.is_empty() {
             return Err(error(&field("contents"), "unit has no inventory".into()));
         }
@@ -875,6 +886,7 @@ mod operating_tests {
             income: None,
             armour: None,
             acquire: None,
+            field: None,
         }
     }
     fn fixture() -> (ContentCatalog, SourceDef<MapDef>) {

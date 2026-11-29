@@ -1,0 +1,1 @@
+(id: "order_attack", name: "Attack", behaviour: Attack, target: Unit, fire: None, engage: None, icon: "icon_order_move", hotkey: "key_attack", cursor: None, card: None, units: ["showcase_combat:rifle", "showcase_combat:tank", "showcase_combat:drone", "showcase_combat:sapper", "showcase_combat:hacker"], description: "Attack.")

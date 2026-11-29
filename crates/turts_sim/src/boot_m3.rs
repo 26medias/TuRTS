@@ -938,7 +938,7 @@ mod tests {
             id: drone_id.clone(),
             name: "Drone".into(),
             footprint: Footprint::Circle { radius: 0.6 },
-            movement: Some(MovementDef { speed: 2.0 }),
+            movement: Some(MovementDef::ground(2.0)),
             inventory: Some(ResolvedInventory {
                 capacity: 5,
                 accepts: vec![shell.clone()],
@@ -961,6 +961,7 @@ mod tests {
             health: Some(HealthDef { max: 100 }),
             weapon: None,
             removal: None,
+            field: None,
         };
         ContentCatalog {
             utilities: Default::default(),
@@ -1165,6 +1166,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         catalog.units.insert(
@@ -1188,7 +1190,7 @@ mod tests {
                 id: output_id.clone(),
                 name: "Mobile Output".into(),
                 footprint: Footprint::Circle { radius: 0.6 },
-                movement: Some(MovementDef { speed: 2.0 }),
+                movement: Some(MovementDef::ground(2.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -1208,6 +1210,7 @@ mod tests {
                     by_command: false,
                     contents: ContentsPolicy::Destroy,
                 }),
+                field: None,
             },
         );
         catalog.production.insert(

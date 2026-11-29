@@ -29,7 +29,7 @@ fn app_with_units(mobile: usize, static_units: usize, foreign: usize) -> bevy_ap
                     vision: None,
                     id: id.into(),
                     name: id.into(),
-                    movement: movement.map(|speed| turts_mod_api::MovementDef { speed }),
+                    movement: movement.map(|speed| turts_mod_api::MovementDef::ground(speed)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -54,6 +54,7 @@ fn app_with_units(mobile: usize, static_units: usize, foreign: usize) -> bevy_ap
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();

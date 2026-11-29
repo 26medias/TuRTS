@@ -549,6 +549,7 @@ mod tests {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         };
         let recipe = ResolvedRecipe {
             id: recipe_id.clone(),

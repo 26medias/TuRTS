@@ -393,6 +393,15 @@ pub struct CatalogUnitAudit {
     pub weapon_range_mode: turts_mod_api::WeaponRangeMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weapon_targets: Option<turts_mod_api::SlotRelation>,
+    /// API 0.2.26: the layers that the weapon can hit.
+    #[serde(
+        default,
+        skip_serializing_if = "turts_mod_api::TargetLayers::is_ground"
+    )]
+    pub weapon_layers: turts_mod_api::TargetLayers,
+    /// API 0.2.26: the unit moves in the Air layer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub air: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removal: Option<turts_mod_api::RemovalDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -713,6 +722,11 @@ pub struct WorldView {
     /// `notices`: not audited state, not in the equality.
     #[serde(skip)]
     pub connections: Option<std::sync::Arc<crate::connections::MatchConnections>>,
+    /// API 0.2.26: the status effects that are active at `tick`, and whether they changed in this
+    /// tick (protocol 14). `None` when no effect is active and none ended. A transport cache like
+    /// `notices`: not audited state, not in the equality.
+    #[serde(skip)]
+    pub statuses: Option<std::sync::Arc<super::status::StatusView>>,
     #[serde(
         default,
         skip_serializing_if = "super::construction::ConstructionState::is_empty"
@@ -738,6 +752,7 @@ impl PartialEq for WorldView {
             terrain: _,
             notices: _,
             connections: _,
+            statuses: _,
             operating,
             utilities,
             match_outcomes,
@@ -753,6 +768,7 @@ impl PartialEq for WorldView {
             terrain: _,
             notices: _,
             connections: _,
+            statuses: _,
             operating: other_operating,
             utilities: other_utilities,
             match_outcomes: other_outcomes,
@@ -972,6 +988,12 @@ pub fn world_view(world: &mut World) -> WorldView {
             .get_resource::<crate::connections::MatchConnections>()
             .filter(|connections| !connections.rows.is_empty())
             .map(|connections| std::sync::Arc::new(connections.clone())),
+        statuses: world
+            .get_resource::<super::status::StatusEffects>()
+            .filter(|effects| !effects.is_empty())
+            .map(|effects| effects.view(tick))
+            .filter(|view| !view.rows.is_empty() || view.changed)
+            .map(std::sync::Arc::new),
         construction: world
             .get_resource::<super::construction::ConstructionState>()
             .cloned()
@@ -1472,6 +1494,14 @@ pub fn audit_state(world: &mut World) -> AuditState {
                                 weapon.range_mode
                             }),
                         weapon_targets: d.weapon.as_ref().map(|weapon| weapon.targets.slots),
+                        weapon_layers: d
+                            .weapon
+                            .as_ref()
+                            .map_or_else(Default::default, |weapon| weapon.targets.layers),
+                        air: d
+                            .movement
+                            .as_ref()
+                            .is_some_and(turts_mod_api::MovementDef::is_air),
                         removal: d.removal,
                         machine_recipe: d.machine.as_ref().map(|machine| machine.recipe.clone()),
                         inventory: d

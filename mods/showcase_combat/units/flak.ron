@@ -1,0 +1,11 @@
+(
+    id: "flak", name: "Flak Turret", footprint: Circle(radius: 1.0),
+    movement: None, inventory: None, gatherer: None, drop_off: None, producer: None,
+    health: Some((max: 300)),
+    weapon: Some((range: 12.0, range_mode: TargetSurface, cooldown_ms: 400, damage: 12,
+        damage_type: Some("showcase_combat:bullet"), ammo: None, targets: (slots: Enemy, layers: Air))),
+    armour: Some((class: "showcase_combat:machine", flat: 0)),
+    acquire: Some((range: 12.0, leash: 0.0)),
+    removal: Some((by_command: true, contents: Destroy)),
+    vision: Some((radius: 14.0)),
+)

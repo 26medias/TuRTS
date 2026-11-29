@@ -193,6 +193,60 @@ pub struct ResourceDef {
 #[serde(deny_unknown_fields)]
 pub struct MovementDef {
     pub speed: f32,
+    /// API 0.2.26 (flight): the layer that the unit moves in. Absent means `Ground`.
+    #[serde(default, skip_serializing_if = "MovementLayer::is_ground")]
+    pub layer: MovementLayer,
+}
+
+/// API 0.2.26 (flight): the movement layer of a unit type.
+///
+/// A `Ground` unit follows the terrain, stops at obstacles and at other ground units, and moves
+/// as a flock. An `Air` unit flies over ground obstacles, terrain steps and ground units. Air
+/// units keep their own spacing from each other. The client draws an air unit `height` world
+/// units above the ground. A weapon declares which layers it can hit (`TargetFilter::layers`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum MovementLayer {
+    #[default]
+    Ground,
+    Air {
+        height: f32,
+    },
+}
+
+impl MovementLayer {
+    pub fn is_ground(&self) -> bool {
+        matches!(self, Self::Ground)
+    }
+
+    pub fn is_air(&self) -> bool {
+        matches!(self, Self::Air { .. })
+    }
+
+    /// The flight height in world units. A ground unit has none (0).
+    pub fn height(&self) -> f32 {
+        match self {
+            Self::Ground => 0.0,
+            Self::Air { height } => *height,
+        }
+    }
+}
+
+/// The most world units of flight height that a package can ask for (API 0.2.26).
+pub const MAX_FLIGHT_HEIGHT: f32 = 50.0;
+
+impl MovementDef {
+    /// A ground mover with this speed.
+    pub fn ground(speed: f32) -> Self {
+        Self {
+            speed,
+            layer: MovementLayer::Ground,
+        }
+    }
+
+    pub fn is_air(&self) -> bool {
+        self.layer.is_air()
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -322,6 +376,47 @@ pub enum SlotRelation {
 #[serde(deny_unknown_fields)]
 pub struct TargetFilter {
     pub slots: SlotRelation,
+    /// API 0.2.26 (flight): the movement layers that the weapon can hit. Absent means `Ground`.
+    #[serde(default, skip_serializing_if = "TargetLayers::is_ground")]
+    pub layers: TargetLayers,
+}
+
+impl TargetFilter {
+    /// A filter that hits the ground layer only (the rule before API 0.2.26).
+    pub const fn new(slots: SlotRelation) -> Self {
+        Self {
+            slots,
+            layers: TargetLayers::Ground,
+        }
+    }
+
+    /// The weapon can hit a target of this layer (`air` is true for a unit in the Air layer).
+    pub fn hits_layer(&self, air: bool) -> bool {
+        self.layers.hits(air)
+    }
+}
+
+/// API 0.2.26 (flight): the movement layers that a weapon can hit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TargetLayers {
+    #[default]
+    Ground,
+    Air,
+    Both,
+}
+
+impl TargetLayers {
+    pub fn is_ground(&self) -> bool {
+        *self == Self::Ground
+    }
+
+    pub fn hits(self, air: bool) -> bool {
+        match self {
+            Self::Ground => !air,
+            Self::Air => air,
+            Self::Both => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,6 +470,116 @@ pub struct WeaponDef {
     /// API 0.2.4, row U6.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when_short: Vec<WhenShort>,
+    /// API 0.2.26 (status effects): effects that a hit puts on the target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_hit: Vec<OnHitDef>,
+    /// API 0.2.26 (take control): the weapon does not shoot. It channels on a target in range and
+    /// changes the owner of the target when the channel ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub convert: Option<ConvertDef>,
+}
+
+/// API 0.2.26 (status effects): the closed list of effects that a hit can apply.
+///
+/// - `Stun`: the target can neither fire nor move.
+/// - `Slow { percent }`: the target moves at `percent` percent of its speed (1 to 99).
+/// - `DisableWeapon`: the target cannot fire; it can still move.
+///
+/// Rules, in the package guide: one effect of each kind is active on a target. A new hit of the
+/// same kind sets the end to the later of the old end and the new end (refresh, no stacking); a
+/// `Slow` keeps the stronger (lower) percent while both are active. Different kinds are active
+/// together. A hit that kills the target applies nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum StatusEffect {
+    Stun,
+    Slow { percent: u8 },
+    DisableWeapon,
+}
+
+/// API 0.2.26 (status effects): one effect of a weapon hit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnHitDef {
+    pub effect: StatusEffect,
+    /// How long the effect lasts, from the tick of the hit. Above 0.
+    pub duration_ms: u64,
+    /// Only a target with one of these armour classes or armour tags takes the effect (the same
+    /// name space as `weapon.bonus`). Empty: every target takes it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub against: Vec<ContentRef>,
+}
+
+/// API 0.2.26 (take control): a weapon that converts a target.
+///
+/// The weapon picks a target as any weapon does (`targets`, `layers`, range, fog). While the same
+/// target stays legal and in range, the channel runs. When it has run `channel_ms`, the target
+/// changes its owner to the owner of the weapon. The channel starts again from 0 when the target
+/// leaves range, dies, or stops being a legal target, and, when `break_on_damage` is set, when
+/// the converter loses health.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConvertDef {
+    pub channel_ms: u64,
+    /// The channel starts again when the converter loses health.
+    #[serde(default)]
+    pub break_on_damage: bool,
+    /// Only a target with one of these armour classes or tags can be converted. Empty: any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub against: Vec<ContentRef>,
+}
+
+/// API 0.2.26 (fields): a bonus that a unit gives to units near it.
+///
+/// A unit inside `radius` of the source (centre distance) that matches `slots` and `affects` gets
+/// the weapon and armour modifiers, and the repair. The bonuses use the rules of research
+/// (`WeaponModifier`, `ArmourModifier`: docs/modding/damage.md). A unit takes the effect of one
+/// source of each source type: two Pylons do not stack, a Pylon and a Beacon do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldDef {
+    pub radius: f32,
+    /// Which slots get the effect, from the point of view of the owner of the source. Absent: the
+    /// own slot (`Same`).
+    #[serde(default = "field_same", skip_serializing_if = "field_is_same")]
+    pub slots: SlotRelation,
+    /// Only a unit with one of these armour classes or tags gets the effect. Empty: every unit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affects: Vec<ContentRef>,
+    /// Added to the damage of each hit of a unit inside (a `WeaponModifier` of Damage).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub weapon_damage: u64,
+    /// Armour changes of a unit inside (an `ArmourModifier` for each row).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub armour: Vec<FieldArmour>,
+    /// Health that a damaged unit inside gets back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repair: Option<FieldRepair>,
+}
+
+fn field_same() -> SlotRelation {
+    SlotRelation::Same
+}
+
+fn field_is_same(value: &SlotRelation) -> bool {
+    *value == SlotRelation::Same
+}
+
+/// API 0.2.26 (fields): one armour row of a field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldArmour {
+    pub stat: ArmourStat,
+    pub add: u64,
+}
+
+/// API 0.2.26 (fields): `amount` health every `period_ms`, at the ticks where the match tick is a
+/// multiple of the period (all units of one field heal together).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldRepair {
+    pub amount: u64,
+    pub period_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -516,6 +721,9 @@ pub struct UnitDef {
     /// API 0.2.4, row R1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repairer: Option<RepairerDef>,
+    /// API 0.2.26 (fields): a bonus that the unit gives to the units near it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<FieldDef>,
 }
 
 /// API 0.2.4, row U1: an armour class and a flat reduction.

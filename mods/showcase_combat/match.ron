@@ -1,0 +1,3 @@
+(
+    victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["showcase_combat:hq"])])),
+)

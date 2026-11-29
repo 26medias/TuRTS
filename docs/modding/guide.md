@@ -26,7 +26,7 @@ Part 1, the first game:
 Part 2, the reference (one section for each file kind):
 
 - [manifest.ron](#manifestron), [units/](#units), [production/](#production), [orders/](#orders),
-  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron)
+  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron), [Combat mechanisms of API 0.2.26](#combat-mechanisms-of-api-0226)
 - [interface/](#interface) (with hints, the placement ghost, alerts and notices), [input/](#input),
   [maps/](#maps), [match.ron](#matchron), [bots/](#bots), [visuals/](#visuals), [assets/](#assets),
   [Sound and music](#sound-and-music), [effects/](#effects)
@@ -55,7 +55,7 @@ Build them as the README says in "Run a server yourself" (`cargo build --release
 in `crates/turts_client_web`). A prepared folder has `bin/turts-pack`, `bin/turts_server`, and `dist/`.
 
 The engine API version is the constant `ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`
-(0.2.20 when this guide was written). Your `manifest.ron` field `engine_api` is a range, for example
+(0.2.26 now). Your `manifest.ron` field `engine_api` is a range, for example
 `"^0.2.15"`. The packer refuses a range that admits an older API than a feature you use (see
 "Common mistakes").
 
@@ -745,6 +745,143 @@ Likely mistakes and the real messages:
     template/units/fighter.ron: armour.class: unknown armour class `template:bodyy`; did you mean `template:body`? (allowed: template:body, template:structure)
     template/combat.ron: cells[1].armour: unknown armour class `template:structur`; did you mean `template:structure`? (allowed: template:body, template:structure)
     skirmish/combat.ron: curve.k: must be a positive ratio with a denominator above 0; use curve: Ratio(k: (numerator: 50, denominator: 3))
+
+## Combat mechanisms of API 0.2.26
+
+Four engine mechanisms for combat. Each one is data: any package can write it, and no package has a private shortcut. The server decides
+every result. A match with the same seed gives the same result two times. All four need `engine_api: "^0.2.26"`.
+`mods/showcase_combat` is the smallest match that shows them all (its `README.md` says what to look at). The new fields are
+optional: a package that does not write them keeps its old rules.
+
+### Flight: `movement.layer` and `weapon.targets.layers`
+
+Shipped RTS games (StarCraft, Command & Conquer, Age of Empires) fly an air unit on a straight course, give it no collision with
+the ground, and let only some weapons hit it. The engine does the same.
+
+```ron
+movement: Some((speed: 6.0, layer: Air(height: 5.0))),     // a unit that flies
+weapon: Some((range: 12.0, cooldown_ms: 400, damage: 12, ammo: None,
+    targets: (slots: Enemy, layers: Air))),                 // a weapon that hits air units only
+```
+
+- `layer` is `Ground` (the default, the rule before 0.2.26) or `Air(height: H)`. `H` is above 0 and at most 50 world units.
+- An air unit ignores ground obstacles, terrain steps, buildings and ground units. A ground unit does not see an air unit as a body:
+  a Drone over a wall does not block a Tank, and a Tank does not block a Drone. An air unit cannot have a `terrain_class`.
+- Air units keep their own spacing: two air units never stay on top of each other (they push each other apart; a unit that meets
+  another head on passes on its right). The push never makes a unit move faster than its `speed`.
+- A group order that has only air units forms its slots with no regard for ground bodies. A group that has air and ground units forms its
+  slots as a ground group; the ground units keep every rule of the flock (the movement tests of the engine run on it).
+- A map placement checks overlap against units of the same layer only: a Drone can start over a building.
+- `layers` is `Ground` (default), `Air` or `Both`. A weapon never fires at a target in a layer that it does not list, and a unit with
+  `acquire` never picks such a target. A ground weapon cannot hit a Drone: only an `Air` or `Both` weapon can. The cursor of the client
+  uses the same rule.
+- An air unit sees and is seen by the normal rules (fog of war): its `vision` and the vision of the others work as for any unit.
+- The client draws an air unit `height` above the ground, with its health bar and its name; the selection ring stays on the ground. The server
+  has no height: it never changes a result.
+- Not covered: an air unit that hovers over a construction site still blocks it (the placement rule checks every body).
+
+Likely mistakes and the real messages:
+
+    showcase_combat/units/drone.ron: movement.layer.Air.height: must be finite, > 0 and <= 50
+    showcase_combat/units/flak.ron: unknown variant `Sky` at line 6 column 98 (allowed: Ground, Air, Both)
+    showcase_combat/manifest.ron: engine_api: `movement.layer` needs engine api 0.2.26; `^0.2.24` admits 0.2.24 (written in units/drone.ron: movement.layer)
+
+### Status effects: `weapon.on_hit`
+
+```ron
+weapon: Some((range: 6.0, cooldown_ms: 1500, damage: 1, ammo: None, targets: (slots: Enemy),
+    on_hit: [
+        (effect: Stun, duration_ms: 3000, against: ["showcase_combat:machine"]),   // machines only
+        (effect: Slow(percent: 50), duration_ms: 5000),                           // every target
+    ]))
+```
+
+The list of effects is closed:
+
+| Effect | What the target cannot do |
+| --- | --- |
+| `Stun` | Fire its weapon and move. Its orders stay; it carries on when the stun ends. |
+| `Slow(percent: P)` | It moves at `P` percent of its speed (`P` from 1 to 99). |
+| `DisableWeapon` | Fire its weapon. It moves as before. |
+
+Rules:
+
+- `against` lists armour classes or armour tags (the same names as `weapon.bonus`). Empty: every target takes the effect. A person who is not in the list
+  (a Rifleman) is not stunned by the EMP of the example, and is slowed.
+- The effect starts after the hit and lasts `duration_ms` from the tick of the hit. All hits of one tick apply at the end of the combat phase, so
+  the order of the shots in a tick changes nothing.
+- A unit has one effect of each kind. A new hit of a kind that is active **refreshes** it: the end is the later of the old end and the new end. The
+  durations do not add up. `Slow` keeps the lower percent while both are active. Different kinds are active together. A `Stun` includes a
+  `DisableWeapon`.
+- A hit that kills its target applies nothing. A target that dies takes its effects with it.
+- The server sends the effects to every player who may see the unit (protocol 14). The client draws a marker above the unit (cyan for
+  `Stun`, grey for `DisableWeapon`, orange for `Slow`) and the Activity line of the selection panel says "Stunned 3 s" (`SelectionPrimary(Activity)`).
+- The audit log has the event `StatusApplied` for each effect that a hit starts or changes.
+
+Likely mistakes and the real messages:
+
+    showcase_combat/units/sapper.ron: weapon.on_hit[1].effect.Slow.percent: must be between 1 and 99, found 0. 0 would be a stun: write Stun
+    showcase_combat/units/sapper.ron: weapon.on_hit[0].duration_ms: must be between 1 and 600000, found 0
+    showcase_combat/units/sapper.ron: weapon.on_hit[0].against[0]: unknown armour class or tag `showcase_combat:machin`; did you mean `showcase_combat:machine`? (allowed: ...)
+
+### Take control: `weapon.convert`
+
+Mind Control (StarCraft), Yuri (Red Alert 2) and the capture of Generals give the controller a time in range. The engine uses the channel of Generals
+and the lasting result of StarCraft.
+
+```ron
+weapon: Some((range: 7.0, cooldown_ms: 1000, damage: 1, ammo: None, targets: (slots: Enemy),
+    convert: Some((channel_ms: 4000, break_on_damage: true, against: ["showcase_combat:machine"]))))
+```
+
+- The weapon does not shoot (its `damage` is ignored and may be 0). It picks a target as any weapon does: `targets`, `layers`, range, fog of war,
+  and an Attack order on a unit.
+- While the same target stays legal and in range, the channel runs. After `channel_ms` the target **changes its owner** to the owner of the weapon, for good. A
+  package that wants the control to end writes a script (the operation `change_owner`).
+- The channel starts again from 0 when the target leaves range, dies or stops being legal, when the weapon is stunned or disabled, and (only when
+  `break_on_damage` is true) when the converter loses health. `against` limits the targets by armour class or tag. A converter has no `ammo` and no `on_hit`.
+- The change of owner is the same engine function as the script operation `change_owner`: supply and income rows follow the new owner; the unit stops and
+  forgets its orders; an order of the old owner that is still waiting for it is dropped; a site or a producer with queued work cannot be taken (its payments belong to the old
+  owner). Attack orders of the new owner's units against it end with the reason `TargetInvalid`.
+- Statistics: a conversion is not a loss and not a training. A converted unit that is later killed counts for its new owner.
+- The client gets the new owner in the delta (protocol 14), also for `change_owner` of a script.
+- The audit log has the event `UnitConverted`.
+
+Likely mistakes and the real messages:
+
+    showcase_combat/units/hacker.ron: weapon.convert: a converter does not hit: remove `on_hit`
+    showcase_combat/units/hacker.ron: weapon.convert.channel_ms: must be between 1 and 600000, found 0
+
+### Fields: `field`
+
+StarCraft (Pylon power, Medic), Age of Empires II (Monastery) and Command & Conquer (Gap Generator) give a bonus to the units near a building or a hero. One
+unit type can declare one field.
+
+```ron
+field: Some((
+    radius: 9.0,                                   // the centre distance, in world units (at most 100)
+    slots: Same,                                   // optional: Same (default), Ally, Enemy, Other, Any
+    affects: ["showcase_combat:machine"],          // optional: armour classes or tags; empty means every unit
+    weapon_damage: 6,                              // added to each hit of the units inside
+    armour: [(stat: Flat, add: 3)],                // Flat, Points or FlatByType("type"), as ArmourModifier
+    repair: Some((amount: 5, period_ms: 1000)),    // health back, at the ticks that are a multiple of the period
+)),
+```
+
+- The modifiers use the rules of research (`WeaponModifier`, `ArmourModifier`: [Damage and armour](damage.md)): the weapon bonus is step 1 of the damage rule and it adds
+  to the upgrades of the owner; the armour rows apply after the upgrades.
+- A unit takes the effect of one source of each source TYPE: two Pylons of the same type do not stack, a Pylon and a Beacon do.
+- The cost is one spatial query for each source in each tick, not one for each pair of units, so a match with 1,000 units stays cheap.
+  The unit id decides nothing: sources are compared by type.
+- The repair never goes over the largest health and never runs for a unit that is dead.
+- The selection panel shows the bonus: `SelectionPrimary(WeaponDetails)` says "Damage: 31 shell (field +6)" and `SelectionPrimary(Armour)` shows the armour
+  with the field rows. The client works this out from the units that it may see, with the same rule as the server (`turts_mod_api::field::reaches`).
+- The audit log has the event `FieldRepaired`.
+
+Likely mistakes and the real messages:
+
+    showcase_combat/units/pylon.ron: field: does nothing: give it weapon_damage, armour or repair
+    showcase_combat/units/pylon.ron: field.radius: must be above 0 and at most 100, found 900.0
 
 ## interface/
 
@@ -1492,6 +1629,7 @@ that say Exit 0. A warning does not stop the pack and the archive is written, so
 | A wrong controller name in a bot | `` template/bots/opponent.ron: controllers[3].factory: unknown controller factory `engine:squad`; did you mean `engine:squads`? (allowed: engine:economy, engine:opening, engine:production, engine:squads) `` |
 
 The `engine_api` message names the first API that has the feature you wrote. Use `"^0.2.15"` or later for a package with a bot, `"^0.2.19"` or later for a package with a script, and `"^0.2.20"` for `gather_per_second_milli` or a unit with a producer and a weapon.
+Use `"^0.2.26"` for flight (`movement.layer`, `weapon.targets.layers`), status effects (`weapon.on_hit`), take control (`weapon.convert`) and fields (`field`).
 The newest API is `ENGINE_API_VERSION`.
 
 ## Checks the packer does not make

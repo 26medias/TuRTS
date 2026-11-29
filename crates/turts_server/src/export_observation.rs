@@ -73,6 +73,11 @@ pub(super) fn project_view<'a>(
         .map(|n| n.id.0)
         .collect::<BTreeSet<_>>();
     projected.m3.raw_healths.retain(|r| units.contains(&r.unit));
+    if let Some(statuses) = projected.statuses.as_deref() {
+        let mut statuses = statuses.clone();
+        statuses.rows.retain(|row| units.contains(&row.unit));
+        projected.statuses = Some(std::sync::Arc::new(statuses));
+    }
     for row in &mut projected.m3.raw_weapons {
         row.last_target = row.last_target.filter(|id| units.contains(id));
         row.ordered_target_fired = row.ordered_target_fired.filter(|id| units.contains(id));
@@ -177,6 +182,9 @@ pub(super) fn delta(
     changes.positions.retain(|(id, _)| units.contains(id));
     changes.nodes.retain(|r| nodes.contains(&r.id.0));
     changes.healths.retain(|r| units.contains(&r.unit));
+    changes
+        .owner_changes
+        .retain(|(unit, _)| units.contains(unit));
     changes.sites_completed.retain(|id| units.contains(id));
     changes.effects.retain(|r| match r {
         turts_sim::economy::events::EffectRow::Fired { unit, target, .. } => {

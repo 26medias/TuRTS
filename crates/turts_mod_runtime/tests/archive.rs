@@ -215,7 +215,8 @@ fn parse_ron_rewrites_errors_without_type_names() {
             "constructor".to_string(),
             "placement".to_string(),
             "build_area".to_string(),
-            "repairer".to_string()
+            "repairer".to_string(),
+            "field".to_string()
         ])
     );
     assert!(!error.message.contains("UnitDef"), "{}", error.message);

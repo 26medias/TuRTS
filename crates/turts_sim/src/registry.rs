@@ -19,6 +19,13 @@ pub struct UnitTypeEntry {
     pub radius: f32,
 }
 
+impl UnitTypeEntry {
+    /// The unit flies (API 0.2.26): it moves in the Air layer.
+    pub fn is_air(&self) -> bool {
+        self.movement.as_ref().is_some_and(MovementDef::is_air)
+    }
+}
+
 /// All registered unit types. A `UnitTypeId` is the index of an entry.
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct UnitTypes {
@@ -65,6 +72,7 @@ impl UnitTypes {
                 constructor: None,
                 placement: None,
                 repairer: None,
+                field: None,
             };
             let origin = unit.id.package.clone();
             candidate.register_unit_type(&origin, def)?;

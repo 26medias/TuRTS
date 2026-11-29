@@ -197,6 +197,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -268,6 +269,7 @@ mod tests {
                     by_command,
                     contents: ContentsPolicy::Destroy,
                 }),
+                field: None,
             },
         );
         app.world_mut().insert_resource(types);

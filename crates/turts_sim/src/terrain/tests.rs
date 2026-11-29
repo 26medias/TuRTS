@@ -713,7 +713,7 @@ fn wall(catalog: &mut ContentCatalog, map: &mut MapDef, gap: bool) {
     bands[0].top = 40;
     map.placements[0].pos = WorldPos { x: 1.5, y: 4.5 };
     map.placements[1].pos = WorldPos { x: 6.5, y: 6.5 };
-    catalog.units.get_mut(&id("harvester")).unwrap().movement = Some(MovementDef { speed: 100.0 });
+    catalog.units.get_mut(&id("harvester")).unwrap().movement = Some(MovementDef::ground(100.0));
 }
 #[test]
 fn fast_real_move_cannot_jump_a_one_cell_cliff_and_keeps_its_order() {
@@ -979,10 +979,10 @@ fn source_death_fixture(rate: u64, work_density: u32) -> Fixture {
             cooldown_ms: 50,
             damage: 100,
             ammo: None,
-            targets: TargetFilter {
-                slots: SlotRelation::Other,
-            },
+            targets: TargetFilter::new(SlotRelation::Other),
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
         catalog.units.insert(enemy.id.clone(), enemy);
         for (unit, owner, x, y) in [("sight_scout", 0, 1.5, 2.5), ("enemy_tool", 1, 2.5, 2.5)] {

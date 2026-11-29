@@ -54,6 +54,7 @@ fn extractor_runs_in_fixed_extract_set() {
         health: None,
         weapon: None,
         removal: None,
+        field: None,
     };
     let catalog = ContentCatalog {
         utilities: Default::default(),

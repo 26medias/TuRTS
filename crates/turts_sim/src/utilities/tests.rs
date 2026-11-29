@@ -47,6 +47,7 @@ pub(super) fn unit_def(local: &str) -> ResolvedUnit {
         income: None,
         armour: None,
         acquire: None,
+        field: None,
     }
 }
 
@@ -89,7 +90,7 @@ impl Opts {
 
 pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
     let mut builder = unit_def("builder");
-    builder.movement = Some(MovementDef { speed: 2.0 });
+    builder.movement = Some(MovementDef::ground(2.0));
     builder.terrain_tools = vec![cid("dig"), cid("fill")];
     builder.terrain_cargo = Some(TerrainCargoDef {
         unload_per_second: 20,
@@ -129,13 +130,13 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
         cooldown_ms: 50,
         damage: 1,
         ammo: None,
-        targets: TargetFilter {
-            slots: SlotRelation::Other,
-        },
+        targets: TargetFilter::new(SlotRelation::Other),
         when_short: vec![WhenShort {
             resource: "t:power".into(),
             effect: ShortEffect::Disable,
         }],
+        convert: None,
+        on_hit: Vec::new(),
     });
     let mut enemy = unit_def("enemy");
     enemy.weapon = Some(ResolvedWeapon {
@@ -146,10 +147,10 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
         cooldown_ms: 50,
         damage: 100,
         ammo: None,
-        targets: TargetFilter {
-            slots: SlotRelation::Other,
-        },
+        targets: TargetFilter::new(SlotRelation::Other),
         when_short: vec![],
+        convert: None,
+        on_hit: Vec::new(),
     });
     let mut units = vec![builder, generator, workshop, enemy];
     if opts.vision {

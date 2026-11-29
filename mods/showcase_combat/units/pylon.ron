@@ -1,0 +1,16 @@
+(
+    id: "pylon", name: "Grid Pylon", footprint: Circle(radius: 1.0),
+    movement: None, inventory: None, gatherer: None, drop_off: None, producer: None,
+    health: Some((max: 250)),
+    armour: Some((class: "showcase_combat:structure", flat: 0)),
+    removal: Some((by_command: true, contents: Destroy)),
+    vision: Some((radius: 12.0)),
+    // The grid: own machines inside 9 units get +6 damage and +3 flat armour, and 5 health each second.
+    field: Some((
+        radius: 9.0,
+        affects: ["showcase_combat:machine"],
+        weapon_damage: 6,
+        armour: [(stat: Flat, add: 3)],
+        repair: Some((amount: 5, period_ms: 1000)),
+    )),
+)

@@ -347,6 +347,32 @@ pub enum RepairState {
     WaitingForFunds(ContentRef),
 }
 
+/// Protocol 14: one status effect on one unit (API 0.2.26). It is public: every viewer that may see
+/// the unit gets it. `until_tick` is the LAST tick of the effect. The effect is active while the
+/// tick of the client is at most `until_tick`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusRecord {
+    pub unit: UnitId,
+    pub effect: StatusKind,
+    pub until_tick: u32,
+}
+
+/// Protocol 14: the kinds of status effect. `Slow` carries the percent of the speed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StatusKind {
+    Stun,
+    Slow { percent: u8 },
+    DisableWeapon,
+}
+
+/// Protocol 14: a unit that changed its owner (a conversion, or the script operation
+/// `change_owner`). The client sets the owner of the unit in its table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerChange {
+    pub unit: UnitId,
+    pub owner: SlotId,
+}
+
 /// The records of protocol 5 that ride the delta next to `unit_orders`. The writers of every
 /// field except `orders_cleared` are empty at the lane-0 exit; a feature lane fills its own.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -376,6 +402,13 @@ pub struct DeltaRecords {
     pub effects: Vec<Effect>,
     /// `None` means no change. The `Snapshot` holds the whole state.
     pub match_state: Option<MatchState>,
+    /// Protocol 14: `Some` replaces all status effects of the units that the viewer may see (a
+    /// tick in which an effect started or ended); `None` is no change.
+    #[serde(default)]
+    pub statuses: Option<Vec<StatusRecord>>,
+    /// Protocol 14: the units that changed their owner in this tick, that the viewer may see.
+    #[serde(default)]
+    pub owner_changes: Vec<OwnerChange>,
 }
 
 /// The records of protocol 5 that the `Snapshot` holds next to `unit_orders`.
@@ -401,4 +434,7 @@ pub struct SnapshotRecords {
     pub construction_queues: Vec<ConstructionQueue>,
     pub supply: Vec<SupplyRecord>,
     pub match_state: Option<MatchState>,
+    /// Protocol 14: the status effects of the units that the viewer may see.
+    #[serde(default)]
+    pub statuses: Vec<StatusRecord>,
 }

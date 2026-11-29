@@ -159,6 +159,7 @@ fn fixture() -> WorldView {
                 },
             ],
         },
+        statuses: None,
     }
 }
 fn decode_snapshot(slot: u8, view: &WorldView) -> wire::Snapshot {

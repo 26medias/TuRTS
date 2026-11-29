@@ -1,0 +1,1 @@
+(target: Unit("showcase_combat:rifle"), shape: Capsule(radius: 0.4, height: 1.8))

@@ -155,6 +155,8 @@ pub(crate) fn resolve_content_m3(
                     ammo,
                     targets: weapon.targets,
                     when_short: weapon.when_short.clone(),
+                    on_hit: weapon.on_hit.clone(),
+                    convert: weapon.convert.clone(),
                 })
             })
             .transpose()?;

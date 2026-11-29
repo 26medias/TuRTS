@@ -1,0 +1,1 @@
+(target: Unit("showcase_combat:flak"), shape: Cuboid(x: 1.6, y: 1.6, z: 2.2))

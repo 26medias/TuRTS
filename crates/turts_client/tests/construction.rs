@@ -71,6 +71,7 @@ fn fixture(policy: PaymentPolicy, mutate: impl FnOnce(&mut ContentCatalog, &mut 
         health: Some(HealthDef { max: 100 }),
         weapon: None,
         removal: None,
+        field: None,
     };
     let mut base = tower.clone();
     base.id = cid("base");
@@ -86,7 +87,7 @@ fn fixture(policy: PaymentPolicy, mutate: impl FnOnce(&mut ContentCatalog, &mut 
     base.build_area = Some(15.0);
     let mut soldier = tower.clone();
     soldier.id = cid("soldier");
-    soldier.movement = Some(MovementDef { speed: 3.0 });
+    soldier.movement = Some(MovementDef::ground(3.0));
     soldier.producer = None;
     soldier.placement = None;
     soldier.build_area = None;
@@ -346,9 +347,9 @@ fn a_completed_building_with_a_queued_job_can_be_destroyed() {
                 cooldown_ms: 50,
                 damage: 200,
                 ammo: None,
-                targets: TargetFilter {
-                    slots: SlotRelation::Other,
-                },
+                targets: TargetFilter::new(SlotRelation::Other),
+                convert: None,
+                on_hit: Vec::new(),
             });
             catalog.units.insert(enemy.id.clone(), enemy);
             // Enemy starts far away. Move it into range only after the building starts training.

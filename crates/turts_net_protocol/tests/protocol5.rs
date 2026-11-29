@@ -18,7 +18,7 @@ where
 
 #[test]
 fn the_protocol_version_is_12() {
-    assert_eq!(NET_PROTOCOL_VERSION, 13);
+    assert_eq!(NET_PROTOCOL_VERSION, 14);
 }
 
 #[test]
@@ -198,6 +198,8 @@ fn the_record_list_round_trips() {
             },
         ],
         match_state: Some(MatchState::default()),
+        owner_changes: Default::default(),
+        statuses: Default::default(),
     };
     round_trip(records);
     round_trip(RallyTarget::Unit(UnitId(3)));
@@ -270,6 +272,43 @@ fn the_script_reasons_and_the_notices_round_trip() {
     }
     round_trip(SnapshotRecords {
         notices: Some(SlotNotices::default()),
+        ..SnapshotRecords::default()
+    });
+}
+
+/// Protocol 14: the status records and the owner changes round-trip, and the kinds keep their index.
+#[test]
+fn the_protocol_14_records_round_trip() {
+    for (kind, index) in [
+        (StatusKind::Stun, 0u8),
+        (StatusKind::Slow { percent: 50 }, 1),
+        (StatusKind::DisableWeapon, 2),
+    ] {
+        assert_eq!(postcard::to_vec::<_, 16>(&kind).unwrap()[0], index);
+        round_trip(StatusRecord {
+            unit: UnitId(7),
+            effect: kind,
+            until_tick: 120,
+        });
+    }
+    round_trip(DeltaRecords {
+        statuses: Some(vec![StatusRecord {
+            unit: UnitId(3),
+            effect: StatusKind::Slow { percent: 25 },
+            until_tick: 99,
+        }]),
+        owner_changes: vec![OwnerChange {
+            unit: UnitId(4),
+            owner: SlotId(1),
+        }],
+        ..DeltaRecords::default()
+    });
+    round_trip(SnapshotRecords {
+        statuses: vec![StatusRecord {
+            unit: UnitId(3),
+            effect: StatusKind::Stun,
+            until_tick: 5,
+        }],
         ..SnapshotRecords::default()
     });
 }

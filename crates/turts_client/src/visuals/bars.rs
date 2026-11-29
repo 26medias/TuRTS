@@ -274,7 +274,8 @@ pub(super) fn draw_world_bars(
             continue;
         };
         let height = crate::terrain::render::live_height(replica.terrain.as_ref(), unit.unit_id)
-            .unwrap_or(0.0);
+            .unwrap_or(0.0)
+            + crate::render::flight_height(&content.catalog, &unit.content_id);
         let base = world_to_scene(unit.pos) + Vec3::Y * (BAR_HEIGHT + height);
         let step =
             world_units_for_pixels(camera, camera_transform, base, Vec2::new(0.0, BAR_STEP_PX)).y;

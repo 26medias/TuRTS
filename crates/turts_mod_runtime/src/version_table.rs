@@ -1053,6 +1053,32 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Maps,
         &["placements", "facing"],
     ),
+    // API 0.2.26: combat mechanisms (flight, status effects, take control, fields).
+    raw(
+        "movement.layer",
+        "0.2.26",
+        RawGroup::Units,
+        &["movement", "layer"],
+    ),
+    raw(
+        "weapon.targets.layers",
+        "0.2.26",
+        RawGroup::Units,
+        &["weapon", "targets", "layers"],
+    ),
+    raw(
+        "weapon.on_hit",
+        "0.2.26",
+        RawGroup::Units,
+        &["weapon", "on_hit"],
+    ),
+    raw(
+        "weapon.convert",
+        "0.2.26",
+        RawGroup::Units,
+        &["weapon", "convert"],
+    ),
+    raw("field", "0.2.26", RawGroup::Units, &["field"]),
     // API 0.2.22: the title of a package, in the manifest. It is the last row on purpose: the
     // order is the order of the first refusal, and a package that writes a `title` below 0.2.22
     // and also uses an older feature is refused for the older feature first, as before.
@@ -1431,6 +1457,37 @@ mod tests {
         check_version_table(&manifest, None, &raw, single).unwrap();
         let (manifest, raw) = raw_for(row, "^0.2.22", false);
         check_version_table(&manifest, None, &raw, single).unwrap();
+    }
+
+    /// Red when a row of API 0.2.26 is missing or has an older `since_api`: a package that writes
+    /// flight, a status effect, a conversion or a field would load under `^0.2.24`, and an engine
+    /// of that API would refuse it with an unknown-field error and no hint.
+    #[test]
+    fn the_combat_fields_require_api_0_2_26() {
+        use super::support::raw_for;
+        for name in [
+            "movement.layer",
+            "weapon.targets.layers",
+            "weapon.on_hit",
+            "weapon.convert",
+            "field",
+        ] {
+            let row = VERSION_TABLE
+                .iter()
+                .find(|row| row.name == name)
+                .unwrap_or_else(|| panic!("a row for {name}"));
+            let single = std::slice::from_ref(row);
+            let (manifest, raw) = raw_for(row, "^0.2.24", true);
+            let error = check_version_table(&manifest, None, &raw, single).unwrap_err();
+            assert!(
+                error.to_string().contains("needs engine api 0.2.26"),
+                "{name}: {error}"
+            );
+            let (manifest, raw) = raw_for(row, "^0.2.26", true);
+            check_version_table(&manifest, None, &raw, single).unwrap();
+            let (manifest, raw) = raw_for(row, "^0.2.24", false);
+            check_version_table(&manifest, None, &raw, single).unwrap();
+        }
     }
 
     #[test]

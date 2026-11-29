@@ -1610,6 +1610,7 @@ mod alert_kind_tests {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         };
         worker.id = turts_mod_api::ContentId::parse("test:worker").unwrap();
         content.catalog.units.insert(worker.id.clone(), worker);

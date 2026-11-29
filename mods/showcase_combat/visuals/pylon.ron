@@ -1,0 +1,1 @@
+(target: Unit("showcase_combat:pylon"), shape: Capsule(radius: 0.5, height: 3.0))

@@ -64,7 +64,7 @@ impl Fixture {
         let mut map = archive.maps().unwrap().remove(0).1;
         let base = catalog.units[&cid("worker")].clone();
         let mut repairer = bare(&base, "repairer");
-        repairer.movement = Some(MovementDef { speed: 6.0 });
+        repairer.movement = Some(MovementDef::ground(6.0));
         repairer.repairer = Some(RepairerDef {
             rate_per_second: 6,
             reach: 0.25,
@@ -73,9 +73,7 @@ impl Fixture {
                 amount: 3,
                 per_health: 4,
             }],
-            targets: TargetFilter {
-                slots: SlotRelation::Same,
-            },
+            targets: TargetFilter::new(SlotRelation::Same),
             classes: vec![],
             auto_range: None,
         });
@@ -90,12 +88,12 @@ impl Fixture {
             cooldown_ms: 5000,
             damage: 90,
             ammo: None,
-            targets: TargetFilter {
-                slots: SlotRelation::Other,
-            },
+            targets: TargetFilter::new(SlotRelation::Other),
             damage_type: None,
             bonus: vec![],
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
         catalog.units = [repairer, target, enemy]
             .into_iter()
