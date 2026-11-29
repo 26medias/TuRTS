@@ -1566,7 +1566,7 @@ fn key1_c_reserved_browser_keys() {
 }
 
 /// H23: `leave_match` is an engine action, so the input map does not declare it. At `^0.2.3` the
-/// version table refuses the use; at `^0.2.4` the `UNBUILT` line of `UI-RESULT` does. Neither is
+/// version table refuses the use; at `^0.2.4` it is built and the package packs. The refusal is not
 /// the text of an unknown input action.
 #[test]
 fn h23_leave_match_is_an_engine_action() {
@@ -1582,13 +1582,9 @@ fn h23_leave_match_is_an_engine_action() {
             .to_string(),
         "cedar/manifest.ron: engine_api: `engine action leave_match` needs engine api 0.2.4; `^0.2.3` admits 0.2.3 (written in interface/hud.ron: root[hud_order_cancel_button].widget.action)"
     );
-    assert_eq!(
-        cedar("^0.2.4", &button, &[])
-            .content()
-            .unwrap_err()
-            .to_string(),
-        "cedar/interface/hud.ron: root[hud_order_cancel_button].widget.action: `engine action leave_match` is not built in this engine build; leave it out until an engine build supports it"
-    );
+    cedar("^0.2.4", &button, &[])
+        .content()
+        .expect("leave_match is built: at ^0.2.4 a button may use it");
 }
 
 /// H25: the sound switch of a mod. Its three names (the engine action `toggle_sound`, the value

@@ -827,7 +827,7 @@ order_case!(
 order_case!(
     o9_surrender,
     "behaviour Surrender",
-    "L-MATCH-SIM2",
+    "",
     "Surrender",
     "None",
     "[]",

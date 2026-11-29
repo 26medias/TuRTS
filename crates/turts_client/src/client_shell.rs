@@ -86,6 +86,7 @@ impl Plugin for ClientShellPlugin {
             app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
         }
         app.add_plugins(crate::client_screens::ClientScreensPlugin);
+        app.add_plugins(crate::surrender::SurrenderPlugin);
         // A press and a release in one frame on a button that the pointer reached in that frame
         // (`press_release.rs`). It needs the picking messages and maps: not in a headless test app.
         app.add_systems(

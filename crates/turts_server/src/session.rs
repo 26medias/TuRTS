@@ -2222,6 +2222,7 @@ mod admission_tests {
             ("remove", Behaviour::Remove, TargetKind::None),
             ("enabled", Behaviour::SetEnabled(false), TargetKind::None),
             ("enabled-on", Behaviour::SetEnabled(true), TargetKind::None),
+            ("surrender", Behaviour::Surrender, TargetKind::None),
         ] {
             let id = ContentId::parse(&format!("test:{name}")).unwrap();
             catalog.orders.insert(
@@ -3949,6 +3950,277 @@ mod admission_tests {
                 allowed_units: vec![],
                 queue_depth: turts_mod_api::DEFAULT_QUEUE_DEPTH,
             })))
+        );
+    }
+
+    /// A match of two humans for the leave tests: slot 0 and slot 1 each own a key unit, the victory
+    /// rule is "the last team with a key unit", and the disconnect watch has a grace time of 2
+    /// seconds (40 ticks). One fixed tick runs for each `app.update()`.
+    fn two_human_match() -> (App, Entity, Entity) {
+        let (mut app, first) = app();
+        let unit_type = *app
+            .world_mut()
+            .query::<(&SimUnitId, &UnitType)>()
+            .iter(app.world())
+            .find(|(id, _)| id.0 == 1)
+            .map(|(_, unit_type)| unit_type)
+            .unwrap();
+        // A unit counts for the victory rule only when it has a position.
+        let at = turts_sim::Position(bevy::math::Vec2::new(5.0, 5.0));
+        let first_unit = app
+            .world_mut()
+            .query::<(Entity, &SimUnitId)>()
+            .iter(app.world())
+            .find(|(_, id)| id.0 == 1)
+            .map(|(entity, _)| entity)
+            .unwrap();
+        app.world_mut().entity_mut(first_unit).insert(at);
+        app.world_mut()
+            .spawn((SimUnitId(2), Owner(turts_sim::SlotId(1)), unit_type, at));
+        let second = app
+            .world_mut()
+            .spawn(Session {
+                slot: turts_sim::SlotId(1),
+                player_id: 2,
+                last_seq: None,
+            })
+            .id();
+        {
+            let mut slots = app.world_mut().resource_mut::<Slots>();
+            slots.claim(1).unwrap();
+            slots.claim(2).unwrap();
+        }
+        app.world_mut()
+            .insert_resource(turts_sim::outcome::MatchRules {
+                key_groups: vec![vec![ContentId::parse("test:producer").unwrap()]],
+                participants: vec![0, 1],
+            });
+        app.world_mut()
+            .insert_resource(turts_sim::outcome::MatchOutcomes::default());
+        crate::disconnect::install(&mut app, 2, 20);
+        turts_sim::initialize_completed_world(app.world_mut());
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )));
+        (app, first, second)
+    }
+
+    fn surrender_from(connection: Entity, slot: u8, seq: u32) -> StagedPlayerCommand {
+        StagedPlayerCommand {
+            connection,
+            slot: turts_sim::SlotId(slot),
+            envelope: PlayerCommand {
+                seq,
+                order: OrderEnvelope {
+                    order: "test:surrender".into(),
+                    units: Vec::new(),
+                    target: OrderTarget::None,
+                    queue: QueueMode::Replace,
+                    group: 0,
+                },
+            },
+        }
+    }
+
+    fn outcomes(app: &App) -> turts_sim::outcome::MatchOutcomes {
+        app.world()
+            .resource::<turts_sim::outcome::MatchOutcomes>()
+            .clone()
+    }
+
+    /// Red when `Surrender` is refused as an empty command (the order has no unit), when the sim
+    /// does not give the slot a result, or when the victory rule does not count the forfeit.
+    #[test]
+    fn a_surrender_defeats_its_slot_and_the_other_human_wins() {
+        use turts_sim::outcome::{Outcome, OutcomeReason};
+        let (mut app, first, _second) = two_human_match();
+        app.update();
+        assert!(
+            outcomes(&app).slots.iter().all(Option::is_none),
+            "a running match"
+        );
+        app.world_mut()
+            .resource_mut::<StagedPlayerCommands>()
+            .0
+            .push_back(surrender_from(first, 0, 1));
+        app.update();
+        let state = outcomes(&app);
+        let own = state.slots[0].expect("the surrendering slot has a result");
+        assert_eq!(
+            (own.outcome, own.reason),
+            (Outcome::Defeat, OutcomeReason::Surrendered)
+        );
+        let other = state.slots[1].expect("the other slot has a result");
+        assert_eq!(
+            (other.outcome, other.reason),
+            (Outcome::Victory, OutcomeReason::OpponentsDefeated)
+        );
+        assert_eq!(
+            state.end_tick,
+            Some(own.tick),
+            "the match ends on the surrender tick"
+        );
+        assert!(
+            app.world()
+                .resource::<CommandAdmissionDiagnostics>()
+                .0
+                .is_empty(),
+            "the order was admitted"
+        );
+        // The slot stays with its owner (D25): a surrender gives it a result and nothing else.
+        assert_eq!(
+            app.world()
+                .resource::<Slots>()
+                .owner_of(turts_sim::SlotId(0)),
+            Some(1)
+        );
+    }
+
+    /// Red when the server accepts a unit list or a target on a `Surrender` order.
+    #[test]
+    fn a_surrender_with_a_unit_or_a_target_is_refused_and_ends_nothing() {
+        let (mut app, first, _second) = two_human_match();
+        app.update();
+        let mut with_unit = surrender_from(first, 0, 1);
+        with_unit.envelope.order.units = vec![UnitId(1)];
+        let mut with_target = surrender_from(first, 0, 2);
+        with_target.envelope.order.target = OrderTarget::Point(Pos { x: 1.0, y: 1.0 });
+        app.world_mut()
+            .resource_mut::<StagedPlayerCommands>()
+            .0
+            .extend([with_unit, with_target]);
+        app.update();
+        let reasons: Vec<_> = app
+            .world()
+            .resource::<CommandAdmissionDiagnostics>()
+            .0
+            .iter()
+            .map(|record| record.reason)
+            .collect();
+        assert_eq!(
+            reasons,
+            vec![
+                CommandRejectReason::NotApplicable,
+                CommandRejectReason::TargetInvalid
+            ]
+        );
+        let state = outcomes(&app);
+        assert!(state.slots.iter().all(Option::is_none) && state.end_tick.is_none());
+    }
+
+    /// Red when a second surrender or an order after the result changes the result: the match is
+    /// stopped at the end tick, and no later envelope is admitted (`MatchStopped`).
+    #[test]
+    fn after_a_surrender_no_later_order_changes_the_result() {
+        let (mut app, first, second) = two_human_match();
+        app.update();
+        app.world_mut()
+            .resource_mut::<StagedPlayerCommands>()
+            .0
+            .push_back(surrender_from(first, 0, 1));
+        app.update();
+        let decided = outcomes(&app);
+        assert!(decided.end_tick.is_some());
+        // The winner surrenders after the end, and the loser surrenders twice.
+        app.world_mut()
+            .resource_mut::<StagedPlayerCommands>()
+            .0
+            .extend([surrender_from(second, 1, 1), surrender_from(first, 0, 2)]);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(outcomes(&app), decided);
+        assert_eq!(
+            decided.slots[1].unwrap().outcome,
+            turts_sim::outcome::Outcome::Victory
+        );
+    }
+
+    /// Red when the watch never forfeits (no host rule), when it counts the grace time wrong, or
+    /// when the other human does not get Victory through the victory rule.
+    #[test]
+    fn a_human_away_longer_than_the_grace_time_is_defeated_and_the_other_human_wins() {
+        use turts_sim::outcome::{Outcome, OutcomeReason};
+        let (mut app, first, _second) = two_human_match();
+        app.update();
+        app.world_mut().entity_mut(first).remove::<Session>();
+        for _ in 0..39 {
+            app.update();
+        }
+        assert!(
+            outcomes(&app).slots.iter().all(Option::is_none),
+            "inside the grace time nothing is decided"
+        );
+        for _ in 0..4 {
+            app.update();
+        }
+        let state = outcomes(&app);
+        let away = state.slots[0].expect("the absent human is defeated");
+        assert_eq!(
+            (away.outcome, away.reason),
+            (Outcome::Defeat, OutcomeReason::Disconnected)
+        );
+        assert_eq!(state.slots[1].unwrap().outcome, Outcome::Victory);
+        assert!(state.end_tick.is_some());
+        assert_eq!(
+            app.world()
+                .resource::<Slots>()
+                .owner_of(turts_sim::SlotId(0)),
+            Some(1),
+            "the slot still belongs to its owner (D25)"
+        );
+    }
+
+    /// Red when a reload (a new session for the same slot) does not clear the wait: the first
+    /// absence would then still count, and the slot would be forfeited 30 ticks after the reload.
+    #[test]
+    fn a_reload_inside_the_grace_time_keeps_the_slot_in_the_match() {
+        let (mut app, first, _second) = two_human_match();
+        app.update();
+        app.world_mut().entity_mut(first).remove::<Session>();
+        for _ in 0..30 {
+            app.update();
+        }
+        app.world_mut().entity_mut(first).insert(Session {
+            slot: turts_sim::SlotId(0),
+            player_id: 1,
+            last_seq: None,
+        });
+        for _ in 0..60 {
+            app.update();
+        }
+        let state = outcomes(&app);
+        assert!(
+            state.slots.iter().all(Option::is_none) && state.end_tick.is_none(),
+            "{state:?}"
+        );
+        // A second absence starts a new wait of the full grace time.
+        app.world_mut().entity_mut(first).remove::<Session>();
+        for _ in 0..39 {
+            app.update();
+        }
+        assert!(outcomes(&app).end_tick.is_none());
+    }
+
+    /// Red when the watch forfeits a human who plays against a bot: that match has no result for
+    /// a human who never comes back (the host stops it when it is idle).
+    #[test]
+    fn a_human_against_a_bot_is_never_forfeited_for_being_away() {
+        let (mut app, first, _second) = two_human_match();
+        // Slot 1 belongs to a server-controlled participant.
+        app.world_mut().init_resource::<ReservedParticipantIds>();
+        app.world_mut()
+            .resource_mut::<ReservedParticipantIds>()
+            .0
+            .insert(2);
+        app.world_mut().entity_mut(first).remove::<Session>();
+        for _ in 0..200 {
+            app.update();
+        }
+        let state = outcomes(&app);
+        assert!(
+            state.slots.iter().all(Option::is_none) && state.end_tick.is_none(),
+            "{state:?}"
         );
     }
 }

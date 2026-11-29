@@ -2143,6 +2143,34 @@ mod stub_contract {
         }
     }
 
+    /// Red when the package button `leave_match` queues an input for the core, or does not ask the
+    /// "Surrender?" question while the match runs.
+    #[test]
+    fn leave_match_asks_the_surrender_question_and_queues_nothing_for_the_core() {
+        let mut app = App::new();
+        app.init_resource::<CoreInputQueue>();
+        app.insert_resource(crate::surrender::tests::state(true));
+        app.init_resource::<crate::surrender::SurrenderPrompt>();
+        app.add_observer(activate_widget);
+        let button = app
+            .world_mut()
+            .spawn((
+                Button,
+                primitives::WidgetButtonAction(primitives::WidgetAction::Input {
+                    name: "leave_match".into(),
+                }),
+                primitives::WidgetEnabled(true),
+            ))
+            .id();
+        app.world_mut().trigger(Activate { entity: button });
+        assert!(
+            app.world()
+                .resource::<crate::surrender::SurrenderPrompt>()
+                .open
+        );
+        assert!(app.world().resource::<CoreInputQueue>().0.is_empty());
+    }
+
     /// Control: the guard of `leave_match` leaves every other engine action to the core.
     #[test]
     fn other_input_actions_still_reach_the_core() {

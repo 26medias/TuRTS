@@ -10,6 +10,7 @@ mod bots;
 mod command_script;
 mod computer;
 mod config;
+mod disconnect;
 mod economylog;
 mod export;
 mod http;
@@ -187,6 +188,7 @@ fn run() -> Result<(), String> {
     ));
 
     session::install(&mut app, advertised);
+    disconnect::install(&mut app, cfg.disconnect_grace_secs, cfg.tick_hz);
     bots::install_with_limits(&mut app, &bot_configuration, cfg.bot_limits)?;
     command_script::install(&mut app, cli.command_script.as_deref())?;
     orderlog::install(&mut app, cli.order_log.as_deref())?;

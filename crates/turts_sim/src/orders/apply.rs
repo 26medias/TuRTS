@@ -66,6 +66,20 @@ pub(crate) fn apply_order(
 ) {
     use crate::command::RejectReason as R;
 
+    // A surrender lists no unit and has no target: the slot gives up, and the victory rule of the
+    // tick decides the match. It is refused when the package has no victory rule.
+    if command.behaviour == Behaviour::Surrender {
+        let given_up = command.units.is_empty()
+            && crate::outcome::forfeit(world, slot.0, crate::outcome::OutcomeReason::Surrendered);
+        return (
+            if given_up {
+                Ok(crate::command::Applied { job_id: None })
+            } else {
+                Err(R::NotApplicable)
+            },
+            UnitOutcomes::default(),
+        );
+    }
     if command.units.is_empty() {
         return (Err(R::EmptyCommand), UnitOutcomes::default());
     }

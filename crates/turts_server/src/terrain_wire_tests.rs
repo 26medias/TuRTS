@@ -729,6 +729,7 @@ fn actual_http_downloads_never_include_private_terrain_seed_or_realized_columns(
             ws_listen: "127.0.0.1:0".into(),
             public_url: base.clone(),
             tick_hz: 20,
+            disconnect_grace_secs: 45,
             static_dir: Some(temporary.0.join("public").to_string_lossy().into_owned()),
             start_policy: None,
             bots: vec![],

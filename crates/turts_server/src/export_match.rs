@@ -29,6 +29,8 @@ pub(super) fn state(outcomes: &turts_sim::outcome::MatchOutcomes) -> wire::Match
                     reason: match result.reason {
                         OutcomeReason::KeyUnitsLost => wire::OutcomeReason::KeyUnitsLost,
                         OutcomeReason::OpponentsDefeated => wire::OutcomeReason::OpponentsDefeated,
+                        OutcomeReason::Surrendered => wire::OutcomeReason::Surrendered,
+                        OutcomeReason::Disconnected => wire::OutcomeReason::Disconnected,
                     },
                     tick: result.tick,
                 })

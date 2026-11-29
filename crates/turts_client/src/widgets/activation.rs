@@ -71,6 +71,7 @@ pub(super) fn activate_widget(
     state: Res<ReplicaState>,
     acquired: Option<Res<AcquiredPackages>>,
     mut volumes: Option<ResMut<crate::volume_settings::VolumeSettings>>,
+    mut surrender: Option<ResMut<crate::surrender::SurrenderPrompt>>,
 ) {
     let Ok((action, enabled, interaction_disabled)) = actions.get(trigger.entity) else {
         return;
@@ -79,10 +80,10 @@ pub(super) fn activate_widget(
         return;
     }
     match &action.0 {
-        // The engine action `leave_match` (API 0.2.4, row H23) is `UI-RESULT`'s; every other input
+        // The engine action `leave_match` (API 0.2.4, row H23) asks "Surrender?"; every other input
         // goes to the core as before.
         primitives::WidgetAction::Input { name } if name == "leave_match" => {
-            leave::activate(&mut queue, &state, acquired.as_deref())
+            leave::activate(surrender.as_deref_mut(), &state)
         }
         // The engine action `toggle_sound` (API 0.2.4, row H25) flips the sound switch. It is a
         // client preference, so it never goes to the interaction core.

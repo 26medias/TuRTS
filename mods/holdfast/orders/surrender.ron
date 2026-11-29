@@ -1,0 +1,1 @@
+(id: "order_surrender", name: "Surrender", behaviour: Surrender, target: None, fire: None, engage: None, icon: "icon_order_stop", hotkey: "key_surrender", cursor: None, card: None, units: [], description: "Give up the match. The enemy wins.")

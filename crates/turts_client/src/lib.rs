@@ -40,6 +40,7 @@ pub mod replica;
 pub mod replica_store;
 mod scenario;
 mod staging_budget;
+pub mod surrender;
 pub mod terrain;
 pub mod ui_shared;
 pub mod utilities;
