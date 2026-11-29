@@ -10,7 +10,8 @@ use turts_mod_runtime::{archive::PackageArchive, pack::pack_files};
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
-fn files() -> BTreeMap<String, Vec<u8>> {
+/// The package as shipped.
+fn all_files() -> BTreeMap<String, Vec<u8>> {
     fn visit(base: &Path, here: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         for entry in std::fs::read_dir(here).unwrap() {
             let p = entry.unwrap().path();
@@ -33,6 +34,14 @@ fn edit(files: &mut BTreeMap<String, Vec<u8>>, path: &str, from: &str, to: &str)
     let s = String::from_utf8(files[path].clone()).unwrap();
     assert!(s.contains(from), "missing fixture needle {from}");
     files.insert(path.into(), s.replacen(from, to, 1).into_bytes());
+}
+/// The package without the second profile `cautious`, so that a test that lowers `engine_api` meets the
+/// feature that it names and not the first feature of the other profile.
+fn files() -> BTreeMap<String, Vec<u8>> {
+    let mut f = all_files();
+    f.remove("bots/cautious.ron");
+    edit(&mut f, "manifest.ron", "\"bots/cautious.ron\", ", "");
+    f
 }
 /// The error text of the content check, or `None` when the package loads.
 fn refusal(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
@@ -82,6 +91,7 @@ fn refused(text: String) -> String {
 
 #[test]
 fn the_showcase_package_loads() {
+    assert_eq!(refusal(&all_files()), None);
     assert_eq!(refusal(&files()), None);
     // The mini profile itself is valid, so a refusal below names its own cause.
     assert_eq!(
@@ -299,4 +309,48 @@ fn counter_rules_need_api_0_2_29_and_name_a_real_target_and_roles() {
             "{from}: {error}"
         );
     }
+}
+
+/// Red when the rows of the patience and the retreat are missing, or when a retreat rule may hold a
+/// number that makes no sense (a zero regroup time would turn the squad back and forth every decision).
+#[test]
+fn patience_and_retreat_need_api_0_2_29_and_check_their_numbers() {
+    let mut f = files();
+    edit(
+        &mut f,
+        "bots/opponent.ron",
+        "search_starts: true)",
+        "search_starts: true, patience_secs: 120, retreat: Some((enemy_radius: 20.0, strength_percent: 50, regroup_secs: 30)))",
+    );
+    assert_eq!(refusal(&f), None);
+    let mut old = f.clone();
+    edit(&mut old, "manifest.ron", "^0.2.29", "^0.2.24");
+    let error = refusal(&old).expect("refused below 0.2.29");
+    assert!(
+        error.contains("knowledge.squads.patience_secs")
+            && error.contains("needs engine api 0.2.29"),
+        "{error}"
+    );
+    for (from, to) in [
+        ("regroup_secs: 30", "regroup_secs: 0"),
+        ("strength_percent: 50", "strength_percent: 0"),
+        ("enemy_radius: 20.0", "enemy_radius: -3.0"),
+    ] {
+        let mut bad = f.clone();
+        edit(&mut bad, "bots/opponent.ron", from, to);
+        let error = refusal(&bad).unwrap_or_else(|| panic!("{to} must be refused"));
+        assert!(error.contains("squads[0].retreat"), "{to}: {error}");
+    }
+    let mut bad = f.clone();
+    edit(
+        &mut bad,
+        "bots/opponent.ron",
+        "patience_secs: 120",
+        "patience_secs: 120, patience_min_units: 0",
+    );
+    assert!(
+        refusal(&bad)
+            .expect("refused")
+            .contains("patience_min_units")
+    );
 }

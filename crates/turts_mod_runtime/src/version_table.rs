@@ -276,6 +276,25 @@ const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
 /// detection kind that its design row names, and nowhere else. The order is the order of the
 /// first refusal when one package has several problems.
 pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
+    // API 0.2.29: the stall breaker and the retreat of a squad rule (plain fields: RAW rows).
+    raw(
+        "knowledge.squads.patience_secs",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "squads", "patience_secs"],
+    ),
+    raw(
+        "knowledge.squads.patience_min_units",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "squads", "patience_min_units"],
+    ),
+    raw(
+        "knowledge.squads.retreat",
+        "0.2.29",
+        RawGroup::Bots,
+        &["knowledge", "squads", "retreat"],
+    ),
     // API 0.2.29: counter rules of a bot profile (a plain field: a RAW row).
     raw(
         "knowledge.counters",

@@ -32,6 +32,7 @@ fn controller() -> StockController {
         scans: vec![],
         basis: None,
         placement_steps: Default::default(),
+        squad_states: Default::default(),
     }
 }
 fn profile() -> BotDef {
@@ -94,6 +95,28 @@ fn run_full(
     supply: &[SupplyObservation],
     researched: &[ContentId],
 ) -> Vec<Proposal> {
+    run_at(
+        policy,
+        profile,
+        queries,
+        basis,
+        role_counts,
+        supply,
+        researched,
+        20,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn run_at(
+    policy: &mut dyn BotController,
+    profile: &BotDef,
+    queries: &mut dyn BotQueries,
+    basis: BasisId,
+    role_counts: &[RoleCount],
+    supply: &[SupplyObservation],
+    researched: &[ContentId],
+    active_ticks: u64,
+) -> Vec<Proposal> {
     let actor = BotActor {
         slot: 0,
         profile: id("fixture:opponent"),
@@ -113,7 +136,7 @@ fn run_full(
         accounting_basis: basis,
         completed_tick: 1,
         scheduler_tick: 1,
-        active_ticks: 20,
+        active_ticks,
         actor: &actor,
         tick_hz: 20,
         phase: MatchPhase::Running,
@@ -474,6 +497,9 @@ fn squad_profile() -> BotDef {
         target_roles: vec![],
         priority: 50,
         search_starts: false,
+        patience_secs: 0,
+        patience_min_units: 1,
+        retreat: None,
     }];
     p.controllers = vec![BotControllerDef {
         key: "policy".into(),
@@ -1955,4 +1981,230 @@ fn remembered_units_count_once_with_the_visible_ones() {
         .is_empty(),
         "three riders (not four) give 4 lancers"
     );
+}
+
+// ---- API 0.2.29: the stall breaker and the retreat ----
+
+fn discipline_profile(patience_secs: u32, retreat: Option<turts_mod_api::BotRetreat>) -> BotDef {
+    let mut p = profile();
+    for (key, unit) in [("army", "fixture:fighter"), ("home", "fixture:hq")] {
+        p.knowledge.roles.push(BotRole {
+            key: key.into(),
+            units: vec![unit.into()],
+            requires: vec![],
+        });
+    }
+    p.knowledge.orders.push(BotOrderBinding {
+        key: "attack".into(),
+        order: "fixture:attack".into(),
+        actor_role: "army".into(),
+    });
+    p.knowledge.orders.push(BotOrderBinding {
+        key: "move".into(),
+        order: "fixture:move".into(),
+        actor_role: "army".into(),
+    });
+    p.knowledge.recovery = vec![];
+    p.knowledge.squads = vec![turts_mod_api::BotSquadRule {
+        key: "main".into(),
+        role: "army".into(),
+        min_units: 4,
+        anchor_role: "home".into(),
+        attack_order: "attack".into(),
+        move_order: "move".into(),
+        defend_radius: 18.0,
+        assemble_radius: 8.0,
+        target_roles: vec![],
+        priority: 50,
+        search_starts: false,
+        patience_secs,
+        patience_min_units: 2,
+        retreat,
+    }];
+    p
+}
+fn fighter(unit_id: u32, x: f32, y: f32, health: u64) -> UnitObservation {
+    let mut row = at("fixture:fighter", unit_id, x, y);
+    row.capabilities = vec![turts_mod_api::Capability::Weapon];
+    row.health = Some((health, 100));
+    row
+}
+fn armed_enemy(unit_id: u32, x: f32, y: f32, health: u64) -> UnitObservation {
+    let mut row = enemy("fixture:grunt", unit_id, x, y);
+    row.capabilities = vec![turts_mod_api::Capability::Weapon];
+    row.health = Some((health, 100));
+    row
+}
+fn discipline_table(own: Vec<UnitObservation>, foes: Vec<UnitObservation>) -> Table {
+    let mut table = Table::new();
+    table.units = vec![at("fixture:hq", 1, 5., 5.)];
+    table.units.extend(own);
+    table.units.extend(foes);
+    table
+}
+fn discipline_controller() -> StockController {
+    let mut c = controller();
+    c.policy = Policy::Squads;
+    c
+}
+fn discipline_step(
+    c: &mut StockController,
+    p: &BotDef,
+    table: &mut Table,
+    active_ticks: u64,
+) -> Vec<Proposal> {
+    run_at(c, p, table, 1, &[], &[], &[], active_ticks)
+}
+
+/// Two fighters wait below the 4 that the rule wants. Without a patience they wait for ever; with
+/// 60 seconds (1,200 ticks at 20 each second) they attack after the time, and not before.
+/// Red when the patience is ignored (they never go) or counted from the wrong start (they go at once).
+#[test]
+fn a_patient_squad_attacks_with_what_it_has_after_its_time() {
+    let table = || {
+        discipline_table(
+            vec![fighter(10, 20., 20., 100), fighter(11, 21., 20., 100)],
+            vec![armed_enemy(50, 60., 60., 100)],
+        )
+    };
+    // The control: no patience, the squad waits below its size at any time.
+    let mut c = discipline_controller();
+    for ticks in [100, 1_300, 100_000] {
+        assert!(
+            discipline_step(&mut c, &discipline_profile(0, None), &mut table(), ticks).is_empty()
+        );
+    }
+    // With patience: quiet before the time, an attack after it.
+    let profile = discipline_profile(60, None);
+    let mut c = discipline_controller();
+    assert!(discipline_step(&mut c, &profile, &mut table(), 100).is_empty());
+    assert!(discipline_step(&mut c, &profile, &mut table(), 1_100).is_empty());
+    let proposals = discipline_step(&mut c, &profile, &mut table(), 1_300);
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    assert_eq!(proposals[0].order.content, id("fixture:attack"));
+    assert_eq!(proposals[0].actors.len(), 2);
+    // One fighter is fewer than patience_min_units (2): it does not go alone.
+    let mut one = discipline_table(
+        vec![fighter(10, 20., 20., 100)],
+        vec![armed_enemy(50, 60., 60., 100)],
+    );
+    let mut c = discipline_controller();
+    assert!(discipline_step(&mut c, &profile, &mut one, 5_000).is_empty());
+}
+
+/// Three weak fighters (30 health in all) meet three healthy enemies (300): they turn back to the
+/// anchor with the move order, and stay out until the regroup time has passed. A strong squad
+/// (500 against 300) fights on. Red when the retreat is ignored or the strength reads the wrong side.
+#[test]
+fn a_squad_that_loses_the_fight_turns_back_and_does_not_return_at_once() {
+    let retreat = turts_mod_api::BotRetreat {
+        enemy_radius: 20.0,
+        strength_percent: 60,
+        regroup_secs: 30,
+    };
+    let profile = discipline_profile(0, Some(retreat));
+    let weak = || {
+        discipline_table(
+            vec![
+                fighter(10, 40., 40., 10),
+                fighter(11, 41., 40., 10),
+                fighter(12, 42., 40., 10),
+                fighter(13, 43., 40., 10),
+            ],
+            vec![
+                armed_enemy(50, 50., 40., 100),
+                armed_enemy(51, 51., 40., 100),
+                armed_enemy(52, 52., 40., 100),
+            ],
+        )
+    };
+    let mut c = discipline_controller();
+    let proposals = discipline_step(&mut c, &profile, &mut weak(), 100);
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    assert_eq!(proposals[0].order.content, id("fixture:move"));
+    assert_eq!(
+        proposals[0].order.target,
+        BotTarget::Point(WorldPos { x: 5., y: 5. })
+    );
+    // 10 seconds later (200 ticks): still in the regroup time (30 seconds), no attack order.
+    let later = discipline_step(&mut c, &profile, &mut weak(), 300);
+    assert!(
+        later.iter().all(|p| p.order.content == id("fixture:move")),
+        "{later:?}"
+    );
+    // After the regroup time the squad (still 4 units, ready) attacks again if it sees a target.
+    let mut healthy = discipline_table(
+        vec![
+            fighter(10, 6., 6., 100),
+            fighter(11, 7., 6., 100),
+            fighter(12, 8., 6., 100),
+            fighter(13, 9., 6., 100),
+        ],
+        vec![armed_enemy(50, 60., 60., 100)],
+    );
+    let after = discipline_step(&mut c, &profile, &mut healthy, 100 + 30 * 20 + 20);
+    assert!(
+        after
+            .iter()
+            .any(|p| p.order.content == id("fixture:attack")),
+        "{after:?}"
+    );
+    // A strong squad fights on: 4 x 100 against 3 x 100.
+    let mut strong = discipline_table(
+        vec![
+            fighter(10, 40., 40., 100),
+            fighter(11, 41., 40., 100),
+            fighter(12, 42., 40., 100),
+            fighter(13, 43., 40., 100),
+        ],
+        vec![
+            armed_enemy(50, 50., 40., 100),
+            armed_enemy(51, 51., 40., 100),
+            armed_enemy(52, 52., 40., 100),
+        ],
+    );
+    let mut c = discipline_controller();
+    let proposals = discipline_step(&mut c, &profile, &mut strong, 100);
+    assert_eq!(proposals[0].order.content, id("fixture:attack"));
+}
+
+/// The attack that the patience started is the last resort: it does not turn back. Red when the
+/// retreat also stops a patient attack (the stall breaker would then be undone).
+#[test]
+fn a_patient_attack_does_not_retreat() {
+    let retreat = turts_mod_api::BotRetreat {
+        enemy_radius: 20.0,
+        strength_percent: 60,
+        regroup_secs: 30,
+    };
+    let profile = discipline_profile(60, Some(retreat));
+    let table = || {
+        discipline_table(
+            vec![fighter(10, 40., 40., 10), fighter(11, 41., 40., 10)],
+            vec![
+                armed_enemy(50, 50., 40., 100),
+                armed_enemy(51, 51., 40., 100),
+            ],
+        )
+    };
+    let mut c = discipline_controller();
+    let proposals = discipline_step(&mut c, &profile, &mut table(), 1_300);
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    assert_eq!(proposals[0].order.content, id("fixture:attack"));
+    // The same weak squad, launched by size (4 units against 2 stronger ones), does retreat.
+    let mut four = discipline_table(
+        vec![
+            fighter(10, 40., 40., 10),
+            fighter(11, 41., 40., 10),
+            fighter(12, 42., 40., 10),
+            fighter(13, 43., 40., 10),
+        ],
+        vec![
+            armed_enemy(50, 50., 40., 100),
+            armed_enemy(51, 51., 40., 100),
+        ],
+    );
+    let mut c = discipline_controller();
+    let proposals = discipline_step(&mut c, &profile, &mut four, 100);
+    assert_eq!(proposals[0].order.content, id("fixture:move"));
 }

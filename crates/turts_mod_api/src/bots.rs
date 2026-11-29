@@ -374,4 +374,38 @@ pub struct BotSquadRule {
     /// locations are public map knowledge (`VisibilityDef::start_locations`). Default: off.
     #[serde(default)]
     pub search_starts: bool,
+    /// API 0.2.29. The stall breaker. When above 0, the squad attacks with the units that it has
+    /// after this many seconds of waiting (counted from the start of the match, and from the end
+    /// of each attack or retreat), if it has at least `patience_min_units` units. Without it an
+    /// army below `min_units` waits for ever: two computer players with no stock left both wait,
+    /// and the match has no result. Shipped computer players do the same (StarCraft and Age of
+    /// Empires 2 attack on a timer). Default: 0 (the squad waits for `min_units`).
+    #[serde(default)]
+    pub patience_secs: u32,
+    /// API 0.2.29. The fewest units that a patient attack needs. Default: 1.
+    #[serde(default = "one_unit")]
+    pub patience_min_units: u32,
+    /// API 0.2.29. The retreat rule. Default: none (the squad fights on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retreat: Option<BotRetreat>,
+}
+
+fn one_unit() -> u32 {
+    1
+}
+
+/// API 0.2.29. A squad that loses a fight turns back to its anchor. The strength of a side is the
+/// health of its armed units (own: the units of the squad; enemy: the armed enemy units in sight)
+/// within `enemy_radius` of the centre of the squad. The squad retreats when its strength times 100
+/// is below the enemy strength times `strength_percent` (60: it retreats when it has less than
+/// 60 percent of the enemy health). It walks to the anchor with the move order, and does not
+/// attack again before `regroup_secs` have passed since it turned back. Only what the slot sees
+/// counts: an enemy that the squad cannot see does not make it retreat. An attack that the
+/// patience started (`patience_secs`, the army below `min_units`) is the last resort and never retreats.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotRetreat {
+    pub enemy_radius: f32,
+    pub strength_percent: u32,
+    pub regroup_secs: u32,
 }

@@ -7,9 +7,17 @@ use super::*;
 use turts_mod_runtime::{archive::PackageArchive, pack::pack_dir};
 
 pub(super) fn showcase_app(seed: u64, edit: impl FnOnce(&mut turts_mod_api::BotDef)) -> App {
+    showcase_profile_app("opponent", seed, edit)
+}
+
+pub(super) fn showcase_profile_app(
+    profile: &str,
+    seed: u64,
+    edit: impl FnOnce(&mut turts_mod_api::BotDef),
+) -> App {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/showcase_bots");
     let archive = PackageArchive::parse(&pack_dir(&root).unwrap()).unwrap();
-    live_archive_seeded(&archive, "showcase_bots:opponent", seed, edit)
+    live_archive_seeded(&archive, &format!("showcase_bots:{profile}"), seed, edit)
 }
 
 /// One tick of the match with the fog audit. Returns the commands that the bot gave in this tick.
@@ -285,4 +293,87 @@ fn the_computer_trains_the_counter_to_the_enemy_units_it_has_seen() {
         with >= without + 2,
         "six riders in sight raise the target to 6: {with} against {without}"
     );
+}
+
+/// The tick of the match end (a result), or `None`, and the number of attack orders that the bot gave.
+fn play(app: &mut App, ticks: u32) -> (Option<u32>, usize, Vec<(u32, String)>) {
+    let mut attacks = 0;
+    let mut log = Vec::new();
+    for _ in 0..ticks {
+        let tick = turts_sim::completed_world(app.world()).tick;
+        for command in step(app) {
+            let name = command.order.content.local.clone();
+            if name == "order_attack" {
+                attacks += 1;
+            }
+            if name == "order_attack" || name == "order_move" {
+                if let BotTarget::Point(point) = command.order.target {
+                    log.push((tick, format!("{name} point {} {}", point.x, point.y)));
+                } else {
+                    log.push((tick, name));
+                }
+            }
+        }
+        if let Some(end) = turts_sim::completed_world(app.world())
+            .match_outcomes
+            .as_ref()
+            .and_then(|outcomes| outcomes.end_tick)
+        {
+            return (Some(end), attacks, log);
+        }
+    }
+    (None, attacks, log)
+}
+
+/// The stall breaker. The rule wants 60 units, which the economy never makes, so the army waits
+/// for ever and the match has no result. With a patience of 60 seconds it attacks with what it has
+/// and wins. Red when the patience does nothing (the control and the patient run are the same).
+#[test]
+fn a_squad_that_waits_for_a_size_it_cannot_reach_attacks_after_its_patience() {
+    let rule = |patience: u32| {
+        move |bot: &mut turts_mod_api::BotDef| {
+            for squad in &mut bot.knowledge.squads {
+                squad.min_units = 60;
+                squad.patience_secs = patience;
+                squad.patience_min_units = 4;
+            }
+            bot.variation = Default::default();
+        }
+    };
+    let (waiting_end, waiting_attacks, _) = play(&mut showcase_app(42, rule(0)), 7000);
+    assert_eq!(
+        (waiting_end, waiting_attacks),
+        (None, 0),
+        "the control never attacks"
+    );
+    let (end, attacks, _) = play(&mut showcase_app(42, rule(60)), 7000);
+    eprintln!("patient squad: attacks {attacks}, end {end:?}");
+    assert!(attacks > 0);
+    assert!(end.is_some(), "the patient squad ends the match");
+}
+
+/// The retreat. The cautious profile attacks with 6 units, meets 6 Riders (600 health against 540,
+/// and 150 percent is needed), turns back to its anchor, waits 20 seconds, and attacks again once
+/// it is stronger. Red when the retreat is ignored (no move order to the anchor after an attack).
+#[test]
+fn a_squad_that_is_too_weak_turns_back_to_its_anchor_and_returns_stronger() {
+    let (end, attacks, log) = play(&mut showcase_profile_app("cautious", 42, |_| {}), 7000);
+    eprintln!("cautious: attacks {attacks}, end {end:?}, log {log:?}");
+    let first_attack = log
+        .iter()
+        .position(|(_, name)| name == "order_attack")
+        .expect("it attacks");
+    let retreat = log[first_attack..]
+        .iter()
+        .find(|(_, name)| name == "order_move point 82 32")
+        .expect("it turns back to the anchor (82, 32)");
+    let again = log
+        .iter()
+        .find(|(tick, name)| *tick > retreat.0 && name == "order_attack")
+        .expect("it attacks again");
+    assert!(
+        again.0 >= retreat.0 + 20 * 20,
+        "it waits the regroup time of 20 seconds: {retreat:?} then {again:?}"
+    );
+    assert!(end.is_some(), "and the match ends with a result");
 }

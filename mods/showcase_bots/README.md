@@ -36,3 +36,18 @@ Six Riders of slot 0 stand in the sight of the computer from the first tick. Loo
 in `bots/opponent.ron`. The computer raises the Lancer target by one for each Rider that it sees (5 at the most). Lance damage is 3 times
 against the `mounted` armour class (`combat.ron`). `cargo test -p turts_server the_computer_trains_the_counter` compares it with a
 profile without the rule.
+
+## Retreat and patience (API 0.2.29)
+
+`bots/cautious.ron` is the same computer with `min_units: 6`, `patience_secs: 150` and a `retreat` rule. It attacks with 6 units, meets the 6 Riders
+(it needs 150 percent of their health), turns back to its anchor, waits 20 seconds, and attacks again when it is stronger.
+`cargo test -p turts_server a_squad_that_is_too_weak` shows it. `cargo test -p turts_server a_squad_that_waits` shows the stall breaker: a
+rule that wants 60 units never attacks; the same rule with `patience_secs: 60` does.
+Start it with `--bot 0,showcase_bots:idle,1 --bot 1,showcase_bots:cautious,2`.
+
+## Not done (engine gap, with the reason)
+
+The computer does not dig, level, or lay belts (terrain work and logistics). The host already carries `BotTarget::TerrainWork` through the verifier,
+but no stock controller proposes it, and "dig a passage when the path to the enemy start is blocked" needs a fact that a bot cannot read: a
+reachability query (is B reachable from A for a movement class, over the terrain that the slot knows). Only the engine may answer that, because pathfinding and
+movement classes are engine rules; a library that computed it from elevations would copy engine rules. See "Terrain work and logistics" in `docs/modding/guide.md`.

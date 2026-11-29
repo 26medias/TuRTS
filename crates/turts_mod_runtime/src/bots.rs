@@ -528,6 +528,24 @@ fn validate_bot(
                 "requires positive units and finite nonnegative radii",
             ));
         }
+        if let Some(retreat) = &squad.retreat
+            && (!retreat.enemy_radius.is_finite()
+                || retreat.enemy_radius <= 0.0
+                || retreat.strength_percent == 0
+                || retreat.strength_percent > 1000
+                || retreat.regroup_secs == 0)
+        {
+            return Err(fail(
+                &format!("{path}.retreat"),
+                "requires a finite enemy_radius above 0, strength_percent from 1 to 1000, and regroup_secs above 0",
+            ));
+        }
+        if squad.patience_secs > 0 && squad.patience_min_units == 0 {
+            return Err(fail(
+                &format!("{path}.patience_min_units"),
+                "must be at least 1 when patience_secs is set",
+            ));
+        }
         for (key, behavior) in [
             (&squad.attack_order, turts_mod_api::Behaviour::Attack),
             (&squad.move_order, turts_mod_api::Behaviour::Move),

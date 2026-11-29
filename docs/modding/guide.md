@@ -357,6 +357,48 @@ The production controller keeps the targets of `knowledge.production`. A counter
 - Needs `engine_api` `^0.2.29`. `mods/showcase_bots`: six enemy Riders stand in the sight of the computer; after 1,700 ticks it had 3 Lancers
   with the rule and 1 without (`cargo test -p turts_server the_computer_trains_the_counter`).
 
+#### Retreat and the stall breaker (squads)
+
+Two optional fields of a squad rule (API 0.2.29). Without them a squad waits for `min_units` and fights on, as before.
+
+    (key: "main_army", role: "army", min_units: 24, anchor_role: "home", attack_order: "attack", move_order: "move",
+     defend_radius: 18.0, assemble_radius: 10.0, priority: 50, search_starts: true,
+     patience_secs: 480, patience_min_units: 4,
+     retreat: Some((enemy_radius: 16.0, strength_percent: 50, regroup_secs: 40)))
+
+- `retreat`: the strength of a side is the health of its armed units within `enemy_radius` of the centre of the squad (own: the squad; enemy:
+  the armed enemy units and buildings in sight). When the own strength times 100 is below the enemy strength times `strength_percent`, the squad
+  walks to its anchor with `move_order` and does not attack again before `regroup_secs` have passed. Only what the slot sees counts: an
+  enemy that the squad does not see does not make it turn back. A tower counts, so a small army does not walk into a tower alone.
+- `patience_secs`: the stall breaker. After this many seconds of waiting (from the start of the match, and from the end of each attack or
+  retreat) a squad with at least `patience_min_units` units (default 1) attacks with what it has. This ends the stall of two computer
+  players that have no stock left, each waiting for a size that it cannot reach. An attack that the patience starts is the last
+  resort: it never retreats.
+- Proof on Holdfast (a scratch copy with these two fields, `engine_api` `^0.2.29`, `start_when: MatchRunning`, bot against bot, seeds
+  (s, s + 100) for s = 1 to 64, release build, `--max-speed`, 60,000 ticks at the most): without the fields 63 of 64 matches ended
+  (no result: seed 58); with `patience_secs: 480, patience_min_units: 4` and the `retreat` above, all 64 ended (63 different end ticks,
+  9,410 to 43,698). The first try with the retreat that also stopped a patient attack left seed 45 without a result: a squad of four
+  walked into an enemy tower, turned back, waited, and did it again; that is why a patient attack does not retreat.
+  The shipped `mods/holdfast` is unchanged.
+
+#### Terrain work and logistics: not built (a design note)
+
+The computer does not dig, level, strip-mine, lay belts or route a utility. What I traced (2026-11-29):
+
+- The host already carries a terrain order: `BotTarget::TerrainWork` (`crates/turts_bot/src/types.rs:164`) goes through the verifier
+  (`crates/turts_server/src/bots/observation.rs:972`: tool, actor tools and elevation range are checked) and becomes an ordinary
+  `TerrainWork` order (`crates/turts_server/src/actors.rs:515`). No stock controller proposes it (a search of `crates/turts_bot/src/controllers` finds no use).
+- A bot can read the terrain that its slot knows (`Query::Terrain`, at most 256 cells for each query, with `Unknown`, `Remembered` and `Current` cells).
+- "Dig a passage when the path to the enemy start is blocked" needs one fact that a bot cannot read: whether B is reachable from A for a
+  movement class. Pathfinding and movement classes are engine rules. A controller that worked it out from elevations would copy the engine's rules
+  into a library (a defect, D48). The engine mechanism is a public query `Reachability(from, to, movement class)` over the terrain that the slot
+  knows, answering `Reachable`, `Blocked` or `NotObserved`, and the same for utilities. After it exists, the goal is small: `TerrainWork(role, tool, cells,
+  target_elevation)` for a declared rectangle, proposed while a `Query::Terrain` row differs from the target, and a `when` condition `PathBlocked(...)`.
+- A goal for a declared rectangle only (a trench line at fixed cells) needs no new query. It was not built in this pass because no shipped package asks for it:
+  the Humans against Machines design (section 3) needs the engineer to dig by player order.
+- Logistics (belts, arms, utilities): bots do not use utilities (`README.md`, "Underground utilities (M6)"). The design needs the same kind of engine
+  query (a connected-network fact) and an engine rule for what a computer may route. Not started.
+
 ## 7. Pack it
 
 Copy the package to a scratch folder first. The packer writes `DIR.tar` next to `DIR`.

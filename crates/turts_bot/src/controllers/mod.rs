@@ -1,6 +1,7 @@
 //! Game-independent stock policies. All names and thresholds come from BotKnowledge.
 mod balance;
 mod counter;
+mod discipline;
 mod rules;
 mod squads;
 use crate::*;
@@ -52,6 +53,7 @@ impl ControllerFactory for StockFactory {
             scans: Vec::new(),
             basis: None,
             placement_steps: std::collections::BTreeMap::new(),
+            squad_states: std::collections::BTreeMap::new(),
         }))
     }
 }
@@ -76,6 +78,8 @@ struct StockController {
     scans: Vec<Scan>,
     basis: Option<BasisId>,
     placement_steps: std::collections::BTreeMap<(u32, String), usize>,
+    /// The state of each squad rule that has a patience or a retreat (API 0.2.29).
+    squad_states: std::collections::BTreeMap<String, discipline::SquadState>,
 }
 impl StockController {
     /// A seeded number below `bound` for one purpose: the same seed and purpose always give the

@@ -4268,9 +4268,17 @@ fn validate_automatic_order_operation(
         }
         store_audited_unit_orders(&mut expected, unit_id, orders_after);
         if !operation.events.is_empty() || expected != operation.after {
+            let differences = match (
+                serde_json::to_value(&expected),
+                serde_json::to_value(&operation.after),
+            ) {
+                (Ok(left), Ok(right)) => format!("{:?}", audit_differences(&left, &right, "")),
+                _ => String::from("the states cannot be encoded"),
+            };
             return Err(format!(
-                "automatic Orders operation {} changed state beyond the independently modeled Attack Unit transition",
-                operation.operation_id
+                "automatic Orders operation {} changed state beyond the independently modeled Attack Unit transition (events {}, differing paths {differences})",
+                operation.operation_id,
+                operation.events.len()
             ));
         }
         return Ok(());

@@ -19,7 +19,7 @@
         assets: ["assets/assets.ron"],
         combat: ["combat.ron"],
         match: ["match.ron"],
-        bots: ["bots/opponent.ron", "bots/idle.ron"],
+        bots: ["bots/opponent.ron", "bots/cautious.ron", "bots/idle.ron"],
     ),
     context: Shared,
     capabilities: [],
