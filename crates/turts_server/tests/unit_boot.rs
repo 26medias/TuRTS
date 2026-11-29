@@ -215,6 +215,8 @@ fn synthetic_cli(count: u32) -> config::Cli {
         max_speed: false,
         exit_when_stdin_closes: false,
         script_log: None,
+        record: None,
+        replay: None,
     }
 }
 

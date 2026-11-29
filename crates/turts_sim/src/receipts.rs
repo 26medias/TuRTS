@@ -72,6 +72,12 @@ impl CommandWorkReceipts {
         self.watched.insert((slot.0, sequence));
     }
 
+    /// True when the host watches this envelope (the match record keeps the fact, because a
+    /// watched order of Construct keeps its command member as the origin of the site).
+    pub fn watches(&self, slot: SlotId, sequence: u32) -> bool {
+        self.watched.contains(&(slot.0, sequence))
+    }
+
     pub(crate) fn member(&self, slot: SlotId, sequence: u32, unit: u32) -> Option<CommandMember> {
         self.watched
             .contains(&(slot.0, sequence))

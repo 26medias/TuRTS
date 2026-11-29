@@ -82,6 +82,8 @@ pub fn watch_connections(world: &mut World) {
     }
     for slot in expired {
         if forfeit(world, slot, OutcomeReason::Disconnected) {
+            // The match record keeps the forfeit: it is a write of the host that no command holds.
+            crate::matchrecord::note_forfeit(world, slot, OutcomeReason::Disconnected);
             eprintln!(
                 "turts_server: slot {slot} did not come back in time: Defeated (disconnected)"
             );
