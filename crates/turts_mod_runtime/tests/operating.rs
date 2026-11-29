@@ -335,7 +335,7 @@ fn operating_capability_effects_refuse_invalid_rates_and_unsupported_combination
                 denominator: 2,
             }),
         ),
-        ("producer", ShortEffect::BlockStart),
+        ("constructor", ShortEffect::BlockStart),
         ("weapon", ShortEffect::BlockStart),
         (
             "producer",

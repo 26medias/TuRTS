@@ -386,6 +386,8 @@ fn dynamic_list_values_refresh_without_replacing_button_entities() {
     content.catalog.units.insert(
         id.clone(),
         turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -689,6 +691,8 @@ fn grid_item_tooltips_inherit_context_and_template_tooltips_override_it() {
     content.catalog.units.insert(
         worker_id.clone(),
         turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,

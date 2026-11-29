@@ -601,6 +601,84 @@ Likely mistakes and the real messages:
     template/production/train_fighter.ron: costs[0].resource: unknown reference `template:credit` (allowed: template:credits, template:ore)
     template/production/train_fighter.ron: missing field `costs` at line 5 column 1
 
+### Economy mechanisms (API 0.2.25)
+
+`mods/showcase_economy` shows each mechanism in the smallest match; its README says what to look at. Each mechanism is a capability of the
+engine for every package. The policy (which resource, how many, which building) is in your files.
+
+**A hard unit limit: `BlockStart`** (G3). A supply resource (`kind: Supply`) is "provided" by units (`provides`) and "used" by units
+(`consumes`). By default a producer that has no rule makes the unit and the slot is then short. A producer with `BlockStart` does not
+start the job instead:
+
+    producer: Some((recipes: [...], queue_capacity: 5, spawn_offsets: [...],
+        when_short: [(resource: "mygame:food", effect: BlockStart)]))
+
+The job stays first in the queue, with its payment kept, until the output fits. "Fits" means: what the slot uses, plus what the units of the
+running jobs of the other producers of the slot will use, plus the output of this job, is at most what the slot provides. Two producers
+cannot both start into the last free place. A recipe whose output uses none of that resource always starts, so a producer that also makes
+the provider cannot lock itself. Shipped RTS games do the same (StarCraft II "supply blocked", Age of Empires II population cap).
+`BlockStart` applies to `producer` only (the packer refuses it on a weapon or a constructor). It reads the live totals, so a farm that
+finishes, or a unit that dies, lets the job start on the same tick. The order between two producers that compete is their physical order
+(the same rule as for the other operating work); the unit id never decides.
+
+The player sees the job state `supply_blocked` in the job list (`ItemField::State`). The text is `states["supply_blocked"]` plus the
+resource name, for example `Not enough: Food`. The state key is new in 0.2.25. The bot interface shows the job as
+`WorkState::SupplyBlocked(resource)`. Wire protocol 14 carries `RecordState::SupplyBlocked`.
+
+**A recipe that needs a building or a technology: `requires`** (G11). A recipe lists the units or technologies that the owner needs first:
+
+    (id: "train_fighter", ..., requires: ["mygame:armory"])
+
+A unit counts when the owner has a finished one that is alive (a site does not count; a unit of another slot does not count). A
+technology counts when the owner has researched it. The server refuses a queued job (`Produce`) and a placement (`Construct`) with the
+reason `prerequisites_missing`. The build menu shows the entry disabled; its `Item(Reason)` is `reasons["prerequisites_missing"]` (default
+`Needs`) and the name of the first missing unit or technology, for example `Needs: Armory`. A job that is already queued is not checked again:
+if the Armory dies later, the queued Fighter still trains. The packer refuses an entry that is neither a unit nor a technology, the output of
+the recipe itself (the first one could never be made), and a name that appears twice. The bot interface shows the missing entries in
+`CostQuote.missing` (the answer of `Query::Affordability`) and refuses a building place (`Query::Placement`) that lacks them. The shipped
+bot controller for units does not ask first: it proposes, and the server refuses until the building exists.
+
+**Upkeep: a cost for each period while a unit lives** (G13). A unit type lists what its owner pays:
+
+    upkeep: [(resource: "mygame:credits", amount: 1, period_ms: 5000, when_short: [DisableWeapon])],
+
+`resource` is a `Balance`. The engine keeps one group for each slot, unit type and upkeep row: the number of live units, the tick of the next
+payment, and whether the last payment failed. In each period it takes `count x amount` from the slot balance in one payment (exact integers; one
+ledger write for the whole group, no write for each unit and no work for each unit on a tick). The clock of a group starts on the first tick after
+its first unit joins and restarts when the group has no unit. A unit that joins later pays from the next period of the group. When the balance
+cannot pay the whole sum, the whole group is short: its `when_short` effects apply to every unit of the group, the payment is tried again on each
+tick, and a late payment starts a new period (no backfill). No unit is chosen to pay or to fall short, so the unit id decides nothing. Effects are a
+closed list: `DisableWeapon` (the weapon neither fires nor acquires, as `WhenShort` `Disable` on a weapon) and `StopProduction` (the jobs of a
+producer do not advance and it shows a hold). The packer needs a weapon for `DisableWeapon`, a producer for `StopProduction`, a positive amount and
+period, a `Balance` resource, and one row for each resource. The movement of a unit is not slowed and no damage is done over time (not in 0.2.25).
+Shipped RTS games use a continuous flow that stalls (Supreme Commander) or a pool that blocks new units (supply); a periodic group payment is the
+cheap form that keeps exact integer accounting. At 1,000 immobile units the mean tick was 4.0 to 4.4 ms with and without upkeep; the difference
+(about plus or minus 0.25 ms) is below the noise between two runs (`cargo test --release -p turts_pack --test lane_e_econ -- --ignored --nocapture
+upkeep_cost`). The audit checks each payment (`UpkeepPaid` event): the group is due, the amount is the units times the upkeep, the balance could pay.
+
+**A building that needs a source in range: `powered_by`** (G15). A unit lists the source units that it needs:
+
+    powered_by: Some((sources: ["mygame:pylon"], range: 10.0, when_unpowered: [DisableWeapon])),
+
+The unit works only while its owner has a finished, living unit of a listed type within `range` (centre to centre). Once at the start of each
+tick the engine does one pass over the units: it collects the sources and the units that need one, and tests the distances, so a catalog with no
+`powered_by` pays nothing. The effects are the same closed list as for upkeep. A unit with no source in range stops at once, and works again on the
+tick that a source is in range again (a new Pylon, or a Pylon that is built nearer). A destroyed source counts as gone on the next tick. A source
+does not need a source itself (no chains). A site is not a unit that works, and a site of a source does not count.
+
+**Ports that join by themselves: `auto_join`** (G8). A utility type (`utilities/*.ron`, API 0.2.18) can say how close two ports must be:
+
+    (id: "power_line", ..., exposure: Operate, auto_join: Some(12.0), ...)
+
+Ports of this utility type that one owner has, and whose port points (unit position plus the port offset) are at most 12 world units apart (inclusive), are one
+network with no route order and no segment. The join is transitive: a chain of ports, each within the radius of the next, is one network. A route
+still joins ports that are farther apart, and a route and the radius together give the union. Ports of two owners never join. The unit id
+decides nothing: the networks are found by position (a sweep over the port points sorted by x), so the same units in any creation order give the same
+networks. The packer needs a finite radius above 0 and at most 64 (the largest segment length). A computer player and a new player get power or
+fuel with no line drawing; the explicit routes of `mods/utility_yard` work as before. The cost is one sort and one sweep over the ports of each
+(slot, utility) pair that has `auto_join`, once a tick, after the utility pass that already visits every port; a utility type with no `auto_join` pays nothing.
+Shipped RTS games do this with a coverage radius (StarCraft II Pylon power field, Command and Conquer power plants that power the base): the field is the join rule here.
+
 ## orders/
 
 What it is for: what the player can tell a unit to do. `rules.ron` says what a right-click means.

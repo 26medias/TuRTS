@@ -33,6 +33,8 @@ impl UnitTypes {
         let mut candidate = existing.clone();
         for unit in catalog.units.values() {
             let def = UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,

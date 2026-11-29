@@ -12,10 +12,13 @@ pub mod machine;
 pub mod operating;
 pub(crate) mod payment;
 pub mod power;
+pub(crate) mod powered;
 pub mod production;
 pub mod repair;
+pub(crate) mod requires;
 pub mod research;
 pub mod transaction;
+pub(crate) mod upkeep;
 pub mod views;
 pub mod views_m3;
 

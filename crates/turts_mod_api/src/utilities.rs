@@ -43,6 +43,11 @@ pub struct UtilityDef {
     /// What exposure does to a segment. The engine has no default policy.
     pub exposure: UtilityExposure,
     pub appearance: UtilityAppearance,
+    /// API 0.2.25, G8: ports of this utility type that one owner has, and whose port points are at most
+    /// this far apart (world units), are one network with no route. A route still joins ports that are
+    /// farther apart. `None`: only routes join ports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_join: Option<f32>,
 }
 
 /// A port of one unit type. `offset` is in the unit's plan frame, in world units.
@@ -123,6 +128,8 @@ pub struct ResolvedUtility {
     pub segment_cost: Vec<(ContentId, u64)>,
     pub exposure: UtilityExposure,
     pub appearance: UtilityAppearance,
+    /// API 0.2.25, G8: the join radius of the ports. `None`: only routes join ports.
+    pub auto_join: Option<f32>,
 }
 
 /// One endpoint of a route command. Ids are the issuing slot's own ids.

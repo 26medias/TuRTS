@@ -135,6 +135,7 @@ fn every_state_key_names_a_job_state_an_activity_or_a_gather_stage() {
         "disabled",
         "output_blocked",
         "held",
+        "supply_blocked",
     ];
     for key in STATE_KEYS {
         let known =

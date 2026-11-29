@@ -22,6 +22,8 @@ fn app_with_units(mobile: usize, static_units: usize, foreign: usize) -> bevy_ap
             .register_unit_type(
                 &origin,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_cargo: None,
                     terrain_foundation: None,

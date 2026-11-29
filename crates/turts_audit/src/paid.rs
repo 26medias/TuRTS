@@ -296,6 +296,96 @@ pub(crate) fn validate_state(state: &AuditState) -> Result<(), String> {
     Ok(())
 }
 
+/// API 0.2.25 (G3): a job may start only when no `BlockStart` rule of its producer forbids it.
+/// Independent derivation from the audited state before the start: the live supply of the slot,
+/// plus the units that the running jobs of the other producers of the slot will make, plus the
+/// output of this job, must not exceed what the slot provides. An output that uses none of the
+/// resource is never held.
+fn validate_start_allowed(state: &AuditState, producer: u32, job: u64) -> Result<(), String> {
+    let (Some(catalog), Some(operating)) = (&state.catalog, &state.raw_operating) else {
+        return Ok(());
+    };
+    let owner_of = |unit: u32| {
+        state
+            .raw_units
+            .iter()
+            .find(|raw| raw.unit_id == unit)
+            .map(|raw| (raw.owner_slot, raw.unit_type))
+    };
+    let Some((owner, unit_type)) = owner_of(producer) else {
+        return Ok(());
+    };
+    let Some(entry) = state
+        .raw_queues
+        .iter()
+        .find(|queue| queue.producer == producer)
+        .and_then(|queue| queue.jobs.iter().find(|row| row.id == job))
+    else {
+        return Ok(());
+    };
+    let definition = state
+        .unit_types
+        .iter()
+        .find(|kind| kind.type_id == unit_type)
+        .and_then(|kind| {
+            catalog
+                .units
+                .iter()
+                .find(|unit| unit.id.to_string() == kind.content_id)
+        });
+    let Some(definition) = definition else {
+        return Ok(());
+    };
+    let uses = |recipe: &ContentId, resource: &ContentId| -> u128 {
+        catalog
+            .recipes
+            .iter()
+            .find(|row| row.id == *recipe)
+            .and_then(|row| catalog.units.iter().find(|unit| unit.id == row.output_unit))
+            .map_or(0, |unit| {
+                unit.consumes
+                    .iter()
+                    .filter(|row| ContentId::parse(&row.resource).ok().as_ref() == Some(resource))
+                    .map(|row| u128::from(row.amount))
+                    .sum()
+            })
+    };
+    for rule in &definition.producer_when_short {
+        if rule.effect != turts_mod_api::ShortEffect::BlockStart {
+            continue;
+        }
+        let Ok(resource) = ContentId::parse(&rule.resource) else {
+            continue;
+        };
+        let added = uses(&entry.recipe, &resource);
+        let Some(row) = operating
+            .live_supply
+            .iter()
+            .find(|row| row.slot == owner && row.resource == resource)
+        else {
+            continue;
+        };
+        if added == 0 {
+            continue;
+        }
+        let pending: u128 = state
+            .raw_queues
+            .iter()
+            .filter(|queue| queue.producer != producer)
+            .filter(|queue| owner_of(queue.producer).is_some_and(|(slot, _)| slot == owner))
+            .filter_map(|queue| queue.jobs.first())
+            .filter(|head| head.stage != turts_sim::economy::production::JobStage::Queued)
+            .map(|head| uses(&head.recipe, &resource))
+            .sum();
+        if u128::from(row.consumed) + pending + added > u128::from(row.provided) {
+            return Err(format!(
+                "production job {job} of unit {producer} started while its BlockStart rule on {resource} forbids it"
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_operation(operation: &OperationAudit) -> Result<(), String> {
     use turts_sim::EconomyEventKind;
     validate_repair_operation(operation)?;
@@ -305,6 +395,9 @@ pub(crate) fn validate_operation(operation: &OperationAudit) -> Result<(), Strin
     let mut debits = Amounts::new();
     let mut involved = false;
     for event in &operation.events {
+        if let EconomyEventKind::ProductionStarted { producer, job, .. } = &event.kind {
+            validate_start_allowed(&operation.before, *producer, *job)?;
+        }
         if let EconomyEventKind::ProductionStarted {
             producer,
             job,

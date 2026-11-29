@@ -73,6 +73,13 @@ pub enum EconomyEventKind {
         balance: ContentId,
         credited: u64,
     },
+    /// API 0.2.25 (G13): one payment of the upkeep of a group (`units` units of type `unit`).
+    UpkeepPaid {
+        unit: ContentId,
+        resource: ContentId,
+        units: u32,
+        amount: u64,
+    },
     ProductionQueued {
         producer: u32,
         job: u64,
@@ -215,6 +222,9 @@ pub enum RecordStateRow {
     WaitingForFunds(ContentId),
     OutputBlocked,
     Held,
+    /// G3 (API 0.2.25): the next job waits because a `BlockStart` rule of this supply resource
+    /// stops it ("Not enough food").
+    SupplyBlocked(ContentId),
 }
 
 /// One rate record of a site or a production job (design 6.8). `unit` is the site, or the

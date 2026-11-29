@@ -534,3 +534,40 @@ fn the_new_fields_need_api_0_2_18_and_unknown_fields_get_a_hint() {
         "did you mean hint: {error}"
     );
 }
+
+/// G8 (API 0.2.25). `auto_join` needs the API (the manifest of the fixture says `^0.2.18`), resolves
+/// when the manifest admits it, and is refused when it is not a positive length of at most 64.
+/// Red when the version row or the check is missing.
+#[test]
+fn g8_auto_join_needs_api_0_2_25_and_a_good_radius() {
+    let with_radius = |files: &mut Files, text: &str| {
+        edit(
+            files,
+            LINE,
+            "exposure:Disconnect,",
+            &format!("exposure:Disconnect,auto_join:{text},"),
+        );
+    };
+    let mut files = fixture();
+    with_radius(&mut files, "Some(6.0)");
+    let error = content(&files).expect_err("an old manifest is refused");
+    assert_eq!(
+        error.to_string(),
+        "utility_yard/manifest.ron: engine_api: `utilities.auto_join` needs engine api 0.2.25; `^0.2.18` admits 0.2.24 (written in utilities/power_line.ron: auto_join)"
+    );
+    edit(&mut files, "manifest.ron", "\"^0.2.18\"", "\"^0.2.25\"");
+    let catalog = content(&files).unwrap();
+    let line = &catalog.utilities[&ContentId::parse("utility_yard:power_line").unwrap()];
+    assert_eq!(line.auto_join, Some(6.0));
+    for bad in ["0.0", "-1.0", "64.5"] {
+        let mut files = fixture();
+        edit(&mut files, "manifest.ron", "\"^0.2.18\"", "\"^0.2.25\"");
+        with_radius(&mut files, &format!("Some({bad})"));
+        let error = content(&files).expect_err("a bad radius is refused");
+        assert_eq!(error.field_path, "auto_join", "{bad}: {error}");
+        assert!(
+            error.message.contains("must be finite, > 0 and <= 64"),
+            "{bad}: {error}"
+        );
+    }
+}

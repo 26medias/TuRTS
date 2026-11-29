@@ -6,6 +6,34 @@ use turts_mod_api::{
     SupplyScope,
 };
 
+/// The effects of an upkeep or a source rule need the capability that they stop.
+fn loss_effects(
+    fail: &dyn Fn(&str, String) -> ModError,
+    path: &str,
+    unit: &turts_mod_api::ResolvedUnit,
+    effects: &[turts_mod_api::LossEffect],
+) -> Result<(), ModError> {
+    use turts_mod_api::LossEffect;
+    let mut seen = BTreeSet::new();
+    for (index, effect) in effects.iter().enumerate() {
+        let here = format!("{path}[{index}]");
+        if !seen.insert(*effect as u8) {
+            return Err(fail(&here, format!("second entry for {effect:?}")));
+        }
+        let (has, what) = match effect {
+            LossEffect::DisableWeapon => (unit.weapon.is_some(), "a weapon"),
+            LossEffect::StopProduction => (unit.producer.is_some(), "a producer"),
+        };
+        if !has {
+            return Err(fail(
+                &here,
+                format!("{effect:?} needs {what} on the same unit"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(manifest: &Manifest, catalog: &ContentCatalog) -> Result<(), ModError> {
     let mut scale = 1_u128;
     for unit in catalog.units.values() {
@@ -71,6 +99,63 @@ pub(crate) fn validate(manifest: &Manifest, catalog: &ContentCatalog) -> Result<
                 return Err(fail("income", "a unit with income needs health".into()));
             }
         }
+        // API 0.2.25, G13: the upkeep rows.
+        let mut paid = BTreeSet::new();
+        for (index, row) in unit.upkeep.iter().enumerate() {
+            let path = format!("upkeep[{index}]");
+            resource(&format!("{path}.resource"), &row.resource, false)?;
+            if row.amount == 0 || row.period_ms == 0 {
+                return Err(fail(&path, "amount and period_ms must be positive".into()));
+            }
+            if !paid.insert(&row.resource) {
+                return Err(fail(
+                    &format!("{path}.resource"),
+                    format!("second upkeep entry for `{}`", row.resource),
+                ));
+            }
+            if row.when_short.is_empty() {
+                return Err(fail(
+                    &format!("{path}.when_short"),
+                    "name at least one effect: DisableWeapon or StopProduction".into(),
+                ));
+            }
+            loss_effects(&fail, &format!("{path}.when_short"), unit, &row.when_short)?;
+        }
+        // API 0.2.25, G15: the source that the unit needs.
+        if let Some(powered) = &unit.powered_by {
+            if powered.sources.is_empty() {
+                return Err(fail("powered_by.sources", "name at least one unit".into()));
+            }
+            for (index, source) in powered.sources.iter().enumerate() {
+                let known = ContentId::parse(source)
+                    .ok()
+                    .is_some_and(|id| catalog.units.contains_key(&id));
+                if !known {
+                    return Err(fail(
+                        &format!("powered_by.sources[{index}]"),
+                        format!("unknown unit `{source}`"),
+                    ));
+                }
+            }
+            if !powered.range.is_finite() || powered.range <= 0.0 {
+                return Err(fail(
+                    "powered_by.range",
+                    "must be finite and positive".into(),
+                ));
+            }
+            if powered.when_unpowered.is_empty() {
+                return Err(fail(
+                    "powered_by.when_unpowered",
+                    "name at least one effect: DisableWeapon or StopProduction".into(),
+                ));
+            }
+            loss_effects(
+                &fail,
+                "powered_by.when_unpowered",
+                unit,
+                &powered.when_unpowered,
+            )?;
+        }
         let lists = [
             unit.producer
                 .as_ref()
@@ -132,10 +217,12 @@ pub(crate) fn validate(manifest: &Manifest, catalog: &ContentCatalog) -> Result<
                             "Disable applies to weapon only".into(),
                         ));
                     }
+                    // API 0.2.25 (G3): a producer does not start a job while the slot is short.
+                    ShortEffect::BlockStart if owner == "producer" => {}
                     ShortEffect::BlockStart => {
                         return Err(fail(
                             &format!("{path}.effect"),
-                            "BlockStart is reserved for a later engine API".into(),
+                            "BlockStart applies to producer only".into(),
                         ));
                     }
                 }

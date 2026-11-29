@@ -165,6 +165,7 @@ pub(in crate::widgets) fn set_work_state(
         RecordState::Slowed => ("slowed", "Slowed", None),
         RecordState::OutputBlocked => ("output_blocked", "Exit blocked", None),
         RecordState::Held => ("held", "Held", None),
+        RecordState::SupplyBlocked(resource) => ("supply_blocked", "Not enough", Some(resource)),
         RecordState::Running if record.held => ("held", "Held", None),
         RecordState::Running => return,
     };

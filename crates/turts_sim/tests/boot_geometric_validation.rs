@@ -42,6 +42,8 @@ impl GeometricField {
 
 fn plain_unit(id: &str) -> ResolvedUnit {
     ResolvedUnit {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -85,6 +87,8 @@ fn catalog(field: GeometricField, value: f32) -> ContentCatalog {
     let id = ContentId::parse(field.id()).unwrap();
     let ore = ContentId::parse("probe:ore").unwrap();
     let unit = ResolvedUnit {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,

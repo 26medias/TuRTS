@@ -1,0 +1,53 @@
+(
+    id: "opponent", name: "Showcase opponent", decision_ms: 1000, start_when: HumanPresent,
+    controllers: [
+        (key: "opening", factory: "engine:opening", config: Null, quota: (queries: 4, candidates: 512, rows: 128, proposals: 4)),
+        (key: "economy", factory: "engine:economy", config: Null, quota: (queries: 12, candidates: 1536, rows: 384, proposals: 12)),
+        (key: "production", factory: "engine:production", config: Null, quota: (queries: 8, candidates: 1024, rows: 256, proposals: 1)),
+        (key: "squads", factory: "engine:squads", config: Null, quota: (queries: 8, candidates: 1024, rows: 256, proposals: 8)),
+    ],
+    knowledge: (
+        roles: [
+            (key: "home", units: ["showcase_economy:hq"]),
+            (key: "builders", units: ["showcase_economy:hq"], requires: [Constructor]),
+            (key: "farms", units: ["showcase_economy:farm"]),
+            (key: "armories", units: ["showcase_economy:armory"]),
+            (key: "pylons", units: ["showcase_economy:pylon"]),
+            (key: "workers", units: ["showcase_economy:worker"], requires: [Gatherer]),
+            (key: "worker_trainers", units: ["showcase_economy:hq"], requires: [Producer]),
+            (key: "trainers", units: ["showcase_economy:barracks"], requires: [Producer]),
+            (key: "army", units: ["showcase_economy:fighter"], requires: [Movement, Weapon]),
+        ],
+        orders: [
+            (key: "produce_workers", order: "showcase_economy:order_produce", actor_role: "worker_trainers"),
+            (key: "produce_army", order: "showcase_economy:order_produce", actor_role: "trainers"),
+            (key: "gather", order: "showcase_economy:order_gather", actor_role: "workers"),
+            (key: "build", order: "showcase_economy:order_construct", actor_role: "builders"),
+            (key: "attack", order: "showcase_economy:order_attack", actor_role: "army"),
+            (key: "move", order: "showcase_economy:order_move", actor_role: "army"),
+        ],
+        recipes: [
+            (key: "worker", recipe: "showcase_economy:train_worker", actor_role: "worker_trainers", order: "produce_workers", kind: Produce),
+            (key: "fighter", recipe: "showcase_economy:train_fighter", actor_role: "trainers", order: "produce_army", kind: Produce),
+            (key: "farm", recipe: "showcase_economy:build_farm", actor_role: "builders", order: "build", kind: Construct),
+            (key: "armory", recipe: "showcase_economy:build_armory", actor_role: "builders", order: "build", kind: Construct),
+            (key: "pylon", recipe: "showcase_economy:build_pylon", actor_role: "builders", order: "build", kind: Construct),
+        ],
+        opening: [
+            (key: "build_armory", priority: 40, action: EnsureUnits(role: "armories", count: 1, recipe: "armory")),
+            (key: "build_pylon", priority: 35, action: EnsureUnits(role: "pylons", count: 1, recipe: "pylon")),
+            (key: "expand_workers", priority: 30, action: EnsureUnits(role: "workers", count: 3, recipe: "worker")),
+        ],
+        recovery: [
+            (key: "restore_food", priority: 110, action: EnsureSupply(resource: "showcase_economy:food", amount: 2, provider_role: "farms", recipe: "farm")),
+            (key: "recover_worker", priority: 100, action: EnsureUnits(role: "workers", count: 1, recipe: "worker")),
+            (key: "harvest", priority: 90, action: Gather(role: "workers", resource: "showcase_economy:ore", order: "gather")),
+        ],
+        production: [
+            (key: "fighter_target", role: "army", count: 8, recipe: "fighter", priority: 30),
+        ],
+        squads: [
+            (key: "main_army", role: "army", min_units: 4, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 8.0, priority: 50),
+        ],
+    ),
+)

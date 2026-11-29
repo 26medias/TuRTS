@@ -20,6 +20,8 @@ fn other_of(origin: &str) -> &'static str {
 
 fn unit_def(id: &str, speed: f32, radius: f32) -> UnitDef {
     UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,

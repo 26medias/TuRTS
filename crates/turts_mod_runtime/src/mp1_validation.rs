@@ -832,13 +832,15 @@ impl Pack {
                     return Err(self.fail(file, &effect, "`Disable` applies to `weapon` only"));
                 }
                 ShortEffect::Disable => {}
-                ShortEffect::BlockStart => {
+                // API 0.2.25 (G3): a producer does not start a job while the slot is short.
+                ShortEffect::BlockStart if owner != "producer" => {
                     return Err(self.fail(
                         file,
                         &effect,
-                        "`BlockStart` is reserved for a later engine API",
+                        "`BlockStart` applies to `producer` only",
                     ));
                 }
+                ShortEffect::BlockStart => {}
             }
         }
         Ok(())

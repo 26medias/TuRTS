@@ -15,12 +15,14 @@ pub(crate) struct Component {
 }
 
 /// A live completed port unit of one utility type and its amounts of the Network resource.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PortUnit {
     pub(crate) slot: u8,
     pub(crate) utility: ContentId,
     pub(crate) provided: u64,
     pub(crate) consumed: u64,
+    /// G8: the world position of the port point (unit position plus the authored offset).
+    pub(crate) at: (f32, f32),
 }
 
 /// Unit id to (provided, consumed) of the Network resource.
@@ -108,6 +110,7 @@ pub(crate) fn run_networks(
     state: &mut UtilityState,
     live: &LivePorts,
     resource_of: &dyn Fn(&ContentId) -> Option<ContentId>,
+    join_of: &dyn Fn(&ContentId) -> Option<f32>,
 ) {
     for (slot, utility) in std::mem::take(&mut state.dirty) {
         let components = state
@@ -187,10 +190,109 @@ pub(crate) fn run_networks(
             }
         }
     }
+    join_in_range(&mut next, live, join_of);
     for rows in next.values_mut() {
         rows.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
     }
     state.next = next;
+}
+
+/// G8 (API 0.2.25): the rows of one slot and utility type whose port points are at most the join
+/// radius apart are one network, with no route. Transitive: a chain of ports each within the radius
+/// of the next is one network. A sweep over the port points sorted by x finds the pairs; the union
+/// keeps the smallest row index as the root, so the result does not depend on the unit ids or the
+/// order of the rows. A utility type with no `auto_join` is not touched.
+fn join_in_range(
+    next: &mut BTreeMap<u8, Vec<NetworkRow>>,
+    live: &LivePorts,
+    join_of: &dyn Fn(&ContentId) -> Option<f32>,
+) {
+    for (slot, rows) in next.iter_mut() {
+        let utilities: BTreeSet<ContentId> = rows
+            .iter()
+            .filter(|row| join_of(&row.utility).is_some())
+            .map(|row| row.utility.clone())
+            .collect();
+        for utility in utilities {
+            let radius = join_of(&utility).unwrap_or(0.0);
+            let members: Vec<usize> = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| row.utility == utility)
+                .map(|(index, _)| index)
+                .collect();
+            if members.len() < 2 {
+                continue;
+            }
+            // (local row, x, y) of every live port point of these rows.
+            let mut points: Vec<(usize, f32, f32)> = Vec::new();
+            for (local, index) in members.iter().enumerate() {
+                for unit in &rows[*index].units {
+                    if let Some(port) = live.get(unit).and_then(|ports| {
+                        ports
+                            .iter()
+                            .find(|port| port.slot == *slot && port.utility == utility)
+                    }) {
+                        points.push((local, port.at.0, port.at.1));
+                    }
+                }
+            }
+            points.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)));
+            let mut union = Union {
+                parent: (0..members.len()).collect(),
+            };
+            for first in 0..points.len() {
+                for second in first + 1..points.len() {
+                    let (dx, dy) = (
+                        points[second].1 - points[first].1,
+                        points[second].2 - points[first].2,
+                    );
+                    if dx > radius {
+                        break;
+                    }
+                    if dx * dx + dy * dy <= radius * radius {
+                        union.join(points[first].0, points[second].0);
+                    }
+                }
+            }
+            let mut merged: BTreeMap<usize, NetworkRow> = BTreeMap::new();
+            let mut drop: BTreeSet<usize> = BTreeSet::new();
+            for (local, index) in members.iter().enumerate() {
+                let root = union.find(local);
+                if root == local {
+                    continue;
+                }
+                // The root row absorbs this row.
+                let absorbed = rows[*index].clone();
+                let entry = merged
+                    .entry(root)
+                    .or_insert_with(|| rows[members[root]].clone());
+                entry.units.extend(absorbed.units);
+                entry.nodes.extend(absorbed.nodes);
+                let (provided, consumed) = (
+                    u128::from(entry.provided) + u128::from(absorbed.provided),
+                    u128::from(entry.consumed) + u128::from(absorbed.consumed),
+                );
+                entry.provided = saturate(provided);
+                entry.consumed = saturate(consumed);
+                entry.short = turts_rules::utilities::network_short(provided, consumed);
+                drop.insert(*index);
+            }
+            for (root, mut row) in merged {
+                row.units.sort_unstable();
+                row.units.dedup();
+                row.nodes.sort_unstable();
+                row.nodes.dedup();
+                rows[members[root]] = row;
+            }
+            let mut index = 0;
+            rows.retain(|_| {
+                let keep = !drop.contains(&index);
+                index += 1;
+                keep
+            });
+        }
+    }
 }
 
 /// The per-unit short flags of a row set, for `network_short` lookups.

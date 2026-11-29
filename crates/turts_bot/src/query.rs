@@ -167,6 +167,9 @@ pub enum PlacementAdvice {
 pub struct CostQuote {
     pub costs: Vec<AccountAmount>,
     pub affordable: bool,
+    /// API 0.2.25 (G11): the units and technologies of `requires` that the slot lacks.
+    #[serde(default)]
+    pub missing: Vec<ContentId>,
 }
 // Keep the single lookup row inline. Boxing would allocate for each lookup and
 // change the public query API solely to reduce this bounded enum's stack size.

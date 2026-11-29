@@ -323,6 +323,19 @@ pub struct CatalogAudit {
     pub technologies: Vec<super::views_m3::CatalogTechnologyAudit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub item_recipes: Vec<super::views_m3::CatalogItemRecipeAudit>,
+    /// Utility types (API 0.2.18), with the join radius of API 0.2.25. Absent when the catalog has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub utilities: Vec<CatalogUtilityAudit>,
+}
+
+/// What the audit needs of a utility type to derive its networks: the carried resource, the ports
+/// (unit type and offset), and the join radius.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CatalogUtilityAudit {
+    pub id: ContentId,
+    pub carries: ContentId,
+    pub ports: Vec<(ContentId, f32, f32)>,
+    pub auto_join: Option<f32>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogOrderAudit {
@@ -363,6 +376,9 @@ pub struct CatalogUnitAudit {
     pub consumes: Vec<turts_mod_api::SupplyAmount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub income: Option<turts_mod_api::IncomeDef>,
+    /// API 0.2.25 (G13).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upkeep: Vec<turts_mod_api::UpkeepDef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub producer_when_short: Vec<turts_mod_api::WhenShort>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -433,6 +449,9 @@ pub struct CatalogRecipeAudit {
     pub costs: Vec<CostView>,
     pub payment: PaymentPolicy,
     pub refunds: turts_mod_api::CancelRefunds,
+    /// API 0.2.25 (G11). Absent in the audit streams of recipes that need nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<ContentId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -479,6 +498,8 @@ pub struct OperatingContributionAudit {
     pub slot: u8,
     pub supply: Vec<(ContentId, u64, u64)>,
     pub income: Option<(ContentId, u64)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upkeep: Vec<(ContentId, u8)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -487,7 +508,21 @@ pub struct OperatingAudit {
     pub effects: Vec<SupplyView>,
     pub live_supply: Vec<SupplyView>,
     pub live_income: Vec<(u8, ContentId, u64)>,
+    /// API 0.2.25 (G13). Absent when no unit has upkeep, so old audit streams keep their shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live_upkeep: Vec<UpkeepGroupAudit>,
     pub active: Vec<OperatingContributionAudit>,
+}
+
+/// One upkeep group: the units of one slot and type that pay one upkeep row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpkeepGroupAudit {
+    pub slot: u8,
+    pub unit: ContentId,
+    pub index: u8,
+    pub count: u32,
+    pub next_due: Option<u64>,
+    pub starved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1438,6 +1473,7 @@ pub fn audit_state(world: &mut World) -> AuditState {
                         provides: d.provides.clone(),
                         consumes: d.consumes.clone(),
                         income: d.income.clone(),
+                        upkeep: d.upkeep.clone(),
                         producer_when_short: d
                             .producer
                             .as_ref()
@@ -1515,6 +1551,20 @@ pub fn audit_state(world: &mut World) -> AuditState {
                     .collect(),
                 technologies: super::views_m3::catalog_technology_audits(c),
                 item_recipes: super::views_m3::catalog_item_recipe_audits(c),
+                utilities: c
+                    .utilities
+                    .values()
+                    .map(|utility| CatalogUtilityAudit {
+                        id: utility.id.clone(),
+                        carries: utility.carries.clone(),
+                        ports: utility
+                            .ports
+                            .iter()
+                            .map(|(unit, offset)| (unit.clone(), offset.x, offset.y))
+                            .collect(),
+                        auto_join: utility.auto_join,
+                    })
+                    .collect(),
                 recipes: c
                     .production
                     .iter()
@@ -1533,6 +1583,7 @@ pub fn audit_state(world: &mut World) -> AuditState {
                             .collect(),
                         payment: r.payment,
                         refunds: r.cancel_refunds,
+                        requires: r.requires.clone(),
                     })
                     .collect(),
                 order_definitions: c

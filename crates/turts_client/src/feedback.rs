@@ -119,7 +119,9 @@ pub fn reason_text(reason: CommandRejectReason, overrides: &BTreeMap<String, Str
         CommandRejectReason::BadSequence => "Order sequence is invalid".into(),
         CommandRejectReason::NotRemovable => "This unit cannot be removed".into(),
         CommandRejectReason::NotToggleable => "This unit cannot be toggled".into(),
-        CommandRejectReason::PrerequisitesMissing => "Research prerequisites are missing".into(),
+        CommandRejectReason::PrerequisitesMissing => {
+            "A required building or research is missing".into()
+        }
         CommandRejectReason::AlreadyResearched => "This technology is already researched".into(),
         CommandRejectReason::ResearchInProgress => "Research is already in progress".into(),
         CommandRejectReason::Internal => "The order could not be completed".into(),
@@ -1573,6 +1575,8 @@ mod alert_kind_tests {
     fn catalog_with_names() -> crate::content::ClientContent {
         let mut content = crate::content::ClientContent::default();
         let mut worker = turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,

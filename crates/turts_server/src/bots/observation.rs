@@ -179,7 +179,27 @@ impl ObservationBasis {
                 .map(|(account, amount)| AccountAmount { account, amount })
                 .collect(),
             affordable,
+            missing: self.missing_requirements(recipe),
         })
+    }
+    /// API 0.2.25 (G11): the `requires` entries that this slot lacks. A required unit counts when
+    /// the slot has a finished one. The basis holds no research, so a required technology counts
+    /// as missing: the bot does not try a recipe that needs research that it cannot see.
+    fn missing_requirements(&self, recipe: &turts_mod_api::ResolvedProduction) -> Vec<ContentId> {
+        recipe
+            .requires
+            .iter()
+            .filter(|required| {
+                self.catalog.technologies.contains_key(*required)
+                    || !self.units.iter().any(|unit| {
+                        unit.owner_slot == self.slot
+                            && unit.own.is_some()
+                            && !unit.site
+                            && unit.content == **required
+                    })
+            })
+            .cloned()
+            .collect()
     }
     fn area_observed(&self, min: WorldPos, max: WorldPos) -> bool {
         if self.area.complete {
@@ -220,6 +240,9 @@ impl ObservationBasis {
         let Some(output) = self.catalog.units.get(&recipe.output_unit) else {
             return Advice::NotObserved;
         };
+        if !self.missing_requirements(recipe).is_empty() {
+            return Advice::Known(PlacementAdvice::Blocked);
+        }
         if !source
             .constructor
             .as_ref()

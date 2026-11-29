@@ -1816,9 +1816,9 @@ pub(crate) mod tests {
     /// Older clients receive a clear refusal before they can claim a slot.
     #[test]
     fn older_protocols_are_refused_before_a_slot_is_claimed() {
-        assert_eq!(turts_net_protocol::NET_PROTOCOL_VERSION, 14);
+        assert_eq!(turts_net_protocol::NET_PROTOCOL_VERSION, 15);
         let mut slots = Slots::new(2);
-        for version in [4, 5, 6, 7, 8, 9, 10, 11, 12] {
+        for version in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] {
             assert_eq!(
                 judge_hello(&hello(7, version, HASH), &advertised(), &mut slots, false),
                 Err("protocol version mismatch")
@@ -1830,7 +1830,7 @@ pub(crate) mod tests {
     #[test]
     fn unknown_protocols_are_refused_before_a_slot_is_claimed() {
         let mut slots = Slots::new(2);
-        for version in [0, 15, u32::MAX] {
+        for version in [0, 16, u32::MAX] {
             assert_eq!(
                 judge_hello(&hello(7, version, HASH), &advertised(), &mut slots, false),
                 Err("protocol version mismatch")
@@ -2202,6 +2202,8 @@ mod admission_tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -2264,6 +2266,8 @@ mod admission_tests {
         catalog.units.insert(
             id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_foundation: None,
                 terrain_tools: Vec::new(),
@@ -2785,6 +2789,8 @@ mod admission_tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -2831,6 +2837,8 @@ mod admission_tests {
             .insert(
                 id.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -2964,6 +2972,8 @@ mod admission_tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -3026,6 +3036,8 @@ mod admission_tests {
         catalog.units.insert(
             id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_foundation: None,
                 terrain_tools: Vec::new(),
@@ -3479,6 +3491,8 @@ mod admission_tests {
             .register_unit_type(
                 &PackageId::parse("test").unwrap(),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -3522,6 +3536,8 @@ mod admission_tests {
             .insert(
                 static_id.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -3573,6 +3589,7 @@ mod admission_tests {
             installed.0.production.insert(
                 recipe.clone(),
                 turts_mod_api::ResolvedProduction {
+                    requires: Vec::new(),
                     id: recipe.clone(),
                     name: "Existing recipe".into(),
                     output_unit: producer,
@@ -3793,6 +3810,8 @@ mod admission_tests {
             .register_unit_type(
                 &PackageId::parse("test").unwrap(),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -3836,6 +3855,8 @@ mod admission_tests {
             .insert(
                 static_id.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -3894,6 +3915,7 @@ mod admission_tests {
             installed.0.production.insert(
                 recipe.clone(),
                 turts_mod_api::ResolvedProduction {
+                    requires: Vec::new(),
                     id: recipe.clone(),
                     name: "Existing recipe".into(),
                     output_unit: producer,

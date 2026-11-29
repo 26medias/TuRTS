@@ -92,6 +92,8 @@ pub const STATE_KEYS: &[&str] = &[
     "disabled",
     "output_blocked",
     "held",
+    // API 0.2.25 (G3): the next job waits because a `BlockStart` rule holds it.
+    "supply_blocked",
     "activity.idle",
     "activity.pending",
     "activity.moving",
@@ -131,8 +133,8 @@ mod tests {
         assert_eq!(CURSOR_CONTEXTS.len(), 9, "design 6.10 row H2");
         assert_eq!(
             STATE_KEYS.len(),
-            23,
-            "design 6.10: 22 listed + gather.waiting.blocked"
+            24,
+            "design 6.10: 22 listed + gather.waiting.blocked + supply_blocked (API 0.2.25)"
         );
     }
 
@@ -192,8 +194,8 @@ mod tests {
         assert_eq!(count("gather."), 11);
         let job_states = STATE_KEYS.len() - 7 - 11;
         assert_eq!(
-            job_states, 5,
-            "waiting_for_funds, slowed, disabled, output_blocked, held"
+            job_states, 6,
+            "waiting_for_funds, slowed, disabled, output_blocked, held, supply_blocked"
         );
     }
 }

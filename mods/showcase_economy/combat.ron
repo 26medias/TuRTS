@@ -1,0 +1,9 @@
+(
+    damage_types: ["bullet"],
+    armour_classes: ["body", "structure"],
+    minimum: 1,
+    cells: [
+        (damage: "showcase_economy:bullet", armour: "showcase_economy:body", ratio: (numerator: 1, denominator: 1)),
+        (damage: "showcase_economy:bullet", armour: "showcase_economy:structure", ratio: (numerator: 1, denominator: 2)),
+    ],
+)

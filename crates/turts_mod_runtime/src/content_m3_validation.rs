@@ -7,10 +7,44 @@ use turts_mod_api::{ContentId, Manifest, ModError, PackageId};
 
 use crate::content::{check_finite_positive, error};
 
+/// API 0.2.25, G11: each `requires` entry of a recipe is a unit or a technology of the merged
+/// catalog, is not the output of the recipe itself (the first one could never be made), and is
+/// named once.
+fn validate_requires(manifest: &Manifest, catalog: &ContentCatalog) -> Result<(), ModError> {
+    for recipe in catalog.production.values() {
+        let file = catalog
+            .source_files
+            .get(&recipe.id)
+            .map_or("content", String::as_str);
+        let mut seen = BTreeSet::new();
+        for (index, required) in recipe.requires.iter().enumerate() {
+            let path = format!("requires[{index}]");
+            let fail =
+                |message: String| ModError::new(&manifest.id, &path, message).with_file(file);
+            if !catalog.units.contains_key(required) && !catalog.technologies.contains_key(required)
+            {
+                return Err(fail(format!(
+                    "`{required}` is neither a unit nor a technology"
+                )));
+            }
+            if *required == recipe.output_unit {
+                return Err(fail(format!(
+                    "`{required}` is the output of the recipe: it could never be made"
+                )));
+            }
+            if !seen.insert(required) {
+                return Err(fail(format!("second entry for `{required}`")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Portable rules for API 0.2.1. Keep this separate from reference resolution so the
 /// frozen public catalog validator continues to serve API 0.2 callers.
 pub(crate) fn validate_m3(manifest: &Manifest, catalog: &ContentCatalog) -> Result<(), ModError> {
     crate::operating_validation::validate(manifest, catalog)?;
+    validate_requires(manifest, catalog)?;
     let origin = PackageId(manifest.id.clone());
     for unit in catalog.units.values() {
         let file = catalog

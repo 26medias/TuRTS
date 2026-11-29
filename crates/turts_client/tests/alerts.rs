@@ -499,6 +499,7 @@ fn production_completion_needs_output_evidence_and_does_not_treat_job_removal_as
     acquired.0.content.catalog.production.insert(
         recipe.clone(),
         ResolvedProduction {
+            requires: Vec::new(),
             id: recipe,
             name: "Crate production".into(),
             output_unit: output_unit.clone(),

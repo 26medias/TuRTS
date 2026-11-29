@@ -439,6 +439,8 @@ fn validate_content_m2(
         catalog.units.insert(
             id.clone(),
             ResolvedUnit {
+                upkeep: value.upkeep,
+                powered_by: value.powered_by,
                 terrain_class: value
                     .terrain_class
                     .as_deref()
@@ -646,9 +648,18 @@ fn validate_content_m2(
                 "ReserveThenCharge queued refund must be 1/1",
             ));
         }
+        // API 0.2.25, G11: the references are typed here; `validate_m3` checks that each one is a
+        // unit or a technology of the merged catalog.
+        let requires = value
+            .requires
+            .iter()
+            .enumerate()
+            .map(|(i, reference)| resolve_one(origin, &file, &format!("requires[{i}]"), reference))
+            .collect::<Result<Vec<_>, _>>()?;
         catalog.production.insert(
             id.clone(),
             ResolvedProduction {
+                requires,
                 id,
                 name: value.name,
                 output_unit,

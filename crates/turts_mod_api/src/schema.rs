@@ -501,6 +501,12 @@ pub struct UnitDef {
     /// API 0.2.4, row U7.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub income: Option<IncomeDef>,
+    /// API 0.2.25, G13: the costs that the owner pays while the unit lives.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upkeep: Vec<UpkeepDef>,
+    /// API 0.2.25, G15: the source that the unit needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub powered_by: Option<PoweredByDef>,
     /// API 0.2.4, row U8.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawn_order: Option<StartOrder>,
@@ -599,6 +605,46 @@ pub struct IncomeDef {
     pub resource: ContentRef,
     pub amount: u64,
     pub period_ms: u32,
+}
+
+/// API 0.2.25, G13: what a unit loses while its owner cannot pay its upkeep, or while it has no source in
+/// range. A closed list. `DisableWeapon`: the weapon neither fires nor acquires (the same rule as
+/// `WhenShort` `Disable` on a weapon). `StopProduction`: the jobs of a producer do not advance; the
+/// producer shows a hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum LossEffect {
+    DisableWeapon,
+    StopProduction,
+}
+
+/// API 0.2.25, G13: a cost that the owner of a unit pays in each period while the unit lives (fuel
+/// for a vehicle, food for infantry). The engine adds the costs of all units of one type that one
+/// slot owns and takes the sum from the slot balance in one payment at each period (exact
+/// integers; no write for each unit). When the balance cannot pay the whole sum, the whole group
+/// of that unit type is "short": the `when_short` effects apply to every unit of the group until
+/// a later payment succeeds. The payment is not backfilled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpkeepDef {
+    /// A `Balance` resource.
+    pub resource: ContentRef,
+    pub amount: u64,
+    pub period_ms: u32,
+    pub when_short: Vec<LossEffect>,
+}
+
+/// API 0.2.25, G15: a unit that needs a source of its owner (a pylon, a generator) in range. Without
+/// one, the `when_unpowered` effects apply. The engine rechecks it on each tick; the unit works
+/// again on the tick that a source is in range again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoweredByDef {
+    /// The unit types that are a source. A source counts while it is a finished unit that is alive.
+    pub sources: Vec<ContentRef>,
+    /// The largest distance between the centres of the two units.
+    pub range: f32,
+    pub when_unpowered: Vec<LossEffect>,
 }
 
 /// API 0.2.4, rows U8 and M3: an order that a unit gets when it spawns or is placed.
@@ -808,6 +854,11 @@ pub struct ProductionDef {
     /// API 0.2.4, row O10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<CardCell>,
+    /// API 0.2.25, G11: units or technologies that the owner needs before this recipe can be
+    /// queued (a producer) or placed (a constructor). A unit counts while the owner has a
+    /// finished one alive; a technology counts when the owner has researched it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<ContentRef>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

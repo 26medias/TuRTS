@@ -28,6 +28,8 @@ fn app_with_units_on(
         .register_unit_type(
             &origin,
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -534,6 +536,8 @@ fn merged_unit_follow_keeps_each_members_radius_inset_origin() {
         .register_unit_type(
             &PackageId(ORIGIN.to_owned()),
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,

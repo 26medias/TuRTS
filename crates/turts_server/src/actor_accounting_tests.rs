@@ -39,6 +39,7 @@ fn catalog() -> ContentCatalog {
     catalog.production.insert(
         id("paid"),
         ResolvedProduction {
+            requires: Vec::new(),
             id: id("paid"),
             name: "Paid".into(),
             output_unit: id("worker"),

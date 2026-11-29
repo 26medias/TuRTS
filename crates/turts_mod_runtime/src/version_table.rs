@@ -261,6 +261,14 @@ const fn variant_0_2_24(name: &'static str) -> VersionTableRow {
     }
 }
 
+const fn variant_0_2_25(name: &'static str) -> VersionTableRow {
+    VersionTableRow {
+        name,
+        detect: Detect::Variant(name),
+        since_api: "0.2.25",
+    }
+}
+
 const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
     VersionTableRow {
         name,
@@ -326,6 +334,25 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     variant_0_2_24("Predicate::SlotAway"),
     variant_0_2_24("StatField::StructuresDestroyed"),
     variant_0_2_24("StatField::Spent"),
+    // API 0.2.25 (lane E economy): G3 a producer that does not start a job while short.
+    variant_0_2_25("ShortEffect::BlockStart"),
+    // G8: ports of one owner inside a radius join one network with no route.
+    raw(
+        "utilities.auto_join",
+        "0.2.25",
+        RawGroup::Utilities,
+        &["auto_join"],
+    ),
+    // G13: the upkeep of a unit. G15: a unit that needs a source in range.
+    raw("upkeep", "0.2.25", RawGroup::Units, &["upkeep"]),
+    raw("powered_by", "0.2.25", RawGroup::Units, &["powered_by"]),
+    // G11: a recipe that needs a unit or a technology.
+    raw(
+        "production.requires",
+        "0.2.25",
+        RawGroup::Production,
+        &["requires"],
+    ),
     raw(
         "exports.utilities",
         "0.2.18",
@@ -1615,6 +1642,7 @@ pub(crate) mod support {
             RawGroup::Match => "match",
             RawGroup::VisualEffects => "visual_effects",
             RawGroup::Bots => "bots",
+            RawGroup::Utilities => "utilities",
         }
     }
 

@@ -11,6 +11,8 @@ fn app_with_one_unit() -> bevy_app::App {
     let mut app = headless_app(20);
     let origin = PackageId("fixture_pkg".to_string());
     let def = UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,

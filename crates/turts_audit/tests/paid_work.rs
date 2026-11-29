@@ -74,6 +74,7 @@ fn bare(base: &ResolvedUnit, local: &str, mobile: bool) -> ResolvedUnit {
 }
 fn recipe(local: &str, output: &str, ticks: u64, cost: u64) -> ResolvedProduction {
     ResolvedProduction {
+        requires: Vec::new(),
         id: cid(local),
         name: local.into(),
         output_unit: cid(output),

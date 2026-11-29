@@ -867,6 +867,8 @@ mod operating_tests {
     }
     fn definition(name: &str) -> turts_mod_api::ResolvedUnit {
         turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -1183,6 +1185,7 @@ mod operating_tests {
         catalog.production.insert(
             recipe.clone(),
             turts_mod_api::ResolvedProduction {
+                requires: Vec::new(),
                 id: recipe,
                 name: "Slow".into(),
                 output_unit: cid("operating:provider"),
@@ -1319,6 +1322,8 @@ mod operating_tests {
                         owner_slot: 0,
                         reason: crate::RejectReason::ArithmeticOverflow,
                         since_tick: 4,
+                        resource: None,
+                        loss: false,
                     },
                 ),
             ])));

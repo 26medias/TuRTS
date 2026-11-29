@@ -510,6 +510,8 @@ mod tests {
         let second_technology = cid("research_fixture:second");
         let turret = cid("research_fixture:turret");
         let station = |id: ContentId, name: &str| ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -575,6 +577,8 @@ mod tests {
                 (
                     turret.clone(),
                     ResolvedUnit {
+                        upkeep: Vec::new(),
+                        powered_by: None,
                         terrain_class: None,
                         terrain_cargo: None,
                         terrain_foundation: None,
@@ -1114,6 +1118,7 @@ mod tests {
             catalog.production.insert(
                 train.clone(),
                 turts_mod_api::ResolvedProduction {
+                    requires: Vec::new(),
                     id: train.clone(),
                     name: "Train lab".into(),
                     output_unit: lab.clone(),

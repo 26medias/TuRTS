@@ -526,7 +526,8 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                     >= usize::from(constructor.queue_capacity);
                 let affordable = recipe.payment == turts_mod_api::PaymentPolicy::ChargeOverTime
                     || costs_affordable(context, producer_id, &recipe.costs);
-                row.set(ItemField::Enabled, !full && affordable);
+                let needs = missing_requirement(context, recipe);
+                row.set(ItemField::Enabled, !full && affordable && needs.is_none());
                 row.set(
                     ItemField::Reason,
                     if full {
@@ -535,6 +536,8 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                             "construction_queue_full",
                             "Construction queue is full",
                         )
+                    } else if let Some(name) = &needs {
+                        requires_reason(context, name)
                     } else if !affordable {
                         reason(
                             context.interface,
@@ -578,7 +581,11 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                         content_id: recipe.id.to_string(),
                     },
                 );
-                row.set(ItemField::Enabled, can_queue && affordable);
+                let needs = missing_requirement(context, recipe);
+                row.set(
+                    ItemField::Enabled,
+                    can_queue && affordable && needs.is_none(),
+                );
                 row.set(
                     ItemField::Reason,
                     if !queue_enabled {
@@ -589,6 +596,8 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                         )
                     } else if !can_queue {
                         reason(context.interface, "queue_full", "Production queue is full")
+                    } else if let Some(name) = &needs {
+                        requires_reason(context, name)
                     } else if !affordable {
                         affordability_reason(context, producer_id, &recipe.costs)
                     } else {
@@ -1370,6 +1379,47 @@ fn reason(interface: Option<&InterfaceDef>, key: &str, fallback: &str) -> String
         .unwrap_or_else(|| fallback.to_owned())
 }
 
+/// G11 (API 0.2.25): the name of the first unit or technology that the `requires` list of the
+/// recipe names and that the owner lacks. The replica holds the own units and the own research.
+fn missing_requirement(
+    context: SourceContext<'_>,
+    recipe: &turts_mod_api::ResolvedProduction,
+) -> Option<String> {
+    let catalog = &context.content.catalog;
+    recipe
+        .requires
+        .iter()
+        .find(|required| {
+            let id = required.to_string();
+            if catalog.technologies.contains_key(*required) {
+                !context.replica.research.iter().any(|record| {
+                    record.slot.0 == context.owner_slot && record.completed.contains(&id)
+                })
+            } else {
+                !context.replica.units.iter().any(|(unit_id, unit)| {
+                    unit.owner_slot == context.owner_slot
+                        && unit.content_id == id
+                        && !context.replica.is_site(*unit_id)
+                })
+            }
+        })
+        .map(|required| {
+            catalog
+                .technologies
+                .get(required)
+                .map(|technology| technology.name.clone())
+                .or_else(|| catalog.units.get(required).map(|unit| unit.name.clone()))
+                .unwrap_or_else(|| required.to_string())
+        })
+}
+
+fn requires_reason(context: SourceContext<'_>, name: &str) -> String {
+    format!(
+        "{}: {name}",
+        reason(context.interface, "prerequisites_missing", "Needs")
+    )
+}
+
 fn resource_name(id: &str, content: &ClientContent) -> String {
     ContentId::parse(id)
         .ok()
@@ -1922,6 +1972,8 @@ mod tests {
 
     fn resolved_unit(id: &str, movement: Option<MovementDef>) -> turts_mod_api::ResolvedUnit {
         turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -2908,6 +2960,122 @@ mod tests {
         );
     }
 
+    /// G3. A job that a `BlockStart` rule holds shows the state `supply_blocked`: the text of the mod
+    /// (`states`) or `Not enough`, then the resource. Red when the state is not mapped: the row has no state.
+    #[test]
+    fn a_supply_blocked_job_shows_not_enough_and_the_resource() {
+        let replica = Replica::new(20);
+        let content = ClientContent::default();
+        let (groups, bindings, alerts, guide, selection) =
+            (BTreeMap::new(), BTreeMap::new(), [], [], [1]);
+        let input = InputMapDef {
+            actions: vec![],
+            engine_overrides: vec![],
+        };
+        let record = turts_net_protocol::RateRecord {
+            done: 0,
+            total: 80,
+            per_tick: 0,
+            at_tick: 1,
+            state: turts_net_protocol::RecordState::SupplyBlocked("muster:food".into()),
+            charged: vec![],
+            held: false,
+            held_since_tick: 0,
+        };
+        let mut row = ItemData::default();
+        hud::set_work_state(
+            &mut row,
+            &record,
+            context(
+                &replica, &content, &selection, &groups, &alerts, &bindings, &input, &guide,
+            ),
+        );
+        assert_eq!(
+            row.get(ItemField::State),
+            Some(&serde_json::json!("Not enough: muster:food"))
+        );
+    }
+
+    /// G11. A recipe that `requires` a building shows disabled with the reason `Needs: <name>` until
+    /// the owner has a finished one; a building of another slot does not count. Red when
+    /// `missing_requirement` is not read: the entry is enabled and the reason is empty.
+    #[test]
+    fn build_menu_disables_a_recipe_that_requires_a_building_the_owner_lacks() {
+        let mut replica = Replica::new(20);
+        replica.units.insert(6, unit("muster:producer", 1));
+        replica.economy.balances.push(BalanceState {
+            resource: "muster:ore".into(),
+            on_hand: 100,
+            reserved: 0,
+        });
+        let recipe_id = ContentId::parse("muster:scout_recipe").unwrap();
+        let producer_id = ContentId::parse("muster:producer").unwrap();
+        let armory_id = ContentId::parse("muster:armory").unwrap();
+        let mut content = ClientContent::default();
+        let mut producer = resolved_unit("muster:producer", None);
+        producer.producer = Some(turts_mod_api::ResolvedProducer {
+            when_short: Vec::new(),
+            recipes: vec![recipe_id.clone()],
+            queue_capacity: 3,
+            spawn_offsets: vec![],
+        });
+        content.catalog.units.insert(producer_id, producer);
+        let mut armory = resolved_unit("muster:armory", None);
+        armory.name = "Armory".into();
+        content.catalog.units.insert(armory_id.clone(), armory);
+        content.catalog.production.insert(
+            recipe_id.clone(),
+            ResolvedProduction {
+                requires: vec![armory_id],
+                id: recipe_id,
+                name: "Scout".into(),
+                output_unit: ContentId::parse("muster:scout").unwrap(),
+                duration_ms: 4_000,
+                costs: vec![],
+                payment: PaymentPolicy::ChargeOnQueue,
+                cancel_refunds: refunds(),
+            },
+        );
+        let selection = [6];
+        let (groups, bindings, alerts, guide) = (BTreeMap::new(), BTreeMap::new(), [], []);
+        let input = InputMapDef {
+            actions: vec![],
+            engine_overrides: vec![],
+        };
+        let read = |replica: &Replica| {
+            read_source(
+                &Source::BuildMenu,
+                context(
+                    replica, &content, &selection, &groups, &alerts, &bindings, &input, &guide,
+                ),
+            )
+            .items
+        };
+        let rows = read(&replica);
+        assert_eq!(
+            rows[0].get(ItemField::Enabled),
+            Some(&serde_json::json!(false))
+        );
+        assert_eq!(
+            rows[0].get(ItemField::Reason),
+            Some(&serde_json::json!("Needs: Armory"))
+        );
+        // An armory of the other slot does not count.
+        replica.units.insert(7, unit("muster:armory", 2));
+        assert_eq!(
+            read(&replica)[0].get(ItemField::Enabled),
+            Some(&serde_json::json!(false))
+        );
+        // An own, finished armory turns the entry on.
+        replica.units.insert(8, unit("muster:armory", 1));
+        let rows = read(&replica);
+        assert_eq!(
+            rows[0].get(ItemField::Enabled),
+            Some(&serde_json::json!(true))
+        );
+        assert_eq!(rows[0].get(ItemField::Reason), Some(&serde_json::json!("")));
+    }
+
     #[test]
     fn build_menu_reports_reserved_duplicate_costs_queue_capacity_and_missing_research() {
         let mut replica = Replica::new(20);
@@ -2939,6 +3107,7 @@ mod tests {
         content.catalog.production.insert(
             recipe_id.clone(),
             ResolvedProduction {
+                requires: Vec::new(),
                 id: recipe_id.clone(),
                 name: "Scout".into(),
                 output_unit: content_id,

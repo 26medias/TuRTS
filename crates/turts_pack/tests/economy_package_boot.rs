@@ -521,6 +521,8 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
             .collect::<Vec<_>>(),
         [
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -568,6 +570,8 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 repairer: None,
             },
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -634,6 +638,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
             .map(|(_, value)| value)
             .collect::<Vec<_>>(),
         [ProductionDef {
+            requires: Vec::new(),
             id: "hire".into(),
             name: "Hire Carrier".into(),
             output_unit: "cedar:worker".into(),

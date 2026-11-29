@@ -3024,6 +3024,7 @@ fn the_utility_view_and_route_mode_work_through_the_adapter() {
         let mut state = app.world_mut().resource_mut::<ReplicaState>();
         let content = state.content.as_mut().unwrap();
         let utility = turts_mod_api::ResolvedUtility {
+            auto_join: None,
             id: ContentId::parse("forge:line").unwrap(),
             name: "Line".into(),
             carries: ContentId::parse("forge:power").unwrap(),
