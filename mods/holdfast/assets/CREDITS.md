@@ -48,3 +48,5 @@ Source: https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1
 These are the supplied files from `target/mc-evidence/art/skirmish-fantasy/`. Their meshes and textures are unchanged.
 Their preparation script and licence notes are in that directory's README.md, CREDITS.md, and source/prep2.py.
 Warrior and tower portraits are static renders of these same models, with the same licence.
+
+The six voice lines in `sounds/` are placeholder speech generated with ElevenLabs text-to-speech on 2026-11-29 and converted to Ogg Vorbis (mono, 44.1 kHz). They are not the final sound of the game.
