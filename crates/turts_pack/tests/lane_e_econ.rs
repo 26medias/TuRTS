@@ -49,7 +49,7 @@ fn bare(base: &ResolvedUnit, local: &str, mobile: bool) -> ResolvedUnit {
     unit.footprint = Footprint::Circle {
         radius: if mobile { 0.5 } else { 1.0 },
     };
-    unit.movement = mobile.then_some(MovementDef { speed: 3.0 });
+    unit.movement = mobile.then_some(MovementDef::ground(3.0));
     unit.inventory = None;
     unit.gatherer = None;
     unit.drop_off = None;
@@ -553,12 +553,12 @@ fn weapon(damage: u64) -> ResolvedWeapon {
         cooldown_ms: 500,
         damage,
         ammo: None,
-        targets: TargetFilter {
-            slots: SlotRelation::Other,
-        },
+        targets: TargetFilter::new(SlotRelation::Other),
         damage_type: None,
         bonus: vec![],
         when_short: vec![],
+        on_hit: Vec::new(),
+        convert: None,
     }
 }
 fn add_unit(

@@ -34,6 +34,10 @@ use turts_net_protocol::{EconomyChanges, EconomyState, NodeId, NodeState};
 pub const IDLE_RESYNC_SPAN_TICKS: u32 = 10;
 
 /// A message that the server sent and that the replica needs.
+// The delta carries the records of protocol 14 (status effects and owner changes), so the size
+// gap between `Deltas` and `Snapshot` passes the lint limit. A message is moved once from the
+// network task to the replica, so the gap costs nothing that boxing would save.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
     Welcome(Welcome),

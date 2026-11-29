@@ -329,11 +329,11 @@ fn m3_unit() -> UnitDef {
                 item: "forge:shell".into(),
                 per_shot: 1,
             }),
-            targets: TargetFilter {
-                slots: SlotRelation::Other,
-            },
+            targets: TargetFilter::new(SlotRelation::Other),
             damage_type: None,
             when_short: Vec::new(),
+            convert: None,
+            on_hit: Vec::new(),
         }),
         removal: Some(RemovalDef {
             by_command: true,
@@ -349,6 +349,7 @@ fn m3_unit() -> UnitDef {
         constructor: None,
         placement: None,
         repairer: None,
+        field: None,
     }
 }
 

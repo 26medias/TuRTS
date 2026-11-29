@@ -1,0 +1,14 @@
+(
+    id: "hacker", name: "Hacker", footprint: Circle(radius: 0.5),
+    movement: Some((speed: 3.5)),
+    inventory: None, gatherer: None, drop_off: None, producer: None,
+    health: Some((max: 60)),
+    weapon: Some((range: 7.0, range_mode: TargetSurface, cooldown_ms: 1000, damage: 1,
+        damage_type: Some("showcase_combat:bullet"), ammo: None, targets: (slots: Enemy),
+        // The hacker takes control of a machine after 4 seconds in range. Damage to the hacker restarts the channel.
+        convert: Some((channel_ms: 4000, break_on_damage: true, against: ["showcase_combat:machine"])))),
+    armour: Some((class: "showcase_combat:body", flat: 0, tags: ["showcase_combat:organic"])),
+    acquire: Some((range: 14.0, leash: 18.0)),
+    removal: Some((by_command: true, contents: Destroy)),
+    vision: Some((radius: 14.0)),
+)

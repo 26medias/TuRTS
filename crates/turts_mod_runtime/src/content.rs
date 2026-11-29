@@ -218,6 +218,25 @@ fn validate_content_m2(
                 m.speed,
                 MAX_MOVEMENT_SPEED,
             )?;
+            // API 0.2.26 (flight): an air unit has a flight height, and no terrain class (it
+            // does not follow the ground).
+            if let turts_mod_api::MovementLayer::Air { height } = m.layer {
+                check_finite_positive_at_most(
+                    origin,
+                    &file,
+                    "movement.layer.Air.height",
+                    height,
+                    turts_mod_api::MAX_FLIGHT_HEIGHT,
+                )?;
+                if value.terrain_class.is_some() {
+                    return Err(error(
+                        origin,
+                        &file,
+                        "terrain_class",
+                        "an air unit does not follow the ground: remove `terrain_class` or the Air layer",
+                    ));
+                }
+            }
         }
         let inventory = value
             .inventory
@@ -494,6 +513,7 @@ fn validate_content_m2(
                     .transpose()?,
                 armour: value.armour.clone(),
                 acquire: value.acquire,
+                field: value.field.clone(),
                 constructor: value
                     .constructor
                     .map(|constructor| {

@@ -118,7 +118,7 @@ fn gatherer_app() -> (bevy_app::App, bevy_ecs::entity::Entity) {
                 vision: None,
                 id: "worker".into(),
                 name: "Worker".into(),
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: Some(GathererDef {
                     items: vec![],
@@ -154,6 +154,7 @@ fn gatherer_app() -> (bevy_app::App, bevy_ecs::entity::Entity) {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )
         .unwrap();
@@ -199,7 +200,7 @@ fn gatherer_app() -> (bevy_app::App, bevy_ecs::entity::Entity) {
             id: id.clone(),
             name: "Worker".into(),
             footprint: Footprint::Circle { radius: 0.5 },
-            movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+            movement: Some(turts_mod_api::MovementDef::ground(3.0)),
             inventory: None,
             gatherer: Some(turts_mod_api::ResolvedGatherer {
                 items: vec![],
@@ -225,6 +226,7 @@ fn gatherer_app() -> (bevy_app::App, bevy_ecs::entity::Entity) {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         },
     );
     let node_id = ContentId::parse("test:ore").unwrap();
@@ -882,6 +884,7 @@ fn production_dispatch_reuses_the_spatial_index_for_many_small_envelopes() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )
         .unwrap();
@@ -3217,9 +3220,9 @@ fn set_enabled_keeps_all_legacy_toggleable_capability_families() {
         cooldown_ms: 1,
         damage: 1,
         ammo: None,
-        targets: turts_mod_api::TargetFilter {
-            slots: turts_mod_api::SlotRelation::Any,
-        },
+        targets: turts_mod_api::TargetFilter::new(turts_mod_api::SlotRelation::Any),
+        convert: None,
+        on_hit: Vec::new(),
     });
     variants.push(unit);
     assert!(variants.iter().all(unit_toggleable));
@@ -3391,7 +3394,7 @@ fn depleted_gather_writes_last_failure() {
                 vision: None,
                 id: "worker".into(),
                 name: "Worker".into(),
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -3416,6 +3419,7 @@ fn depleted_gather_writes_last_failure() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )
         .unwrap();
@@ -3505,7 +3509,7 @@ fn queued_gather_that_depletes_before_activation_fails_and_idles() {
                 vision: None,
                 id: "worker".into(),
                 name: "Worker".into(),
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -3530,6 +3534,7 @@ fn queued_gather_that_depletes_before_activation_fails_and_idles() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )
         .unwrap();

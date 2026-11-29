@@ -568,6 +568,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
             UnitDef {
                 upkeep: Vec::new(),
@@ -580,7 +581,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 id: "worker".into(),
                 name: "Carrier".into(),
                 footprint: Footprint::Circle { radius: 0.5 },
-                movement: Some(MovementDef { speed: 3.0 }),
+                movement: Some(MovementDef::ground(3.0)),
                 inventory: Some(InventoryDef {
                     capacity: 10,
                     accepts: vec!["cedar:wood".into()],
@@ -613,6 +614,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         ]
     );

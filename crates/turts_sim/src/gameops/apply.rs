@@ -496,6 +496,27 @@ fn change_owner(world: &mut World, units: &[u32], slot: u8) -> Applied {
 /// it to the new owner, with the same checks as a new unit. A site, or a unit with queued
 /// work, is busy: its payments belong to the old owner.
 fn change_owner_one(world: &mut World, unit: u32, slot: u8) -> Result<bool, GameOpRefusal> {
+    change_owner_core(world, unit, slot, OwnerChangeCause::Script)
+}
+
+/// Why a unit changes its owner. The cause picks the event of the audit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnerChangeCause {
+    /// The game operation `change_owner` of a script.
+    Script,
+    /// A weapon with `convert` finished its channel (API 0.2.26). `by` is the weapon unit.
+    Conversion { by: u32 },
+}
+
+/// The one change of owner of the engine (a script operation and a conversion). A unit changes
+/// its owner and stops: its orders, its movement and every pending order of the old owner for it
+/// end. Orders of other units against it that are no longer legal end too.
+pub(crate) fn change_owner_core(
+    world: &mut World,
+    unit: u32,
+    slot: u8,
+    cause: OwnerChangeCause,
+) -> Result<bool, GameOpRefusal> {
     let info = unit_info(world, unit)?;
     if info.owner == slot {
         return Ok(false);
@@ -525,17 +546,27 @@ fn change_owner_one(world: &mut World, unit: u32, slot: u8) -> Result<bool, Game
     transact(world, |tx| {
         tx.stage_event(
             info.owner,
-            EconomyEventKind::ScriptOwnerChanged {
-                unit,
-                from: info.owner,
-                to: slot,
+            match cause {
+                OwnerChangeCause::Script => EconomyEventKind::ScriptOwnerChanged {
+                    unit,
+                    from: info.owner,
+                    to: slot,
+                },
+                OwnerChangeCause::Conversion { by } => EconomyEventKind::UnitConverted {
+                    unit,
+                    from: info.owner,
+                    to: slot,
+                    by,
+                },
             },
         )
     })
     .map_err(command_refusal)?;
     power::remove_active(world, unit);
     income::on_remove(world, unit);
-    // The old owner gave the orders: stop the unit.
+    // The old owner gave the orders: stop the unit, and end the movement that the old owner
+    // still has pending for it.
+    crate::orders::clear_replaced_movement(world, SlotId(info.owner), info.entity, unit);
     crate::orders::writer::set_unit_orders(world, info.entity, crate::UnitOrders::default());
     world.entity_mut(info.entity).remove::<MoveTarget>();
     if let Some(mut gather) = world.get_resource_mut::<crate::economy::EconomyOrders>()
@@ -548,11 +579,85 @@ fn change_owner_one(world: &mut World, unit: u32, slot: u8) -> Result<bool, Game
         order.carry = crate::economy::gather::RateCarry::default();
     }
     world.get_mut::<Owner>(info.entity).expect("owner exists").0 = SlotId(slot);
+    // The wire carries the new owner (protocol 14); the sim keeps no other copy of it.
+    world
+        .resource_mut::<crate::economy::events::OwnerChangesThisTick>()
+        .0
+        .push((unit, slot));
+    crate::economy::convert::forget_channel(world, unit);
+    fail_attacks_on(world, unit, slot);
     if let Some((grant, clock)) = activation {
         power::commit_activate(world, unit, grant);
         income::on_activate(world, unit, clock);
     }
     Ok(true)
+}
+
+/// A unit that changed its owner to `slot` may be the target of an Attack order or of an acquired
+/// target of a unit whose weapon can no longer hit it (the target is now an ally). Those orders
+/// end with the reason `TargetInvalid`, as when a target is gone.
+fn fail_attacks_on(world: &mut World, target: u32, slot: u8) {
+    let tick = world.resource::<Tick>().0;
+    let mut attackers = Vec::new();
+    for entity in world.iter_entities() {
+        let (Some(id), Some(owner), Some(orders)) = (
+            entity.get::<crate::UnitId>(),
+            entity.get::<Owner>(),
+            entity.get::<crate::UnitOrders>(),
+        ) else {
+            continue;
+        };
+        let attacks = orders.current.as_ref().is_some_and(|order| {
+            order.behaviour == turts_mod_api::Behaviour::Attack
+                && order.target == crate::OrderTargetSim::Unit(target)
+        });
+        let acquired = orders.acquired.is_some_and(|state| state.target == target);
+        if (attacks || acquired) && id.0 != target {
+            attackers.push((id.0, entity.id(), owner.0, attacks, acquired));
+        }
+    }
+    for (unit, entity, owner, attacks, acquired) in attackers {
+        let Some(relation) = world
+            .get::<crate::UnitType>(entity)
+            .and_then(|kind| world.resource::<crate::UnitTypes>().get(kind.0))
+            .and_then(|entry| ContentId::parse(&entry.content_id).ok())
+            .and_then(|id| world.resource::<InstalledCatalog>().0.units.get(&id))
+            .and_then(|definition| definition.weapon.as_ref())
+            .map(|weapon| weapon.targets.slots)
+        else {
+            continue;
+        };
+        if crate::rules_adapter::holds_own_team(relation, owner.0, slot) {
+            continue;
+        }
+        crate::orders::clear_replaced_movement(world, owner, entity, unit);
+        crate::orders::writer::edit_unit_orders(world, entity, |orders| {
+            if attacks && let Some(order) = orders.current.take() {
+                orders.last_failure = Some(crate::orders::OrderFailure {
+                    order: order.order,
+                    reason: RejectReason::TargetInvalid,
+                    tick,
+                });
+            }
+            if acquired {
+                orders.acquired = None;
+            }
+        });
+        world.entity_mut(entity).remove::<MoveTarget>();
+    }
+}
+
+/// A weapon with `convert` finished its channel: `unit` changes its owner to `slot`. One captured
+/// operation of the audit.
+pub(crate) fn convert_unit(
+    world: &mut World,
+    unit: u32,
+    slot: u8,
+    by: u32,
+) -> Result<bool, GameOpRefusal> {
+    crate::economy::transaction::capture_operation(world, |world| {
+        change_owner_core(world, unit, slot, OwnerChangeCause::Conversion { by })
+    })
 }
 
 // order and order_units. The command goes through the same validation as a player command

@@ -100,9 +100,7 @@ fn archive(engine_api: &str, case: &Case) -> PackageArchive {
                 rate_per_second: 1,
                 reach: 1.,
                 cost: vec![],
-                targets: turts_mod_api::TargetFilter {
-                    slots: turts_mod_api::SlotRelation::Same,
-                },
+                targets: turts_mod_api::TargetFilter::new(turts_mod_api::SlotRelation::Same),
                 classes: vec![],
                 auto_range: None,
             });
@@ -1125,7 +1123,7 @@ fn a_package_with_no_new_feature_is_accepted_at_both_requirements() {
 fn the_engine_api_retains_historical_releases_and_adds_0_2_24() {
     assert_eq!(ENGINE_API_VERSION, "0.2.27");
     assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.27"));
-    assert_eq!(RELEASED_ENGINE_APIS.len(), 28);
+    assert_eq!(RELEASED_ENGINE_APIS.len(), 29);
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
     assert_eq!(RELEASED_ENGINE_APIS[18], "0.2.17");
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");

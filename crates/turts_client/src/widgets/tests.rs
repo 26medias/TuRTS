@@ -420,6 +420,7 @@ fn dynamic_list_values_refresh_without_replacing_button_entities() {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         },
     );
     let initial_content = content.clone();
@@ -711,7 +712,7 @@ fn grid_item_tooltips_inherit_context_and_template_tooltips_override_it() {
             id: worker_id.clone(),
             name: "Worker".into(),
             footprint: turts_mod_api::Footprint::Circle { radius: 1.0 },
-            movement: Some(turts_mod_api::MovementDef { speed: 2.0 }),
+            movement: Some(turts_mod_api::MovementDef::ground(2.0)),
             inventory: None,
             gatherer: None,
             drop_off: None,
@@ -725,6 +726,7 @@ fn grid_item_tooltips_inherit_context_and_template_tooltips_override_it() {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         },
     );
     let move_id = turts_mod_api::ContentId::parse("test:move").unwrap();

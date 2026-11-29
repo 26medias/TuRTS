@@ -435,6 +435,8 @@ impl PermittedBaseline {
                 } else {
                     None
                 },
+                owner_changes: Default::default(),
+                statuses: Default::default(),
             },
         };
         // Completed snapshots omit dead units. Keep their final committed health update in

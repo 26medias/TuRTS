@@ -55,9 +55,7 @@ impl Fixture {
                 amount: 1,
                 per_health: 3,
             }],
-            targets: TargetFilter {
-                slots: SlotRelation::Same,
-            },
+            targets: TargetFilter::new(SlotRelation::Same),
             classes: vec!["cedar:heavy".into()],
             auto_range: Some(3.),
         });
@@ -305,12 +303,12 @@ fn repair_is_independent_of_a_units_weapon_capability() {
         cooldown_ms: 500,
         damage: 1,
         ammo: None,
-        targets: TargetFilter {
-            slots: SlotRelation::Other,
-        },
+        targets: TargetFilter::new(SlotRelation::Other),
         damage_type: None,
         bonus: vec![],
         when_short: vec![],
+        convert: None,
+        on_hit: Vec::new(),
     });
     let catalog = f.archive().content().unwrap();
     let unit = &catalog.units[&ContentId::parse("cedar:worker").unwrap()];

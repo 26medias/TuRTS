@@ -260,10 +260,10 @@ fn scene_with(
             cooldown_ms: 100,
             damage: 1,
             ammo: None,
-            targets: TargetFilter {
-                slots: turts_mod_api::SlotRelation::Enemy,
-            },
+            targets: TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
     }
     let (file, mut map) = archive.maps().unwrap().remove(0);
@@ -317,10 +317,10 @@ fn a_hostile_neutral_unit_fires_in_a_map_with_fog_and_a_passive_one_does_not() {
                 cooldown_ms: 100,
                 damage: 1,
                 ammo: None,
-                targets: TargetFilter {
-                    slots: turts_mod_api::SlotRelation::Enemy,
-                },
+                targets: TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
                 when_short: vec![],
+                on_hit: Vec::new(),
+                convert: None,
             });
             other.acquire = Some(AcquireDef {
                 range: 30.0,
@@ -497,10 +497,10 @@ fn final_source_death_keeps_authorized_shot_handles_and_last_seen_memory() {
             cooldown_ms: 100,
             damage: 200,
             ammo: None,
-            targets: TargetFilter {
-                slots: turts_mod_api::SlotRelation::Enemy,
-            },
+            targets: TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
     });
     run(&mut app, 1);
@@ -1169,9 +1169,7 @@ fn repair_scene(automatic: bool, target: WorldPos) -> bevy_app::App {
             rate_per_second: 20,
             reach: 40.0,
             cost: vec![],
-            targets: TargetFilter {
-                slots: turts_mod_api::SlotRelation::Any,
-            },
+            targets: TargetFilter::new(turts_mod_api::SlotRelation::Any),
             classes: vec![],
             auto_range: automatic.then_some(40.0),
         });

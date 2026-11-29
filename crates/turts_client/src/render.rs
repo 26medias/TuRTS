@@ -266,6 +266,106 @@ pub fn mesh_lift(shape: &Shape) -> f32 {
 #[derive(Component)]
 pub struct PresentedUnit(pub u32);
 
+/// The marker above a unit with an active status effect (protocol 14, API 0.2.26): a small
+/// diamond, cyan for a stun, orange for a slow, grey for a disabled weapon.
+#[derive(Component)]
+pub struct StatusMarker(pub u32);
+
+/// The mesh and the three materials of the status markers.
+#[derive(Default)]
+pub struct StatusMarkerAssets {
+    mesh: Option<Handle<Mesh>>,
+    materials: Vec<Handle<StandardMaterial>>,
+}
+
+/// `Update`, after [`sync_units`]: one marker for each presented unit that has an active status
+/// effect, above the unit (and above its flight height). A unit with several effects shows the
+/// strongest: stun, then disabled weapon, then slow. A marker of a unit with no effect goes away.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_status_markers(
+    mut commands: Commands,
+    presented: Res<Presented>,
+    state: Res<ReplicaState>,
+    acquired: Option<Res<AcquiredPackages>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shown: Query<(Entity, &StatusMarker, &mut Transform)>,
+    mut assets: Local<StatusMarkerAssets>,
+) {
+    use turts_net_protocol::StatusKind;
+    let (Some(replica), Some(acquired)) = (state.replica.as_ref(), acquired) else {
+        for (entity, ..) in &shown {
+            commands.entity(entity).despawn();
+        }
+        return;
+    };
+    let now = replica.last_applied_tick.unwrap_or(0);
+    // The strongest active effect of each unit: 0 stun, 1 disabled weapon, 2 slow.
+    let mut strongest: HashMap<u32, usize> = HashMap::new();
+    for row in replica.statuses.iter().filter(|row| row.until_tick >= now) {
+        let rank = match row.effect {
+            StatusKind::Stun => 0,
+            StatusKind::DisableWeapon => 1,
+            StatusKind::Slow { .. } => 2,
+        };
+        let entry = strongest.entry(row.unit.0).or_insert(rank);
+        *entry = (*entry).min(rank);
+    }
+    if assets.mesh.is_none() {
+        assets.mesh = Some(meshes.add(Cuboid::new(0.45, 0.45, 0.45)));
+        assets.materials = [
+            Color::srgb(0.2, 0.9, 1.0),
+            Color::srgb(0.6, 0.6, 0.6),
+            Color::srgb(1.0, 0.6, 0.1),
+        ]
+        .into_iter()
+        .map(|colour| {
+            materials.add(StandardMaterial {
+                base_color: colour,
+                unlit: true,
+                ..default()
+            })
+        })
+        .collect();
+    }
+    let Some(mesh) = assets.mesh.clone() else {
+        return;
+    };
+    let mut have: HashSet<u32> = HashSet::new();
+    for unit in &presented.units {
+        let Some(&rank) = strongest.get(&unit.unit_id) else {
+            continue;
+        };
+        let flight = flight_height(&acquired.0.content.catalog, &unit.content_id);
+        let ground = crate::terrain::render::live_height(replica.terrain.as_ref(), unit.unit_id)
+            .unwrap_or(0.0);
+        let translation = world_to_scene(unit.pos) + Vec3::Y * (ground + flight + 2.9);
+        have.insert(unit.unit_id);
+        if let Some((_, _, mut transform)) = shown
+            .iter_mut()
+            .find(|(_, marker, _)| marker.0 == unit.unit_id)
+        {
+            transform.translation = translation;
+            continue;
+        }
+        commands.spawn((
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(assets.materials[rank].clone()),
+            Transform {
+                translation,
+                rotation: Quat::from_euler(EulerRot::XYZ, 0.6, 0.0, 0.6),
+                ..default()
+            },
+            StatusMarker(unit.unit_id),
+        ));
+    }
+    for (entity, marker, _) in &shown {
+        if !have.contains(&marker.0) {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
 /// Public surface resource node mesh, keyed by its stable protocol id.
 #[derive(Component)]
 pub struct PresentedNode(pub u32);
@@ -274,6 +374,19 @@ pub struct PresentedNode(pub u32);
 #[derive(Default)]
 pub struct UnitAssets {
     meshes: HashMap<String, (Handle<Mesh>, f32)>,
+    /// The flight height of each unit type that the client has met (API 0.2.26).
+    flight: HashMap<String, f32>,
+}
+
+/// The height above the ground at which the client draws a unit of this type: the `height` of
+/// its `Air` movement layer (API 0.2.26), 0 for a ground unit or an unknown type. The server
+/// decides nothing from it: the sim has no height.
+pub fn flight_height(catalog: &turts_mod_api::ContentCatalog, content_id: &str) -> f32 {
+    turts_mod_api::ContentId::parse(content_id)
+        .ok()
+        .and_then(|id| catalog.units.get(&id))
+        .and_then(|unit| unit.movement.as_ref())
+        .map_or(0.0, |movement| movement.layer.height())
 }
 
 /// Shared unlit material handles for all slots. World visuals use these same assets.
@@ -559,11 +672,18 @@ pub fn sync_units(
         if acquired.0.content.terrain.is_some() && terrain.is_none() {
             continue;
         }
-        let Some(ground) = crate::terrain::render::live_height(terrain, unit.unit_id) else {
+        let flight = *assets
+            .flight
+            .entry(unit.content_id.clone())
+            .or_insert_with(|| flight_height(&acquired.0.content.catalog, &unit.content_id));
+        // A flying unit has no terrain contact: it is drawn `flight` above the base plane.
+        let Some(ground) = crate::terrain::render::live_height(terrain, unit.unit_id)
+            .or_else(|| (flight > 0.0).then_some(0.0))
+        else {
             continue;
         };
         kept.insert(unit.unit_id);
-        let position = world_to_scene(unit.pos) + Vec3::Y * ground;
+        let position = world_to_scene(unit.pos) + Vec3::Y * (ground + flight);
         if let Some(&entity) = entities.get(&unit.unit_id) {
             if let Ok((_, _, mut transform)) = shown.get_mut(entity) {
                 let lift = assets
@@ -761,6 +881,7 @@ impl Plugin for UnitRenderPlugin {
             Update,
             crate::drag_box::show_drag_box.after(crate::core_adapter::CoreAdapterSet),
         );
+        app.add_systems(Update, sync_status_markers.after(sync_units));
         app.add_systems(
             Update,
             (

@@ -40,6 +40,7 @@ pub fn load_map(world: &mut World, origin: &PackageId, map: &MapDef) -> Result<(
     let mut allocator = *world.resource::<IdAllocators>();
     let mut staged = Vec::with_capacity(map.placements.len());
     let mut circles: Vec<(Vec2, f32, String)> = Vec::new();
+    let mut air_circles: Vec<(Vec2, f32, String)> = Vec::new();
     for entity in world.iter_entities() {
         let Some(id) = entity.get::<UnitId>() else {
             continue;
@@ -120,8 +121,11 @@ pub fn load_map(world: &mut World, origin: &PackageId, map: &MapDef) -> Result<(
         let radius = types.get(unit_type).expect("unit type was resolved").radius;
         check_circle_bounds(pos, radius, map.size.x, map.size.y)
             .map_err(|m| error(&field("pos"), m))?;
-        check_overlap(pos, radius, &circles).map_err(|m| error(&field("pos"), m))?;
-        circles.push((pos, radius, placement.unit.clone()));
+        // API 0.2.26: an air unit overlaps nothing on the ground, only another air unit.
+        let air = types.get(unit_type).is_some_and(|entry| entry.is_air());
+        let list = if air { &mut air_circles } else { &mut circles };
+        check_overlap(pos, radius, list).map_err(|m| error(&field("pos"), m))?;
+        list.push((pos, radius, placement.unit.clone()));
         let unit_id = allocator
             .allocate_unit()
             .map_err(|message| error(&field("unit"), message))?;

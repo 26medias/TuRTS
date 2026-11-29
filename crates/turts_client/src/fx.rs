@@ -1447,6 +1447,7 @@ pub(crate) mod timeline_tests {
             health: Some(turts_mod_api::HealthDef { max: 100 }),
             weapon: None,
             removal: None,
+            field: None,
         };
         {
             let mut packages = app.world_mut().resource_mut::<AcquiredPackages>();

@@ -37,7 +37,7 @@ fn app_with_units_on(
                 vision: None,
                 id: "walker".into(),
                 name: "Walker".into(),
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -62,6 +62,7 @@ fn app_with_units_on(
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )
         .unwrap();
@@ -545,7 +546,7 @@ fn merged_unit_follow_keeps_each_members_radius_inset_origin() {
                 vision: None,
                 id: "large-walker".into(),
                 name: "Large Walker".into(),
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -570,6 +571,7 @@ fn merged_unit_follow_keeps_each_members_radius_inset_origin() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )
         .unwrap();

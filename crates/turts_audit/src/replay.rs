@@ -9316,6 +9316,23 @@ fn audit_attack_point_target_in_range(state: &AuditState, unit_id: u32) -> Resul
     };
     let origin = bevy::math::Vec2::new(actor.pos.x, actor.pos.y);
     Ok(state.raw_units.iter().any(|candidate| {
+        // API 0.2.26: the weapon hits only the layers that it declares.
+        let candidate_air = state
+            .unit_types
+            .iter()
+            .find(|kind| kind.type_id == candidate.unit_type)
+            .and_then(|kind| {
+                state
+                    .catalog
+                    .as_ref()?
+                    .units
+                    .iter()
+                    .find(|unit| unit.id.to_string() == kind.content_id)
+            })
+            .is_some_and(|unit| unit.air);
+        if !weapon.weapon_layers.hits(candidate_air) {
+            return false;
+        }
         let reach = weapon.weapon_range_mode.centre_reach(
             range,
             audit_unit_radius(state, unit_id),
@@ -10906,7 +10923,7 @@ mod tests {
                     id: "walker".into(),
                     name: "Walker".into(),
                     footprint: Footprint::Circle { radius },
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -10930,6 +10947,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -10977,7 +10995,7 @@ mod tests {
                 id: unit_id,
                 name: "Walker".into(),
                 footprint: Footprint::Circle { radius },
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -10991,6 +11009,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         catalog.orders.insert(
@@ -11218,7 +11237,7 @@ mod tests {
                     vision: None,
                     id: "walker".into(),
                     name: "Walker".into(),
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -11243,6 +11262,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -11326,7 +11346,7 @@ mod tests {
                     vision: None,
                     id: "walker".into(),
                     name: "Walker".into(),
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -11351,6 +11371,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -11462,7 +11483,7 @@ mod tests {
                     id: worker.clone(),
                     name: "Worker".into(),
                     footprint: Footprint::Circle { radius: 0.5 },
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: Some(ResolvedInventory {
                         capacity: 2,
                         accepts: vec![item.clone()],
@@ -11485,6 +11506,7 @@ mod tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::from([(
@@ -11569,6 +11591,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         let map = MapDef {
@@ -11743,6 +11766,8 @@ mod tests {
                 drop_off: vec![],
                 producer: Some((vec![recipe_id.clone()], 4, vec![])),
                 research: None,
+                air: false,
+                weapon_layers: turts_mod_api::TargetLayers::Ground,
             }],
             recipes: vec![CatalogRecipeAudit {
                 requires: Vec::new(),
@@ -12181,7 +12206,7 @@ mod tests {
                     id: worker.clone(),
                     name: "Worker".into(),
                     footprint: Footprint::Circle { radius: 0.5 },
-                    movement: Some(MovementDef { speed: 3.0 }),
+                    movement: Some(MovementDef::ground(3.0)),
                     inventory: Some(ResolvedInventory {
                         capacity: 10,
                         accepts: vec![iron.clone()],
@@ -12204,6 +12229,7 @@ mod tests {
                         by_command: true,
                         contents: ContentsPolicy::Destroy,
                     }),
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::new(),
@@ -12445,6 +12471,7 @@ mod tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::new(),
@@ -12742,6 +12769,7 @@ mod tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::new(),
@@ -12993,6 +13021,7 @@ mod tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::from([(
@@ -13169,6 +13198,7 @@ mod tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             )]),
             nodes: BTreeMap::new(),
@@ -13682,6 +13712,8 @@ mod tests {
                 drop_off: vec![],
                 producer: None,
                 research: None,
+                air: false,
+                weapon_layers: turts_mod_api::TargetLayers::Ground,
             }],
             recipes: vec![],
             order_definitions: vec![turts_sim::economy::views::CatalogOrderAudit {
@@ -14404,7 +14436,7 @@ mod tests {
                     id: "walker".into(),
                     name: "Walker".into(),
                     footprint: Footprint::Circle { radius: 0.5 },
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -14428,6 +14460,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -14476,7 +14509,7 @@ mod tests {
                 id: unit_content,
                 name: "Walker".into(),
                 footprint: Footprint::Circle { radius: 0.5 },
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -14490,6 +14523,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         for (id, behaviour, target) in [
@@ -14782,7 +14816,7 @@ mod tests {
                     id: "walker".into(),
                     name: "Walker".into(),
                     footprint: Footprint::Circle { radius: 0.5 },
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -14806,6 +14840,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -14884,7 +14919,7 @@ mod tests {
                     id: "walker".into(),
                     name: "Walker".into(),
                     footprint: Footprint::Circle { radius: 0.5 },
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -14908,6 +14943,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -14956,7 +14992,7 @@ mod tests {
                 id: unit_id,
                 name: "Walker".into(),
                 footprint: Footprint::Circle { radius: 0.5 },
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -14970,6 +15006,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         catalog.orders.insert(
@@ -18193,6 +18230,8 @@ mod tests {
                 drop_off: vec![],
                 producer: None,
                 research: None,
+                air: false,
+                weapon_layers: turts_mod_api::TargetLayers::Ground,
             };
             let catalog = state.catalog.as_mut().unwrap();
             catalog.units.push(catalog_unit);
@@ -19063,7 +19102,7 @@ mod tests {
                 id: unit_id.clone(),
                 name: "Walker".into(),
                 footprint: Footprint::Circle { radius: 0.5 },
-                movement: Some(MovementDef { speed: 3.0 }),
+                movement: Some(MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -19077,6 +19116,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         catalog.orders.insert(
@@ -19217,6 +19257,8 @@ mod tests {
                 drop_off: vec![],
                 producer: None,
                 research: None,
+                air: false,
+                weapon_layers: turts_mod_api::TargetLayers::Ground,
             }],
             recipes: vec![],
             order_definitions: vec![],
@@ -19981,7 +20023,7 @@ mod tests {
                     vision: None,
                     id: "walker".into(),
                     name: "Walker".into(),
-                    movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                    movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -20006,6 +20048,7 @@ mod tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -20053,7 +20096,7 @@ mod tests {
                 id: unit_id,
                 name: "Walker".into(),
                 footprint: Footprint::Circle { radius: 0.5 },
-                movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+                movement: Some(turts_mod_api::MovementDef::ground(3.0)),
                 inventory: None,
                 gatherer: None,
                 drop_off: None,
@@ -20067,6 +20110,7 @@ mod tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         catalog.orders.insert(

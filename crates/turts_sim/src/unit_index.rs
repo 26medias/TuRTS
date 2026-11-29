@@ -47,6 +47,18 @@ pub fn unit_entity(world: &World, id: u32) -> Option<Entity> {
     world.get_resource::<UnitIndex>()?.get(id)
 }
 
+/// Unit `id` moves in the Air layer (API 0.2.26). An unknown unit is not in the Air layer.
+pub fn is_air(world: &World, id: u32) -> bool {
+    unit_entity(world, id)
+        .and_then(|entity| world.get::<crate::UnitType>(entity))
+        .and_then(|kind| {
+            world
+                .get_resource::<crate::registry::UnitTypes>()?
+                .get(kind.0)
+        })
+        .is_some_and(crate::registry::UnitTypeEntry::is_air)
+}
+
 impl UnitIndex {
     /// Record `entity` as the holder of `id`. One id has one holder: a second holder would make
     /// the index lose the older one, so it is a fault, not a last-writer-wins.

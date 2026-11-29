@@ -265,3 +265,104 @@ fn censored_reference_changes_do_not_leak_through_duplicate_rows_or_clear_counts
         "censored candidate changes cannot disclose their count or presence"
     );
 }
+
+/// Protocol 14: the status effects of a unit that the policy hides must not reach the wire, and must
+/// not change the transmitted bytes. Red when the effects skip the permission filter.
+#[test]
+fn status_effects_follow_the_permission_boundary() {
+    use turts_sim::economy::status::{StatusRow, StatusView};
+    let statuses = |hidden: bool| {
+        let mut rows = vec![StatusRow {
+            unit: 2,
+            effect: turts_mod_api::StatusEffect::Stun,
+            until: 30,
+        }];
+        if hidden {
+            rows.push(StatusRow {
+                unit: 99,
+                effect: turts_mod_api::StatusEffect::Slow { percent: 50 },
+                until: 40,
+            });
+        }
+        std::sync::Arc::new(StatusView {
+            rows,
+            changed: true,
+        })
+    };
+    let mut with = view(true);
+    with.statuses = Some(statuses(true));
+    let mut without = view(false);
+    without.statuses = Some(statuses(false));
+    let (shown, _) = export::snapshot_for_with_permissions(&with, SlotId(0), &Restricted);
+    let (absent, _) = export::snapshot_for_with_permissions(&without, SlotId(0), &Restricted);
+    assert_eq!(
+        shown.records.statuses,
+        vec![turts_net_protocol::StatusRecord {
+            unit: turts_net_protocol::UnitId(2),
+            effect: turts_net_protocol::StatusKind::Stun,
+            until_tick: 30,
+        }]
+    );
+    assert_eq!(
+        bytes(&shown),
+        bytes(&absent),
+        "a hidden effect cannot change the snapshot"
+    );
+}
+
+/// Protocol 14: an owner change goes to the viewer for a unit that it may see, and an effect list
+/// replaces the old list only in the tick in which an effect started or ended.
+#[test]
+fn a_delta_carries_the_owner_change_and_the_status_list_only_when_they_change() {
+    use turts_sim::economy::status::{StatusRow, StatusView};
+    let mut before = view(false);
+    before.units[1].owner_slot = 1;
+    let (_, history) = export::snapshot_for_with_permissions(&before, SlotId(0), &Restricted);
+    let mut after = before.clone();
+    after.tick = 11;
+    after.units[1].owner_slot = 0;
+    after.statuses = Some(std::sync::Arc::new(StatusView {
+        rows: vec![StatusRow {
+            unit: 2,
+            effect: turts_mod_api::StatusEffect::DisableWeapon,
+            until: 50,
+        }],
+        changed: true,
+    }));
+    let batch = CommittedTick {
+        tick: 11,
+        owner_changes: vec![(2, 0)],
+        ..Default::default()
+    };
+    let (delta, _) =
+        export::delta_for_with_permissions(&batch, &after, SlotId(0), &Restricted, &history)
+            .expect("no membership change");
+    assert_eq!(
+        delta.records.owner_changes,
+        vec![turts_net_protocol::OwnerChange {
+            unit: turts_net_protocol::UnitId(2),
+            owner: turts_net_protocol::SlotId(0),
+        }]
+    );
+    assert_eq!(delta.records.statuses.as_ref().map(Vec::len), Some(1));
+    // The next tick has the same effect and no change: `None`, not a repeat.
+    let mut quiet = after.clone();
+    quiet.tick = 12;
+    quiet.statuses = Some(std::sync::Arc::new(StatusView {
+        rows: after.statuses.as_ref().unwrap().rows.clone(),
+        changed: false,
+    }));
+    let (delta, _) = export::delta_for_with_permissions(
+        &CommittedTick {
+            tick: 12,
+            ..Default::default()
+        },
+        &quiet,
+        SlotId(0),
+        &Restricted,
+        &history,
+    )
+    .unwrap_or_else(|_| panic!("a delta"));
+    assert!(delta.records.statuses.is_none());
+    assert!(delta.records.owner_changes.is_empty());
+}

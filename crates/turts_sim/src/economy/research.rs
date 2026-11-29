@@ -550,6 +550,7 @@ mod tests {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         };
         let mut catalog = ContentCatalog {
             utilities: Default::default(),
@@ -611,6 +612,7 @@ mod tests {
                         health: None,
                         weapon: None,
                         removal: None,
+                        field: None,
                     },
                 ),
             ]),
@@ -1094,7 +1096,7 @@ mod tests {
             let refund = catalog.technologies[&cid("research_fixture:first")].cancel_refunds;
             let definition = catalog.units.get_mut(&lab).unwrap();
             definition.inventory.as_mut().unwrap().capacity = 20;
-            definition.movement = Some(turts_mod_api::MovementDef { speed: 1. });
+            definition.movement = Some(turts_mod_api::MovementDef::ground(1.));
             definition.armour = Some(turts_mod_api::ArmourDef {
                 class: "research_fixture:heavy".into(),
                 flat: 2,

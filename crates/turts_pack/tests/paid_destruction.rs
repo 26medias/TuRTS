@@ -119,7 +119,7 @@ impl Fixture {
             },
         });
         let mut product = unit(&base, "product");
-        product.movement = Some(MovementDef { speed: 3. });
+        product.movement = Some(MovementDef::ground(3.));
         let mut lab = unit(&base, "lab");
         lab.research = Some(ResolvedResearchStation {
             technologies: vec![cid("upgrade"), cid("upgrade_b")],
@@ -132,12 +132,12 @@ impl Fixture {
             cooldown_ms: 50,
             damage: 1000,
             ammo: None,
-            targets: TargetFilter {
-                slots: SlotRelation::Other,
-            },
+            targets: TargetFilter::new(SlotRelation::Other),
             damage_type: None,
             bonus: vec![],
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
         let mut store = unit(&base, "store");
         store.inventory = Some(ResolvedInventory {

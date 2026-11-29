@@ -239,6 +239,8 @@ struct Candidate {
     utilities: Option<turts_net_protocol::UtilityView>,
     /// The messages and objectives of this slot (protocol 12).
     notices: Option<turts_net_protocol::SlotNotices>,
+    /// The status effects of the visible units (protocol 14).
+    statuses: Vec<turts_net_protocol::StatusRecord>,
     tick: u32,
 }
 
@@ -264,6 +266,10 @@ struct AtomicPatch {
     utilities: Option<turts_net_protocol::UtilityView>,
     /// `Some` replaces the notices of this slot (a delta with `notices: Some`).
     notices: Option<turts_net_protocol::SlotNotices>,
+    /// `Some` replaces the status effects (a delta with `statuses: Some`, protocol 14).
+    statuses: Option<Vec<turts_net_protocol::StatusRecord>>,
+    /// The units that changed their owner in this delta (protocol 14).
+    owner_changes: Vec<(u32, u8)>,
 }
 
 /// A public health value observed in a coherent server tick. Equal values are omitted.
@@ -296,6 +302,9 @@ pub struct Replica {
     /// message is on the screen while `expires_tick` is above the tick of the replica; the HUD
     /// sources `Messages` and `Objectives` read this field.
     pub notices: Option<turts_net_protocol::SlotNotices>,
+    /// The status effects of the units that this client may see (protocol 14). An effect is active
+    /// while the tick of the replica is at most `until_tick`.
+    pub statuses: Vec<turts_net_protocol::StatusRecord>,
     /// The result of the match with the statistics of every slot (protocol 13). It is `None` until
     /// the end of the match: the server sends it once, after the final `Snapshot`.
     pub match_result: Option<turts_net_protocol::MatchResult>,
@@ -369,6 +378,7 @@ impl Replica {
             terrain: None,
             utilities: None,
             notices: None,
+            statuses: Vec::new(),
             match_result: None,
             visual_events: VecDeque::new(),
             next_visual_event: 0,
@@ -975,6 +985,13 @@ impl Replica {
             Some(view) => Some(crate::utilities::store::stage_replacement(context, view)?),
         };
         let notices = delta.records.notices.clone();
+        let statuses = delta.records.statuses.clone();
+        let owner_changes = delta
+            .records
+            .owner_changes
+            .iter()
+            .map(|change| (change.unit.0, change.owner.0))
+            .collect();
         Some(AtomicPatch {
             spawned,
             positions,
@@ -995,6 +1012,8 @@ impl Replica {
             terrain,
             utilities,
             notices,
+            statuses,
+            owner_changes,
         })
     }
 
@@ -1087,6 +1106,19 @@ impl Replica {
         }
         if let Some(notices) = patch.notices {
             self.notices = Some(notices);
+        }
+        if let Some(statuses) = patch.statuses {
+            self.statuses = statuses;
+        }
+        for (unit, owner) in patch.owner_changes {
+            if let Some(unit) = self.units.get_mut(&unit) {
+                unit.owner_slot = owner;
+            }
+        }
+        // A unit that left the view takes its effects with it.
+        if !patch.removed.is_empty() {
+            self.statuses
+                .retain(|record| !patch.removed.contains(&record.unit.0));
         }
         if let Some(terrain) = patch.terrain {
             self.terrain
@@ -1274,6 +1306,7 @@ impl Replica {
         self.terrain = None;
         self.utilities = None;
         self.notices = None;
+        self.statuses = Vec::new();
         self.context = Some(context);
     }
 
@@ -1727,6 +1760,7 @@ impl Replica {
                 snapshot.records.utilities.as_ref(),
             )?,
             notices: snapshot.records.notices.clone(),
+            statuses: snapshot.records.statuses.clone(),
             tick: snapshot.tick,
         };
         candidate.unit_orders =
@@ -1773,6 +1807,7 @@ impl Replica {
             health_forget: HashSet::new(),
             utilities: self.utilities.clone(),
             notices: self.notices.clone(),
+            statuses: self.statuses.clone(),
             tick,
         }
     }
@@ -1880,6 +1915,16 @@ impl Replica {
         if let Some(notices) = delta.records.notices.as_ref() {
             next.notices = Some(notices.clone());
         }
+        // Protocol 14: `statuses: Some` replaces the status effects; an owner change sets the owner
+        // of a unit that the client holds.
+        if let Some(statuses) = delta.records.statuses.as_ref() {
+            next.statuses = statuses.clone();
+        }
+        for change in &delta.records.owner_changes {
+            if let Some(unit) = next.units.get_mut(&change.unit.0) {
+                unit.owner_slot = change.owner.0;
+            }
+        }
         // A delta carries the complete record of each unit whose record changed, and
         // `orders_cleared` for each unit whose record left the view (design 6.8). The table is
         // merged in chain order; only a `Snapshot` replaces it (`stage_snapshot`).
@@ -1917,6 +1962,7 @@ impl Replica {
             next.extractors.retain(|record| record.unit.0 != *id);
             next.weapons.retain(|record| record.unit.0 != *id);
             next.healths.retain(|record| record.unit.0 != *id);
+            next.statuses.retain(|record| record.unit.0 != *id);
             next.unit_orders.remove(id);
         }
         if !valid_economy(context, &next.units, &next.nodes, &next.economy)
@@ -1941,6 +1987,7 @@ impl Replica {
         self.unit_orders = candidate.unit_orders;
         self.utilities = candidate.utilities;
         self.notices = candidate.notices;
+        self.statuses = candidate.statuses;
         match store {
             StoreUpdate::Replace(staged) => self.store = staged,
             StoreUpdate::Step(step) => self.store.apply(step),

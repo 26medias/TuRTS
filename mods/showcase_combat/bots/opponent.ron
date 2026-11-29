@@ -1,0 +1,23 @@
+(
+    id: "opponent", name: "Showcase opponent", decision_ms: 1000, start_when: MatchRunning,
+    controllers: [
+        (key: "squads", factory: "engine:squads", config: Null, quota: (queries: 8, candidates: 1024, rows: 256, proposals: 8)),
+    ],
+    knowledge: (
+        roles: [
+            (key: "home", units: ["showcase_combat:hq"]),
+            (key: "army", units: ["showcase_combat:rifle", "showcase_combat:tank", "showcase_combat:drone", "showcase_combat:sapper", "showcase_combat:hacker"], requires: [Movement, Weapon]),
+        ],
+        orders: [
+            (key: "attack", order: "showcase_combat:order_attack", actor_role: "army"),
+            (key: "move", order: "showcase_combat:order_move", actor_role: "army"),
+        ],
+        recipes: [],
+        opening: [],
+        recovery: [],
+        production: [],
+        squads: [
+            (key: "main_army", role: "army", min_units: 4, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 8.0, priority: 50),
+        ],
+    ),
+)

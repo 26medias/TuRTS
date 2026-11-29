@@ -20,7 +20,7 @@ fn app_with_one_unit() -> bevy_app::App {
         vision: None,
         id: "walker".to_string(),
         name: "Walker".to_string(),
-        movement: Some(turts_mod_api::MovementDef { speed: 3.0 }),
+        movement: Some(turts_mod_api::MovementDef::ground(3.0)),
         inventory: None,
         gatherer: None,
         drop_off: None,
@@ -45,6 +45,7 @@ fn app_with_one_unit() -> bevy_app::App {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     app.world_mut()
         .resource_mut::<UnitTypes>()

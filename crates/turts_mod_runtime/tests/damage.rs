@@ -40,12 +40,12 @@ impl Fixture {
             cooldown_ms: 700,
             damage: 15,
             ammo: None,
-            targets: TargetFilter {
-                slots: SlotRelation::Enemy,
-            },
+            targets: TargetFilter::new(SlotRelation::Enemy),
             damage_type: Some("cedar:pierce".into()),
             bonus: vec![],
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
         Self {
             files,

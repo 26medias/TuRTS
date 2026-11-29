@@ -115,6 +115,10 @@ impl Occupancy {
                 result.blocked_all = true;
                 return result;
             };
+            // API 0.2.26: an air unit does not stand on the ground, so it blocks no cell.
+            if definition.is_air() {
+                continue;
+            }
             result.add_body(state, position.0, definition.radius);
         }
         if let (Some(nodes), Some(catalog)) = (

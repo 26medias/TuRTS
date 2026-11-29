@@ -77,6 +77,7 @@ fn unit(local: &str, radius: f32) -> ResolvedUnit {
         health: None,
         weapon: None,
         removal: None,
+        field: None,
     }
 }
 
@@ -115,7 +116,7 @@ fn catalog() -> ContentCatalog {
         contents: ContentsPolicy::Destroy,
     });
     let mut worker = unit("worker", 0.5);
-    worker.movement = Some(turts_mod_api::MovementDef { speed: 4.0 });
+    worker.movement = Some(turts_mod_api::MovementDef::ground(4.0));
     worker.inventory = Some(ResolvedInventory {
         capacity: CAPACITY,
         accepts: vec![ore.clone()],

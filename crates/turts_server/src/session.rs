@@ -2241,6 +2241,7 @@ mod admission_tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -2307,6 +2308,7 @@ mod admission_tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         app.world_mut().insert_resource(types);
@@ -2826,6 +2828,7 @@ mod admission_tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -2875,6 +2878,7 @@ mod admission_tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             );
         app.world_mut().spawn((
@@ -3011,6 +3015,7 @@ mod admission_tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -3077,6 +3082,7 @@ mod admission_tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             },
         );
         app.world_mut().insert_resource(types);
@@ -3525,6 +3531,7 @@ mod admission_tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -3571,6 +3578,7 @@ mod admission_tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             );
         app.world_mut().spawn((
@@ -3844,6 +3852,7 @@ mod admission_tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -3890,6 +3899,7 @@ mod admission_tests {
                     health: None,
                     weapon: None,
                     removal: None,
+                    field: None,
                 },
             );
         app.world_mut().spawn((

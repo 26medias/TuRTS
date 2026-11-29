@@ -44,7 +44,7 @@ fn bare(base: &ResolvedUnit, local: &str, mobile: bool) -> ResolvedUnit {
     unit.footprint = Footprint::Circle {
         radius: if mobile { 0.5 } else { 1.0 },
     };
-    unit.movement = mobile.then_some(MovementDef { speed: 3.0 });
+    unit.movement = mobile.then_some(MovementDef::ground(3.0));
     unit.inventory = None;
     unit.gatherer = None;
     unit.drop_off = None;
@@ -485,9 +485,7 @@ fn repair_fixture() -> Fixture {
             amount: 3,
             per_health: 4,
         }],
-        targets: TargetFilter {
-            slots: SlotRelation::Same,
-        },
+        targets: TargetFilter::new(SlotRelation::Same),
         classes: vec![],
         auto_range: Some(30.),
     });
@@ -501,12 +499,12 @@ fn repair_fixture() -> Fixture {
         cooldown_ms: 5000,
         damage: 90,
         ammo: None,
-        targets: TargetFilter {
-            slots: SlotRelation::Other,
-        },
+        targets: TargetFilter::new(SlotRelation::Other),
         damage_type: None,
         bonus: vec![],
         when_short: vec![],
+        convert: None,
+        on_hit: Vec::new(),
     });
     fixture.unit("factory").health = None;
 
@@ -753,7 +751,7 @@ fn queue_order(app: &mut App, seq: u32, local: &str, target: turts_sim::OrderTar
 #[test]
 fn explicit_stop_and_move_keep_repair_cost_debt_in_real_order_stream() {
     let mut fixture = repair_fixture();
-    fixture.unit("factory").movement = Some(MovementDef { speed: 3. });
+    fixture.unit("factory").movement = Some(MovementDef::ground(3.));
     for (local, behaviour, target) in [
         ("stop", Behaviour::Stop, TargetKind::None),
         ("move", Behaviour::Move, TargetKind::Point),
@@ -1089,19 +1087,19 @@ fn real_lethal_damage_refunds_only_balance_headroom_without_removal_permission()
         period_ms: 50,
     });
     let mut enemy = bare(&fixture.catalog.units[&cid("supply")], "executioner", true);
-    enemy.movement = Some(MovementDef { speed: 40. });
+    enemy.movement = Some(MovementDef::ground(40.));
     enemy.weapon = Some(ResolvedWeapon {
         range: 4.,
         range_mode: WeaponRangeMode::Centre,
         cooldown_ms: 10000,
         damage: 100,
         ammo: None,
-        targets: TargetFilter {
-            slots: SlotRelation::Other,
-        },
+        targets: TargetFilter::new(SlotRelation::Other),
         damage_type: None,
         bonus: vec![],
         when_short: vec![],
+        convert: None,
+        on_hit: Vec::new(),
     });
     fixture.catalog.units.insert(enemy.id.clone(), enemy);
     let mut enemy = placement("executioner", 24., 8.);

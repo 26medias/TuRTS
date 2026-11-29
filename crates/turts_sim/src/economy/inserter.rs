@@ -550,6 +550,7 @@ mod tests {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         }
     }
 

@@ -87,10 +87,10 @@ fn scene(options: Options) -> App {
             cooldown_ms: 100,
             damage: 1,
             ammo: None,
-            targets: TargetFilter {
-                slots: turts_mod_api::SlotRelation::Enemy,
-            },
+            targets: TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
             when_short: vec![],
+            convert: None,
+            on_hit: Vec::new(),
         });
     }
     let (file, mut map) = archive.maps().unwrap().remove(0);

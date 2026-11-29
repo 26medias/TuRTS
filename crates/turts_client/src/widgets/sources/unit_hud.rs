@@ -75,18 +75,21 @@ pub(in crate::widgets) fn primary_activity(context: SourceContext<'_>) -> serde_
     let Some(id) = context.selection.first() else {
         return serde_json::Value::Null;
     };
+    // The status effects are public (protocol 14): they show for a unit of any slot that the
+    // client may see. The activity is the own units' only.
+    let effects = effects_text(context, *id);
     if context
         .replica
         .units
         .get(id)
         .is_none_or(|unit| unit.owner_slot != context.owner_slot)
     {
-        return serde_json::Value::Null;
+        return effects.map_or(serde_json::Value::Null, |text| serde_json::json!(text));
     }
     let Some(record) = context.replica.unit_orders.get(id) else {
-        return serde_json::Value::Null;
+        return effects.map_or(serde_json::Value::Null, |text| serde_json::json!(text));
     };
-    serde_json::json!(match record.activity {
+    let activity = match record.activity {
         Activity::Idle => "Idle",
         Activity::Pending => "Order received",
         Activity::Moving => "Moving",
@@ -98,7 +101,81 @@ pub(in crate::widgets) fn primary_activity(context: SourceContext<'_>) -> serde_
         // a `Blocked` failure, `turts_sim` `economy/views.rs`), so the plain word stays.
         Activity::Blocked if record.current.is_some() => "Waiting (blocked)",
         Activity::Blocked => "Blocked",
-    })
+    };
+    match effects {
+        Some(effects) => serde_json::json!(format!("{activity} ({effects})")),
+        None => serde_json::json!(activity),
+    }
+}
+
+/// The active status effects of unit `id` as text (protocol 14), or `None`. An effect is active
+/// while the tick of the replica is at most its last tick. The words are fixed here, like the
+/// words of the activity.
+fn effects_text(context: SourceContext<'_>, id: u32) -> Option<String> {
+    use turts_net_protocol::StatusKind;
+    let now = context.replica.last_applied_tick?;
+    let hz = u32::from(context.replica.tick_hz).max(1);
+    let words: Vec<String> = context
+        .replica
+        .statuses
+        .iter()
+        .filter(|row| row.unit.0 == id && row.until_tick >= now)
+        .map(|row| {
+            let seconds = (row.until_tick - now).div_ceil(hz);
+            match row.effect {
+                StatusKind::Stun => format!("Stunned {seconds} s"),
+                StatusKind::Slow { percent } => format!("Slowed to {percent} % {seconds} s"),
+                StatusKind::DisableWeapon => format!("Weapon disabled {seconds} s"),
+            }
+        })
+        .collect();
+    (!words.is_empty()).then(|| words.join(", "))
+}
+
+/// The fields that reach unit `id` now (API 0.2.26): one `FieldDef` for each source type. The
+/// client reads the positions of the units that it may see, with the same rule as the server
+/// (`turts_mod_api::field::reaches`). A source that the client cannot see is not counted.
+pub(in crate::widgets) fn fields_on<'a>(
+    context: SourceContext<'a>,
+    id: u32,
+) -> Vec<&'a turts_mod_api::FieldDef> {
+    let catalog = &context.content.catalog;
+    let sources: Vec<(String, &turts_mod_api::FieldDef)> = catalog
+        .units
+        .iter()
+        .filter_map(|(unit, def)| def.field.as_ref().map(|field| (unit.to_string(), field)))
+        .collect();
+    let Some(target) = context.replica.units.get(&id) else {
+        return Vec::new();
+    };
+    let Some(&(_, at)) = target.samples.back() else {
+        return Vec::new();
+    };
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    let names = turts_mod_api::field::armour_names(catalog, &target.content_id);
+    let relation = |slots, a, b| crate::relation::holds_own_team(slots, a, b);
+    sources
+        .into_iter()
+        .filter(|(type_id, field)| {
+            context.replica.units.values().any(|unit| {
+                unit.content_id == *type_id
+                    && unit.samples.back().is_some_and(|&(_, point)| {
+                        turts_mod_api::field::reaches(
+                            field,
+                            (point.x, point.y),
+                            unit.owner_slot,
+                            (at.x, at.y),
+                            target.owner_slot,
+                            &names,
+                            &relation,
+                        )
+                    })
+            })
+        })
+        .map(|(_, field)| field)
+        .collect()
 }
 
 pub(in crate::widgets) fn primary_cargo(_context: SourceContext<'_>) -> serde_json::Value {
@@ -132,10 +209,22 @@ pub(in crate::widgets) fn primary_armour(context: SourceContext<'_>) -> serde_js
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let Ok(Some(armour)) = turts_mod_api::armour::armour_for(&context.content.catalog, &id, &order)
+    let Ok(Some(mut armour)) =
+        turts_mod_api::armour::armour_for(&context.content.catalog, &id, &order)
     else {
         return serde_json::Value::Null;
     };
+    // API 0.2.26: the fields that reach the unit change its armour, as on the server.
+    for field in fields_on(context, *context.selection.first().unwrap_or(&0)) {
+        for row in &field.armour {
+            if turts_mod_api::armour::apply_stat(&mut armour, &row.stat, row.add).is_err() {
+                return serde_json::Value::Null;
+            }
+        }
+    }
+    armour
+        .flat_by_type
+        .sort_by(|left, right| left.0.cmp(&right.0));
     let mut parts = Vec::new();
     let curve = context
         .content
@@ -211,7 +300,13 @@ pub(in crate::widgets) fn primary_weapon_details(context: SourceContext<'_>) -> 
         .as_deref()
         .map(|kind| kind.rsplit(':').next().unwrap_or(kind))
         .unwrap_or("untyped");
-    let mut text = format!("Damage: {damage} {kind}");
+    // API 0.2.26: the fields that reach the unit add to its damage.
+    let fields = fields_on(context, *id);
+    let field_damage: u64 = fields.iter().map(|field| field.weapon_damage).sum();
+    let mut text = format!("Damage: {} {kind}", damage.saturating_add(field_damage));
+    if field_damage > 0 {
+        text.push_str(&format!(" (field +{field_damage})"));
+    }
     for bonus in &weapon.bonus {
         text.push_str(&format!(
             "; +{} against {}",

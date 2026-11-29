@@ -1050,6 +1050,7 @@ mod tests {
             health: Some(HealthDef { max: 100 }),
             weapon: None,
             removal: None,
+            field: None,
         };
         let mut base = tower.clone();
         base.id = cid("base");
@@ -1065,7 +1066,7 @@ mod tests {
         base.build_area = Some(15.0);
         let mut soldier = tower.clone();
         soldier.id = cid("soldier");
-        soldier.movement = Some(MovementDef { speed: 3.0 });
+        soldier.movement = Some(MovementDef::ground(3.0));
         soldier.producer = None;
         soldier.placement = None;
         soldier.build_area = None;

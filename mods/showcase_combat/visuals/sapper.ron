@@ -1,0 +1,1 @@
+(target: Unit("showcase_combat:sapper"), shape: Capsule(radius: 0.4, height: 1.6))

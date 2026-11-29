@@ -34,7 +34,7 @@ impl PairedWorld {
             map.placements[0].pos = WorldPos { x: 8.0, y: 8.0 };
             map.placements[1].pos = WorldPos { x: 4.0, y: 4.0 };
             let mover = catalog.units.get_mut(&id("harvester")).unwrap();
-            mover.movement = Some(MovementDef { speed: 3.0 });
+            mover.movement = Some(MovementDef::ground(3.0));
             mover.vision = Some(VisionDef { radius: 4.0 });
             catalog.units.get_mut(&id("command_center")).unwrap().vision =
                 Some(VisionDef { radius: 2.0 });

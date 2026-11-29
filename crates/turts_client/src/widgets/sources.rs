@@ -2006,6 +2006,7 @@ mod tests {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         }
     }
 
@@ -2341,7 +2342,7 @@ mod tests {
                 }],
             });
         let mut content = ClientContent::default();
-        let mut scout = resolved_unit("muster:scout", Some(MovementDef { speed: 1.0 }));
+        let mut scout = resolved_unit("muster:scout", Some(MovementDef::ground(1.0)));
         scout.name = "Public Scout".into();
         content.catalog.units.insert(scout.id.clone(), scout);
         let selection = [3];
@@ -2481,9 +2482,9 @@ mod tests {
                 item: turts_mod_api::ContentId::parse("muster:shell").expect("content id"),
                 per_shot: 1,
             }),
-            targets: turts_mod_api::TargetFilter {
-                slots: turts_mod_api::SlotRelation::Other,
-            },
+            targets: turts_mod_api::TargetFilter::new(turts_mod_api::SlotRelation::Other),
+            convert: None,
+            on_hit: Vec::new(),
         });
         content.catalog.units.insert(turret.id.clone(), turret);
         let selection = [7];
@@ -2621,7 +2622,7 @@ mod tests {
         let scout = ContentId::parse("muster:scout").unwrap();
         content.catalog.units.insert(
             scout.clone(),
-            resolved_unit("muster:scout", Some(MovementDef { speed: 1.0 })),
+            resolved_unit("muster:scout", Some(MovementDef::ground(1.0))),
         );
         let machine_id = ContentId::parse("muster:machine").unwrap();
         let mut machine = resolved_unit("muster:machine", None);
@@ -2770,9 +2771,9 @@ mod tests {
             cooldown_ms: 1000,
             damage: 1,
             ammo: None,
-            targets: turts_mod_api::TargetFilter {
-                slots: turts_mod_api::SlotRelation::Other,
-            },
+            targets: turts_mod_api::TargetFilter::new(turts_mod_api::SlotRelation::Other),
+            convert: None,
+            on_hit: Vec::new(),
         });
         assert!(!capability_matches(
             &content.catalog.orders[&attack_point_id],

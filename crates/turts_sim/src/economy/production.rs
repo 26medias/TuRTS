@@ -1231,6 +1231,12 @@ pub(crate) fn find_free_point(
         .get_resource::<crate::MapBounds>()
         .copied()
         .ok_or(RejectReason::ArithmeticOverflow)?;
+    // API 0.2.26: a new air unit stands clear of the air units only; a new ground unit stands
+    // clear of the ground bodies only.
+    let output_air = world
+        .resource::<UnitTypes>()
+        .get(output_type)
+        .is_some_and(crate::registry::UnitTypeEntry::is_air);
     let mut circles = Vec::new();
     for e in world.iter_entities() {
         let (Some(id), Some(position), Some(kind)) = (
@@ -1240,11 +1246,14 @@ pub(crate) fn find_free_point(
         ) else {
             continue;
         };
-        let r = world
-            .resource::<UnitTypes>()
-            .get(kind.0)
-            .map_or(0.0, |t| t.radius);
-        circles.push((id.0, position.0, r));
+        let Some(entry) = world.resource::<UnitTypes>().get(kind.0) else {
+            circles.push((id.0, position.0, 0.0));
+            continue;
+        };
+        if entry.is_air() != output_air {
+            continue;
+        }
+        circles.push((id.0, position.0, entry.radius));
     }
     let no_nodes = crate::economy::SurfaceNodes::default();
     let nodes = world
@@ -1265,26 +1274,28 @@ pub(crate) fn find_free_point(
             && point.y - radius >= 0.0
             && point.x + radius <= bounds.size.x
             && point.y + radius <= bounds.size.y
-            && world
-                .get_resource::<crate::terrain::TerrainState>()
-                .is_none_or(|terrain| {
-                    crate::terrain::support_elevation(
-                        terrain,
-                        catalog,
-                        world.resource::<UnitTypes>(),
-                        output_type,
-                        point,
-                    )
-                    .is_ok()
-                })
+            && (output_air
+                || world
+                    .get_resource::<crate::terrain::TerrainState>()
+                    .is_none_or(|terrain| {
+                        crate::terrain::support_elevation(
+                            terrain,
+                            catalog,
+                            world.resource::<UnitTypes>(),
+                            output_type,
+                            point,
+                        )
+                        .is_ok()
+                    }))
             && grid
                 .within_unsorted(&points, point, radius + max_radius)
                 .into_iter()
                 .all(|i| point.distance(circles[i].1) >= radius + circles[i].2)
-            && nodes.0.iter().filter(|n| n.remaining > 0).all(|n| {
-                point.distance(n.position.0)
-                    >= radius + catalog.nodes.get(&n.content_id).map_or(0.0, |d| d.radius)
-            })
+            && (output_air
+                || nodes.0.iter().filter(|n| n.remaining > 0).all(|n| {
+                    point.distance(n.position.0)
+                        >= radius + catalog.nodes.get(&n.content_id).map_or(0.0, |d| d.radius)
+                }))
     };
     let mut candidate = search.first_choices.iter().copied().find(|p| free(*p));
     let mut ring = 1;
@@ -1750,6 +1761,7 @@ mod m3_disabled_legacy_producer_tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -1767,7 +1779,7 @@ mod m3_disabled_legacy_producer_tests {
                     id: "product".into(),
                     name: "Product".into(),
                     footprint: Footprint::Circle { radius: 0.25 },
-                    movement: Some(MovementDef { speed: 1.0 }),
+                    movement: Some(MovementDef::ground(1.0)),
                     inventory: None,
                     gatherer: None,
                     drop_off: None,
@@ -1791,6 +1803,7 @@ mod m3_disabled_legacy_producer_tests {
                     placement: None,
                     build_area: None,
                     repairer: None,
+                    field: None,
                 },
             )
             .unwrap();
@@ -1829,6 +1842,7 @@ mod m3_disabled_legacy_producer_tests {
                 health: None,
                 weapon: None,
                 removal: None,
+                field: None,
             };
         let mut catalog = ContentCatalog {
             utilities: Default::default(),
@@ -1872,7 +1886,7 @@ mod m3_disabled_legacy_producer_tests {
                 "Product",
                 0.25,
                 None,
-                Some(MovementDef { speed: 1.0 }),
+                Some(MovementDef::ground(1.0)),
             ),
         );
         catalog.production.insert(
@@ -2047,6 +2061,7 @@ mod m3_disabled_legacy_producer_tests {
             placement: None,
             build_area: None,
             repairer: None,
+            field: None,
         };
         let kind = app
             .world_mut()

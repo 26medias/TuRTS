@@ -218,6 +218,14 @@ pub(super) fn apply_overlays(world: &mut World, writes: &mut WriteSet) {
         let mut healths = world.resource_mut::<Healths>();
         apply_key_overlay(&mut healths.0, std::mem::take(&mut writes.healths));
     }
+    if !writes.statuses.is_empty() {
+        let now = world.resource::<crate::world::Tick>().0;
+        let mut effects = world.resource_mut::<crate::economy::status::StatusEffects>();
+        effects.units.extend(std::mem::take(&mut writes.statuses));
+        effects.last_applied = now;
+        // A set whose effects all ended is dropped, so the table stays as small as the fight.
+        effects.units.retain(|_, set| !set.finished(now));
+    }
     if !writes.orders.is_empty() {
         let mut orders = world.resource_mut::<EconomyOrders>();
         apply_key_overlay(&mut orders.0, std::mem::take(&mut writes.orders));
@@ -1035,6 +1043,12 @@ impl Transaction<'_> {
     pub(crate) fn stage_health(&mut self, unit: u32, health: u64) {
         self.mark_m3();
         self.writes.healths.insert(unit, Some(health));
+    }
+
+    /// API 0.2.26: set the status effects of a unit (a hit applied an effect).
+    pub(crate) fn stage_status(&mut self, unit: u32, set: crate::economy::status::StatusSet) {
+        self.mark_m3();
+        self.writes.statuses.insert(unit, set);
     }
 }
 

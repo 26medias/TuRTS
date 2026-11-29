@@ -222,6 +222,7 @@ mod tests {
             health: None,
             weapon: None,
             removal: None,
+            field: None,
         };
         let catalog = ContentCatalog {
             utilities: Default::default(),

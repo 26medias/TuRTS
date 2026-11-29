@@ -933,6 +933,7 @@ mod tests {
             provides: vec![],
             consumes: vec![],
             income: None,
+            field: None,
         }
     }
     fn catalog(units: Vec<ResolvedUnit>) -> ContentCatalog {
@@ -1201,13 +1202,13 @@ mod tests {
             cooldown_ms: 1000,
             damage: 10,
             ammo: None,
-            targets: TargetFilter {
-                slots: turts_mod_api::SlotRelation::Enemy,
-            },
+            targets: TargetFilter::new(turts_mod_api::SlotRelation::Enemy),
             when_short: vec![WhenShort {
                 resource: "test:power".into(),
                 effect: ShortEffect::Disable,
             }],
+            convert: None,
+            on_hit: Vec::new(),
         });
         let mut provider = unit("test:provider");
         provider.provides = vec![amount("test:power", 10), amount("test:capacity", 10)];

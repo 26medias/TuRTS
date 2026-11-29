@@ -267,6 +267,7 @@ fn snapshot_projected_reusing(
                         .collect(),
                 })
                 .collect(),
+            statuses: status_rows(view, permitted),
             // Every Snapshot carries `Some` (design 6.7.13, ruling for `L0-STORE`): the empty state
             // is the lane-0 value for "no match state yet"; `L-MATCH-SIM` fills it from the sim.
             match_state: Some(export_match::snapshot_state(view)),
@@ -277,6 +278,32 @@ fn snapshot_projected_reusing(
             ),
         },
     }
+}
+
+/// Protocol 14: the status effects of the units that the viewer may see, from the view of the tick
+/// (the rows are active at `view.tick`).
+fn status_rows(
+    view: &WorldView,
+    permitted: Option<&export_permitted::Geometry>,
+) -> Vec<wire::StatusRecord> {
+    view.statuses.as_deref().map_or_else(Vec::new, |statuses| {
+        statuses
+            .rows
+            .iter()
+            .filter(|row| permitted.is_none_or(|p| p.unit(row.unit)))
+            .map(|row| wire::StatusRecord {
+                unit: wire::UnitId(row.unit),
+                effect: match row.effect {
+                    turts_mod_api::StatusEffect::Stun => wire::StatusKind::Stun,
+                    turts_mod_api::StatusEffect::Slow { percent } => {
+                        wire::StatusKind::Slow { percent }
+                    }
+                    turts_mod_api::StatusEffect::DisableWeapon => wire::StatusKind::DisableWeapon,
+                },
+                until_tick: row.until,
+            })
+            .collect()
+    })
 }
 
 /// Build the owner-specific absolute replacements for one committed simulation tick.
@@ -388,6 +415,19 @@ fn delta_projected(batch: &CommittedTick, view: &WorldView, slot: SlotId) -> wir
             .collect(),
         records: wire::DeltaRecords {
             terrain: None,
+            statuses: view
+                .statuses
+                .as_deref()
+                .filter(|statuses| statuses.changed)
+                .map(|_| status_rows(view, None)),
+            owner_changes: batch
+                .owner_changes
+                .iter()
+                .map(|(unit, owner)| wire::OwnerChange {
+                    unit: wire::UnitId(*unit),
+                    owner: wire::SlotId(*owner),
+                })
+                .collect(),
             utilities: export_utilities::delta(view, slot, batch.tick),
             notices: export_notices::delta(view, slot, batch.tick),
             repairs,

@@ -36,7 +36,7 @@ fn valid_worker() -> SourceDef<UnitDef> {
             id: "worker".into(),
             name: "Worker".into(),
             footprint: Footprint::Circle { radius: 0.5 },
-            movement: Some(MovementDef { speed: 1.0 }),
+            movement: Some(MovementDef::ground(1.0)),
             inventory: Some(InventoryDef {
                 capacity: 2,
                 accepts: vec!["cedar:wood".into()],
@@ -69,6 +69,7 @@ fn valid_worker() -> SourceDef<UnitDef> {
             placement: None,
             build_area: None,
             repairer: None,
+            field: None,
         },
     )
 }
@@ -280,11 +281,11 @@ fn public_validate_content_preserves_m3_unit_capabilities() {
                     item: "cedar:shell".into(),
                     per_shot: 1,
                 }),
-                targets: TargetFilter {
-                    slots: SlotRelation::Other,
-                },
+                targets: TargetFilter::new(SlotRelation::Other),
                 damage_type: None,
                 when_short: Vec::new(),
+                convert: None,
+                on_hit: Vec::new(),
             }),
             removal: Some(RemovalDef {
                 by_command: false,
@@ -300,6 +301,7 @@ fn public_validate_content_preserves_m3_unit_capabilities() {
             placement: None,
             build_area: None,
             repairer: None,
+            field: None,
         },
     );
     let catalog = validate_content(
@@ -433,6 +435,7 @@ fn duplicate_keys_and_cross_kind_ids_reject() {
                 placement: None,
                 build_area: None,
                 repairer: None,
+                field: None,
             },
         )],
         vec![resource("wood", ResourceKind::Item)],
@@ -533,6 +536,7 @@ fn capability_and_recipe_matrix() {
             placement: None,
             build_area: None,
             repairer: None,
+            field: None,
         },
     );
     assert!(validate(vec![static_unit.clone()], vec![spaced], vec![], vec![]).is_ok());
@@ -589,7 +593,7 @@ fn capability_and_recipe_matrix() {
         UnitDef {
             upkeep: Vec::new(),
             powered_by: None,
-            movement: Some(MovementDef { speed: 100.0 }),
+            movement: Some(MovementDef::ground(100.0)),
             ..static_unit.value.clone()
         },
     );
@@ -599,7 +603,7 @@ fn capability_and_recipe_matrix() {
         UnitDef {
             upkeep: Vec::new(),
             powered_by: None,
-            movement: Some(MovementDef { speed: 100.01 }),
+            movement: Some(MovementDef::ground(100.01)),
             ..static_unit.value.clone()
         },
     );
@@ -685,11 +689,12 @@ fn capability_and_recipe_matrix() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     let worker = UnitDef {
         upkeep: Vec::new(),
         powered_by: None,
-        movement: Some(MovementDef { speed: 1.0 }),
+        movement: Some(MovementDef::ground(1.0)),
         inventory: None,
         ..static_unit.value.clone()
     };
@@ -805,6 +810,7 @@ fn capability_and_recipe_matrix() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     let error = validate(
         vec![source("units/worker.ron", static_worker)],
@@ -881,6 +887,7 @@ fn late_producer_cost_errors_keep_definition_file_and_both_indexes() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     let worker = UnitDef {
         upkeep: Vec::new(),
@@ -893,7 +900,7 @@ fn late_producer_cost_errors_keep_definition_file_and_both_indexes() {
         id: "worker".into(),
         name: "Worker".into(),
         footprint: Footprint::Circle { radius: 1.0 },
-        movement: Some(MovementDef { speed: 1.0 }),
+        movement: Some(MovementDef::ground(1.0)),
         inventory: None,
         gatherer: None,
         drop_off: None,
@@ -917,6 +924,7 @@ fn late_producer_cost_errors_keep_definition_file_and_both_indexes() {
         placement: None,
         build_area: None,
         repairer: None,
+        field: None,
     };
     let no_costs = |id: &str| ProductionDef {
         requires: Vec::new(),
