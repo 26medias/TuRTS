@@ -74,9 +74,8 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("spawn_order", "L-STO"),
     // L-MATCH-SRV1: `exports.match` (A2) with `AllSeated(countdown_secs: 0)` and `KeyUnitsLost`.
     // L-LOBBY2-SRV: `AllSeated` above 0, `AllSeatedReady` (M2).
-    // L-MATCH-SIM2: `DisconnectedFor` (M1), `Surrender` (O9).
+    // L-MATCH-SIM2: `DisconnectedFor` (M1). `Surrender` (O9) is built: the order forfeits its slot.
     use_line("DisconnectedFor", "L-MATCH-SIM2"),
-    line("behaviour Surrender", "L-MATCH-SIM2"),
     // L-CON3: `CancelConstruction` (O2).
     // L-RLY: `SetRally` (O3), `rally` (O7), `ground_rally: ApplyFirst` (U8), smart `Ground` with
     // `needs: Producer` (O6).
@@ -132,8 +131,8 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("ItemField::Badge", "UI-HUD"),
     // UI-RESULT: `Value::Outcome`, `OutcomeReason`, `MatchClock`, `Predicate::MatchOver`,
     // `OutcomeIs`, `OutcomeReasonIs`, `{slot}` (H17, T4), `leave_match` (H23).
+    // `leave_match` is built (the client asks "Surrender?" and sends the `Surrender` order).
     use_line("placeholder {slot}", "UI-RESULT"),
-    line("engine action leave_match", "UI-RESULT"),
     // UI2-RESULT: `Value::MatchStats` (H7).
     line("Value::MatchStats", "UI2-RESULT"),
     // UI2-HUD: the item fields `BuildTimeNow`, `SupplyChange`, `CausesShortage`, the primary

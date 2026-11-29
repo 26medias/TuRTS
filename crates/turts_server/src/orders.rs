@@ -31,7 +31,15 @@ pub fn to_sim(
     let Some(definition) = catalog.orders.get(&order_id) else {
         return Err(refusal(command, CommandRejectReason::UnknownOrder));
     };
-    if order.units.is_empty()
+    // A surrender is an order with no unit and no target (the packer checks the same).
+    if definition.behaviour == Behaviour::Surrender {
+        if !order.units.is_empty() {
+            return Err(refusal(command, CommandRejectReason::NotApplicable));
+        }
+        if !matches!(order.target, OrderTarget::None) {
+            return Err(refusal(command, CommandRejectReason::TargetInvalid));
+        }
+    } else if order.units.is_empty()
         && !matches!(
             (definition.behaviour, &order.target),
             (Behaviour::Move, OrderTarget::Point(_))

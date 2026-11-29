@@ -508,6 +508,164 @@ class Http(HttpCase):
         self.assertEqual(raw_status, "404")
 
 
+class MatchEnd(HttpCase):
+    """A match with a result: the server exits by itself, the table is freed, and the page can ask the host."""
+
+    def make(self, mode="computer", owner="a"):
+        result = self.host.create_match(mode, owner)
+        match = self.match(result["match_id"])
+        return match, result
+
+    def finish(self, match):
+        """What turts_server does at the end of a match: write the result, then exit after a short delay."""
+        (match.dir / "stats.json").write_text(json.dumps({"match_state": "over", "match_end_tick": 7}))
+        match.process.wait(timeout=10)
+
+    def info(self, match):
+        return self.request(f"/api/match/{match.token}")
+
+    def test_every_match_server_is_started_to_exit_at_the_match_end(self):
+        # Red if the launcher does not pass --exit-at-match-end: the server of a finished match would
+        # run until the idle time (5 minutes) and hold its table.
+        for mode in ("computer", "friend"):
+            match, _ = self.make(mode, mode)
+            record = json.loads((match.dir / "record.json").read_text())
+            self.assertIn("--exit-at-match-end", record["argv"], mode)
+
+    def test_a_result_ends_the_server_and_the_reaper_frees_the_table_but_the_page_can_still_ask(self):
+        # Red if the table stays after the server exited, if the page cannot learn that the match is over
+        # (after the table is gone), or if the token of the ended match still routes.
+        match, result = self.make()
+        token = match.token
+        status, _, body = self.info(match)
+        self.assertEqual((status, json.loads(body)["state"]), (200, "running"))
+        self.finish(match)
+        status, _, body = self.info(match)  # the result is in stats.json; the host has not reaped yet
+        self.assertEqual(json.loads(body)["state"], "over")
+        self.host.reap()
+        self.assertEqual(self.host.matches, {}, "the table is free")
+        self.assertFalse(match.dir.exists(), "the folder is gone")
+        status, _, body = self.request(f"/api/match/{token}")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"state": "over", "game": "skirmish", "mode": "computer"})
+        self.assertIsNone(self.host.resolve("m", token), "an ended match never routes")
+        self.assertEqual(self.host.status()["free"], self.config.max_matches)
+
+    def test_a_server_that_was_stopped_with_no_result_is_reported_as_stopped(self):
+        # Red if a crash is reported as "over" (the page would say the match ended well) or as "running".
+        match, _ = self.make()
+        os.killpg(match.process.pid, signal.SIGKILL)
+        match.process.wait()
+        self.host.reap()
+        status, _, body = self.request(f"/api/match/{match.token}")
+        self.assertEqual((status, json.loads(body)["state"]), (200, "stopped"))
+
+    def test_only_the_exact_token_can_ask_about_a_match(self):
+        # Red if the match id, a port, a short or altered token answers: a stranger could read the state.
+        match, _ = self.make()
+        token = match.token
+        for bad in (match.id, str(match.http_port), token[:-1], token[:-1] + ("A" if token[-1] != "A" else "B"),
+                    token + "A", "x" * 32, "", "../" + token):
+            self.assertEqual(self.request(f"/api/match/{bad}")[0], 404, bad)
+        self.assertEqual(self.request(f"/api/match/{token}")[0], 200)
+        self.finish(match)
+        self.host.reap()
+        self.assertEqual(self.request(f"/api/match/{token[:-1]}A")[0], 404)
+
+    def test_the_record_of_an_ended_match_is_kept_for_a_while_only(self):
+        # Red if the records pile up for ever (memory), or vanish at once (the page could not show its buttons).
+        match, _ = self.make()
+        self.finish(match)
+        self.host.reap()
+        self.assertEqual(self.info(match)[0], 200)
+        self.clock.advance(self.config.finished_keep_seconds + 1)
+        later, _ = self.make(owner="b")
+        self.finish(later)
+        self.host.reap()
+        self.assertEqual(self.info(match)[0], 404)
+        self.assertEqual(self.info(later)[0], 200)
+
+    def test_play_again_gives_two_friends_the_same_new_match_with_the_same_game_and_mode(self):
+        # Red if "Play again" starts one match for each friend (they could not meet), uses another mode or
+        # game, or starts a match when the old one still runs.
+        match, _ = self.make("friend", "first")
+        status, _, body = self.post({"again": match.token})
+        self.assertEqual((status, json.loads(body)["error"]["code"]), (409, "match_running"))
+        self.finish(match)
+        self.host.reap()
+        status, _, body = self.post({"again": match.token, "mode": "computer"}, {"X-Forwarded-For": "1.1.1.1"})
+        self.assertEqual(status, 201, body)
+        first = json.loads(body)
+        self.assertEqual((first["mode"], first["game"]), ("friend", "skirmish"), "the mode of the old match")
+        self.assertEqual(first["share_url"], first["url"])
+        self.assertNotIn(match.token, first["url"])
+        # The second friend, from another address, asks with the same old token.
+        self.host.limiter.limit = 100
+        status, _, body = self.post({"again": match.token}, {"X-Forwarded-For": "2.2.2.2"})
+        self.assertEqual(status, 201, body)
+        self.assertEqual(json.loads(body)["match_id"], first["match_id"], "the same new match")
+        self.assertEqual(len(self.host.matches), 1)
+        # The new match has its own token: asking again about it runs into "still running".
+        new = self.match(first["match_id"])
+        self.assertNotEqual(new.token, match.token)
+        self.assertEqual(self.post({"again": new.token})[0], 409)
+
+    def test_play_again_refuses_an_unknown_or_malformed_token(self):
+        # Red if any string starts a match: "Play again" is for the players of an ended match only.
+        self.assertEqual(self.post({"again": "x" * 32})[0], 404)
+        self.assertEqual(self.post({"again": "short"})[0], 400)
+        self.assertEqual(self.post({"again": 7})[0], 400)
+        self.assertEqual(self.post({"again": "../../etc/passwd"})[0], 400)
+        self.assertEqual(self.host.matches, {})
+
+    def test_play_again_works_after_the_old_match_is_gone_and_starts_a_new_one_if_the_first_ended(self):
+        # Red if the old record is needed in the table: the reaper has already removed the old match.
+        match, _ = self.make("computer", "a")
+        self.finish(match)
+        self.host.reap()
+        self.assertEqual(self.host.matches, {})
+        status, _, body = self.post({"again": match.token})
+        self.assertEqual(status, 201, body)
+        first = json.loads(body)
+        self.assertEqual(first["mode"], "computer")
+        # That new match ends too, and a later "Play again" on the OLD token makes a fresh one.
+        self.finish(self.match(first["match_id"]))
+        self.host.reap()
+        status, _, body = self.post({"again": match.token})
+        self.assertEqual(status, 201, body)
+        self.assertNotEqual(json.loads(body)["match_id"], first["match_id"])
+
+    def test_the_play_address_carries_the_token_and_the_page_script_uses_it(self):
+        # Red if the page cannot learn its match (no "match" in the address), or the buttons are missing,
+        # or "Play again" does not send the old token, or "Back to games" does not go to the landing page.
+        match, result = self.make()
+        query = dict(part.split("=", 1) for part in result["url"].split("?", 1)[1].split("&"))
+        self.assertEqual(query["match"], match.token)
+        status, _, js = self.request("/__host/after.js")
+        text = js.decode()
+        for needle in ("Play again", "Back to games", "'/api/match/'", "again: known", "get('match')",
+                       "data.state !== 'running'", "href = '/'"):
+            self.assertIn(needle, text)
+        # Red if the buttons are on the screen before the result: they would cover the Ready button of the
+        # lobby (found in the first real run: a click on Ready left the game). An inline display value beats the
+        # hidden attribute, so the box must start with display:none and show with display = 'flex'.
+        self.assertIn("display:none", text)
+        self.assertIn("box.style.display = 'flex'", text)
+        self.assertNotIn("display:flex", text)
+        self.assertNotIn("box.hidden", text)
+
+    def test_the_grace_time_reaches_server_ron_only_when_the_operator_sets_it(self):
+        # Red if the option is lost (the default of the server then applies without a word) or written
+        # when nobody set it (a wrong key would stop every server).
+        match, _ = self.make()
+        self.assertNotIn("disconnect_grace_secs", (match.dir / "record.json").read_text())
+        self.config.disconnect_grace_secs = 12
+        later, _ = self.make(owner="b")
+        self.assertIn("disconnect_grace_secs: 12,", json.loads((later.dir / "record.json").read_text())["config"])
+        args = th.parse_args(["--prepared", str(self.tmp), "--disconnect-grace-secs", "9"])
+        self.assertEqual(args.disconnect_grace_secs, 9)
+
+
 class TokenRouting(HttpCase):
     """The public address of a match holds a secret token. The proxy asks the launcher which port it is."""
 

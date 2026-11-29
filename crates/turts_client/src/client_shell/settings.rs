@@ -104,6 +104,7 @@ pub(super) struct SettingsMenuSources<'w> {
     preferences: Res<'w, CorePreferences>,
     labels: Res<'w, BindingLabels>,
     audio: Option<Res<'w, crate::debug_feed::AudioFeed>>,
+    replica: Option<Res<'w, ReplicaState>>,
 }
 
 pub(super) fn toggle_settings_menu(
@@ -122,6 +123,7 @@ pub(super) fn toggle_settings_menu(
         preferences,
         labels,
         audio,
+        replica,
     } = sources;
     if !effects.is_changed()
         || !effects.0.iter().any(
@@ -266,6 +268,34 @@ pub(super) fn toggle_settings_menu(
         .id();
     commands.entity(frame).add_child(panel);
     commands.entity(panel).with_children(|panel| {
+        // The way out of a running match (the engine action `leave_match`): it opens the question
+        // "Surrender?", and only a package with a `Surrender` order has the row.
+        if replica
+            .as_deref()
+            .is_some_and(|state| crate::surrender::surrender_envelope(state).is_some())
+        {
+            panel
+                .spawn((
+                    UiButton,
+                    crate::surrender::SurrenderButton::Open,
+                    Node {
+                        width: Val::Percent(100.0),
+                        min_height: Val::Px(34.0),
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.40, 0.16, 0.14)),
+                ))
+                .with_child((
+                    Text::new("Surrender..."),
+                    TextFont {
+                        font_size: FontSize::Px(16.0),
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                ));
+        }
         if !action_ids.is_empty() {
             panel.spawn((
                 Text::new("Key bindings"),

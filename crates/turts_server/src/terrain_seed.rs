@@ -228,6 +228,7 @@ mod tests {
                 ws_listen: "127.0.0.1:0".into(),
                 public_url: "http://127.0.0.1:7000".into(),
                 tick_hz: 20,
+                disconnect_grace_secs: 45,
                 static_dir: Some(self.0.join("public").to_string_lossy().into_owned()),
                 start_policy: None,
                 bots: Vec::new(),

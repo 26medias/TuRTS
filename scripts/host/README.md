@@ -37,10 +37,27 @@ Caddy can reach only the ports that the launcher names. The Caddyfile answers 40
   play address.
 - A match server stops when: its process exits; no client was connected for `--idle-minutes` (default 5);
   nobody joined within `--first-join-minutes` (default 15); or the match is older than
-  `--max-match-minutes` (default 180). The server has no signal for "the match ended" that the host can
-  read (it never exits by itself; `crates/turts_server/src/main.rs`, only `--run-ticks` ends it), so the
-  end of a match is seen as "no client connected". After Victory or Defeat the page shows a "Play again" link.
-- Connected clients are read from the private session file that `turts_server --stats` writes once for each
+  `--max-match-minutes` (default 180).
+- The end of a match. Every match server starts with `--exit-at-match-end`: when the match has a result (a
+  victory rule decided it, also after a surrender or a player who did not come back) the server writes the
+  result in its `--stats` file, waits 2 seconds so that the clients get the final snapshot, and exits with
+  code 0. The reaper (every `reap_interval`, 5 seconds) sees the exit, frees the table and deletes the
+  match folder, so a match is gone about 2 to 7 seconds after its result. A game needs a victory rule: the
+  server refuses `--exit-at-match-end` for a package that has none.
+- The play address has a third value, `match=<token>` (the secret token of the match). The play page uses it to ask
+  `GET /api/match/<token>`: `{"state": "running" | "over" | "stopped", "game": ..., "mode": ...}`. "over": the match has a
+  result. "stopped": the host stopped it with no result (crash, idle, time limit). The answer stays for
+  `finished_keep_seconds` (1 hour, at most 256 matches) after the table is freed; it is never used for routing, so the
+  token of an ended match still gives 404 at `/__auth`. A wrong or short token gives 404.
+- After a result (Victory, Defeat, Draw, a surrender, a player who did not come back) the play page shows two
+  buttons: "Play again" and "Back to games". "Play again" sends `POST /api/match {"again": "<old token>"}`: a new match
+  with the same game and mode. Two friends who press it get the same new match (the first request makes it, the
+  second returns it), so they meet in one lobby. It is refused with 409 while the old match runs, and with 404 when
+  the old token is unknown or older than 1 hour. "Back to games" goes to the landing page.
+- A human who is away from a match of two humans for longer than `--disconnect-grace-secs` (default: the default of
+  `turts_server`, 45 seconds) is Defeated with the reason "disconnected", and the other human wins. A reload of the
+  page inside the time takes the slot back. A match against the computer has no such rule.
+- Connected clients (the idle stop) are read from the private session file that `turts_server --stats` writes once for each
   second (`stats.json.sessions.jsonl`, record `owner_checkpoint`, field `active_epochs`).
 - At exit (SIGTERM or Ctrl+C) the launcher stops only the process groups that it started. At start it
   stops servers that a crashed earlier run of the launcher left (a server counts only when its

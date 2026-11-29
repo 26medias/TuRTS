@@ -435,6 +435,18 @@ Put that row before the rows `ResourceNodeAccepted` and `Node` with `needs: Move
 those rows do not apply to it. Package `holdfast` is the example. The fields `spawn_order`, `start_order` and the
 `rally` list of `rules.ron` are not built yet: the packer refuses them.
 
+**Surrender (API 0.2.4).** An order with `behaviour: Surrender` lets the player give up the match. Write `target: None` and `units: []`
+(a unit list is an error). The server then marks the slot of the player Defeated with the reason `Surrendered`, and the victory rule
+of `match.ron` decides the match as it does for any defeat: in a match of two, the other player wins at once. The engine does not
+destroy any unit: the units stay, and the player can no longer give orders. A package with no `victory` rule has no result, so the
+order is refused there. The order needs a `hotkey` that names a declared action; write that action with `default: []` so that no
+key gives up the match by chance. The player starts it with the engine action `leave_match` (see "interface/"), which asks
+"Surrender? Yes / No" first. `mods/holdfast/orders/surrender.ron` is the example:
+
+```ron
+(id: "order_surrender", name: "Surrender", behaviour: Surrender, target: None, fire: None, engage: None, icon: "icon_order_stop", hotkey: "key_surrender", cursor: None, card: None, units: [], description: "Give up the match. The enemy wins.")
+```
+
 Likely mistakes and the real messages:
 
     template/orders/attack.ron: units: unknown unit `template:fighters`
@@ -512,6 +524,14 @@ The template HUD has three parts that the game needs for play. The packer warns 
 - A `Button` with `action: Order("pkg:order_x")` for each order that the player starts with a button.
 - A `List(source: BuildMenu, ...)` with `action: Item(Action)`. This is how the player trains a unit.
 - A box with `visible: [MatchOver]` and `Text(text: Bind(Outcome), ...)`. This shows Victory or Defeat.
+- A way to give up. A `Button(..., action: Input("leave_match"), ...)` asks the player "Surrender? Yes / No". A "Yes" sends the
+  `Surrender` order of the package (see "orders/"); a "No" changes nothing. The question shows only while the match runs and only
+  when the package has a `Surrender` order; after the result the action does nothing. The engine also adds a "Surrender..." row to the
+  F10 menu of such a package, so a package that places no button still has the way out. Hide your own button with
+  `visible: [Not(MatchOver)]`. `mods/holdfast/interface/hud.ron` has one (`surrender_button`).
+- Result texts that say why the player lost. `OutcomeReasonIs(Surrendered)` and `OutcomeReasonIs(Disconnected)` read the reason of the
+  own slot; `Bind(OutcomeReason)` shows it. The winner's own reason is `OpponentsDefeated` in every case, so write the text of a
+  victory so that it is true for a surrender and for a player who did not come back.
 
 One button and the credits text from `mods/template/interface/hud.ron`:
 
@@ -606,7 +626,11 @@ What it is for: how the match ends. See also [Lobby start policies](../mod-api/l
 Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`. Without `victory` the engine never ends the match.
 `victory: Some(LastTeamStanding(defeat: [...]))` takes clauses `KeyUnitsLost(units: [...])` and `DisconnectedFor(secs: N)`.
 Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
-The last team standing wins. `victory: Some(Scripted(defeat: [...]))` (API 0.2.19) takes the same clauses and needs `exports.scripts`: a script
+A player who surrenders (see "orders/"), or who is away from a match of two humans for longer than the host's grace time
+(`disconnect_grace_secs` of `server.ron`, default 45 seconds), is Defeated for the reason `Surrendered` or `Disconnected`; the
+units of that slot no longer keep the team alive. The last team standing wins. `DisconnectedFor(secs: N)` in the package is not built:
+the packer refuses it, and the host's grace time is the rule that runs.
+`victory: Some(Scripted(defeat: [...]))` (API 0.2.19) takes the same clauses and needs `exports.scripts`: a script
 decides the outcomes. An empty list has no built-in defeat and no built-in end. The server runs scripts from the next engine step
 (see "scripts/"); today the packer reads and checks the rule only. `mods/outpost/match.ron` has two groups: lose your Headquarters or your Signal beacon and you lose.
 A unit that is still a building site does not count. A unit in a group needs `health`.

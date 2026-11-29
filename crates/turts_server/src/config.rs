@@ -29,6 +29,12 @@ server.ron is one RON record. The listener, package, URL and tick fields are req
   bots          Optional list of (slot, profile, seed) public bot selections.
   bot_limits    Optional decision limits and projection_rows host ceiling; engine defaults apply.
   start_policy  Optional override: Immediate, AllSeated, or AllSeatedReady with countdown_secs.
+  disconnect_grace_secs
+                Optional, default 45. In a match of two or more human players, a human who has no
+                connection for longer than this many seconds is Defeated with the reason
+                \"Disconnected\", and the victory rule decides the match. A page reload inside the
+                time takes the slot back. A match with one human and bots has no such rule.
+                It must be above 0.
   terrain_seed_file Optional private file with one unsigned decimal 64-bit terrain seed.
                 Absent: generate a private seed from operating-system entropy.
   terrain_provenance Optional new private provenance file. Default: .turts-private/terrain-*.json.
@@ -124,6 +130,18 @@ pub struct HostConfig {
     pub terrain_seed_file: Option<String>,
     #[serde(default)]
     pub terrain_provenance: Option<String>,
+    /// How long a human may stay disconnected in a match of two or more humans before the slot is
+    /// Defeated with the reason Disconnected (seconds).
+    #[serde(default = "default_disconnect_grace_secs")]
+    pub disconnect_grace_secs: u32,
+}
+
+/// The grace time of `server.ron` when it names none, in seconds. A page reload takes about
+/// 2.5 seconds (docs/reports/2026-11-14-fast-rejoin.md); a brief loss of the network needs more.
+pub const DEFAULT_DISCONNECT_GRACE_SECS: u32 = 45;
+
+fn default_disconnect_grace_secs() -> u32 {
+    DEFAULT_DISCONNECT_GRACE_SECS
 }
 
 /// One explicitly selected bot actor. The seed does not use connection or wall time.
@@ -189,6 +207,9 @@ impl HostConfig {
         }
         if config.tick_hz == 0 {
             return Err("server.ron: tick_hz must be above 0".to_string());
+        }
+        if config.disconnect_grace_secs == 0 {
+            return Err("server.ron: disconnect_grace_secs must be above 0".to_string());
         }
         for (field, value) in [
             ("http_listen", &config.http_listen),

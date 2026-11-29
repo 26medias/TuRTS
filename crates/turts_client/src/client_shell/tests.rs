@@ -3078,3 +3078,42 @@ fn the_six_shipped_layouts_place_the_switch_and_a_visible_one_hides_the_engine_s
         );
     }
 }
+
+/// The F10 menu has a "Surrender..." row only while the player can give up (the match runs and the
+/// package has a `Surrender` order). The row opens the question; it sends nothing itself.
+#[test]
+fn the_menu_offers_surrender_only_while_the_player_can_give_up() {
+    use crate::surrender::{SurrenderButton, SurrenderPrompt, tests::state};
+    for (with_order, rows) in [(true, 1), (false, 0)] {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(menu_action())
+            .insert_resource(VolumeSettings::default())
+            .insert_resource(state(with_order))
+            .init_resource::<crate::commands::PendingCommands>()
+            .add_plugins(ClientShellPlugin);
+        app.update();
+        let world = app.world_mut();
+        let mut buttons = world.query::<(Entity, &SurrenderButton)>();
+        let found: Vec<Entity> = buttons
+            .iter(world)
+            .filter(|(_, button)| **button == SurrenderButton::Open)
+            .map(|(entity, _)| entity)
+            .collect();
+        assert_eq!(found.len(), rows, "order in package: {with_order}");
+        if let Some(open) = found.first() {
+            world.trigger(Activate { entity: *open });
+            assert!(
+                world.resource::<SurrenderPrompt>().open,
+                "the row asks the question"
+            );
+            assert!(
+                world
+                    .resource::<crate::commands::PendingCommands>()
+                    .0
+                    .is_empty(),
+                "the row sends nothing"
+            );
+        }
+    }
+}

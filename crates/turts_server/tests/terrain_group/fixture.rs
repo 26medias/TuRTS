@@ -194,6 +194,7 @@ impl Fixture {
             ws_listen: "127.0.0.1:0".into(),
             public_url: "http://127.0.0.1:7000".into(),
             tick_hz: 20,
+            disconnect_grace_secs: 45,
             static_dir: None,
             start_policy: None,
             bot_limits: Default::default(),
