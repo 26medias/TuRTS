@@ -25,6 +25,9 @@ pub(super) fn rate_record(row: &RateRecordRow) -> wire::RateRecord {
             }
             RecordStateRow::OutputBlocked => wire::RecordState::OutputBlocked,
             RecordStateRow::Held => wire::RecordState::Held,
+            RecordStateRow::SupplyBlocked(resource) => {
+                wire::RecordState::SupplyBlocked(resource.to_string())
+            }
         },
         charged: row.charged.iter().map(super::cost).collect(),
         held: row.held,

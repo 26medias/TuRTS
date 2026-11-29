@@ -346,13 +346,13 @@ fn u6_when_short() {
             "val1/units/guard_turret.ron: weapon.when_short[0].effect: `Rate` applies to `producer` and `constructor` only",
         ),
         (
-            "U6 BlockStart is reserved",
+            "G3 BlockStart on a weapon",
             &[(
-                "units/command_center.ron",
-                centre,
+                "units/guard_turret.ron",
+                turret,
                 r#"when_short: [(resource: "val1:power", effect: BlockStart)]"#,
             )],
-            "val1/units/command_center.ron: producer.when_short[0].effect: `BlockStart` is reserved for a later engine API",
+            "val1/units/guard_turret.ron: weapon.when_short[0].effect: `BlockStart` applies to `producer` only",
         ),
         (
             "U6 Disable on a producer",

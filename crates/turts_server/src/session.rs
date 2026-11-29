@@ -1666,7 +1666,7 @@ pub(crate) mod tests {
     /// Older clients receive a clear refusal before they can claim a slot.
     #[test]
     fn older_protocols_are_refused_before_a_slot_is_claimed() {
-        assert_eq!(turts_net_protocol::NET_PROTOCOL_VERSION, 13);
+        assert_eq!(turts_net_protocol::NET_PROTOCOL_VERSION, 14);
         let mut slots = Slots::new(2);
         for version in [4, 5, 6, 7, 8, 9, 10, 11, 12] {
             assert_eq!(

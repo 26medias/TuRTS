@@ -337,8 +337,22 @@ pub(crate) fn project(
                 JobStage::Running => WorkState::Running,
                 JobStage::OutputBlocked => WorkState::OutputBlocked,
             };
+            let supply_block = (job.stage == JobStage::Queued
+                && queue.jobs.first().is_some_and(|head| head.id == job.id))
+            .then(|| {
+                view.operating
+                    .as_ref()?
+                    .holds
+                    .iter()
+                    .find(|hold| hold.unit == queue.producer)?
+                    .resource
+                    .clone()
+            })
+            .flatten();
             if let Some(resource) = funding.and_then(|f| f.waiting_for_funds.as_ref()) {
                 state = WorkState::WaitingForFunds(resource.clone())
+            } else if let Some(resource) = supply_block {
+                state = WorkState::SupplyBlocked(resource)
             } else if view.m3.disabled.contains(&queue.producer) || exact.is_some_and(|e| e.held) {
                 state = WorkState::Paused
             }

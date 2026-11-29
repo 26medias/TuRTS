@@ -189,6 +189,18 @@ fn unit_uses(uses: &mut Uses, file: &str, unit: &UnitDef) {
     {
         uses.push("ground_rally: ApplyFirst", file, "spawn_order.ground_rally");
     }
+    // API 0.2.25, G3: the `BlockStart` effect of a producer.
+    if let Some(producer) = &unit.producer {
+        for (index, row) in producer.when_short.iter().enumerate() {
+            if row.effect == turts_mod_api::ShortEffect::BlockStart {
+                uses.push(
+                    "ShortEffect::BlockStart",
+                    file,
+                    format!("producer.when_short[{index}].effect"),
+                );
+            }
+        }
+    }
     // COMBO rows: a combination of fields on one unit (rows K1, K7, K8).
     if unit.health.is_some() && unit.removal.is_none() {
         uses.push("health without removal", file, "health");

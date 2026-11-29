@@ -19,6 +19,9 @@ pub enum RecordState {
     WaitingForFunds(ContentRef),
     OutputBlocked,
     Held,
+    /// Protocol 14 (G3): the next job waits because a `BlockStart` rule of this supply resource
+    /// stops it. The client shows "Not enough <resource>".
+    SupplyBlocked(ContentRef),
 }
 
 /// A value at a tick and a rate (design 6.8, "Records with a start tick and a rate"):

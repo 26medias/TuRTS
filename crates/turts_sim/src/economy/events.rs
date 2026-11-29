@@ -215,6 +215,9 @@ pub enum RecordStateRow {
     WaitingForFunds(ContentId),
     OutputBlocked,
     Held,
+    /// G3 (API 0.2.25): the next job waits because a `BlockStart` rule of this supply resource
+    /// stops it ("Not enough food").
+    SupplyBlocked(ContentId),
 }
 
 /// One rate record of a site or a production job (design 6.8). `unit` is the site, or the

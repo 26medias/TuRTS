@@ -20,4 +20,5 @@ pub use messages::*;
 pub use notices::*;
 
 /// The version of the wire protocol. The client sends it in `Hello` and the server checks it.
-pub const NET_PROTOCOL_VERSION: u32 = 13;
+/// Protocol 14 (lane E economy, API 0.2.25): `RecordState::SupplyBlocked` (G3).
+pub const NET_PROTOCOL_VERSION: u32 = 14;

@@ -5,7 +5,7 @@ use crate::{Owner, RejectReason, Tick, bootstrap::IncomePeriods, unit_index::uni
 use bevy_ecs::{prelude::Resource, world::World};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use turts_mod_api::ResolvedUnit;
+use turts_mod_api::{ContentId, ResolvedUnit};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperatingHold {
@@ -13,6 +13,10 @@ pub struct OperatingHold {
     pub owner_slot: u8,
     pub reason: RejectReason,
     pub since_tick: u32,
+    /// G3 (API 0.2.25): the supply resource whose `BlockStart` rule holds the next job of this
+    /// producer. `None` for every other hold, so old audit streams keep their shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<ContentId>,
 }
 
 #[derive(Resource, Default)]
@@ -45,10 +49,21 @@ pub(crate) fn prepare_activation(
 }
 
 pub(crate) fn hold(world: &mut World, unit: u32, reason: RejectReason) {
+    hold_for(world, unit, reason, None);
+}
+
+/// A hold that names the supply resource that causes it (G3). A repeat with the same reason and
+/// resource writes nothing, so a blocked producer costs no operation on each tick.
+pub(crate) fn hold_for(
+    world: &mut World,
+    unit: u32,
+    reason: RejectReason,
+    resource: Option<ContentId>,
+) {
     if world
         .get_resource::<OperatingHolds>()
         .and_then(|holds| holds.0.get(&unit))
-        .is_some_and(|old| old.reason == reason)
+        .is_some_and(|old| old.reason == reason && old.resource == resource)
     {
         return;
     }
@@ -68,9 +83,17 @@ pub(crate) fn hold(world: &mut World, unit: u32, reason: RejectReason) {
                 owner_slot,
                 reason,
                 since_tick,
+                resource,
             },
         );
     });
+}
+
+pub(crate) fn has_supply_hold(world: &World, unit: u32) -> bool {
+    world
+        .get_resource::<OperatingHolds>()
+        .and_then(|holds| holds.0.get(&unit))
+        .is_some_and(|hold| hold.resource.is_some())
 }
 
 pub(crate) fn clear_hold(world: &mut World, unit: u32) {

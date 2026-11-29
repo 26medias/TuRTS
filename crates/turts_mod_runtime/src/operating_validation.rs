@@ -132,10 +132,12 @@ pub(crate) fn validate(manifest: &Manifest, catalog: &ContentCatalog) -> Result<
                             "Disable applies to weapon only".into(),
                         ));
                     }
+                    // API 0.2.25 (G3): a producer does not start a job while the slot is short.
+                    ShortEffect::BlockStart if owner == "producer" => {}
                     ShortEffect::BlockStart => {
                         return Err(fail(
                             &format!("{path}.effect"),
-                            "BlockStart is reserved for a later engine API".into(),
+                            "BlockStart applies to producer only".into(),
                         ));
                     }
                 }

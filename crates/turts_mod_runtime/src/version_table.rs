@@ -249,6 +249,14 @@ const fn variant_0_2_24(name: &'static str) -> VersionTableRow {
     }
 }
 
+const fn variant_0_2_25(name: &'static str) -> VersionTableRow {
+    VersionTableRow {
+        name,
+        detect: Detect::Variant(name),
+        since_api: "0.2.25",
+    }
+}
+
 const fn variant_0_2_20(name: &'static str) -> VersionTableRow {
     VersionTableRow {
         name,
@@ -304,6 +312,8 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     variant_0_2_24("Predicate::SlotAway"),
     variant_0_2_24("StatField::StructuresDestroyed"),
     variant_0_2_24("StatField::Spent"),
+    // API 0.2.25 (lane E economy): G3 a producer that does not start a job while short.
+    variant_0_2_25("ShortEffect::BlockStart"),
     raw(
         "exports.utilities",
         "0.2.18",

@@ -1295,6 +1295,7 @@ mod operating_tests {
                         owner_slot: 0,
                         reason: crate::RejectReason::ArithmeticOverflow,
                         since_tick: 4,
+                        resource: None,
                     },
                 ),
             ])));
