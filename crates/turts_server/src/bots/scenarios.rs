@@ -145,18 +145,29 @@ pub(super) fn live_package_with_guard(package: &str, guard: Option<BotStartWhen>
     live_archive(&archive, &format!("{package}:opponent"), guard)
 }
 fn live_archive(archive: &PackageArchive, profile: &str, guard: Option<BotStartWhen>) -> App {
+    live_archive_edited(archive, profile, |bot| {
+        if let Some(guard) = guard {
+            bot.start_when = guard;
+        }
+    })
+}
+/// Like `live_archive`; `edit` changes the profile before the host installs it.
+fn live_archive_edited(
+    archive: &PackageArchive,
+    profile: &str,
+    edit: impl FnOnce(&mut turts_mod_api::BotDef),
+) -> App {
     let mut app = turts_sim::headless_app(20);
     turts_pack::load_package(app.world_mut(), archive).unwrap();
     app.insert_resource(ServerCatalog(archive.content().unwrap()));
-    if let Some(guard) = guard {
+    edit(
         app.world_mut()
             .resource_mut::<ServerCatalog>()
             .0
             .bots
             .get_mut(&ContentId::parse(profile).unwrap())
-            .unwrap()
-            .start_when = guard;
-    }
+            .unwrap(),
+    );
     app.init_resource::<crate::stats::Stats>();
     app.insert_resource(crate::stats::MatchId(1));
     session::install(
@@ -166,6 +177,10 @@ fn live_archive(archive: &PackageArchive, profile: &str, guard: Option<BotStartW
             tick_hz: 20,
         },
     );
+    // A fog map needs its real sight context before the host installs the bots (main.rs does it).
+    if !turts_sim::visibility::context_ready(app.world()) {
+        turts_sim::visibility::initialize_context(app.world_mut(), 1, &[0, 1]).unwrap();
+    }
     app.world_mut()
         .resource_mut::<Slots>()
         .claim_at(SlotId(0), 7)
@@ -834,4 +849,153 @@ fn ordinary_enemy_weapon_losses_restore_worker_and_supply_without_overlapping_pa
         "BF4_RECOVERY {}",
         serde_json::json!({"evidence":path,"ordinary_enemy_loss_ticks":loss_ticks,"recovery_submissions":recovery,"inflight_paid_duplicates":0,"optional_opening_still_pending":true})
     );
+}
+
+/// Holdfast on the real server path. Slot 0 is a claimed human slot that never acts. Slot 1 is
+/// the Holdfast bot. The map has fog and the two castles are 92 units apart with sight 26, so
+/// the bot has no sight of the player at tick 0.
+fn holdfast_idle_player(search_starts: bool) -> App {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/holdfast");
+    let archive = PackageArchive::parse(&pack_dir(&root).unwrap()).unwrap();
+    live_archive_edited(&archive, "holdfast:opponent", |bot| {
+        for rule in &mut bot.knowledge.squads {
+            rule.search_starts = search_starts;
+        }
+    })
+}
+
+/// Every unit row that the bot can read must lie in its own sight. The reach is the largest sight
+/// radius of an own unit, plus two cells for the grid. A unit of the player 92 units away fails it.
+fn assert_no_hidden_unit_in_observation(app: &App, tick: u32) {
+    let host = app.world().resource::<BotHost>();
+    let Some(lease) = host.bots[0].lease.as_ref() else {
+        return;
+    };
+    let basis = lease.basis();
+    let reaches: Vec<(WorldPos, f32)> = basis
+        .units
+        .iter()
+        .filter(|own| own.own.is_some())
+        .map(|own| {
+            let vision = basis
+                .catalog
+                .units
+                .get(&own.content)
+                .and_then(|def| def.vision)
+                .map_or(0.0, |vision| vision.radius);
+            (own.position, vision + 4.0)
+        })
+        .collect();
+    for row in basis.units.iter().filter(|row| row.own.is_none()) {
+        let seen = reaches.iter().any(|(at, radius)| {
+            (at.x - row.position.x).hypot(at.y - row.position.y) <= radius + row.radius
+        });
+        assert!(
+            seen,
+            "tick {tick}: the bot observes unit {} of slot {} at ({}, {}) outside the sight of its units",
+            row.unit, row.owner_slot, row.position.x, row.position.y
+        );
+    }
+}
+
+struct HoldfastRun {
+    first_shot: Option<u32>,
+    end: Option<u32>,
+    outcomes: Vec<Option<turts_sim::outcome::SlotOutcome>>,
+    enemy_rows_seen: usize,
+    diagnostic: Option<String>,
+}
+/// Run the match for at most `limit` ticks. Each tick, no observed unit may lie outside the sight
+/// of the bot (`assert_no_hidden_unit_in_observation`).
+fn play_holdfast(search_starts: bool, limit: u32) -> HoldfastRun {
+    use turts_sim::economy::events::EconomyEventKind;
+    let mut app = holdfast_idle_player(search_starts);
+    let mut run = HoldfastRun {
+        first_shot: None,
+        end: None,
+        outcomes: vec![],
+        enemy_rows_seen: 0,
+        diagnostic: None,
+    };
+    for _ in 0..limit {
+        app.update();
+        let view = turts_sim::completed_world(app.world());
+        assert_no_hidden_unit_in_observation(&app, view.tick);
+        if let Some(lease) = app.world().resource::<BotHost>().bots[0].lease.as_ref() {
+            run.enemy_rows_seen += lease
+                .basis()
+                .units
+                .iter()
+                .filter(|row| row.own.is_none())
+                .count();
+        }
+        if run.first_shot.is_none()
+            && turts_sim::committed_tick(app.world())
+                .events
+                .iter()
+                .any(|event| {
+                    event.owner_slot == 1 && matches!(event.kind, EconomyEventKind::Fired { .. })
+                })
+        {
+            run.first_shot = Some(view.tick);
+        }
+        if let Some(tick) = view
+            .match_outcomes
+            .as_ref()
+            .and_then(|outcomes| outcomes.end_tick)
+        {
+            run.end = Some(tick);
+            break;
+        }
+    }
+    let view = turts_sim::completed_world(app.world());
+    run.outcomes = view
+        .match_outcomes
+        .as_ref()
+        .map_or_else(Vec::new, |outcomes| outcomes.slots.clone());
+    run.diagnostic = app.world().resource::<BotHost>().bots[0]
+        .last_diagnostic
+        .clone();
+    assert!(app.world().resource::<BotExecution>().error.is_none());
+    run
+}
+
+/// Red without the squad search (see the control test below): with fog and no initial sight of
+/// the enemy the army never leaves home. Green with it: the army reaches the enemy start, attacks,
+/// and slot 0 is defeated. The same seed gives the same ticks two times.
+#[test]
+fn holdfast_bot_finds_a_player_under_fog_by_the_start_locations_and_wins() {
+    let run = play_holdfast(true, 16_000);
+    eprintln!(
+        "holdfast search: first shot {:?}, end {:?}, outcomes {:?}",
+        run.first_shot, run.end, run.outcomes
+    );
+    assert!(
+        run.end.is_some(),
+        "the match must end: {:?}",
+        run.diagnostic
+    );
+    assert_eq!(
+        run.outcomes[0].map(|o| o.outcome),
+        Some(turts_sim::outcome::Outcome::Defeat)
+    );
+    assert_eq!(
+        run.outcomes[1].map(|o| o.outcome),
+        Some(turts_sim::outcome::Outcome::Victory)
+    );
+    assert!(
+        run.enemy_rows_seen > 0,
+        "the bot must see the player once its army arrives"
+    );
+    let again = play_holdfast(true, 16_000);
+    assert_eq!((again.first_shot, again.end), (run.first_shot, run.end));
+}
+
+/// The control of the test above: the same package and map with `search_starts: false` in
+/// both squad rules. It cannot find the player, so it never fires and the match runs on.
+#[test]
+fn without_the_search_the_same_bot_never_finds_a_player_it_cannot_see() {
+    let run = play_holdfast(false, 16_000);
+    assert_eq!((run.first_shot, run.end), (None, None));
+    assert_eq!(run.enemy_rows_seen, 0);
 }

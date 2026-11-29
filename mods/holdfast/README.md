@@ -24,9 +24,12 @@ Ctrl and a digit set a group. J jumps to the last attack alert. F1 shows the gui
 - Map `maps/field.ron`: 128 by 96, fog of war (`visibility`), three tree stands for each player and five neutral stands.
 - The player starts with 200 credits, five Villagers and one Crossbowman. The computer starts with 150 credits and four Villagers.
 - Damage has three types and four armour classes (`combat.ron`): pierce, blade and crush against light, medium, heavy and structure.
-- The computer's castle is the unit `holdfast:keep`. It looks and acts like the castle, but its sight radius is 100.
-  The bot API has no scouting goal, so a computer with normal sight would never find a player who sits still.
-  The player's castle sees 26 (the build area is 16; a building site needs its whole check area to be visible).
+- Both players start with the same castle, `holdfast:base`, with the same sight radius 26 (the build area is 16;
+  a building site needs its whole check area to be visible). The computer has no map sight.
+- The computer finds the player the way the standard computer players of StarCraft and Age of Empires 2 do. The map
+  lists the start locations (`visibility.start_locations` in `maps/field.ron`), a fact that a person reads from the map.
+  A squad with `search_starts: true` that sees no enemy walks to the nearest start location that the computer has not
+  explored. Then it attacks what it sees.
 - The computer profile (`bots/opponent.ron`) builds two Barracks, keeps five Villagers, and sends its army when it has 12 units.
   A second squad sends three Warriors as a raid. After a failed wave it rebuilds and attacks again.
 - Art sources and licences are in `assets/CREDITS.md`.

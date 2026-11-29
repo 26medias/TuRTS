@@ -31,7 +31,23 @@ pub struct VisibilityDef {
     pub sharing: VisionSharing,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_limit: Option<u32>,
+    /// API 0.2.18: public start locations, the same fact that a person reads from the map
+    /// preview. Every bot reads them from tick 0, with no sight needed. Empty by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start_locations: Vec<StartLocation>,
 }
+
+/// Where one slot starts. It is map knowledge, not the live state of any unit.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartLocation {
+    pub slot: u8,
+    pub pos: crate::WorldPos,
+}
+
+/// Maximum start locations in one map.
+pub const MAX_START_LOCATIONS: usize = 64;
+
 impl VisibilityDef {
     pub fn effective_memory_limit(&self) -> u32 {
         self.memory_limit.unwrap_or(MAX_REMEMBERED_SUBJECTS)

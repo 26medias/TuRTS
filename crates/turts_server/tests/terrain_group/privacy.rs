@@ -153,6 +153,7 @@ impl PrivacyWorld {
             cell_size: 1.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: Some(65536),
+            start_locations: Vec::new(),
         });
         // Initial terrain, geology rules and catalog are equal across the pair. The two
         // remote X coordinates appear ONLY in later accepted private command envelopes.

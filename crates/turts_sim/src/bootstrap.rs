@@ -37,9 +37,14 @@ pub struct InstalledMapIdentity(pub ContentId);
 #[derive(bevy_ecs::prelude::Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct IncomePeriods(pub(crate) BTreeMap<ContentId, u64>);
 
+/// The public start locations of the installed map. Empty when the map has none.
+#[derive(bevy_ecs::prelude::Resource, Debug, Clone, Default, PartialEq)]
+pub struct InstalledStartLocations(pub Vec<turts_mod_api::StartLocation>);
+
 #[derive(Debug)]
 pub struct StagedPackage {
     map_identity: ContentId,
+    start_locations: Vec<turts_mod_api::StartLocation>,
     visibility: Option<crate::visibility::VisibilityState>,
     terrain: Option<crate::terrain::TerrainState>,
     types: UnitTypes,
@@ -691,6 +696,11 @@ pub fn stage_package_with_terrain(
     }
     Ok(StagedPackage {
         map_identity,
+        start_locations: map
+            .visibility
+            .as_ref()
+            .map(|definition| definition.start_locations.clone())
+            .unwrap_or_default(),
         visibility,
         terrain,
         types,
@@ -716,6 +726,7 @@ pub fn stage_package_with_terrain(
 /// Commit a fully validated package. This operation has no fallible steps.
 pub fn install_package(world: &mut World, staged: StagedPackage) {
     world.insert_resource(InstalledMapIdentity(staged.map_identity));
+    world.insert_resource(InstalledStartLocations(staged.start_locations));
     world.remove_resource::<crate::terrain::TerrainState>();
     world.remove_resource::<crate::terrain::phase::TerrainPhases>();
     world.remove_resource::<crate::terrain::history::TerrainHistories>();

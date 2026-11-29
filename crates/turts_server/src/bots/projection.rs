@@ -460,6 +460,7 @@ pub(crate) fn project(
         works,
         pending_content,
         supply,
+        start_locations: Vec::new(),
         knowledge: permissions.knowledge(slot).map(Arc::new),
         area: ObservedArea {
             min: area.min,

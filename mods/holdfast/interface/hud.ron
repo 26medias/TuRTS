@@ -59,13 +59,12 @@
         tooltip: (background: "#000000", colour: "#ffffff", font: None, size: 14),
         health_bar: (width: 40, height: 5, background: "#000000", health: "#00ff00")),
     alerts: [
-        (id:"base_attacked",trigger:OwnUnitDamaged,units:["holdfast:base","holdfast:keep","holdfast:barracks","holdfast:tower"],offscreen_only:true,sound:None,text:"Your base is under attack (J)",minimap_ping:true,cooldown:8.0,priority:10,coalesce_radius:24.0),
+        (id:"base_attacked",trigger:OwnUnitDamaged,units:["holdfast:base","holdfast:barracks","holdfast:tower"],offscreen_only:true,sound:None,text:"Your base is under attack (J)",minimap_ping:true,cooldown:8.0,priority:10,coalesce_radius:24.0),
         (id:"units_attacked",trigger:OwnUnitDamaged,units:["holdfast:worker","holdfast:soldier","holdfast:swordsman","holdfast:warrior"],offscreen_only:true,sound:None,text:"Your units are under attack (J)",minimap_ping:true,cooldown:8.0,priority:9,coalesce_radius:24.0),
     ],
     reasons: {"node_depleted": "That tree stand is empty.", "target_invalid": "You cannot do that to this target.", "site_outside_map": "That spot is outside the map.", "site_out_of_area": "Too far from the castle.", "site_blocked": "Something is in the way.", "site_near_building": "Too close to another building.", "site_near_resource": "Too close to a tree stand.", "insufficient_balance": "Not enough credits.", "queue_full": "The queue is full.", "construction_queue_full": "The castle is already building the most it can.", "not_applicable": "That unit cannot do this.", "blocked": "The unit cannot reach that place.", "out_of_range": "That target is out of range."},
     units: {
         "holdfast:base": (icon: Some("portrait_base"), portrait: Some("portrait_base"), responses: {}),
-        "holdfast:keep": (icon: Some("portrait_base"), portrait: Some("portrait_base"), responses: {}),
         "holdfast:barracks": (icon: Some("portrait_barracks"), portrait: Some("portrait_barracks"), responses: {}),
         "holdfast:worker": (icon: Some("portrait_worker"), portrait: Some("portrait_worker"), responses: {}),
         "holdfast:soldier": (icon: Some("portrait_soldier"), portrait: Some("portrait_soldier"), responses: {}),
@@ -73,7 +72,7 @@
         "holdfast:warrior": (icon: Some("portrait_warrior"), portrait: Some("portrait_warrior"), responses: {}),
         "holdfast:tower": (icon: Some("portrait_tower"), portrait: Some("portrait_tower"), responses: {})
     },
-    selection_priority: ["holdfast:soldier", "holdfast:swordsman", "holdfast:warrior", "holdfast:worker", "holdfast:tower", "holdfast:barracks", "holdfast:base", "holdfast:keep"],
+    selection_priority: ["holdfast:soldier", "holdfast:swordsman", "holdfast:warrior", "holdfast:worker", "holdfast:tower", "holdfast:barracks", "holdfast:base"],
     guide: [
         (id: "goal", title: "GOAL", body: "Destroy the enemy castle. The computer attacks in waves."),
         (id: "wood", title: "TIMBER", body: "Villagers cut timber and carry it to the castle for credits. Select the castle and right-click a tree stand: new villagers go there by themselves."),

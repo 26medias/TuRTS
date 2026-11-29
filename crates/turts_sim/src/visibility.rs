@@ -1284,6 +1284,7 @@ mod source_cache_tests {
             cell_size: 1.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         };
         let grid = VisibilityGrid {
             size: WorldPos {

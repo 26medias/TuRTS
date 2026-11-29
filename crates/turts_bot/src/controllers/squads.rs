@@ -88,6 +88,13 @@ impl StockController {
             } else {
                 None
             };
+            // Industry practice (StarCraft, Age of Empires 2): a computer player that sees no
+            // enemy walks to the map start locations that a person also knows, one by one.
+            let remembered = if target.is_none() && remembered.is_none() && rule.search_starts {
+                self.unexplored_start(anchor.position, queries)
+            } else {
+                remembered
+            };
             let (binding, target) = match (target, remembered) {
                 (Some(target), _) => (&rule.attack_order, BotTarget::Unit(target.unit)),
                 (None, Some(point)) => (&rule.move_order, BotTarget::Point(point)),
@@ -127,6 +134,32 @@ impl StockController {
                 });
             }
         }
+    }
+}
+impl StockController {
+    /// The nearest enemy start location (to the anchor) that this slot has not explored.
+    /// Distance, then coordinates, decide. A slot number or unit identifier never does.
+    fn unexplored_start(
+        &mut self,
+        anchor: WorldPos,
+        queries: &mut dyn BotQueries,
+    ) -> Option<WorldPos> {
+        let Some(QueryData::StartLocations(mut starts)) = self.collect(
+            Query::StartLocations(StartLocationQuery {
+                relation: SlotRelation::Enemy,
+            }),
+            queries,
+        ) else {
+            return None;
+        };
+        starts.retain(|start| !start.explored);
+        starts.sort_by(|a, b| {
+            distance(anchor, a.position)
+                .total_cmp(&distance(anchor, b.position))
+                .then_with(|| a.position.x.total_cmp(&b.position.x))
+                .then_with(|| a.position.y.total_cmp(&b.position.y))
+        });
+        starts.first().map(|start| start.position)
     }
 }
 fn target_rank(

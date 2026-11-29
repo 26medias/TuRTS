@@ -171,4 +171,9 @@ pub struct BotSquadRule {
     #[serde(default)]
     pub target_roles: Vec<String>,
     pub priority: u32,
+    /// API 0.2.18. When the squad is ready, sees no enemy, and remembers none, it walks to the
+    /// nearest enemy start location that this slot has not explored, then the next. The start
+    /// locations are public map knowledge (`VisibilityDef::start_locations`). Default: off.
+    #[serde(default)]
+    pub search_starts: bool,
 }

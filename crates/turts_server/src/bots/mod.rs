@@ -480,7 +480,10 @@ fn drive_inner(world: &mut World, host: &mut BotHost, execution: &mut BotExecuti
         host.private_projection_scans = host
             .private_projection_scans
             .saturating_add(projected.private_scanned as u64);
-        let current = projected.basis;
+        let mut current = projected.basis;
+        if let Some(starts) = world.get_resource::<turts_sim::InstalledStartLocations>() {
+            current.start_locations = starts.0.clone();
+        }
         // Release/expiry is applied between decisions, never before proposal verification.
         if bot
             .lease

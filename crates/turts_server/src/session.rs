@@ -1083,6 +1083,7 @@ pub(crate) mod tests {
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         };
         map.visibility = Some(definition.clone());
         let staged = turts_sim::stage_package(

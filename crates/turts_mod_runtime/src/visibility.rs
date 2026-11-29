@@ -5,6 +5,55 @@ use turts_mod_api::{
     PackageId, SLOT_COUNT, VisibilityGrid,
 };
 
+/// Start locations are public map facts. Each needs a seat of the match, one point inside the
+/// map, and no other start location for the same slot.
+fn validate_start_locations(
+    origin: &PackageId,
+    file: &str,
+    map: &MapDef,
+    definition: &turts_mod_api::VisibilityDef,
+) -> Result<(), ModError> {
+    let starts = &definition.start_locations;
+    if starts.len() > turts_mod_api::MAX_START_LOCATIONS {
+        return Err(error(
+            origin,
+            file,
+            "visibility.start_locations",
+            "must hold at most 64 start locations",
+        ));
+    }
+    let mut slots = std::collections::BTreeSet::new();
+    for (i, start) in starts.iter().enumerate() {
+        let path = format!("visibility.start_locations[{i}]");
+        if start.slot >= SLOT_COUNT {
+            return Err(error(
+                origin,
+                file,
+                &format!("{path}.slot"),
+                format!("must be below the slot count {SLOT_COUNT}"),
+            ));
+        }
+        if !slots.insert(start.slot) {
+            return Err(error(
+                origin,
+                file,
+                &format!("{path}.slot"),
+                "duplicate start location for this slot",
+            ));
+        }
+        let inside = |value: f32, size: f32| value.is_finite() && value >= 0.0 && value <= size;
+        if !inside(start.pos.x, map.size.x) || !inside(start.pos.y, map.size.y) {
+            return Err(error(
+                origin,
+                file,
+                &format!("{path}.pos"),
+                "must be a finite point inside the map",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Validate an authored map before a caller stages world installation.
 /// AllVisible maps need no coverage grid or new allocation.
 pub fn validate_visibility(
@@ -46,6 +95,7 @@ pub fn validate_visibility(
             "must be within 1..=65536",
         ));
     }
+    validate_start_locations(origin, file, map, definition)?;
     let dimension = |value: f32| -> Result<u32, ModError> {
         let cells = (f64::from(value) / f64::from(definition.cell_size)).ceil();
         if !cells.is_finite() || cells < 1.0 || cells > f64::from(u32::MAX) {

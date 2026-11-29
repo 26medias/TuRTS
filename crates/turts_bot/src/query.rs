@@ -64,6 +64,20 @@ impl UnitQuery {
         }
     }
 }
+/// Public start locations of the map. They are the same fact that a person reads from the
+/// map. The query reveals no unit and no live state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartLocationQuery {
+    pub relation: SlotRelation,
+}
+/// One authored start location. `explored` is the knowledge of this slot: true when its
+/// own sight has covered the cell once (or when the map has no fog).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StartLocationObservation {
+    pub slot: u8,
+    pub position: WorldPos,
+    pub explored: bool,
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeQuery {
     pub resources: Vec<ContentId>,
@@ -121,6 +135,7 @@ pub enum Query {
     Placement(PlacementQuery),
     Affordability(AffordabilityQuery),
     Terrain(TerrainQuery),
+    StartLocations(StartLocationQuery),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryCursor {
@@ -169,6 +184,7 @@ pub enum QueryData {
     Affordability(Advice<CostQuote>),
     /// One row per submitted coordinate, including explicit Unknown entries.
     Terrain(Vec<TerrainCellObservation>),
+    StartLocations(Vec<StartLocationObservation>),
 }
 /// Stale permitted facts. These are never live handles or a current-health query.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
