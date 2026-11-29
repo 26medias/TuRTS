@@ -100,14 +100,14 @@
     ui_sounds: Some((button_click: Some("ui_click"))),
     selection_priority: ["holdfast:soldier", "holdfast:swordsman", "holdfast:warrior", "holdfast:worker", "holdfast:tower", "holdfast:barracks", "holdfast:base"],
     hints: [
-        (id: "gather", kind: Step, text: "Drag a box around your villagers, then right-click a tree stand.", starts: MatchStarted, done: OrderAccepted(order: "holdfast:order_gather", target: Any)),
-        (id: "train", kind: Step, text: "Select the castle and press V to train a villager.", starts: HintDone("gather"), done: Any([OwnJob(production: "holdfast:train_worker"), OwnUnits(units: ["holdfast:worker"], state: Complete, at_least: 6)])),
-        (id: "barracks", kind: Step, text: "Select the castle, press B, then click free ground near it to build a Barracks.", starts: HintDone("train"), done: OwnUnits(units: ["holdfast:barracks"], state: Any, at_least: 1)),
+        (id: "train", kind: Step, text: "Your villagers cut timber. Select the castle and press V to train more.", starts: MatchStarted, done: Any([OwnJob(production: "holdfast:train_worker"), OwnUnits(units: ["holdfast:worker"], state: Complete, at_least: 8)])),
+        (id: "rally", kind: Step, text: "Right-click a tree stand with the castle selected: new villagers go there.", starts: HintDone("train"), done: OwnRally(unit: "holdfast:base")),
+        (id: "barracks", kind: Step, text: "Select the castle, press B, then click free ground near it to build a Barracks.", starts: HintDone("rally"), done: OwnUnits(units: ["holdfast:barracks"], state: Any, at_least: 1)),
         (id: "soldiers", kind: Step, text: "Select the Barracks and press X, W or F to train soldiers.", starts: OwnUnits(units: ["holdfast:barracks"], state: Complete, at_least: 1), done: Any([OwnJob(production: "holdfast:train_soldier"), OwnJob(production: "holdfast:train_swordsman"), OwnJob(production: "holdfast:train_warrior")])),
     ],
     guide: [
         (id: "goal", title: "GOAL", body: "Destroy the enemy castle. The computer attacks in waves."),
-        (id: "wood", title: "TIMBER", body: "Villagers cut timber and carry it to the castle for credits. Select the castle and right-click a tree stand: new villagers go there by themselves."),
+        (id: "wood", title: "TIMBER", body: "Your villagers start by cutting the nearest timber for credits. Select the castle and right-click a tree stand: new villagers go there by themselves."),
         (id: "build", title: "BUILD", body: "Select the castle. Press Barracks or Tower, then click free ground near it. Each button shows its key."),
         (id: "army", title: "ARMY", body: "Crossbowmen beat Warriors. Swordsmen beat Crossbowmen. Warriors beat Swordsmen and break buildings."),
         (id: "keys", title: "KEYS", body: "Left-click selects. Drag a box for a group. Right-click moves, gathers or attacks. Arrows pan. Wheel zooms."),

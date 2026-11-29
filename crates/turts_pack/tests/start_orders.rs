@@ -13,6 +13,7 @@ use turts_sim::{
 
 const START_ORDER: &str =
     "start_order: Some((order: \"holdfast:order_gather\", target: NearestNode))";
+const SHIPPED_START_ORDER: &str = START_ORDER;
 const SPAWN_ORDER: &str =
     "spawn_order: Some((order: \"holdfast:order_gather\", target: NearestNode))";
 
@@ -44,6 +45,15 @@ fn scratch_package(name: &str, edits: &[(&str, &str, &str)]) -> PathBuf {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/holdfast"),
         &root,
     );
+    // The shipped map gives its villagers a start order (StarCraft 2 practice). These tests are about
+    // the engine mechanism, so they begin from a map with no start orders.
+    let map = root.join("maps/field.ron");
+    let text = fs::read_to_string(&map).unwrap();
+    assert!(
+        text.contains(SHIPPED_START_ORDER),
+        "the shipped map lost its start orders"
+    );
+    fs::write(&map, text.replace(&format!(", {SHIPPED_START_ORDER}"), "")).unwrap();
     for (file, from, to) in edits {
         replace_in(&root, file, from, to);
     }
