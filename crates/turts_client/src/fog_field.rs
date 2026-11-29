@@ -106,6 +106,18 @@ pub fn blend_toward(current: &mut [Cell], target: &[Cell], dt: f32, seconds: f32
     moved
 }
 
+/// First and last row where two fields of the same shape differ.
+pub fn changed_rows(old: &[Cell], new: &[Cell], columns: usize) -> Option<(usize, usize)> {
+    let mut rows = old
+        .chunks(columns)
+        .zip(new.chunks(columns))
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(row, _)| row);
+    let first = rows.next()?;
+    Some((first, rows.next_back().unwrap_or(first)))
+}
+
 fn byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
@@ -165,6 +177,8 @@ pub struct FogField {
     explored: Vec<u8>,
     target: Vec<Cell>,
     current: Vec<Cell>,
+    /// Rows that still move toward the target. Every other row already equals it.
+    moving: Option<(usize, usize)>,
 }
 
 impl FogField {
@@ -204,35 +218,38 @@ pub fn update_fog_field(
     );
     let field = field.bypass_change_detection();
     let fresh = field.identity.as_ref() != Some(&identity);
-    let changed =
-        fresh || field.observed != knowledge.observed || field.explored != knowledge.explored;
-    if changed {
-        field.target = soften(&coverage_field(knowledge), grid.columns, grid.rows);
+    let columns = grid.columns as usize;
+    if fresh || field.observed != knowledge.observed || field.explored != knowledge.explored {
+        let target = soften(&coverage_field(knowledge), grid.columns, grid.rows);
+        let old = std::mem::replace(&mut field.target, target);
         field.observed.clone_from(&knowledge.observed);
         field.explored.clone_from(&knowledge.explored);
+        if !fresh && let Some((first, last)) = changed_rows(&old, &field.target, columns) {
+            field.moving = Some(match field.moving {
+                Some((a, b)) => (a.min(first), b.max(last)),
+                None => (first, last),
+            });
+        }
     }
-    let moved = if fresh {
-        field.current = field.target.clone();
-        true
-    } else {
-        let FogField {
-            current, target, ..
-        } = &mut *field;
-        blend_toward(current, target, time.delta_secs(), FOG_BLEND_SECONDS)
-    };
     if fresh {
-        let world = |cells: &[Cell]| cells.iter().flat_map(|c| world_texel(*c)).collect();
-        let minimap = |cells: &[Cell]| cells.iter().flat_map(|c| minimap_texel(*c)).collect();
+        field.current = field.target.clone();
+        field.moving = None;
+        let world = field.current.iter().flat_map(|c| world_texel(*c)).collect();
+        let minimap = field
+            .current
+            .iter()
+            .flat_map(|c| minimap_texel(*c))
+            .collect();
         field.world = Some(images.add(field_image(
             grid.columns,
             grid.rows,
-            world(&field.current),
+            world,
             TextureFormat::Rgba8Unorm,
         )));
         field.minimap = Some(images.add(field_image(
             grid.columns,
             grid.rows,
-            minimap(&field.current),
+            minimap,
             TextureFormat::Rgba8UnormSrgb,
         )));
         field.grid = Vec4::new(grid.cell_size, grid.columns as f32, grid.rows as f32, 1.0);
@@ -240,19 +257,42 @@ pub fn update_fog_field(
         field.identity = Some(identity);
         return;
     }
-    if moved {
-        for (handle, texel) in [
-            (field.world.clone(), world_texel as fn(Cell) -> [u8; 4]),
-            (field.minimap.clone(), minimap_texel as fn(Cell) -> [u8; 4]),
-        ] {
-            let Some(handle) = handle else { continue };
-            let Some(mut image) = images.get_mut(&handle) else {
-                continue;
-            };
-            if let Some(data) = image.data.as_mut() {
-                for (chunk, cell) in data.as_chunks_mut::<4>().0.iter_mut().zip(&field.current) {
-                    *chunk = texel(*cell);
-                }
+    // Only the rows that still move are blended and uploaded. All other rows already equal
+    // the target, so a large map pays for the changed area, not for every cell.
+    let Some((first, last)) = field.moving else {
+        return;
+    };
+    let cells = first * columns..(last + 1) * columns;
+    let moved = {
+        let FogField {
+            current, target, ..
+        } = &mut *field;
+        blend_toward(
+            &mut current[cells.clone()],
+            &target[cells.clone()],
+            time.delta_secs(),
+            FOG_BLEND_SECONDS,
+        )
+    };
+    if !moved {
+        field.moving = None;
+        return;
+    }
+    for (handle, texel) in [
+        (field.world.clone(), world_texel as fn(Cell) -> [u8; 4]),
+        (field.minimap.clone(), minimap_texel as fn(Cell) -> [u8; 4]),
+    ] {
+        let Some(handle) = handle else { continue };
+        let Some(mut image) = images.get_mut(&handle) else {
+            continue;
+        };
+        if let Some(data) = image.data.as_mut() {
+            let texels = data[cells.start * 4..cells.end * 4]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut();
+            for (chunk, cell) in texels.zip(&field.current[cells.clone()]) {
+                *chunk = texel(*cell);
             }
         }
     }
@@ -472,6 +512,25 @@ mod tests {
         assert_eq!(field.target(), target.as_slice());
         let end = texels(&app, &world)[3][0];
         assert_eq!(end, world_texel(target[3])[0]);
+    }
+
+    /// Defect: a small change still blends and uploads every row of a big grid.
+    #[test]
+    fn only_the_changed_rows_are_blended_and_written() {
+        let rows = |a: &[Cell], b: &[Cell]| changed_rows(a, b, 3);
+        let on = Cell {
+            observed: 1.0,
+            explored: 1.0,
+        };
+        let a = vec![Cell::default(); 12];
+        let mut b = a.clone();
+        assert_eq!(rows(&a, &b), None);
+        b[4] = on;
+        b[10] = on;
+        assert_eq!(rows(&a, &b), Some((1, 3)));
+        b = a.clone();
+        b[7] = on;
+        assert_eq!(rows(&a, &b), Some((2, 2)));
     }
 
     /// Defect: a new tick with the same cell bits rebuilds and re-uploads the texture.
