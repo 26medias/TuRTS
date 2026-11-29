@@ -46,6 +46,31 @@ struct Layer {
 @group(3) @binding(102) var layer_sampler: sampler;
 @group(3) @binding(103) var<uniform> fog_grid: vec4<f32>;
 @group(3) @binding(104) var fog_texture: texture_2d<f32>;
+@group(3) @binding(105) var fog_sampler: sampler;
+
+// Fog texels: red is observed, green is explored (fog_field.rs). Cubic B-spline through four
+// bilinear taps (GPU Gems 2, ch. 20): smooth with no visible cell steps at any zoom.
+fn fog_field(world: vec2<f32>) -> vec2<f32> {
+    let size = vec2<f32>(textureDimensions(fog_texture));
+    let coord = world / fog_grid.x - 0.5;
+    let base = floor(coord);
+    let f = coord - base;
+    let f2 = f * f;
+    let f3 = f2 * f;
+    let w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+    let w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
+    let w2 = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0;
+    let w3 = f3 / 6.0;
+    let g0 = w0 + w1;
+    let g1 = w2 + w3;
+    let p0 = (base - 1.0 + w1 / g0 + 0.5) / size;
+    let p1 = (base + 1.0 + w3 / g1 + 0.5) / size;
+    let a = textureSampleLevel(fog_texture, fog_sampler, vec2<f32>(p0.x, p0.y), 0.0).rg;
+    let b = textureSampleLevel(fog_texture, fog_sampler, vec2<f32>(p1.x, p0.y), 0.0).rg;
+    let c = textureSampleLevel(fog_texture, fog_sampler, vec2<f32>(p0.x, p1.y), 0.0).rg;
+    let d = textureSampleLevel(fog_texture, fog_sampler, vec2<f32>(p1.x, p1.y), 0.0).rg;
+    return g0.y * (g0.x * a + g1.x * b) + g1.y * (g0.x * c + g1.x * d);
+}
 
 fn layer_mask(world: vec2<f32>) -> f32 {
     var mask = 0.0;
@@ -101,11 +126,14 @@ fn fragment(
     pbr_input.N = normalize(mix(pbr_input.N, pbr_input.world_normal, mask));
 
     if fog_grid.w > 0.5 {
-        let cell = clamp(vec2<u32>(max(in.world_position.xz, vec2<f32>(0.0)) / fog_grid.x), vec2<u32>(0u), vec2<u32>(fog_grid.yz) - vec2<u32>(1u));
-        let index = cell.y * u32(fog_grid.y) + cell.x;
-        let width = textureDimensions(fog_texture).x;
-        let level = textureLoad(fog_texture, vec2<i32>(i32(index % width), i32(index / width)), 0).r;
-        pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * level, pbr_input.material.base_color.a);
+        // Same formula as fog_field::ground_level. Remembered ground also loses half its colour.
+        let seen = fog_field(in.world_position.xz);
+        let before = mix(0.0627, 0.3529, seen.y);
+        let level = before + (1.0 - before) * seen.x;
+        let rgb = pbr_input.material.base_color.rgb;
+        let grey = vec3<f32>(dot(rgb, vec3<f32>(0.299, 0.587, 0.114)));
+        let faded = mix(rgb, grey, 0.5 * clamp(seen.y - seen.x, 0.0, 1.0));
+        pbr_input.material.base_color = vec4<f32>(faded * level, pbr_input.material.base_color.a);
     }
 
     // alpha discard

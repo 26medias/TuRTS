@@ -18,6 +18,7 @@ mod drag_box;
 pub mod environment;
 pub mod feedback;
 pub mod fetch;
+pub mod fog_field;
 pub mod framelog;
 pub mod fx;
 pub mod ground;
