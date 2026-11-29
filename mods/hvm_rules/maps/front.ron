@@ -3,13 +3,13 @@
 // Slot 0 (Humans), start place (32, 96). Offsets from the start place (x is mirrored for slot 1):
 //   field_hq: (0, 0)
 //   supply_truck: (20, 0)
-//   supply_truck: (0, 20)
-//   supply_truck: (0, -20)
+//   supply_truck: (14, 9)
+//   supply_truck: (14, -9)
 // Slot 1 (Machines), start place (224, 96). Offsets from the start place (x is mirrored for slot 1):
 //   compute_core: (0, 0)
 //   hauler: (-20, 0)
-//   hauler: (0, 20)
-//   hauler: (0, -20)
+//   hauler: (-14, 9)
+//   hauler: (-14, -9)
 (
  id: "front", size: (x: 256.0, y: 192.0),
  visibility: Some((cell_size: 4.0, sharing: OwnSlot, memory_limit: Some(4096),
@@ -18,13 +18,13 @@
   // --- Humans, slot 0, offsets from (32, 96)
   (unit: "hvm_rules:field_hq", owner_slot: 0, pos: (x: 32.0, y: 96.0), contents: []),
   (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 52.0, y: 96.0), contents: []),
-  (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 32.0, y: 116.0), contents: []),
-  (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 32.0, y: 76.0), contents: []),
+  (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 46.0, y: 105.0), contents: []),
+  (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 46.0, y: 87.0), contents: []),
   // --- Machines, slot 1, offsets from (224, 96), x mirrored
   (unit: "hvm_rules:compute_core", owner_slot: 1, pos: (x: 224.0, y: 96.0), contents: []),
   (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 204.0, y: 96.0), contents: []),
-  (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 224.0, y: 116.0), contents: []),
-  (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 224.0, y: 76.0), contents: []),
+  (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 210.0, y: 105.0), contents: []),
+  (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 210.0, y: 87.0), contents: []),
  ],
  nodes: [
   (node: "hvm_rules:metal_ore_node", pos: (x: 52.0, y: 72.0), remaining: 2000),

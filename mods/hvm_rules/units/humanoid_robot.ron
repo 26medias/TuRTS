@@ -4,7 +4,7 @@
  gatherer: None,
  drop_off: None,
  producer: None,
- health: Some((max: 125)),
+ health: Some((max: 150)),
  weapon: Some((range: 12, range_mode: TargetSurface, cooldown_ms: 800, damage: 12, damage_type: Some("hvm_rules:bullet"), ammo: None, targets: (slots: Enemy))),
  acquire: Some((range: 24, leash: 32)),
  armour: Some((class: "hvm_rules:frame", flat: 0)),

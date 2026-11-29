@@ -60,6 +60,6 @@
    (key: "dog_b", role: "dogs", count: 4, recipe: "dog", priority: 45),
    (key: "tank_b", role: "tanks", count: 4, recipe: "tank", priority: 40),
   ],
-  squads: [(key: "main_army", role: "army", min_units: 12, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 36.0, assemble_radius: 20.0, priority: 50, search_starts: true)],
+  squads: [(key: "main_army", role: "army", min_units: 8, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 36.0, assemble_radius: 20.0, priority: 50, search_starts: true)],
  ),
 )
