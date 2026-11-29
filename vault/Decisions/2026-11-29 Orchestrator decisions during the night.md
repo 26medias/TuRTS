@@ -175,3 +175,17 @@ The text below is the record of the withdrawn start-order measurement (start ord
   The limits were: a person with an army wins in 5 to 12 minutes (6.8 to 9.1 minutes here); a person who does nothing loses (8.3 to 8.9 minutes); the bot does not win by the hill in the first 3 minutes (it never won by the hill).
   The scripted player is a simple proxy for a person: it does not defend or react. A real person still has to be tested.
 - Reverse by: set `hold_seconds()` to 60 and restore the old positions (git history of `mods/outpost`).
+
+## Decisions after the bot memory work (2026-11-29, orchestrator decision, CEO may reverse)
+
+- **A harvest goes on at a stand that is out of sight.** A gather order on a stand that the slot saw before is
+  accepted, and a running gather cycle is not interrupted when the stand leaves sight. The engine judges such a
+  stand by the last seen amount, never by the live amount. Why: a traced stall (seed 5) showed loaded workers that
+  stopped with 10 wood each when their stand left sight. Industry: Age of Empires 2 lets a player send villagers
+  to explored trees in the fog. Code: `crates/turts_sim/src/visibility.rs` (`node_known`),
+  `crates/turts_sim/src/economy/gather.rs`. No API version change.
+- **Known limit, not repaired:** 1 of 64 computer-against-computer Holdfast matches has no result (seed 59): every
+  stand that both bots know is empty, both have fewer credits than a villager costs, and one army waits for a
+  size it cannot reach. A match with a person is not affected, because the computer attacks the person. Options
+  for later: a squad rule that attacks after a patience time; a bot that scouts for stands; more stands in sight
+  of each start.
