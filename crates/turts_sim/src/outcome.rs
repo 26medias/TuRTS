@@ -342,13 +342,64 @@ fn write_forfeit(world: &mut World, slot: u8, reason: OutcomeReason, own_record:
     true
 }
 
+/// The rule of a forfeit under every victory rule: when a slot gave up (Surrendered) or was
+/// forfeited by the host (Disconnected), and only one team has slots that are not Defeated, each
+/// undecided slot of that team gets Victory (OpponentsDefeated) and the match ends. A match with
+/// one team is not ended by this rule, and a match with no forfeit is left to the script. The
+/// other rules reach the same result through their own check (`alive_teams` skips the defeated
+/// slots), so this function serves the `Scripted` rule with no built-in defeat.
+fn last_team_standing_after_forfeit(world: &mut World) {
+    let Some(outcomes) = world.get_resource::<MatchOutcomes>() else {
+        return;
+    };
+    let forfeited = outcomes.slots.iter().flatten().any(|result| {
+        result.outcome == Outcome::Defeat
+            && matches!(
+                result.reason,
+                OutcomeReason::Surrendered | OutcomeReason::Disconnected
+            )
+    });
+    if outcomes.end_tick.is_some() || !forfeited {
+        return;
+    }
+    let config = world.resource::<MatchConfig>();
+    let everyone = participants(world);
+    let all_teams: BTreeSet<u8> = everyone.iter().map(|slot| team(config, *slot)).collect();
+    let standing: Vec<u8> = everyone
+        .into_iter()
+        .filter(|slot| {
+            !outcomes.slots[usize::from(*slot)]
+                .is_some_and(|result| result.outcome == Outcome::Defeat)
+        })
+        .collect();
+    let standing_teams: BTreeSet<u8> = standing.iter().map(|slot| team(config, *slot)).collect();
+    if all_teams.len() < 2 || standing_teams.len() != 1 {
+        return;
+    }
+    let tick = world.resource::<Tick>().0;
+    let mut next = outcomes.clone();
+    for slot in standing {
+        next.slots[usize::from(slot)].get_or_insert(SlotOutcome {
+            outcome: Outcome::Victory,
+            reason: OutcomeReason::OpponentsDefeated,
+            tick,
+        });
+    }
+    next.end_tick = Some(tick);
+    crate::economy::transaction::capture_outcome_operation(world, |world| {
+        world.insert_resource(next);
+    });
+}
+
 pub(crate) fn run_outcome_check(world: &mut World) {
     let Some(rules) = world.get_resource::<MatchRules>().cloned() else {
         return;
     };
     // `Scripted` with an empty defeat list has no built-in defeat and no built-in end: the
-    // "one team left" end would end a one-team match at tick 1 (design 14.11).
+    // "one team left" end would end a one-team match at tick 1 (design 14.11). A forfeit still
+    // gives the match to the last team that stands (design 14.11).
     if world.contains_resource::<ScriptedRule>() && rules.key_groups.is_empty() {
+        last_team_standing_after_forfeit(world);
         return;
     }
     if world

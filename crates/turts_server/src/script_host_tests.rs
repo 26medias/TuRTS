@@ -766,6 +766,11 @@ fn batch(count: usize, tick: u32) -> turts_sim::gameops::events::TickGameEvents 
 fn crowded_app() -> App {
     use turts_sim::gameops::{GameOp, GameOpQueue};
     let mut app = scripted_app("a11", BUSY);
+    // The fixture is the engine and not a script: it needs more than the limits of a script allow.
+    app.insert_resource(turts_sim::gameops::ScriptSpawnLimits {
+        per_tick: 1_000,
+        living: 100_000,
+    });
     for round in 0..5 {
         let ops = (0..200)
             .map(|k| {
@@ -1149,4 +1154,25 @@ pub fn on_events(state, game, events) { state }
         app.world().resource::<MatchOutcomes>().end_tick.is_some(),
         "the Scripted match ended"
     );
+}
+
+/// L2. A script that is off costs nothing: the host reads no event, counts no fault, and writes
+/// nothing more to the error log. Red when `ingest` runs before the check of `disabled`: the
+/// events that wait pass the limit, and the fault count goes above 3 ("script fault 18 of 3").
+#[test]
+fn l2_a_script_that_is_off_counts_no_more_faults() {
+    let script = "pub fn init(game) { game.set_timer(\"t\", 1, true); 0 }
+pub fn on_events(state, game, events) { state }
+";
+    let mut app = scripted_app("l2", script);
+    run(&mut app, 3);
+    app.world_mut()
+        .non_send_mut::<ScriptHost>()
+        .force_off_with_pending(crate::script_host::MAX_PENDING_EVENTS);
+    let before = app.world().resource::<ScriptStatus>().clone();
+    run(&mut app, 10);
+    let after = app.world().resource::<ScriptStatus>().clone();
+    assert_eq!(after.faults, before.faults, "{after:?}");
+    assert_eq!(after.errors, before.errors);
+    assert_eq!(after.calls, before.calls);
 }

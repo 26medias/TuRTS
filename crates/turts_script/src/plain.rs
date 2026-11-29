@@ -47,7 +47,7 @@ impl PlainValue {
     /// 100,000 nodes, or on more than 1 MiB of text and node overhead.
     pub fn from_rune(value: &Value) -> Result<PlainValue, StateError> {
         let mut walk = Walk { nodes: 0, bytes: 0 };
-        read(value, "state", 0, &mut walk)
+        read(value, 0, &mut walk).map_err(Failure::into_error)
     }
 
     /// Build the Rune value of this tree.
@@ -88,16 +88,54 @@ impl PlainValue {
 /// so the node limit and the byte limit of design 14.2 can both be reached.
 const NODE_BYTES: usize = 8;
 
-fn read(
-    value: &Value,
-    path: &str,
-    depth: usize,
-    walk: &mut Walk,
-) -> Result<PlainValue, StateError> {
-    let bad = |reason: String| StateError {
-        path: path.to_string(),
-        reason,
-    };
+/// One step of the path of a node. The path text is built only when the check fails, so a walk
+/// that passes costs no text for the path (a path of 30 keys of 16 KiB, built for each of 55,000
+/// nodes, took seconds).
+enum Step {
+    Index(usize),
+    Key(String),
+}
+
+/// The failure of the walk: the reason, and the steps from the failed node up to the root (the
+/// walk adds one step for each level that it leaves).
+struct Failure {
+    reason: String,
+    steps: Vec<Step>,
+}
+
+impl Failure {
+    fn new(reason: String) -> Self {
+        Failure {
+            reason,
+            steps: Vec::new(),
+        }
+    }
+
+    fn at(mut self, step: Step) -> Self {
+        self.steps.push(step);
+        self
+    }
+
+    fn into_error(self) -> StateError {
+        let mut path = String::from("state");
+        for step in self.steps.iter().rev() {
+            match step {
+                Step::Index(index) => path.push_str(&format!("[{index}]")),
+                Step::Key(key) => {
+                    path.push('.');
+                    path.push_str(key);
+                }
+            }
+        }
+        StateError {
+            path,
+            reason: self.reason,
+        }
+    }
+}
+
+fn read(value: &Value, depth: usize, walk: &mut Walk) -> Result<PlainValue, Failure> {
+    let bad = |reason: String| Failure::new(reason);
     if depth > STATE_MAX_DEPTH {
         return Err(bad(format!("deeper than {STATE_MAX_DEPTH} levels")));
     }
@@ -146,7 +184,7 @@ fn read(
             .map_err(|e| bad(e.to_string()))?;
         let mut out = Vec::with_capacity(list.len().min(1024));
         for (index, item) in list.iter().enumerate() {
-            out.push(read(item, &format!("{path}[{index}]"), depth + 1, walk)?);
+            out.push(read(item, depth + 1, walk).map_err(|f| f.at(Step::Index(index)))?);
         }
         return Ok(PlainValue::List(out));
     }
@@ -157,11 +195,12 @@ fn read(
         let mut out = BTreeMap::new();
         for (key, item) in object.iter() {
             walk.bytes += key.len();
-            let item_path = format!("{path}.{key}");
-            out.insert(
-                key.as_str().to_string(),
-                read(item, &item_path, depth + 1, walk)?,
-            );
+            if walk.bytes > STATE_MAX_BYTES {
+                return Err(bad(format!("more than {STATE_MAX_BYTES} bytes")));
+            }
+            let plain = read(item, depth + 1, walk)
+                .map_err(|f| f.at(Step::Key(key.as_str().to_string())))?;
+            out.insert(key.as_str().to_string(), plain);
         }
         return Ok(PlainValue::Object(out));
     }
@@ -169,4 +208,105 @@ fn read(
         "a {} is not plain data (use integers, floats, bools, strings, lists and objects)",
         value.type_info()
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn list(items: Vec<Value>) -> Value {
+        let mut out = rune::alloc::Vec::new();
+        for item in items {
+            out.try_push(item).unwrap();
+        }
+        Value::vec(out).unwrap()
+    }
+
+    fn object(key: &str, item: Value) -> Value {
+        let mut object = Object::new();
+        object.insert(key.try_to_owned().unwrap(), item).unwrap();
+        Value::new(object).unwrap()
+    }
+
+    /// 66,667 nodes that one list shares, under 31 nested objects with keys of 16 KiB: the most
+    /// that the state limits allow for nodes times key bytes (1,041,240 bytes of 1,048,576).
+    fn path_bomb() -> Value {
+        let ints = |count: usize| list((0..count).map(|_| rune::to_value(0i64).unwrap()).collect());
+        let a = ints(10);
+        let b = list(vec![a; 10]);
+        let c = list(vec![b; 10]);
+        let d = list(vec![c; 10]);
+        let mut node = list(vec![d; 6]);
+        let key = "k".repeat(16 * 1024);
+        for level in 0..31 {
+            node = object(&format!("{key}{level}"), node);
+        }
+        node
+    }
+
+    /// The walk must cost time in proportion to the nodes and the bytes that it counts. The old
+    /// walk built the full path text for each node: 31 keys of 16 KiB for each of 66,667 nodes
+    /// (about 34 GB of text) took 0.8 s here, and 1.7 s to 7 s in the server under load. This test is red on that walk and green on the walk with a stack of steps.
+    #[test]
+    fn the_walk_of_a_path_bomb_is_bounded_in_time() {
+        let value = path_bomb();
+        let start = Instant::now();
+        let result = PlainValue::from_rune(&value);
+        let took = start.elapsed();
+        assert!(result.is_ok(), "{result:?}");
+        eprintln!("walk time {took:?}");
+        assert!(took < Duration::from_millis(150), "the walk took {took:?}");
+    }
+
+    #[test]
+    fn the_walk_of_a_state_of_100000_nodes_is_bounded_in_time() {
+        let value = list(
+            (0..99_990)
+                .map(|i| rune::to_value(i as i64).unwrap())
+                .collect(),
+        );
+        let start = Instant::now();
+        let result = PlainValue::from_rune(&value);
+        let took = start.elapsed();
+        assert!(result.is_ok(), "{result:?}");
+        eprintln!("walk time {took:?}");
+        assert!(took < Duration::from_millis(150), "the walk took {took:?}");
+    }
+
+    /// 2^17 - 1 nodes by sharing: 1,048,568 bytes, so the byte limit does not stop it. Only the
+    /// count of nodes does. This test is red when the node count is removed.
+    #[test]
+    fn a_shared_list_of_131071_nodes_stops_at_the_node_limit() {
+        let mut value = list(Vec::new());
+        for _ in 0..16 {
+            value = list(vec![value.clone(), value]);
+        }
+        let error = PlainValue::from_rune(&value).unwrap_err();
+        assert!(error.reason.contains("nodes"), "{error}");
+    }
+
+    /// The path of a failure is still complete, and is built from the steps.
+    #[test]
+    fn a_failure_names_the_path_of_the_bad_node() {
+        let bad = rune::to_value(()).unwrap();
+        let value = object(
+            "a",
+            list(vec![rune::to_value(1i64).unwrap(), object("b", bad)]),
+        );
+        let error = PlainValue::from_rune(&value).unwrap_err();
+        assert_eq!(error.path, "state.a[1].b", "{error}");
+    }
+
+    /// The key bytes count too: keys alone can pass the limit of the bytes.
+    #[test]
+    fn keys_count_against_the_byte_limit() {
+        let key = "k".repeat(1 << 19);
+        let mut value = rune::to_value(0i64).unwrap();
+        for level in 0..3 {
+            value = object(&format!("{key}{level}"), value);
+        }
+        let error = PlainValue::from_rune(&value).unwrap_err();
+        assert!(error.reason.contains("bytes"), "{error}");
+    }
 }

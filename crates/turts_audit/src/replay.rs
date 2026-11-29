@@ -3932,6 +3932,72 @@ fn validate_order_operation(
     Ok(())
 }
 
+/// The automatic acquisition of a unit with an acquire capability (`turts_sim::economy::acquire`):
+/// a unit with no order engages an enemy in reach, chases it inside its leash, and goes home
+/// again. The operation of the phase `PostMovementOrders` writes the acquired target of the
+/// unit, its move target, and the progress rows of its move. The audit checks the shape of the
+/// change, as it does for the victory rule (`outcome.rs`): nothing else changes, no event is
+/// made, a unit with an order of its own has its acquired target cleared and never set, and a
+/// target that is set exists. Which enemy a unit picks is not decided here: the replay of the
+/// match (`turts_server --replay`) reproduces it with a state hash.
+/// `None`: the unit has no acquired target before or after the operation, so this is not such an
+/// operation.
+fn validate_acquire_transition(
+    operation: &OperationAudit,
+    unit_id: u32,
+) -> Option<Result<(), String>> {
+    let before_orders = unit_orders_for(&operation.before, unit_id);
+    let after_orders = unit_orders_for(&operation.after, unit_id);
+    if before_orders.acquired.is_none() && after_orders.acquired.is_none() {
+        return None;
+    }
+    let has_order = before_orders.current.is_some() || !before_orders.queue.is_empty();
+    if has_order && after_orders.acquired.is_some() {
+        return Some(Err(format!(
+            "operation {}: unit {unit_id} has an order of its own and was given an acquired target",
+            operation.operation_id
+        )));
+    }
+    if let Some(acquired) = after_orders.acquired
+        && acquired.target != 0
+        && !operation
+            .before
+            .raw_units
+            .iter()
+            .any(|unit| unit.unit_id == acquired.target)
+    {
+        return Some(Err(format!(
+            "operation {}: unit {unit_id} acquired the absent unit {}",
+            operation.operation_id, acquired.target
+        )));
+    }
+    let mut expected = operation.before.clone();
+    let mut orders = before_orders;
+    orders.acquired = after_orders.acquired;
+    store_audited_unit_orders(&mut expected, unit_id, orders);
+    if let Err(error) = set_audit_move_target(
+        &mut expected,
+        unit_id,
+        raw_move_target(&operation.after, unit_id),
+    ) {
+        return Some(Err(error));
+    }
+    // The move rows of the unit can only go away or stay: a new move has no row until it runs.
+    expected
+        .movement_progress
+        .retain(|row| row.unit_id != unit_id || operation.after.movement_progress.contains(row));
+    expected.plain_movement_progress.retain(|row| {
+        row.unit_id != unit_id || operation.after.plain_movement_progress.contains(row)
+    });
+    if !operation.events.is_empty() || expected != operation.after {
+        return Some(Err(format!(
+            "acquisition operation {} for unit {unit_id} changed state beyond the acquired target, the move target and the move rows of the unit",
+            operation.operation_id
+        )));
+    }
+    Some(Ok(()))
+}
+
 fn validate_automatic_order_operation(
     operation: &OperationAudit,
     plain_identity: Option<&turts_sim::Order>,
@@ -4038,6 +4104,12 @@ fn validate_automatic_order_operation(
             ));
         }
         return Ok(());
+    }
+
+    if operation.phase == turts_sim::economy::transaction::AuditPhase::PostMovementOrders
+        && let Some(result) = validate_acquire_transition(operation, unit_id)
+    {
+        return result;
     }
 
     if operation.phase == turts_sim::economy::transaction::AuditPhase::PostMovementOrders

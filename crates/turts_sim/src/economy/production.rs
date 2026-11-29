@@ -1170,10 +1170,10 @@ pub(crate) fn find_free_point(
             .map_or(0.0, |t| t.radius);
         circles.push((id.0, position.0, r));
     }
+    let no_nodes = crate::economy::SurfaceNodes::default();
     let nodes = world
         .get_resource::<crate::economy::SurfaceNodes>()
-        .cloned()
-        .unwrap_or_default();
+        .unwrap_or(&no_nodes);
     // Build the existing spatial index once per attempt, never scan every unit per point.
     let points: Vec<_> = circles
         .iter()

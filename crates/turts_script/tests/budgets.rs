@@ -185,3 +185,48 @@ fn an_unwrap_of_an_over_budget_answer_is_a_runtime_error() {
     assert_eq!(error.kind, ScriptErrorKind::Runtime, "{error}");
     assert!(error.message.contains("over_budget"), "{error}");
 }
+
+/// L3. A stop with no instruction that has a place still names the file and the function (and the
+/// line of its `fn`). Red when the file or the line is null: a bare `loop { }` in `init`, a bare
+/// `loop { }` in `on_events`, and an endless recursion all gave `null:null`.
+#[test]
+fn a_stop_in_a_bare_loop_or_a_recursion_names_the_file_and_the_function() {
+    let cases = [
+        (
+            "pub fn init(game) { loop { } }\npub fn on_events(state, game, events) { state }\n",
+            "init",
+            1,
+        ),
+        (
+            "pub fn init(game) { 0 }\n\npub fn on_events(state, game, events) { loop { } }\n",
+            "on_events",
+            3,
+        ),
+        (
+            "fn r(n) { r(n + 1) + 1 }\npub fn init(game) { 0 }\npub fn on_events(state, game, events) { r(0) }\n",
+            "r",
+            1,
+        ),
+    ];
+    for (text, function, line) in cases {
+        let mut runtime = runtime(text);
+        let host = MockHost::new(1);
+        let error = if text.contains("pub fn init(game) { loop") {
+            runtime.init(&host).unwrap_err()
+        } else {
+            runtime.init(&host).unwrap();
+            runtime.on_events(&host, &[timer("a")]).unwrap_err()
+        };
+        assert_eq!(error.kind, ScriptErrorKind::Budget, "{function}: {error}");
+        assert_eq!(
+            error.file.as_deref(),
+            Some("scripts/main.rn"),
+            "{function}: {error}"
+        );
+        assert_eq!(error.line, Some(line), "{function}: {error}");
+        assert!(
+            error.message.contains(&format!("`{function}`")),
+            "{function}: {error}"
+        );
+    }
+}

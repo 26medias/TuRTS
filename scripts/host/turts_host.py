@@ -175,6 +175,9 @@ class Game:
         return {"name": self.name, "title": self.title, "description": self.description}
 
 
+MAX_HANDLER_THREADS = 64
+
+
 class Config:
     """The settings of one launcher. The defaults are the values of the command line."""
 
@@ -199,6 +202,10 @@ class Config:
         self.finished_keep_seconds = kw.get("finished_keep_seconds", 3600.0)
         self.start_timeout = kw.get("start_timeout", 30.0)
         self.reap_interval = kw.get("reap_interval", 5.0)
+        # A visitor that sends no request in this time loses the connection (a half-sent request must
+        # not hold a thread). The server also serves at most max_handler_threads connections at once.
+        self.request_timeout = kw.get("request_timeout", 15.0)
+        self.max_handler_threads = kw.get("max_handler_threads", MAX_HANDLER_THREADS)
         self.trust_forwarded = kw.get("trust_forwarded", False)
         self.keep_ended = kw.get("keep_ended", False)
         self.server_bin = Path(kw.get("server_bin") or self.prepared / "bin/turts_server")
@@ -711,6 +718,9 @@ def make_handler(host):
     class Handler(BaseHTTPRequestHandler):
         server_version = "turts-host"
         protocol_version = "HTTP/1.1"
+        # StreamRequestHandler sets this time on the socket: a read that waits longer raises
+        # TimeoutError, and the connection closes (the half-sent request of a slow client).
+        timeout = cfg.request_timeout
 
         def log_message(self, fmt, *args):  # no visitor address in the log
             pass
@@ -861,6 +871,34 @@ class QuietServer(ThreadingHTTPServer):
     """A visitor that closes the page during a download is normal. Do not print a traceback for it."""
     daemon_threads = True
 
+    def __init__(self, address, handler, max_threads=MAX_HANDLER_THREADS):
+        super().__init__(address, handler)
+        self._free_threads = threading.BoundedSemaphore(max_threads)
+
+    def process_request(self, request, client_address):
+        """One thread for each connection, and no more than max_threads at one time: a connection
+        over the cap gets 503 and closes at once, and holds no thread."""
+        if not self._free_threads.acquire(blocking=False):
+            try:
+                request.settimeout(1.0)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n"
+                                b"Retry-After: 5\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._free_threads.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._free_threads.release()
+
     def handle_error(self, request, client_address):
         if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
             super().handle_error(request, client_address)
@@ -955,7 +993,7 @@ def main(argv=None):
     stale = host.reap_stale()
     if stale:
         host.log(f"stopped {len(stale)} server(s) of an earlier run: {stale}")
-    server = QuietServer((args.bind, args.port), make_handler(host))
+    server = QuietServer((args.bind, args.port), make_handler(host), config.max_handler_threads)
     port = server.server_address[1]
     config.public_origin = (args.public_origin or f"http://{args.bind}:{port}").rstrip("/")
     stop = threading.Event()

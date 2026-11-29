@@ -52,6 +52,11 @@ pub fn boot(world: &mut World, cfg: &HostConfig, archive_bytes: &[u8]) -> Result
     if let Some(prepared) = private_terrain {
         prepared.commit();
     }
+    // The limits of the spawns of a script: `server.ron` can lower them, a package cannot raise them.
+    world.insert_resource(turts_sim::gameops::ScriptSpawnLimits::lowered(
+        cfg.script_spawns_per_tick,
+        cfg.script_units_max,
+    ));
 
     let public_url = cfg.public_url.trim_end_matches('/');
     // M1 placeholder; format open (spec 15): the archive is a ustar file named <id>-<version>.tar.
