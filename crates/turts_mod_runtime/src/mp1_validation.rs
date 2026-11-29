@@ -32,6 +32,9 @@ use turts_mod_api::{
     Widget,
 };
 
+#[path = "options_validation.rs"]
+mod options_validation;
+
 use crate::archive::{MANIFEST_PATH, PackageArchive};
 use crate::content::error;
 use crate::edition::is_edition_0_2_4;
@@ -59,6 +62,7 @@ pub(crate) fn validate(archive: &PackageArchive) -> Result<(), ModError> {
     pack.orders_group()?;
     pack.maps_group()?;
     pack.match_group()?;
+    pack.bot_options()?;
     pack.interface_group()?;
     pack.input_group()?;
     Ok(())
@@ -169,6 +173,8 @@ struct Pack {
     combat: Vec<(String, CombatDef)>,
     matches: Vec<(String, MatchDef)>,
     maps: Vec<(String, MapDef)>,
+    /// The bot profiles of the package (API 0.2.27 reads `for_option`).
+    bots: Vec<(String, turts_mod_api::BotDef)>,
     manifest_exports_match: usize,
     /// True when the manifest exports script files (API 0.2.19).
     has_scripts: bool,
@@ -191,6 +197,7 @@ impl Pack {
             combat: archive.combat_defs()?,
             matches: archive.match_defs()?,
             maps: archive.maps()?,
+            bots: archive.bots()?,
             manifest_exports_match: archive.manifest.exports.match_files.len(),
             has_scripts: !archive.manifest.exports.scripts.is_empty(),
         })
@@ -1463,6 +1470,7 @@ impl Pack {
             }
             _ => {}
         }
+        self.match_options(file, definition)?;
         let (name, countdown) = match definition.start {
             StartPolicy::Immediate => ("", 0),
             StartPolicy::AllSeated { countdown_secs } => ("AllSeated", countdown_secs),
@@ -2068,6 +2076,9 @@ impl Pack {
             HintCondition::JobOnHold { secs } => {
                 self.hint_secs(file, path, "JobOnHold", *secs)?;
             }
+            HintCondition::SlotOption { option, is } => {
+                self.declared_option(file, path, option, is)?;
+            }
             HintCondition::HintDone(id) => named(id, "HintDone")?,
             HintCondition::HintShownFor { id, secs } => {
                 named(id, "HintShownFor")?;
@@ -2220,6 +2231,10 @@ impl Pack {
                 self.resource_of_kind(file, path, resource, &["Supply"])
             }
             Predicate::Not(inner) => self.predicate(file, path, inner),
+            Predicate::SlotOption { option, is } => self.declared_option(file, path, option, is),
+            Predicate::OwnHas(unit) => self
+                .lookup(file, path, "unit", unit, &self.unit_locals())
+                .map(|_| ()),
             _ => Ok(()),
         }
     }

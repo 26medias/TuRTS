@@ -296,6 +296,57 @@ fn scene_with(
     initialize_context(app.world_mut(), 1, &[0, 1]).unwrap();
     app
 }
+/// API 0.2.27 (G10): a hostile neutral unit needs no sight of its target. The scene has fog: slot 0
+/// has a worker with a sight of 4 m at (8, 8); the neutral unit (owner 255, no sight at all) is 16 m away
+/// and has a weapon of 30 m. Red when the neutral owner is treated as a slot that sees nothing: the
+/// wolf would never fire in a map with fog, and the creeps would be harmless in every fogged map.
+#[test]
+fn a_hostile_neutral_unit_fires_in_a_map_with_fog_and_a_passive_one_does_not() {
+    use turts_mod_api::{AcquireDef, NeutralDef, NeutralStance, NeutralUnitDef};
+    for (stance, hurt) in [
+        (NeutralStance::Hostile, true),
+        (NeutralStance::Passive, false),
+    ] {
+        let mut app = scene_with(false, |catalog, map| {
+            let other = catalog.units.get_mut(&id("other")).unwrap();
+            other.weapon = Some(ResolvedWeapon {
+                damage_type: None,
+                bonus: vec![],
+                range: 30.0,
+                range_mode: WeaponRangeMode::Centre,
+                cooldown_ms: 100,
+                damage: 1,
+                ammo: None,
+                targets: TargetFilter {
+                    slots: turts_mod_api::SlotRelation::Enemy,
+                },
+                when_short: vec![],
+            });
+            other.acquire = Some(AcquireDef {
+                range: 30.0,
+                leash: 0.0,
+            });
+            map.placements[1].owner_slot = turts_mod_api::NEUTRAL_OWNER;
+        });
+        app.insert_resource(crate::neutral::NeutralRules::new(&NeutralDef {
+            units: vec![NeutralUnitDef {
+                unit: "cedar:other".into(),
+                stance,
+            }],
+        }));
+        let before = app.world().resource::<crate::economy::combat::Healths>().0[&1];
+        for _ in 0..60 {
+            app.update();
+        }
+        let after = app.world().resource::<crate::economy::combat::Healths>().0[&1];
+        assert_eq!(
+            after < before,
+            hurt,
+            "{stance:?}: health {before} -> {after}"
+        );
+    }
+}
+
 fn move_to(app: &mut bevy_app::App, slot: u8, unit: u32, x: f32, seq: u32) {
     apply_command(
         app.world_mut(),

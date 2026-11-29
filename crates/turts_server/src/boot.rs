@@ -6,15 +6,20 @@
 //! visuals of a package.
 
 use bevy::ecs::world::World;
-use turts_mod_api::{ENGINE_API_VERSION, Lockfile, ModError};
+use turts_mod_api::{ENGINE_API_VERSION, Lockfile, ModError, SLOT_COUNT, SlotOptions};
 use turts_mod_runtime::archive::PackageArchive;
 use turts_mod_runtime::hash::sha256_hex;
 use turts_mod_runtime::lock::write_lockfile;
 use turts_net_protocol::{Advertisement, NET_PROTOCOL_VERSION};
 
-use crate::config::HostConfig;
+use crate::config::{HostConfig, SlotOptionRequest};
 #[path = "terrain_seed.rs"]
 mod terrain_seed;
+
+/// The private terrain seed of this process (host only; see `terrain_seed.rs`).
+#[derive(bevy::ecs::resource::Resource, Clone, Copy)]
+#[allow(dead_code)] // read by `reload_with_options`, which only the server binary and its tests call
+struct HostTerrainSeed(Option<turts_sim::terrain::PrivateTerrainSeed>);
 
 /// Everything that the HTTP endpoints serve, built once at boot.
 #[derive(Debug)]
@@ -35,8 +40,128 @@ pub struct Booted {
 
 /// Parse the archive, register its unit types, load its map, and build the lockfile and the
 /// advertisement. An error in a file of the package carries that file in `ModError::file`.
+// The server binary calls `boot_with_options`; the tests call this form (no choices requested).
+#[allow(dead_code)]
 pub fn boot(world: &mut World, cfg: &HostConfig, archive_bytes: &[u8]) -> Result<Booted, ModError> {
+    boot_with_options(world, cfg, archive_bytes, &[])
+}
+
+/// The lobby choices that the package declares, for a list of requests (`--slot-option`). Every
+/// slot and option that no request names keeps the default. `None` when the package declares no
+/// option. A request for an unknown slot, option or choice, or one that breaks a `distinct` option,
+/// is an error of the host operator.
+pub fn resolve_slot_options(
+    archive: &PackageArchive,
+    requests: &[SlotOptionRequest],
+) -> Result<Option<SlotOptions>, ModError> {
+    let matches = archive.match_defs()?;
+    let Some((file, definition)) = matches.first() else {
+        return refuse_requests(archive, requests, "the package has no match file");
+    };
+    if definition.options.is_empty() {
+        return refuse_requests(archive, requests, "the package declares no lobby option");
+    }
+    let error = |message: String| {
+        ModError::new(&archive.manifest.id, "--slot-option", message).with_file(file)
+    };
+    let mut slots = SlotOptions::defaults(definition, SLOT_COUNT);
+    // A request may swap two slots on a `distinct` option: check the final table only.
+    for request in requests {
+        if request.slot >= SLOT_COUNT {
+            return Err(error(format!(
+                "slot {} does not exist; the slots are 0 to {}",
+                request.slot,
+                SLOT_COUNT - 1
+            )));
+        }
+        let Some((index, choice)) = definition.find_choice(&request.option, &request.choice) else {
+            let allowed = match definition.option_index(&request.option) {
+                Some(index) => definition.options[index]
+                    .choices
+                    .iter()
+                    .map(|choice| choice.key.clone())
+                    .collect::<Vec<_>>(),
+                None => definition.options.iter().map(|o| o.key.clone()).collect(),
+            };
+            return Err(error(format!(
+                "no option `{}` with the choice `{}`",
+                request.option, request.choice
+            ))
+            .with_allowed(allowed));
+        };
+        slots.set(request.slot, index, choice);
+    }
+    if definition.breaks_distinct(&slots) {
+        return Err(error(
+            "two slots hold the same choice of a distinct option".into(),
+        ));
+    }
+    Ok(Some(slots))
+}
+
+fn refuse_requests(
+    archive: &PackageArchive,
+    requests: &[SlotOptionRequest],
+    why: &str,
+) -> Result<Option<SlotOptions>, ModError> {
+    if requests.is_empty() {
+        Ok(None)
+    } else {
+        Err(ModError::new(
+            &archive.manifest.id,
+            "--slot-option",
+            format!("{why}, so --slot-option has nothing to pick"),
+        ))
+    }
+}
+
+/// `boot` with lobby choices (API 0.2.27, G1): the start of each slot comes from its choices.
+pub fn boot_with_options(
+    world: &mut World,
+    cfg: &HostConfig,
+    archive_bytes: &[u8],
+    requests: &[SlotOptionRequest],
+) -> Result<Booted, ModError> {
     let archive = PackageArchive::parse(archive_bytes)?;
+    let options = resolve_slot_options(&archive, requests)?;
+    boot_archive(world, cfg, archive, archive_bytes, options.as_ref())
+}
+
+/// `boot` for choices that are already resolved (the replay of a record).
+#[allow(dead_code)] // used by the replay of the server binary
+pub fn boot_resolved(
+    world: &mut World,
+    cfg: &HostConfig,
+    archive_bytes: &[u8],
+    options: Option<&SlotOptions>,
+) -> Result<Booted, ModError> {
+    let archive = PackageArchive::parse(archive_bytes)?;
+    boot_archive(world, cfg, archive, archive_bytes, options)
+}
+
+/// Load the package again for new choices (the start of a lobby match, API 0.2.27): every unit
+/// that the first load placed goes, and the package loads with the choices that the seats made. The
+/// terrain seed is the one of the first load.
+#[allow(dead_code)] // used by the lobby start of the server binary
+pub fn reload_with_options(
+    world: &mut World,
+    booted: &Booted,
+    options: &SlotOptions,
+) -> Result<(), ModError> {
+    turts_sim::clear_installed_package(world);
+    let seed = world
+        .get_resource::<HostTerrainSeed>()
+        .and_then(|seed| seed.0);
+    turts_pack::load_package_with_options(world, &booted.archive, Some(options), seed)
+}
+
+fn boot_archive(
+    world: &mut World,
+    cfg: &HostConfig,
+    archive: PackageArchive,
+    archive_bytes: &[u8],
+    options: Option<&SlotOptions>,
+) -> Result<Booted, ModError> {
     let terrain_enabled = archive.maps()?.iter().any(|(_, map)| map.terrain.is_some());
     let private_terrain = terrain_seed::prepare(
         cfg,
@@ -44,11 +169,11 @@ pub fn boot(world: &mut World, cfg: &HostConfig, archive_bytes: &[u8]) -> Result
         &sha256_hex(archive_bytes),
         terrain_enabled,
     )?;
-    turts_pack::load_package_with_terrain_seed(
-        world,
-        &archive,
-        private_terrain.as_ref().map(|prepared| prepared.seed()),
-    )?;
+    let terrain_seed = private_terrain.as_ref().map(|prepared| prepared.seed());
+    turts_pack::load_package_with_options(world, &archive, options, terrain_seed)?;
+    // The seed stays in the world of this process, for a reload at the start of a lobby match. It is
+    // never in `Booted`, which the HTTP side holds.
+    world.insert_resource(HostTerrainSeed(terrain_seed));
     if let Some(prepared) = private_terrain {
         prepared.commit();
     }

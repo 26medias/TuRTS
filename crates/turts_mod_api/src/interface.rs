@@ -361,6 +361,9 @@ pub enum StatField {
     Gathered(ContentRef),
     /// API 0.2.24: the structures of the other teams that the slot destroyed.
     StructuresDestroyed,
+    /// API 0.2.27 (G10): the units of the neutral owner that the slot killed. They are not in
+    /// `UnitsDestroyed`.
+    NeutralDestroyed,
     /// API 0.2.24: a `Balance` resource: what the paid work of the slot took from the balance
     /// (training, construction, research). Refunds do not reduce it.
     Spent(ContentRef),
@@ -491,6 +494,16 @@ pub enum Predicate {
     /// API 0.2.4, row H25: true when `Value::SoundState` reads `Sound: on`. Use it to style the
     /// switch (for example one widget with `SoundOn` and one with `Not(SoundOn)`).
     SoundOn,
+    /// API 0.2.27 (G14): the own slot has at least one finished unit of this type (a building site
+    /// does not count). Use it to show a button only to a player who has the building.
+    OwnHas(ContentRef),
+    /// API 0.2.27 (G14): the own slot holds this choice of a lobby option of `match.ron`, for example
+    /// `SlotOption(option: "faction", is: "machines")`. One interface file can show the Machine bar
+    /// to a Machine player and the Human bar to a Human player.
+    SlotOption {
+        option: String,
+        is: String,
+    },
 }
 
 /// API 0.2.14: owner repair states for mod-authored predicates.
@@ -918,6 +931,12 @@ pub enum HintCondition {
     },
     /// The first step that is not done and whose start holds.
     StepCurrent(String),
+    /// API 0.2.27 (G14): the own slot holds this choice of a lobby option (see `Predicate::SlotOption`).
+    /// A hint for one faction starts only for that faction.
+    SlotOption {
+        option: String,
+        is: String,
+    },
     All(Vec<HintCondition>),
     Any(Vec<HintCondition>),
     Not(Box<HintCondition>),

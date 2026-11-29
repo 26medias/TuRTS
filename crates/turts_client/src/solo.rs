@@ -230,6 +230,17 @@ fn start_in(dir: &Path, options: &SoloOptions, server_bin: &Path) -> Result<Solo
             .arg(dir.join("server.ron"))
             .arg("--computer-slot")
             .arg(options.computer_slot.to_string())
+            .args(
+                options
+                    .slot_options
+                    .iter()
+                    .flat_map(|(slot, option, choice)| {
+                        [
+                            "--slot-option".to_string(),
+                            format!("{slot},{option},{choice}"),
+                        ]
+                    }),
+            )
             .arg("--exit-when-stdin-closes")
             .current_dir(dir)
             .stdin(Stdio::piped())

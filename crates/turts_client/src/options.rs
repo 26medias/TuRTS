@@ -12,6 +12,9 @@ pub struct SoloOptions {
     pub package: PathBuf,
     /// The slot that the computer plays. The player takes the first free slot.
     pub computer_slot: u8,
+    /// API 0.2.27 (G1): the lobby choices, as (slot, option key, choice key). A choice that the list
+    /// does not name is the default of the package. The server gets them as `--slot-option`.
+    pub slot_options: Vec<(u8, String, String)>,
 }
 
 /// What a client run needs and the test hooks of the native binary (plan R3).
@@ -147,6 +150,9 @@ all the client opens a window with a menu of the games in the folder games/ next
   --computer-slot N
                   The slot that the computer plays (default 1). The package must export a
                   public computer profile. The player takes the first free slot.
+  --slot-option SLOT,OPTION,CHOICE
+                  Pick a lobby choice of the package for a slot, for example 0,faction,machines
+                  (API 0.2.27). Repeat it for more choices. The menu form has buttons for this.
   --server-bin PATH
                   The server executable (default: turts_server next to this executable).
 
@@ -222,6 +228,7 @@ pub fn wants_help(args: &[String]) -> bool {
 pub fn parse_cli(args: &[String]) -> Result<ClientOptions, String> {
     let mut options = ClientOptions::default();
     let mut computer_slot = None;
+    let mut slot_options: Vec<(u8, String, String)> = Vec::new();
     let mut solo_package = None;
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
@@ -236,6 +243,17 @@ pub fn parse_cli(args: &[String]) -> Result<ClientOptions, String> {
             "--headless" => options.headless = true,
             "--solo" => solo_package = Some(PathBuf::from(value()?)),
             "--computer-slot" => computer_slot = Some(number::<u8>(flag, value()?)?),
+            "--slot-option" => {
+                let text = value()?;
+                let fields = text.split(',').collect::<Vec<_>>();
+                if fields.len() != 3 || fields.iter().any(|field| field.trim().is_empty()) {
+                    return Err("--slot-option needs SLOT,OPTION,CHOICE".to_string());
+                }
+                let slot = fields[0]
+                    .parse::<u8>()
+                    .map_err(|_| "--slot-option slot must be a slot number".to_string())?;
+                slot_options.push((slot, fields[1].to_string(), fields[2].to_string()));
+            }
             "--server-bin" => options.server_bin = Some(PathBuf::from(value()?)),
             "--resync-buffer-batches" => {
                 options.resync_buffer_batches = positive_bound(flag, value()?)?;
@@ -308,10 +326,14 @@ pub fn parse_cli(args: &[String]) -> Result<ClientOptions, String> {
         options.solo = Some(SoloOptions {
             package,
             computer_slot: computer_slot.unwrap_or(1),
+            slot_options,
         });
     } else {
         if computer_slot.is_some() {
             return Err("--computer-slot requires --solo".to_string());
+        }
+        if !slot_options.is_empty() {
+            return Err("--slot-option requires --solo".to_string());
         }
         if options.server_bin.is_some() {
             return Err("--server-bin requires --solo".to_string());

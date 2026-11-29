@@ -1,0 +1,9 @@
+(
+    damage_types: ["bullet"],
+    armour_classes: ["body", "structure"],
+    minimum: 1,
+    cells: [
+        (damage: "showcase_factions:bullet", armour: "showcase_factions:body", ratio: (numerator: 1, denominator: 1)),
+        (damage: "showcase_factions:bullet", armour: "showcase_factions:structure", ratio: (numerator: 1, denominator: 2)),
+    ],
+)

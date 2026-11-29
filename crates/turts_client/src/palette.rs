@@ -14,6 +14,20 @@ pub const SLOT_RGB: [[u8; 3]; 8] = [
     [0x00, 0x00, 0x00],
 ];
 
+/// The colour of the neutral owner (API 0.2.27, G10): a grey that no slot colour of the Okabe-Ito
+/// palette has. The model, the ring and the minimap dot of a neutral unit use it.
+pub const NEUTRAL_RGB: [u8; 3] = [0x9A, 0x9A, 0x9A];
+
+/// The place of an owner in a list of the slot colours followed by the neutral colour (the list
+/// has one entry more than the slots).
+pub(crate) fn owner_palette_index(owner: u8, len: usize) -> usize {
+    if owner == turts_mod_api::NEUTRAL_OWNER {
+        len.saturating_sub(1)
+    } else {
+        usize::from(owner)
+    }
+}
+
 /// Return the authored slot colour, clamping future slots to the final palette entry.
 pub fn slot_rgb(slot: u8) -> [u8; 3] {
     SLOT_RGB[usize::from(slot).min(SLOT_RGB.len() - 1)]
@@ -36,6 +50,7 @@ mod lobby_colour_tests {
             start_tick: 1,
             teams: vec![0, 1],
             colours: vec![1, 0],
+            options: Vec::new(),
         };
         assert_eq!(colour_index(0, Some(&start)), 1);
         assert_eq!(colour_index(1, Some(&start)), 0);

@@ -433,7 +433,11 @@ pub fn stage_package_with_terrain(
                 "conveyor pieces must be declared in map.belts".into(),
             ));
         }
-        if !slots.contains(SlotId(placement.owner_slot)) {
+        // API 0.2.27 (G10): the neutral owner is a valid owner. The packer checks that only a unit
+        // type that `match.ron` lists as neutral is placed for it.
+        if placement.owner_slot != turts_mod_api::NEUTRAL_OWNER
+            && !slots.contains(SlotId(placement.owner_slot))
+        {
             return Err(error(
                 &field("owner_slot"),
                 format!(
@@ -740,6 +744,26 @@ pub fn stage_package_with_terrain(
         income_periods,
         income_clocks,
     })
+}
+
+/// Remove the units and the map bounds of the installed package, so that `stage_package` accepts a
+/// package again. The lobby of a match with options uses it at the start (API 0.2.27): the package
+/// is loaded once for the default choices, and again for the choices that the seats made. Nothing
+/// else needs a reset: `install_package` replaces every other resource of the package. The unit
+/// types and the identifier counters start again from the empty world.
+pub fn clear_installed_package(world: &mut World) {
+    let units: Vec<bevy_ecs::entity::Entity> = world
+        .query_filtered::<bevy_ecs::entity::Entity, bevy_ecs::query::With<UnitId>>()
+        .iter(world)
+        .collect();
+    for unit in units {
+        world.despawn(unit);
+    }
+    world.remove_resource::<MapBounds>();
+    // The unit types and the identifiers start again: the world after a reload is the world of a
+    // fresh boot with the same choices (a replay boots fresh and must get the same identifiers).
+    world.insert_resource(UnitTypes::default());
+    world.insert_resource(IdAllocators::default());
 }
 
 /// Commit a fully validated package. This operation has no fallible steps.

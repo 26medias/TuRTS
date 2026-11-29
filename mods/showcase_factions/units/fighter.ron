@@ -1,0 +1,11 @@
+(
+    id: "fighter", name: "Fighter", vision: Some((radius: 9.0)), footprint: Circle(radius: 0.55),
+    movement: Some((speed: 4.0)),
+    inventory: None, gatherer: None, drop_off: None, producer: None,
+    health: Some((max: 100)),
+    weapon: Some((range: 6.0, range_mode: TargetSurface, cooldown_ms: 800, damage: 12,
+        damage_type: Some("showcase_factions:bullet"), ammo: None, targets: (slots: Enemy))),
+    armour: Some((class: "showcase_factions:body", flat: 0)),
+    acquire: Some((range: 12.0, leash: 16.0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)

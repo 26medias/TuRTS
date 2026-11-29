@@ -47,6 +47,14 @@ impl StockController {
                 continue;
             };
             targets.retain(|u| !u.site);
+            // API 0.2.27 (G10): a neutral unit is an enemy of low priority. It is a target only when it
+            // stands inside the defend radius of the anchor (a camp that threatens the base), and
+            // every unit of a slot ranks before it.
+            let defend = rule.defend_radius * rule.defend_radius;
+            targets.retain(|u| {
+                u.owner_slot != turts_mod_api::NEUTRAL_OWNER
+                    || distance(anchor.position, u.position) <= defend
+            });
             targets.sort_by(|a, b| target_rank(a, b, anchor.position, rule.defend_radius));
             // Equal ranks are refused, unless the profile lets the seed choose among them.
             let tied = targets.first().map_or(0, |first| {
@@ -73,7 +81,10 @@ impl StockController {
                     queries,
                 ) {
                     Some(QueryData::RememberedUnits(mut memory)) => {
-                        memory.rows.retain(|row| !row.site);
+                        // The army never marches to the last place of a neutral unit.
+                        memory
+                            .rows
+                            .retain(|row| !row.site && row.owner != turts_mod_api::NEUTRAL_OWNER);
                         memory
                             .rows
                             .sort_by(|a, b| memory_rank(a, b, anchor.position));
@@ -205,8 +216,9 @@ fn target_rank(
             a.total_cmp(&b)
         }
     }
-    (da > radius)
-        .cmp(&(db > radius))
+    (a.owner_slot == turts_mod_api::NEUTRAL_OWNER)
+        .cmp(&(b.owner_slot == turts_mod_api::NEUTRAL_OWNER))
+        .then_with(|| (da > radius).cmp(&(db > radius)))
         .then_with(|| da.total_cmp(&db))
         .then_with(|| coordinate(a.position.x, b.position.x))
         .then_with(|| coordinate(a.position.y, b.position.y))

@@ -550,7 +550,12 @@ pub(crate) fn sync_models(
                         .unwrap_or_default();
                     let mut material = bevy::pbr::gltf::standard_material_from_gltf_material(&raw);
                     if let Some(slot) = slot
-                        .and_then(|slot| sources.palette.0.get(slot as usize))
+                        .and_then(|slot| {
+                            sources.palette.0.get(crate::palette::owner_palette_index(
+                                slot,
+                                sources.palette.0.len(),
+                            ))
+                        })
                         .and_then(|h| material_assets.get(h))
                     {
                         material.base_color = slot.base_color;

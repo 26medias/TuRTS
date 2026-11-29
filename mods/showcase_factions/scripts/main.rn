@@ -1,0 +1,34 @@
+// G1: the script reads the lobby choices of each slot in `init` (API 0.2.27) and tells each player what the
+// other side picked. The same file shows what a slot option is for: a script can give an extra rule to one faction.
+//
+//   game.slots()    a list of #{ slot, team, outcome, controller, options }
+//                   `options` is an object: the key of each lobby option -> the key of the choice.
+
+pub fn init(game) {
+    let slots = game.slots().unwrap();
+    let names = [];
+    for slot in slots {
+        names.push(slot.options.faction);
+    }
+    for slot in slots {
+        let own = slot.options.faction;
+        let other = names[1 - slot.slot];
+        game.message([slot.slot], `You are the ${own}. The other side is the ${other}.`, 30);
+    }
+    // A rule for one faction only: the Rushers get a bounty of 10 credits for each kill, the Builders 5.
+    #{ bounty: [5, 5] }
+}
+
+pub fn on_events(state, game, events) {
+    for e in events {
+        match e.kind {
+            "unit_destroyed" if e.killer_slot >= 0 && e.killer_slot != e.owner => {
+                let slots = game.slots().unwrap();
+                let bonus = if slots[e.killer_slot].options.faction == "rushers" { 10 } else { 5 };
+                game.add_balance(e.killer_slot, "showcase_factions:credits", bonus);
+            }
+            _ => {}
+        }
+    }
+    state
+}

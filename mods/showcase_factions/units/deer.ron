@@ -1,0 +1,9 @@
+// A passive neutral unit: it never starts a fight, and no unit picks it by itself. An order can still attack it.
+(
+    id: "deer", name: "Deer", footprint: Circle(radius: 0.6),
+    movement: Some((speed: 3.0)),
+    inventory: None, gatherer: None, drop_off: None, producer: None,
+    health: Some((max: 30)),
+    armour: Some((class: "showcase_factions:body", flat: 0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)

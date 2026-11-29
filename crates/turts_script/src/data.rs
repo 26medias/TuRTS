@@ -331,6 +331,9 @@ pub struct SlotInfo {
     pub team: i64,
     pub outcome: Outcome,
     pub controller: Controller,
+    /// API 0.2.27 (G1): the lobby choices of the slot, as (option key, choice key) pairs in the order
+    /// of `match.ron`. Empty when the package declares no option.
+    pub options: Vec<(String, String)>,
 }
 
 impl SlotInfo {
@@ -340,6 +343,11 @@ impl SlotInfo {
             .int("team", self.team)?
             .text("outcome", self.outcome.as_str())?
             .text("controller", self.controller.as_str())?;
+        let mut options = Builder::empty()?;
+        for (key, choice) in &self.options {
+            options.text(key, choice)?;
+        }
+        o.put("options", options.finish()?)?;
         o.finish()
     }
 }

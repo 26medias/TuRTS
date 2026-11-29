@@ -28,6 +28,17 @@ struct Index {
     by_type: HashMap<String, Vec<u32>>,
 }
 
+/// The place of an owner in the lists of `Index::by_owner`: the slots, then the neutral owner.
+fn owner_list(owner: u8) -> Option<usize> {
+    if owner == turts_mod_api::NEUTRAL_OWNER {
+        Some(usize::from(SLOT_COUNT))
+    } else if owner < SLOT_COUNT {
+        Some(usize::from(owner))
+    } else {
+        None
+    }
+}
+
 pub(crate) struct GameView<'w> {
     view: &'w WorldView,
     world: &'w World,
@@ -47,10 +58,12 @@ impl<'w> GameView<'w> {
 
     fn index(&self) -> &Index {
         self.index.get_or_init(|| {
-            let mut by_owner = vec![Vec::new(); usize::from(SLOT_COUNT)];
+            // The last list is the neutral owner (API 0.2.27): the filter `owner: 255` finds its units.
+            let mut by_owner = vec![Vec::new(); usize::from(SLOT_COUNT) + 1];
             let mut by_type: HashMap<String, Vec<u32>> = HashMap::new();
             for (at, unit) in self.view.units.iter().enumerate() {
-                if let Some(list) = by_owner.get_mut(usize::from(unit.owner_slot)) {
+                if let Some(list) = owner_list(unit.owner_slot).and_then(|at| by_owner.get_mut(at))
+                {
                     list.push(at as u32);
                 }
                 by_type
@@ -81,8 +94,9 @@ impl<'w> GameView<'w> {
     fn candidates(&self, filter: &UnitFilter) -> Candidates<'_> {
         let none: &[u32] = &[];
         let by_owner = (filter.owner >= 0).then(|| {
-            usize::try_from(filter.owner)
+            u8::try_from(filter.owner)
                 .ok()
+                .and_then(owner_list)
                 .and_then(|slot| self.index().by_owner.get(slot))
                 .map_or(none, Vec::as_slice)
         });
@@ -183,6 +197,16 @@ impl GameHost for GameView<'_> {
                     Some(owner) if owner == u64::MAX - u64::from(slot) => Controller::Computer,
                     Some(_) => Controller::Human,
                 },
+                options: self
+                    .world
+                    .get_resource::<turts_sim::MatchOptions>()
+                    .map_or_else(Vec::new, |options| {
+                        options
+                            .pairs(slot)
+                            .into_iter()
+                            .map(|(key, choice)| (key.to_owned(), choice.to_owned()))
+                            .collect()
+                    }),
             })
             .collect()
     }

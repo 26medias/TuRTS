@@ -59,6 +59,8 @@ pub struct Facts {
     pub supply_short: BTreeSet<String>,
     /// The content ids of the selected own units.
     pub selected: BTreeSet<String>,
+    /// API 0.2.27 (G14): the lobby choices of the own slot, as (option key, choice key) pairs.
+    pub slot_options: Vec<(String, String)>,
 }
 
 /// The hint that shows. `id` is `None` for the fallback line.
@@ -198,6 +200,10 @@ impl Engine {
                 units.iter().any(|content| facts.selected.contains(content))
             }
             HintCondition::StepCurrent(id) => current == Some(id.as_str()),
+            HintCondition::SlotOption { option, is } => facts
+                .slot_options
+                .iter()
+                .any(|(key, choice)| key == option && choice == is),
             HintCondition::All(list) => list.iter().all(again),
             HintCondition::Any(list) => list.iter().any(again),
             HintCondition::Not(inner) => !again(inner),

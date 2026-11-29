@@ -2099,6 +2099,7 @@ mod stub_contract {
             units_trained: base + 1,
             units_lost: base + 2,
             units_destroyed: base + 3,
+            neutral_destroyed: base + 7,
             structures_completed: base + 4,
             structures_lost: base + 5,
             structures_destroyed: base + 6,
@@ -2292,6 +2293,70 @@ mod stub_contract {
                 assert_null(Value::Connection, context);
                 assert_does_not_hold(Predicate::SlotAway, context);
             },
+        );
+    }
+
+    /// API 0.2.27 (G14). `SlotOption` holds only for the choice that the own slot picked, and `OwnHas`
+    /// only while the own slot has a finished unit of the type. Red when the predicate reads the
+    /// choice of another slot, ignores the `is` key, counts a unit of the other slot, or counts a
+    /// type that the slot does not have.
+    #[test]
+    fn slot_option_and_own_has_read_the_choice_and_the_units_of_the_own_slot() {
+        let options = vec![turts_mod_api::LobbyOptionDef {
+            key: "faction".into(),
+            label: "Faction".into(),
+            choices: ["humans", "machines"]
+                .map(|key| turts_mod_api::OptionChoiceDef {
+                    key: key.into(),
+                    label: key.into(),
+                })
+                .to_vec(),
+            default: "humans".into(),
+            distinct: false,
+        }];
+        let prepare = move |replica: &mut crate::replica::Replica| {
+            replica.set_context(crate::replica::ReplicaContext::new(
+                crate::content::ClientContent {
+                    lobby_options: options.clone(),
+                    ..Default::default()
+                },
+                0,
+            ));
+            replica.set_slot_options(vec![1]);
+            // The unit of the other slot is a pylon; the own unit (unit 1) is "test:unit".
+            replica.units.insert(
+                2,
+                UnitReplica {
+                    content_id: "test:pylon".into(),
+                    owner_slot: 1,
+                    facing: None,
+                    samples: VecDeque::from([(1, turts_net_protocol::Pos { x: 1.0, y: 1.0 })]),
+                },
+            );
+        };
+        let slot_option = |option: &str, is: &str| Predicate::SlotOption {
+            option: option.into(),
+            is: is.into(),
+        };
+        with_replica(prepare, |context| {
+            assert!(predicate_matches(
+                &slot_option("faction", "machines"),
+                context
+            ));
+            assert_does_not_hold(slot_option("faction", "humans"), context);
+            assert_does_not_hold(slot_option("faction", "robots"), context);
+            assert_does_not_hold(slot_option("colour", "machines"), context);
+            assert!(predicate_matches(
+                &Predicate::OwnHas("test:unit".into()),
+                context
+            ));
+            assert_does_not_hold(Predicate::OwnHas("test:pylon".into()), context);
+            assert_does_not_hold(Predicate::OwnHas("test:other".into()), context);
+        });
+        // A client that has no choice yet (before the Welcome) shows no faction widget.
+        with_replica(
+            |_| {},
+            |context| assert_does_not_hold(slot_option("faction", "humans"), context),
         );
     }
 
