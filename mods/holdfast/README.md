@@ -5,7 +5,7 @@ The computer opponent (the computer package, see below) builds, gathers, trains 
 
 ## The game
 
-- Drag a box around your Villagers and right-click a tree stand. Each log gives one credit.
+- Drag a box around your Villagers and right-click a tree stand. Each log gives one credit. The Villagers start idle, as in Age of Empires 2; an alert line says when one is idle.
   The near stands run dry after about ten minutes. Take the stands in the middle of the map.
 - Select the castle. Train Villagers, then build a Barracks and a Tower.
   Right-click a tree stand with the castle selected: that stand is the rally point, and each new Villager goes there and cuts timber with no further order.
@@ -34,6 +34,8 @@ Ctrl and a digit set a group. J jumps to the last attack alert. F1 shows the gui
   lists the start locations (`visibility.start_locations` in `maps/field.ron`), a fact that a person reads from the map.
   A squad with `search_starts: true` that sees no enemy walks to the nearest start location that the computer has not
   explored. Then it attacks what it sees.
-- The computer profile (`bots/opponent.ron`) builds a Barracks, a Tower and a second Barracks, keeps five Villagers, and sends its whole army when it has 16 units.
+- The computer profile (`bots/opponent.ron`) builds a Barracks, a Tower and a second Barracks, keeps seven Villagers, and sends its whole army when it has about 24 units.
   After a failed wave it rebuilds and attacks again.
+- The computer plays a little differently each match (`variation` in `bots/opponent.ron`, API 0.2.23): each controller starts up to 30 seconds late,
+  the army that starts the first attack changes by up to 18 percent (20 to 28 units), and equal targets are chosen by the seed.
 - Art sources and licences are in `assets/CREDITS.md`.

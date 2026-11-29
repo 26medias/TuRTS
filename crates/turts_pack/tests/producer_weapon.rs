@@ -46,6 +46,12 @@ fn scratch_package(name: &str, engine_api: &str) -> PathBuf {
     );
     // The title needs API 0.2.22; these tests are about the weapon and the older requirements.
     replace_in(&root.join("manifest.ron"), " title: \"Holdfast\",", "");
+    // The bot variation needs API 0.2.23; these tests are about the weapon and the older requirements.
+    replace_in(
+        &root.join("bots/opponent.ron"),
+        " variation: (start_delay_ms: 30000, squad_size_percent: 18, choose_ties: true),\n",
+        "",
+    );
     // Damage 1 and a slow cooldown: the enemy villager (45 health) lives for the whole job.
     replace_in(
         &root.join("units/base.ron"),

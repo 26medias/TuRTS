@@ -313,7 +313,26 @@ fn forfeit_slot_one(world: &mut bevy::prelude::World, mut done: bevy::prelude::L
 /// command. Red when it is not an audited operation: the next record is discontinuous from it.
 #[test]
 fn a_disconnect_forfeit_validates() {
-    let mut run = Run::new(&holdfast(&[]));
+    run_disconnect_forfeit(&holdfast(&[]));
+}
+
+/// GAP (found 2026-11-29): the same forfeit, with a villager of Holdfast at work (a copy of the map
+/// where one villager has a `start_order`; the shipped map has none), is refused by the audit: "operation before snapshot is discontinuous from the prior
+/// modeled state" (`crates/turts_audit/src/replay.rs:9326`, `validate_clock_continuity`). The shipped game is
+/// not blocked (the audit is a test instrument); the gap is in the model of the audit. Run it with
+/// `--ignored` to see the refusal. It must turn green when the audit models a forfeit while units move.
+#[test]
+#[ignore = "audit gap: a host forfeit while villagers work (replay.rs:9326)"]
+fn a_disconnect_forfeit_with_working_villagers_validates() {
+    run_disconnect_forfeit(&holdfast(&[(
+        "maps/field.ron",
+        "(unit: \"holdfast:worker\", owner_slot: 0, pos: (x: 23.0, y: 44.0), contents: [])",
+        "(unit: \"holdfast:worker\", owner_slot: 0, pos: (x: 23.0, y: 44.0), contents: [], start_order: Some((order: \"holdfast:order_gather\", target: NearestNode)))",
+    )]));
+}
+
+fn run_disconnect_forfeit(archive: &PackageArchive) {
+    let mut run = Run::new(archive);
     run.tick(3);
     // The host forfeits in the first stage of the tick (`disconnect::watch_connections`).
     run.app.add_systems(

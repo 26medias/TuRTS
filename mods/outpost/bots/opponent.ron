@@ -1,5 +1,6 @@
 (
     id: "opponent", name: "Outpost opponent", decision_ms: 1000, start_when: HumanPresent,
+    variation: (start_delay_ms: 10000, squad_size_percent: 20, choose_ties: true),
     controllers: [
         (key: "opening", factory: "engine:opening", config: Null, quota: (queries: 4, candidates: 512, rows: 128, proposals: 4)),
         (key: "economy", factory: "engine:economy", config: Null, quota: (queries: 12, candidates: 1536, rows: 384, proposals: 12)),
@@ -44,7 +45,7 @@
             (key: "rider_target", role: "riders", count: 2, recipe: "rider", priority: 30),
         ],
         squads: [
-            (key: "main_army", role: "army", min_units: 4, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 8.0, priority: 50),
+            (key: "main_army", role: "army", min_units: 6, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 8.0, priority: 50),
         ],
     ),
 )

@@ -192,7 +192,7 @@ target/release/turts_client --server http://127.0.0.1:7000 --ws ws://127.0.0.1:7
 | Package | Role | What it is |
 | --- | --- | --- |
 | `holdfast` | **The release game** | A short castle skirmish for one person against the computer, or two people. Build up, hold the first attack, destroy the enemy castle. Fog of war. About 8 to 15 minutes. [Guide](mods/holdfast/README.md) |
-| `outpost` | The scripted proof game | Made from the template by following the modding guide. Two resources, three fighting units in a triangle, two key buildings, and a script: hold the hill in the middle for 60 seconds to win. [Guide](mods/outpost/README.md) |
+| `outpost` | The scripted proof game | Made from the template by following the modding guide. Two resources, three fighting units in a triangle, two key buildings, and a script: hold the hill in the middle for 180 seconds to win. [Guide](mods/outpost/README.md) |
 | `template` | The start for modders | The smallest complete game, with a small script. Copy it. [Guide](mods/template/README.md) |
 | `skirmish` | Older package; test and demo | The first playable skirmish. It stays as a test fixture. [Guide](mods/skirmish/README.md) |
 | `quarry_ridge`, `terrain_stockyard_ridge`, `quarry`, `terrain_stockyard`, `utility_yard` | Demo packages | Terrain work, and underground power lines (press U). [quarry](mods/quarry/README.md), [terrain_stockyard](mods/terrain_stockyard/README.md), [utility_yard](mods/utility_yard/README.md) |
