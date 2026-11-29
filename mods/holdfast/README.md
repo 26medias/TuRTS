@@ -29,8 +29,7 @@ Ctrl and a digit set a group. J jumps to the last attack alert. F1 shows the gui
 - Both slots start equal: 200 credits, five Villagers and one Crossbowman, one Castle (`holdfast:base`, sight radius 26).
   The build area is 16; a building site needs its whole check area to be visible.
 - Damage has three types and four armour classes (`combat.ron`): pierce, blade and crush against light, medium, heavy and structure.
-- Both players start with the same castle, `holdfast:base`, with the same sight radius 26 (the build area is 16;
-  a building site needs its whole check area to be visible). The computer has no map sight.
+- The computer has no map sight and no special castle: both sides use `holdfast:base`.
 - The computer finds the player the way the standard computer players of StarCraft and Age of Empires 2 do. The map
   lists the start locations (`visibility.start_locations` in `maps/field.ron`), a fact that a person reads from the map.
   A squad with `search_starts: true` that sees no enemy walks to the nearest start location that the computer has not
