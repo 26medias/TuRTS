@@ -646,6 +646,13 @@ class MatchEnd(HttpCase):
         for needle in ("Play again", "Back to games", "'/api/match/'", "again: known", "get('match')",
                        "data.state !== 'running'", "href = '/'"):
             self.assertIn(needle, text)
+        # Red if the buttons are on the screen before the result: they would cover the Ready button of the
+        # lobby (found in the first real run: a click on Ready left the game). An inline display value beats the
+        # hidden attribute, so the box must start with display:none and show with display = 'flex'.
+        self.assertIn("display:none", text)
+        self.assertIn("box.style.display = 'flex'", text)
+        self.assertNotIn("display:flex", text)
+        self.assertNotIn("box.hidden", text)
 
     def test_the_grace_time_reaches_server_ron_only_when_the_operator_sets_it(self):
         # Red if the option is lost (the default of the server then applies without a word) or written

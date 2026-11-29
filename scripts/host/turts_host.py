@@ -51,8 +51,8 @@ AFTER_JS = r'''
   const known = token && TOKEN.test(token) ? token : null;
   const box = document.createElement('div');
   box.id = 'after-match';
-  box.hidden = true;
-  box.style.cssText = 'position:fixed;left:50%;top:calc(50% + 94px);transform:translateX(-50%);z-index:1000;display:flex;gap:12px';
+  // Hidden until a result: an inline display value would beat the hidden attribute, so the display is set here.
+  box.style.cssText = 'position:fixed;left:50%;top:calc(50% + 94px);transform:translateX(-50%);z-index:1000;gap:12px;display:none';
   const style = 'padding:12px 24px;font:18px monospace;color:white;background:#215537;border:2px solid white;text-decoration:none;cursor:pointer';
   const again = document.createElement('a');
   again.id = 'play-again';
@@ -86,7 +86,7 @@ AFTER_JS = r'''
     busy = false;
   };
   let shown = false;
-  const show = () => { shown = true; box.hidden = false; };
+  const show = () => { shown = true; box.style.display = 'flex'; };
   const timer = setInterval(async () => {
     if (shown) { clearInterval(timer); return; }
     try {
