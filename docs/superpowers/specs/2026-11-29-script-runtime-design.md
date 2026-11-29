@@ -1,6 +1,6 @@
 # Mod script runtime: design
 
-Date: 2026-11-29. Status: draft for gate 1. Track: Foundation (mod API contract, server authority).
+Date: 2026-11-29. Status: revision 2, amended after gate 1 (section 14 is binding and overrides the text above it where they differ). Track: Foundation (mod API contract, server authority).
 Source of the goal: CEO, 2026-11-28 and 2026-11-29 ("a moddable play so new games can be created"; "complete the
 game engine"). Spec sections: 5.1 layer 3, 5.2, 5.4, D15, D34. Language: Rune 0.14.2, selected by measurement
 (`docs/reports/2026-11-16-scripting-selection.md`). Facts about the engine in this document were traced on
@@ -70,7 +70,7 @@ is that model.
 
 ## 5. Events (version 1)
 
-One call for each tick that has events: `on_events(state, events)`. Events are plain records.
+One call for each tick that has events: `on_events(state, game, events)`. Events are plain records.
 
 | Event | Fields | Source today |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ The script step runs in `FixedPreUpdate` after `Construction` and before the bot
 new set `SimSet::GameOps` before `SimSet::Commands`. Event order inside a batch is the commit order; unit ids
 never break a tie that a player can see.
 
-At most 4,096 events go to one call. More events wait for the next tick, in order. Events are never dropped
+At most 1,024 events go to one call. More events wait for the next tick, in order. Events are never dropped
 silently: if the queue passes 65,536, the script faults (section 8).
 
 ## 6. Queries, timers and areas
@@ -150,7 +150,7 @@ text only, and a slot receives only its own.
 
 | Budget (for each call) | Default | Changed by |
 | --- | --- | --- |
-| Rune instructions | 50,000 | `server.ron` cap; a package can ask for less |
+| Rune instructions | 4,000 + 40 for each event in the batch | `server.ron` cap; a package can ask for less |
 | Memory growth | 16 MiB | the same |
 | Operations | 256 | fixed in version 1 |
 | Queries / candidates / rows | 64 / 4,096 / 1,024 | fixed in version 1 |
@@ -200,7 +200,7 @@ pub fn on_events(state, game, events) {
                 for i in 0..state.wave { game.spawn_unit("outpost:raider", 1, [120.0, 48.0]); }
                 game.message([0], `Wave ${state.wave} is coming`, 5);
             }
-            "unit_destroyed" if e.killer_slot != () => game.add_balance(e.killer_slot, "outpost:credits", 5),
+            "unit_destroyed" if e.killer_slot >= 0 => game.add_balance(e.killer_slot, "outpost:credits", 5),
             _ => {}
         }
     }
@@ -225,7 +225,7 @@ module set; the guide documents the result with tested examples.
 | A8 | The same seed gives the same end tick and outcomes two times, paced and `--max-speed`; another seed changes a script that uses `random` | a hidden input exists |
 | A9 | `RegenerateAndCompare` is equal for a scripted match; a changed script makes it differ | operations are not in the log |
 | A10 | A script cannot read a file, the clock, the network or the environment (probes) | the sandbox has a hole |
-| A11 | Cost: `on_events` at 1,000 units with 16 events and with 4,096 events, p99 recorded in `docs/measurements/` | the number is missing |
+| A11 | Cost: `on_events` at 1,000 units with 16 events and with 1,024 events (events as objects, with queries and validation), recorded in `docs/measurements/`; p99 of the 1,024-event call under 10 ms native | the number is missing or over the limit |
 | A12 | Browser: a match of a scripted package shows a script message and an objective, and ends by `set_outcome`; a person sees the result screen | the wire or HUD part is missing |
 | A13 | The modder proof: `mods/outpost` gets a scripted rule (hold the hill for 60 s to win, and a wave timer) written from the guide only, by the modder seat | the guide or the API has a gap |
 
@@ -243,3 +243,132 @@ module set; the guide documents the result with tested examples.
 
 Client-side or UI scripts; scripts in libraries shared by several packages; a script for each unit; hot reload;
 saves; solo play with no server; a debugger. Each is possible later on this base.
+
+## 14. Gate 1 amendments (binding)
+
+Gate 1 ran on 2026-11-29 with two lenses that ran probes: engine (`mod-runtime-engineer`) and simulation
+(`simulation-core-engineer`). Both gave PASS_WITH_FINDINGS. The CEO was away; the orchestrator decided the open
+questions and records them here. Probes that passed: a `NonSend` Rune `Vm` runs in an exclusive
+`FixedPreUpdate` system of a Bevy 0.20 app, and the budget and the memory limit stop a runaway call (P1); Rune
+behind `cfg(not(target_family = "wasm"))` keeps the wasm32 check of `turts_pack` green, and the Rune tree has
+no MPL crate (P4); `.rn` files are packed and hashed (P3); an operation applied after `Construction` at tick t
+is in `CommittedTick` t and reaches the script at t+1, so a script cannot feed back on itself inside a tick (Q2);
+Rune object order is equal across processes (Q3).
+
+### 14.1 Corrected facts
+
+- The files `events.rs`, `views_m3.rs`, `ledger.rs` and `transaction_m3.rs` are under
+  `crates/turts_sim/src/economy/`. The permission file is `crates/turts_server/src/permissions.rs`.
+- The bot default is 32 queries (`crates/turts_server/src/config.rs:155`). The script budget of 64 queries stays,
+  as its own number.
+- `views_m3.rs:444` is an extractor status. Node depletion has no state flag: `node_depleted` is a new event from
+  the change of `NodeView.remaining` to zero.
+- The 13.6 µs figure is from a mock world with flat integer events. Measured for object events: 6 to 8 µs for 16
+  events, and 2.0 ms p50, 4.0 ms p99 for 4,096 events, plus the time to build them.
+- An old engine or client refuses a package with `exports.scripts` or the capability (unknown field, unknown
+  capability). "The client ignores the scripts export" is true for a client of the new API version only.
+
+### 14.2 Calls, budgets, state
+
+- One signature: `init(game) -> state` and `on_events(state, game, events) -> state`.
+- Batch cap 1,024 events. Instruction budget 4,000 + 40 for each event (44,960 at the cap). Measured costs: 12 to
+  22 instructions for each event of the example.
+- Operations past 256 in one call are refused with `operation_refused` (reason `over_cap`). This is not a fault.
+- A missing value in an event is `-1` for ids and slots (for example `killer_slot` when no unit killed it). No
+  unit value `()` crosses the boundary.
+- **Fault rollback:** the host copies the state before each call. On a fault it drops the operations AND restores
+  the copy.
+- **State check after every call:** plain data only, depth at most 64, at most 100,000 nodes, at most 1 MiB. A
+  state that fails is a fault. Measured walk cost: about 0.5 ms for 56,000 nodes.
+- `rune::alloc::limit` does not count host allocations. Every host function has its own bound (page sizes, caps).
+
+### 14.3 Events
+
+- Events of one tick are simultaneous. The batch order is fixed and has no game meaning: by category in the
+  order of the table in section 5, then by ascending unit id. A script must not give a prize for "first in the
+  batch". The guide says so.
+- New data that the simulation must capture before a unit is removed: type, owner, `killer_unit` and
+  `killer_slot` for `unit_destroyed`; the recipe for `production_completed`; type and owner for
+  `construction_completed`.
+
+### 14.4 Queries
+
+The bot projection is not reused: it needs a slot, hides the balances of other slots, and has no counts
+(`crates/turts_server/src/bots/projection.rs:58-66, 235`). The script host gets its own **game view** that reads
+the completed world directly, with its own paged queries and the budgets of section 6. New in version 1:
+`count_units(owner, type, area)`. `slots()` reads human or computer from the claim state that the replay records.
+
+### 14.5 Operations
+
+- **Cut from version 1:** `reveal` (no function exists, and the sight audit recomputes visibility).
+- **Added:** `change_owner(units, slot)`; area and filter forms `damage_area`, `remove_units(filter)`,
+  `order_units(filter, order, target)`, each bounded by the query budgets; `end_match(winning_team)` and
+  `end_match_draw()`. Industry: Warcraft 3, StarCraft 2 and Age of Empires 2 have these as engine actions.
+- **New simulation functions to write** (none exists today), each inside a transaction with the same checks as
+  the production path:
+  - `spawn_unit`: places the unit at a free position near the request (the overlap check that runs at boot,
+    `bootstrap.rs:445`, becomes callable), activates it (power, supply), and writes `SpawnedThisTick`.
+    A spawn and a removal of the same unit in one tick is refused (`transaction_m3.rs:512-519`).
+  - `damage` with no killer: `RemoveCause` gets a form with no killer unit. `heal`: a new function, capped at
+    the maximum health.
+  - `set_slot_outcome` in `outcome.rs`, and an end rule: the match ends when every participant slot has an
+    outcome. `MatchOutcomes` exists for a `Scripted` rule too (`crates/turts_pack/src/lib.rs:95-102`).
+- **Outcome rules:** `set_outcome` acts on one slot. `end_match(team)` gives Victory to each slot of the team
+  and Defeat to each other undecided slot. New reasons `Scripted(key)` and `ScriptFault` in the simulation and on
+  the wire (`outcome.rs:28-31`, `records.rs:251-256`).
+- **`match.ron`:** the victory rule becomes `Scripted(defeat: [...])`: the script decides, and the optional
+  built-in defeat list (the same conditions as `LastTeamStanding`) also applies. `LastTeamStanding` stays as it is.
+  The loader no longer assumes one variant (`turts_pack/src/lib.rs:65`).
+- **`order`:** the host sends one command for each owner slot, through the same resolver as a session
+  (`turts_server::orders::to_sim`), with a new origin `Script` in the command so that results never merge with a
+  player's (`outbound.rs:92-104` groups by slot and sequence; sequence 0 is a legal first player command). The
+  audit records origin Script and the owner slot. **Fog decision (orchestrator):** a script order obeys the
+  owner's fog, as a player's order does. An order on a target the owner cannot see is refused with the normal
+  reason. A later version can add an explicit "ignore fog" flag.
+- **Audit:** new economy event kinds `ScriptCredited`, `ScriptDebited`, `ScriptSpawned`, `ScriptRemoved`,
+  `ScriptDamaged`, `ScriptHealed`, `ScriptOwnerChanged`, each with a replay rule in `turts_audit`. The
+  validator gets the rule "each balance change has an event" (a probe showed that a credit with no event passes
+  today).
+
+### 14.6 Tick order
+
+The script step is one exclusive system with a total order against: bots `drive`, `admit_player_commands`,
+`command_script::apply_script`, and the replay `prepare`. Order: `Construction`, replay `prepare`, **script
+step**, **`GameOps`**, bots `drive`, `admit_player_commands`, `dispatch_staged`, `apply_script`, `Commands`.
+Bots therefore see the result of script operations of the same tick. The pinned order tests are updated in the
+same change (`session.rs:1995`, `plugin.rs:556`).
+
+### 14.7 Replay
+
+The script gets its own execution mode (`Live`, `RecordedOperations`, `RegenerateAndCompare`) and its own log
+identity; it does not reuse `BotExecutionMode` (`bots/mod.rs:33-38`, `replay.rs:233-247`).
+
+### 14.8 Wire
+
+Messages and objectives travel as `notices: Option<SlotNotices>` in `DeltaRecords` and `SnapshotRecords`, the
+same pattern as `utilities` (`records.rs:343-375`), filtered for each slot as `export_supply.rs:22-34` does.
+Expiry is in ticks. The final snapshot carries the notices, because deltas stop at the end tick
+(`outbound.rs:120-125`). The protocol version goes up by one; the two pinned tests change
+(`tests/wire.rs:23`, `tests/protocol5.rs:20`).
+
+### 14.9 Boundary and CI
+
+`turts_script` goes into `RULES_FORBIDDEN` of `scripts/boundary.sh` and into the list test
+(`crates/turts_checks/tests/boundary.rs:429`), with its own rules: no `bevy*`, no `turts_sim`. The CI wasm32
+step and CLAUDE.md exclude it. A new fixture has a client-to-`turts_script` edge and must be red.
+
+### 14.10 Acceptance changes
+
+| Id | Change |
+| --- | --- |
+| A2 | The red proof is the new fixture with a `turts_script` edge, not the wasm32 check |
+| A5 | Runs through the Script path. Red when a balance change has no event (the new validator rule) |
+| A7 | Needs the end rule of 14.5; red when a faulted `Scripted` match has an undecided slot |
+| A12, A13 | The oracle is named: A12 the scripted browser driver plus a person; A13 the `mod-builder` seat, from the guide only |
+| A14 (new) | License: `cargo tree -p turts_script -f '{p} {l}'` has no MPL line; red with `smartstring` in the tree |
+| A15 (new) | The system order of 14.6 is total; the ambiguity test is red when the script step has no order against one of the four systems |
+| A16 (new) | A script order never appears in a player's `OrderResult`; red when the origin is missing |
+| A17 (new) | Slot 1 receives no notice of slot 0; red when the filter is removed |
+| A18 (new) | A script order on a target hidden from the owner is refused with the fog reason |
+| A19 (new) | Spawn and remove of one unit in one call: the remove is refused, and the audit stays equal |
+| A20 (new) | A fault restores the state: a script that adds 1 and then loops has the same state after three faults |
