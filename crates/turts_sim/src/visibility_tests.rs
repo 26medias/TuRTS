@@ -1357,3 +1357,132 @@ fn autonomous_repair_heals_visible_targets_and_stops_after_target_leaves_sight()
     );
     assert!(crate::economy::repair::status_rows(visible.world()).is_empty());
 }
+
+/// A grove at (10, 8) that the worker saw, then left. The grove stays a stale memory of the slot.
+fn remembered_grove_scene(extra: impl FnOnce(&mut turts_mod_api::MapDef)) -> bevy_app::App {
+    let mut app = scene_with(false, |_, map| {
+        map.nodes.push(turts_mod_api::NodePlacement {
+            node: "cedar:grove".into(),
+            pos: p(10.0, 8.0),
+            remaining: 100,
+        });
+        extra(map);
+    });
+    run(&mut app, 2);
+    assert!(
+        basis(app.world(), ObservationPhase::Completed)
+            .unwrap()
+            .node_permitted(0, 1)
+    );
+    move_to(&mut app, 0, 1, 32.0, 1);
+    run(&mut app, 400);
+    let known = basis(app.world(), ObservationPhase::Completed).unwrap();
+    assert!(!known.node_permitted(0, 1));
+    assert_eq!(
+        known.remembered_node(0, 1).map(|row| row.remaining),
+        Some(100)
+    );
+    app
+}
+fn gather(app: &mut bevy_app::App, node: u32, seq: u32) -> Result<(), crate::RejectReason> {
+    apply_command(
+        app.world_mut(),
+        &Command {
+            slot: SlotId(0),
+            seq,
+            kind: CommandKind::Gather {
+                unit_id: 1,
+                node_id: crate::NodeId(node),
+            },
+        },
+    )
+    .outcome
+    .map(|_| ())
+}
+
+/// A stand that the slot saw before is a valid gather target, and the order lives while the
+/// worker walks back out of sight. Red when the order needs the stand in sight (the command is
+/// refused with TargetInvalid, or the cycle is interrupted on the way and the stand keeps its 100).
+#[test]
+fn gather_on_a_remembered_stand_is_accepted_and_the_worker_walks_back_to_it() {
+    let mut app = remembered_grove_scene(|map| {
+        map.nodes.push(turts_mod_api::NodePlacement {
+            node: "cedar:grove".into(),
+            pos: p(60.0, 40.0),
+            remaining: 100,
+        })
+    });
+    // Node 2 was never in sight: refused the same way as an absent node.
+    assert_eq!(
+        gather(&mut app, 2, 2),
+        Err(crate::RejectReason::TargetInvalid)
+    );
+    assert_eq!(
+        gather(&mut app, 999, 3),
+        Err(crate::RejectReason::TargetInvalid)
+    );
+    gather(&mut app, 1, 4).unwrap();
+    run(&mut app, 600);
+    assert!(
+        app.world().resource::<crate::SurfaceNodes>().0[0].remaining < 100,
+        "the worker walked 22 units out of sight and gathered"
+    );
+}
+
+/// The slot judges a stand out of sight by what it saw, never by the live amount. Red when
+/// the order or the cycle reads the live amount: the order is refused with NodeDepleted (a leak of
+/// the live amount), or the worker turns to the other stand on the way.
+#[test]
+fn a_stand_out_of_sight_is_judged_by_the_remembered_amount_not_the_live_amount() {
+    let mut app = remembered_grove_scene(|map| {
+        map.nodes.push(turts_mod_api::NodePlacement {
+            node: "cedar:grove".into(),
+            pos: p(34.0, 8.0),
+            remaining: 100,
+        })
+    });
+    // The enemy empties the stand while the slot looks away.
+    app.world_mut().resource_mut::<crate::SurfaceNodes>().0[0].remaining = 0;
+    gather(&mut app, 1, 2).expect("the slot remembers 100: the live 0 is not a reason");
+    run(&mut app, 40);
+    let order = app
+        .world()
+        .resource::<crate::economy::EconomyOrders>()
+        .0
+        .get(&1)
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        (order.node, order.stage),
+        (Some(crate::NodeId(1)), crate::GatherStage::MovingToNode),
+        "the worker still walks to the stand that it remembers full"
+    );
+    // On arrival the stand is in sight again: the live 0 shows, the worker turns to the next stand.
+    run(&mut app, 700);
+    assert!(
+        app.world().resource::<crate::SurfaceNodes>().0[1].remaining < 100,
+        "after the empty stand, the worker gathers the stand that it knows"
+    );
+}
+
+/// A stand whose last sight showed 0 is refused from the memory, even when it has regrown.
+#[test]
+fn a_remembered_empty_stand_is_refused_even_when_the_live_stand_has_something() {
+    let mut app = scene_with(false, |_, map| {
+        map.nodes.push(turts_mod_api::NodePlacement {
+            node: "cedar:grove".into(),
+            pos: p(10.0, 8.0),
+            remaining: 100,
+        });
+    });
+    // The stand runs empty while the worker looks at it.
+    app.world_mut().resource_mut::<crate::SurfaceNodes>().0[0].remaining = 0;
+    run(&mut app, 2);
+    move_to(&mut app, 0, 1, 32.0, 1);
+    run(&mut app, 400);
+    app.world_mut().resource_mut::<crate::SurfaceNodes>().0[0].remaining = 50;
+    assert_eq!(
+        gather(&mut app, 1, 2),
+        Err(crate::RejectReason::NodeDepleted)
+    );
+}

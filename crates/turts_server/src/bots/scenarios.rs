@@ -1068,3 +1068,274 @@ fn holdfast_variation_changes_the_match_by_seed_and_repeats_for_a_seed() {
     assert!(plain[0].is_some());
     assert_eq!(plain[0], plain[1], "no variation: the seed changes nothing");
 }
+
+/// The files of `mods/holdfast`, read from disk, for a test that changes the map.
+fn holdfast_files() -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn visit(
+        root: &std::path::Path,
+        path: &std::path::Path,
+        files: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    ) {
+        for entry in std::fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                visit(root, &path, files)
+            } else {
+                let key = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned();
+                files.insert(key, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/holdfast");
+    let mut files = std::collections::BTreeMap::new();
+    visit(&root, &root, &mut files);
+    files
+}
+
+/// Holdfast with a map that the test changes: the three timber stands near the castle of slot 1
+/// hold 30 each, a stand of 3000 stands at (72, 48) outside the sight of the castle, and a
+/// crossbowman of slot 1 stands at (83, 48), so the slot sees the far stand once. A villager of
+/// the player (slot 0) at (66, 48) takes wood from the far stand for the whole match, so the live
+/// amount falls under the amount that slot 1 saw. The player gives no other order. No other stand is
+/// in the file than the two of slot 0 and these four.
+fn holdfast_with_far_stand() -> App {
+    let mut files = holdfast_files();
+    let map = String::from_utf8(files["maps/field.ron"].clone()).unwrap();
+    let from = map.find(" nodes: [").expect("the nodes list of the map");
+    let to = map
+        .find("], slot_economy")
+        .expect("the end of the nodes list");
+    let mut map = format!(
+        "{} nodes: [\n (node: \"holdfast:trees\", pos: (x: 26.0, y: 41.0), remaining: 1500),\n \
+         (node: \"holdfast:trees\", pos: (x: 26.0, y: 55.0), remaining: 1500),\n \
+         (node: \"holdfast:trees\", pos: (x: 102.0, y: 41.0), remaining: 30),\n \
+         (node: \"holdfast:trees\", pos: (x: 102.0, y: 55.0), remaining: 30),\n \
+         (node: \"holdfast:trees\", pos: (x: 117.0, y: 68.0), remaining: 30),\n \
+         (node: \"holdfast:trees\", pos: (x: 72.0, y: 48.0), remaining: 3000),\n {}",
+        &map[..from],
+        &map[to..]
+    );
+    let soldier =
+        "(unit: \"holdfast:soldier\", owner_slot: 1, pos: (x: 107.0, y: 56.0), contents: [])";
+    assert!(
+        map.contains(soldier),
+        "the crossbowman of slot 1 in the map"
+    );
+    map = map.replace(
+        soldier,
+        &format!(
+            "{soldier},\n (unit: \"holdfast:soldier\", owner_slot: 1, pos: (x: 83.0, y: 48.0), contents: []),\n \
+             (unit: \"holdfast:worker\", owner_slot: 0, pos: (x: 66.0, y: 48.0), contents: [])"
+        ),
+    );
+    files.insert("maps/field.ron".into(), map.into_bytes());
+    let archive =
+        PackageArchive::parse(&turts_mod_runtime::pack::pack_files(&files).unwrap()).unwrap();
+    live_archive_edited(&archive, "holdfast:opponent", |_| {})
+}
+
+/// The amounts that slot 1 saw for each node, in every phase of every tick so far. A remembered
+/// row may carry one of these and nothing else: a number that the slot never saw is a leak.
+type SeenAmounts = std::collections::BTreeMap<u32, std::collections::BTreeSet<u64>>;
+
+fn record_seen_amounts(app: &App, seen: &mut SeenAmounts) {
+    use turts_mod_api::ObservationPhase::{Completed, Start, Tactical};
+    for phase in [Start, Tactical, Completed] {
+        let Some(basis) = turts_sim::visibility::basis(app.world(), phase) else {
+            continue;
+        };
+        for node in &turts_sim::completed_world(app.world()).nodes {
+            if let Some(row) = basis.permitted_node(1, node.id.0) {
+                seen.entry(node.id.0).or_default().insert(row.remaining);
+            }
+        }
+    }
+}
+
+/// The fog audit of nodes, for the bot of slot 1 and one tick. Each node row that the bot reads
+/// lies in the sight of its units; each remembered row carries an amount that the slot saw
+/// (`SeenAmounts`) and names a node that it does not see now. Returns the number of remembered rows.
+fn assert_node_rows_are_permitted(app: &App, tick: u32, seen: &SeenAmounts) -> usize {
+    let host = app.world().resource::<BotHost>();
+    let Some(lease) = host.bots[0].lease.as_ref() else {
+        return 0;
+    };
+    let basis = lease.basis();
+    let reaches: Vec<(WorldPos, f32)> = basis
+        .units
+        .iter()
+        .filter(|own| own.own.is_some())
+        .map(|own| {
+            let vision = basis
+                .catalog
+                .units
+                .get(&own.content)
+                .and_then(|def| def.vision)
+                .map_or(0.0, |vision| vision.radius);
+            (own.position, vision + 4.0)
+        })
+        .collect();
+    for row in &basis.nodes {
+        assert!(
+            reaches.iter().any(|(at, radius)| {
+                (at.x - row.position.x).hypot(at.y - row.position.y) <= radius + row.radius
+            }),
+            "tick {tick}: the bot reads node {} at ({}, {}) outside the sight of its units",
+            row.node,
+            row.position.x,
+            row.position.y
+        );
+    }
+    let remembered = basis
+        .knowledge
+        .as_ref()
+        .map_or(&[][..], |knowledge| knowledge.remembered_nodes.as_slice());
+    for row in remembered {
+        assert!(
+            !basis.nodes.iter().any(|visible| visible.node == row.node),
+            "tick {tick}: node {} is both in sight and remembered",
+            row.node
+        );
+        assert!(
+            seen.get(&row.node)
+                .is_some_and(|amounts| amounts.contains(&row.remaining)),
+            "tick {tick}: the remembered node {} holds {}, an amount that the slot never saw (saw {:?})",
+            row.node,
+            row.remaining,
+            seen.get(&row.node)
+        );
+    }
+    remembered.len()
+}
+
+/// The near stands of the bot run empty; it knows the far stand only from one earlier sight, and a
+/// villager of the player takes wood from it unseen. The idle workers walk to it and gather. Each tick passes the node audit. Red when the controller
+/// does not read the memory (the far stand keeps its 3000), when the engine refuses a gather order
+/// or interrupts a cycle for a stand out of sight (the same), when the proposal check refuses a
+/// node that is not in sight (NotObserved), and when a remembered row carries a live amount (the audit).
+#[test]
+fn holdfast_bot_goes_on_to_a_remembered_stand_when_the_near_stands_run_empty() {
+    let mut app = holdfast_with_far_stand();
+    let mut seen = SeenAmounts::new();
+    let (mut near_empty, mut remembered_far, mut far_reached) = (None, None, None);
+    let mut remembered_rows = 0;
+    let soldier_id = turts_sim::completed_world(app.world())
+        .units
+        .iter()
+        .find(|unit| unit.owner_slot == 1 && unit.pos.x == 83.0)
+        .map(|unit| unit.unit_id)
+        .expect("the crossbowman at (83, 48)");
+    // The villager of the player at (66, 48) is ordered to gather at the far stand.
+    let view = turts_sim::completed_world(app.world());
+    let villager = view
+        .units
+        .iter()
+        .find(|unit| unit.owner_slot == 0 && unit.pos.x == 66.0)
+        .map(|unit| unit.unit_id)
+        .expect("the villager of the player at (69, 48)");
+    let far_node = view
+        .nodes
+        .iter()
+        .find(|node| node.pos.x == 72.0)
+        .unwrap()
+        .id;
+    turts_sim::apply_command(
+        app.world_mut(),
+        &turts_sim::Command {
+            slot: turts_sim::SlotId(0),
+            seq: 1,
+            kind: turts_sim::CommandKind::Gather {
+                unit_id: villager,
+                node_id: far_node,
+            },
+        },
+    )
+    .outcome
+    .expect("the gather order of the player");
+    for step in 0..16_000 {
+        if step == 60 {
+            // The crossbowman has seen the far stand. It walks home (a scout that goes back).
+            let soldier = soldier_id;
+            turts_sim::apply_command(
+                app.world_mut(),
+                &turts_sim::Command {
+                    slot: turts_sim::SlotId(1),
+                    seq: 1,
+                    kind: turts_sim::CommandKind::MoveTo {
+                        unit_ids: vec![soldier],
+                        target: turts_sim::Vec2::new(104.0, 48.0),
+                    },
+                },
+            )
+            .outcome
+            .expect("the move of the crossbowman");
+        }
+        app.update();
+        record_seen_amounts(&app, &mut seen);
+        let view = turts_sim::completed_world(app.world());
+        remembered_rows += assert_node_rows_are_permitted(&app, view.tick, &seen);
+        let near: u64 = view
+            .nodes
+            .iter()
+            .filter(|node| node.pos.x >= 100.0)
+            .map(|node| node.remaining)
+            .sum();
+        if near_empty.is_none() && near == 0 {
+            near_empty = Some(view.tick);
+        }
+        if remembered_far.is_none() && near_empty.is_some() {
+            let host = app.world().resource::<BotHost>();
+            let knowledge = host.bots[0]
+                .lease
+                .as_ref()
+                .and_then(|lease| lease.basis().knowledge.clone());
+            let row = knowledge
+                .as_ref()
+                .and_then(|k| k.remembered_nodes.iter().find(|n| n.position.x == 72.0));
+            if let Some(row) = row {
+                let live = view
+                    .nodes
+                    .iter()
+                    .find(|n| n.pos.x == 72.0)
+                    .unwrap()
+                    .remaining;
+                // A leak of the live amount would show: the live stand holds less than the slot saw.
+                assert!(
+                    live < row.remaining,
+                    "live {live}, remembered {}",
+                    row.remaining
+                );
+                remembered_far = Some(view.tick);
+            }
+        }
+        if far_reached.is_none()
+            && near_empty.is_some()
+            && view.units.iter().any(|unit| {
+                unit.owner_slot == 1
+                    && unit.pos.distance(turts_sim::Vec2::new(72.0, 48.0)) < 3.5
+                    && unit.unit_id != soldier_id
+            })
+        {
+            far_reached = Some(view.tick);
+            break;
+        }
+    }
+    eprintln!(
+        "far stand: near stands empty at {near_empty:?}, far stand remembered at {remembered_far:?}, \
+         first worker of slot 1 at it {far_reached:?}, remembered rows read {remembered_rows}"
+    );
+    assert!(near_empty.is_some(), "the near stands run empty");
+    assert!(
+        remembered_far.is_some(),
+        "the bot remembers the far stand (the crossbowman saw it once)"
+    );
+    assert!(
+        far_reached.is_some(),
+        "an idle worker goes on to the remembered stand"
+    );
+}

@@ -1041,3 +1041,75 @@ fn equal_distance_nodes_are_chosen_by_the_seed_only_when_the_profile_asks() {
     );
     assert!(run(&mut seeded(3), &profile(), &mut queries()).is_empty());
 }
+
+fn remembered(node: u32, x: f32, y: f32, remaining: u64) -> turts_mod_api::RememberedNode {
+    turts_mod_api::RememberedNode {
+        node,
+        content: id("fixture:vein"),
+        position: WorldPos { x, y },
+        remaining,
+        last_seen_tick: 7,
+    }
+}
+fn memory(rows: Vec<turts_mod_api::RememberedNode>) -> Result<QueryPage, QueryError> {
+    page(
+        QueryData::RememberedNodes(RememberedRows {
+            rows,
+            retention_truncated: false,
+        }),
+        PageState::Complete,
+    )
+}
+/// No stand in sight holds anything: the idle worker takes the nearest remembered stand that was
+/// last seen with something in it. Red without the memory: no proposal at all.
+#[test]
+fn gathering_goes_to_the_nearest_remembered_stand_when_none_in_sight_has_anything() {
+    let mut empty = node(20, 1., 0.);
+    empty.remaining = 0;
+    let mut q = Pages(VecDeque::from([
+        page(
+            QueryData::Units(vec![unit(10, 0., 0.)]),
+            PageState::Complete,
+        ),
+        page(QueryData::Nodes(vec![empty]), PageState::Complete),
+        memory(vec![
+            remembered(30, 50., 0., 70),
+            remembered(31, 10., 0., 0),
+            remembered(32, 20., 0., 5),
+        ]),
+    ]));
+    let proposals = run(&mut controller(), &profile(), &mut q);
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].actors, vec![10]);
+    assert_eq!(proposals[0].order.target, BotTarget::Node(32));
+}
+/// A stand in sight with something left wins over a nearer memory, and the memory is not even
+/// asked for (the fake has no third page: a query for it panics).
+#[test]
+fn gathering_does_not_read_the_memory_while_a_stand_in_sight_has_something() {
+    let mut q = Pages(VecDeque::from([
+        page(
+            QueryData::Units(vec![unit(10, 0., 0.)]),
+            PageState::Complete,
+        ),
+        page(
+            QueryData::Nodes(vec![node(20, 30., 0.)]),
+            PageState::Complete,
+        ),
+    ]));
+    let proposals = run(&mut controller(), &profile(), &mut q);
+    assert_eq!(proposals[0].order.target, BotTarget::Node(20));
+}
+/// A memory of an empty stand sends nobody.
+#[test]
+fn gathering_ignores_remembered_stands_that_were_empty_when_last_seen() {
+    let mut q = Pages(VecDeque::from([
+        page(
+            QueryData::Units(vec![unit(10, 0., 0.)]),
+            PageState::Complete,
+        ),
+        page(QueryData::Nodes(vec![]), PageState::Complete),
+        memory(vec![remembered(31, 10., 0., 0)]),
+    ]));
+    assert!(run(&mut controller(), &profile(), &mut q).is_empty());
+}

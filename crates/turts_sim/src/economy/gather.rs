@@ -125,8 +125,7 @@ pub fn assign_gather(
     if world.get::<Owner>(entity).map(|owner| owner.0) != Some(slot) {
         return Err(RejectReason::NotOwner);
     }
-    if crate::visibility::active_basis(world)
-        .is_some_and(|basis| !basis.node_permitted(slot.0, node.0))
+    if crate::visibility::active_basis(world).is_some_and(|basis| !basis.node_known(slot.0, node.0))
     {
         return Err(RejectReason::TargetInvalid);
     }
@@ -158,7 +157,8 @@ pub fn assign_gather(
         .get_resource::<SurfaceNodes>()
         .and_then(|nodes| nodes.0.iter().find(|record| record.id == node))
         .ok_or(RejectReason::UnknownNode)?;
-    if node_record.remaining == 0 {
+    // A node out of sight is judged by what the slot saw, never by its live amount.
+    if believed_amount(world, unit, node_record) == 0 {
         return Err(RejectReason::NodeDepleted);
     }
     let node_item = catalog
@@ -301,7 +301,7 @@ fn process_gatherer(world: &mut World, unit: u32, catalog: &turts_mod_api::Conte
         return;
     };
     let permitted = crate::visibility::active_basis(world).is_none_or(|basis| {
-        basis.node_permitted(owner.0, node_id.0)
+        basis.node_known(owner.0, node_id.0)
             && order
                 .receiver
                 .is_none_or(|receiver| basis.unit_permitted(owner.0, receiver))
@@ -516,7 +516,7 @@ fn resume_after_delivery(
             .resource::<SurfaceNodes>()
             .0
             .iter()
-            .any(|node| node.id == *id && node.remaining > 0)
+            .any(|node| node.id == *id && believed_amount(world, unit, node) > 0)
     });
     let item = world
         .resource::<SurfaceNodes>()
@@ -526,7 +526,7 @@ fn resume_after_delivery(
         .and_then(|node| catalog.nodes.get(&node.content_id))
         .map(|node| &node.item);
     let next = original_live.or_else(|| {
-        item.and_then(|item| closest_deposit(world, position, item, gatherer, catalog))
+        item.and_then(|item| closest_deposit(world, unit, position, item, gatherer, catalog))
             .map(|node| node.id)
     });
     if let Some(next) = next {
@@ -544,8 +544,29 @@ fn resume_after_delivery(
     }
 }
 
+/// What the slot of `unit` may know that a node holds: the live amount for a node in its sight,
+/// the last seen amount for a node that it only remembers, nothing for a node that it never saw.
+/// A cycle that decides by this number reveals no live state of a node out of sight. With no fog
+/// the live amount counts.
+fn believed_amount(world: &World, unit: u32, node: &super::NodeRecord) -> u64 {
+    let Some(basis) = crate::visibility::active_basis(world) else {
+        return node.remaining;
+    };
+    let Ok(owner) = owner_of(world, unit) else {
+        return 0;
+    };
+    if basis.node_permitted(owner.0, node.id.0) {
+        node.remaining
+    } else {
+        basis
+            .remembered_node(owner.0, node.id.0)
+            .map_or(0, |row| row.remaining)
+    }
+}
+
 fn closest_deposit(
     world: &World,
+    unit: u32,
     position: Vec2,
     item: &ContentId,
     gatherer: &turts_mod_api::ResolvedGatherer,
@@ -556,7 +577,7 @@ fn closest_deposit(
         .0
         .iter()
         .filter(|candidate| {
-            candidate.remaining > 0
+            believed_amount(world, unit, candidate) > 0
                 && catalog
                     .nodes
                     .get(&candidate.content_id)
@@ -599,7 +620,7 @@ fn move_or_arrive_node(
         );
         return;
     };
-    if node.remaining == 0 {
+    if believed_amount(world, unit, &node) == 0 {
         if cargo_amount(world, unit) > 0 {
             set_stage(world, unit, GatherStage::MovingToReceiver, None);
             return;
@@ -611,7 +632,7 @@ fn move_or_arrive_node(
         else {
             return;
         };
-        let replacement = closest_deposit(world, position, item, gatherer, catalog);
+        let replacement = closest_deposit(world, unit, position, item, gatherer, catalog);
         if let Some(next) = replacement {
             set_deposit(world, unit, next.id);
             set_stage(world, unit, GatherStage::MovingToNode, None);
@@ -693,8 +714,8 @@ fn gather_one_tick(
         let current_position = unit_entity(world, unit)
             .and_then(|entity| world.get::<Position>(entity).map(|position| position.0))
             .unwrap_or(Vec2::ZERO);
-        let replacement =
-            closest_deposit(world, current_position, item, gatherer, catalog).map(|node| node.id);
+        let replacement = closest_deposit(world, unit, current_position, item, gatherer, catalog)
+            .map(|node| node.id);
         if let Some(next) = replacement {
             set_deposit(world, unit, next);
             set_stage(world, unit, GatherStage::MovingToNode, None);
