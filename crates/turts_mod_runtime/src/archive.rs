@@ -219,6 +219,32 @@ impl PackageArchive {
         self.parse_exports("exports.utilities", &self.manifest.exports.utilities)
     }
 
+    /// The exported script files (API 0.2.19, `exports.scripts`) as `(archive path, source text)`,
+    /// in the order of the manifest. The server compiles them into one unit. The client never calls
+    /// this. A missing file, a file that is not UTF-8, or more than 256 KiB of source is an error
+    /// with the field path `exports.scripts`.
+    pub fn scripts(&self) -> Result<Vec<(String, String)>, ModError> {
+        let mut out = Vec::with_capacity(self.manifest.exports.scripts.len());
+        let mut bytes = 0usize;
+        for path in &self.manifest.exports.scripts {
+            let text = self.export_text("exports.scripts", path)?;
+            bytes += text.len();
+            if bytes > turts_mod_api::MAX_SCRIPT_BYTES {
+                return Err(ModError::new(
+                    &self.manifest.id,
+                    "exports.scripts",
+                    format!(
+                        "the script files hold {bytes} bytes or more; the limit is {}",
+                        turts_mod_api::MAX_SCRIPT_BYTES
+                    ),
+                )
+                .with_file(path));
+            }
+            out.push((path.clone(), text.to_string()));
+        }
+        Ok(out)
+    }
+
     /// Portable bot profiles. Factory availability is checked only by host activation.
     pub fn bots(&self) -> Result<Vec<(String, turts_mod_api::BotDef)>, ModError> {
         self.parse_exports("exports.bots", &self.manifest.exports.bots)
@@ -242,6 +268,9 @@ impl PackageArchive {
         for (file, map) in self.maps()? {
             crate::terrain::validate_terrain_map(&self.id(), &file, &map, &catalog)?;
         }
+        // The server path only: the script files must exist and fit the limits. The client path
+        // (`content_for_catalog`) never reads them. The server (or the packer) compiles them.
+        self.scripts()?;
         Ok(catalog)
     }
 

@@ -39,6 +39,7 @@ fn listed_paths(exports: &Exports) -> BTreeSet<&str> {
         terrain_tools,
         bots,
         utilities,
+        scripts,
     } = exports;
     [
         units,
@@ -61,6 +62,7 @@ fn listed_paths(exports: &Exports) -> BTreeSet<&str> {
         terrain_tools,
         bots,
         utilities,
+        scripts,
     ]
     .into_iter()
     .flatten()
@@ -75,7 +77,11 @@ pub fn unlisted_ron_warnings(archive: &PackageArchive) -> Vec<String> {
     let listed = listed_paths(&archive.manifest.exports);
     archive
         .file_paths()
-        .filter(|path| path.ends_with(".ron") && *path != MANIFEST_PATH && !listed.contains(path))
+        .filter(|path| {
+            (path.ends_with(".ron") || path.ends_with(".rn"))
+                && *path != MANIFEST_PATH
+                && !listed.contains(path)
+        })
         .map(|path| {
             format!(
                 "{}: {path} is not listed in exports and is not part of the game",

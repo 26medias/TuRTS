@@ -3,6 +3,9 @@
 The smallest complete game package: one Headquarters, one Worker, one ore node, one Barracks, one Fighter,
 a computer opponent, a HUD, key bindings, one map, and a win rule (destroy the enemy Headquarters).
 
+The file `scripts/main.rn` is a small script: a wave of fighters every 60 seconds and a bounty for each kill (see "scripts/" in the guide;
+the server runs scripts from the next engine step, so the match plays the same today).
+
 Copy this folder to start a new game. The guide is [docs/modding/guide.md](../../docs/modding/guide.md).
 A finished game made from this template is [mods/outpost](../outpost).
 

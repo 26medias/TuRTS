@@ -238,9 +238,9 @@ fn an_unknown_capability_is_refused() {
         &[(
             "manifest.ron",
             "capabilities: []",
-            "capabilities: [\"scripts.server\"]",
+            "capabilities: [\"scripts.client\"]",
         )],
-        "zeta/manifest.ron: capabilities: unknown capability `scripts.server`; known: none",
+        "zeta/manifest.ron: capabilities: unknown capability `scripts.client`; known: scripts.server",
     );
 }
 

@@ -283,8 +283,11 @@ fn match_uses(uses: &mut Uses, file: &str, definition: &MatchDef) {
         StartPolicy::AllSeated { .. } => uses.push("AllSeated", file, "start"),
         StartPolicy::AllSeatedReady { .. } => uses.push("AllSeatedReady", file, "start"),
     }
-    if let Some(turts_mod_api::VictoryRule::LastTeamStanding { defeat }) = &definition.victory {
-        for (index, clause) in defeat.iter().enumerate() {
+    if let Some(turts_mod_api::VictoryRule::Scripted { .. }) = &definition.victory {
+        uses.push("VictoryRule::Scripted", file, "victory");
+    }
+    if let Some(victory) = &definition.victory {
+        for (index, clause) in victory.defeat().iter().enumerate() {
             if matches!(clause, DefeatClause::DisconnectedFor { .. }) {
                 uses.push("DisconnectedFor", file, format!("victory.defeat[{index}]"));
             }

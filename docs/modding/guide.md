@@ -24,7 +24,7 @@ Build them as the README says in "Run a server yourself" (`cargo build --release
 in `crates/turts_client_web`). A prepared folder has `bin/turts-pack`, `bin/turts_server`, and `dist/`.
 
 The engine API version is the constant `ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`
-(0.2.18 when this guide was written). Your `manifest.ron` field `engine_api` is a range, for example
+(0.2.19 when this guide was written). Your `manifest.ron` field `engine_api` is a range, for example
 `"^0.2.15"`. The packer refuses a range that admits an older API than a feature you use (see section 9).
 
 ## 1. Copy the template
@@ -250,9 +250,9 @@ A long `(allowed: ...)` list in a message is shortened to `(allowed: ...)` in th
 What it is for: names the package and lists every file of the game. The packer reads only the files that you list.
 
 Fields: `id` (a-z, 0-9, _), `version`, `kind` (`Game` or `Library`), `engine_api` (a range), `dependencies`, `exports`,
-`context` (`Server`, `Client`, or `Shared`), `capabilities` (the packer knows none: write `[]`), `license`.
+`context` (`Server`, `Client`, or `Shared`), `capabilities` (write `[]`; the one known capability is `scripts.server`, see "scripts/"), `license`.
 In `exports` these keys are required, even when empty: `units`, `maps`, `visuals`, `resources`, `nodes`, `production`.
-Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bots`, `visual_effects`, `recipes`,
+Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bots`, `scripts`, `visual_effects`, `recipes`,
 `technologies`, and the terrain and utility keys. A game exports exactly one map.
 
 ```ron
@@ -260,7 +260,7 @@ Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bot
     id: "template",
     version: "0.1.0",
     kind: Game,
-    engine_api: "^0.2.15",
+    engine_api: "^0.2.19",
     dependencies: {},
     exports: (
         units: ["units/hq.ron", "units/worker.ron", "units/barracks.ron", "units/fighter.ron"],
@@ -276,12 +276,16 @@ Optional keys: `orders`, `interface`, `input`, `assets`, `combat`, `match`, `bot
         combat: ["combat.ron"],
         match: ["match.ron"],
         bots: ["bots/opponent.ron"],
+        scripts: ["scripts/main.rn"],
     ),
     context: Shared,
-    capabilities: [],
+    capabilities: ["scripts.server"],
     license: "LicenseRef-TBD",
 )
 ```
+
+The template has a script, so it asks for API 0.2.19 and the capability `scripts.server`. A game without a script keeps
+`capabilities: []`, no `scripts` key, and the older `engine_api` that it had.
 
 Likely mistakes and the real messages:
 
@@ -568,7 +572,9 @@ What it is for: how the match ends. See also [Lobby start policies](../mod-api/l
 Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`. Without `victory` the engine never ends the match.
 `victory: Some(LastTeamStanding(defeat: [...]))` takes clauses `KeyUnitsLost(units: [...])` and `DisconnectedFor(secs: N)`.
 Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
-The last team standing wins. `mods/outpost/match.ron` has two groups: lose your Headquarters or your Signal beacon and you lose.
+The last team standing wins. `victory: Some(Scripted(defeat: [...]))` (API 0.2.19) takes the same clauses and needs `exports.scripts`: a script
+decides the outcomes. An empty list has no built-in defeat and no built-in end. The server runs scripts from the next engine step
+(see "scripts/"); today the packer reads and checks the rule only. `mods/outpost/match.ron` has two groups: lose your Headquarters or your Signal beacon and you lose.
 A unit that is still a building site does not count. A unit in a group needs `health`.
 
 ```ron
@@ -685,6 +691,119 @@ The first two messages say that the effect must be in a file that `exports.visua
 
 ---
 
+## scripts/
+
+What it is for: rules that data cannot say: a timer, a bounty, a wave of units, a score that wins the match. A script is the last
+resort. Use the data files first (section 5.1 of the specification: definitions, then composition, then scripts).
+
+**The server runs scripts from the next engine step.** Today `turts-pack` compiles the script files and checks the entry points; nothing
+runs a script yet. What follows is the language surface and the limits that the packer and the script runtime already have.
+
+Files: `exports.scripts` lists files that end with `.rn` (API 0.2.19). A package has at most 16 script files and 256 KiB of script
+source. Only a Game package has scripts. The manifest needs the capability `"scripts.server"` when it lists scripts, and lists scripts when it
+asks for the capability. Scripts run on the server only: the browser downloads the files (they are in the archive hash) and does not run them.
+The scripts are public. Do not put a secret in one.
+
+The language is Rune. All files of a package share one namespace: a `pub fn` of one file is a function of the others. Write two entry points:
+
+    pub fn init(game)                       // runs once, before the first tick. It returns the state.
+    pub fn on_events(state, game, events)   // runs in each tick that has events. It returns the state.
+
+The state is plain data: integers, floats, bools, strings, lists and objects (`#{ wave: 0 }`). It is at most 64 levels deep, 100,000 nodes, and
+1 MiB. A value of another kind (the `game` value, `Some(1)`, a tuple, a character) in the state is an error. The engine keeps the state
+between calls. Do not rely on the order of the keys of an object.
+
+```rune
+pub fn init(game) {
+    game.set_timer("wave", 20 * 60, true);
+    #{ wave: 0 }
+}
+
+pub fn on_events(state, game, events) {
+    for e in events {
+        match e.kind {
+            "timer" if e.id == "wave" => {
+                state.wave += 1;
+                game.spawn_unit("template:fighter", 1, [34.0, 16.0]);
+                game.message([0, 1], `Wave ${state.wave} is coming`, 5);
+            }
+            "unit_destroyed" if e.killer_slot >= 0 && e.killer_slot != e.owner => {
+                game.add_balance(e.killer_slot, "template:credits", 5);
+            }
+            _ => {}
+        }
+    }
+    state
+}
+```
+
+This is `mods/template/scripts/main.rn`. The language has `let`, `if`, `match`, `for`, `while`, `loop`, functions, closures, template strings, `Option` (`Some`,
+`None`), `Result` (`Ok`, `Err`), lists, objects, tuples, characters and iterators. Write a macro with its full path: `std::panic!("text")`,
+`std::fmt::format!("{}", x)`, `std::test::assert!(x)`. The language has no `HashMap` or `HashSet` (their order changes between runs), and no file,
+clock, network, environment, process or print function. The packer refuses a script that names one of them.
+
+**Events.** `events` is a list of objects. Each has `kind` and these fields. A missing id or slot is `-1`. The events of one tick happen at the same time:
+their order has no game meaning. Do not give a prize for "the first event in the list".
+
+| `kind` | Fields |
+| --- | --- |
+| `match_started` | `tick` |
+| `unit_spawned` | `unit`, `type`, `owner` |
+| `unit_destroyed` | `unit`, `type`, `owner`, `cause`, `killer_unit`, `killer_slot` |
+| `production_completed` | `producer`, `recipe`, `output_unit`, `owner` |
+| `construction_completed` | `unit`, `type`, `owner` |
+| `research_completed` | `research`, `owner` |
+| `node_depleted` | `node`, `type` |
+| `outcome_changed` | `slot`, `outcome` (`"victory"`, `"defeat"`, `"draw"`), `reason` |
+| `timer` | `id` |
+| `area_entered`, `area_left` | `area`, `unit`, `type`, `owner` |
+| `operation_refused` | `index`, `tick`, `reason` |
+
+One call gets at most 1,024 events.
+
+**Queries** read the whole match (no fog). Each returns `Ok(value)` or `Err("reason")`; `over_budget` is one reason; the others name what was not found (for example `unknown_unit`). An `Err` is not an error of the script: handle it (`match`, `unwrap_or`). A call can make 64 queries, look at 4,096 units and get 1,024 rows.
+
+- `game.tick()`, `game.seconds()`: the tick and the time. 20 ticks make 1 second at the default tick rate.
+- `game.random(n)`: a number from `0` to `n - 1`. It comes from the seed of the match. Use no other source.
+- `game.slots()`: a list of `#{ slot, team, outcome, controller }` (`"human"`, `"computer"`, `"empty"`).
+- `game.balance(slot, resource)`, `game.count_units(owner, type, area)` (`-1`, `""`, `""` mean any; an area is a registered id or a shape),
+  `game.units(filter, page)` (a filter is `#{ owner: 1, type: "pack:unit", area: "hill" }`; a page has at most 64 rows),
+  `game.unit(id)` (`#{ id, type, owner, position: [x, y], health }`), `game.node(id)` (`#{ id, type, position, remaining }`).
+
+**Operations** change the game. The script gets no answer: the engine checks each operation, applies it or refuses it, and a refusal comes back as the event
+`operation_refused` in the next batch. A call can make 256 operations; the next ones are refused with the reason `over_cap`.
+
+| Call | Meaning |
+| --- | --- |
+| `spawn_unit(type, owner, [x, y])`, `remove_unit(unit)` | Add a unit. Remove a unit. |
+| `damage(unit, amount)`, `heal(unit, amount)` | Change health. |
+| `add_balance(slot, resource, amount)` | Change a balance. |
+| `set_outcome(slot, "victory" or "defeat", reason)` | Decide one slot. |
+| `end_match(winning_team)`, `end_match_draw()` | End the match. |
+| `order(units, order, target)` | A target is `-1` (none), a unit id, or `[x, y]`. |
+| `message(slots, text, seconds)`, `set_objective(slots, id, text, "active", "done" or "failed")` | Text for the screen of those slots. |
+| `set_timer(id, ticks, repeat)`, `cancel_timer(id)` | A timer gives the event `timer`. |
+| `register_area(id, #{ circle: [x, y, radius] })`, `register_area(id, #{ rect: [min_x, min_y, max_x, max_y] })`, `remove_area(id)` | The engine tests the areas and gives `area_entered` and `area_left`. Do not test each unit in the script. |
+| `change_owner(units, slot)`, `damage_area(area, amount)`, `remove_units(filter)`, `order_units(filter, order, target)` | The same for the units of a filter or an area. |
+
+A wrong argument (a number where the call needs text, an unknown key in a filter, a text longer than 1,024 bytes) stops the call with an error that names the call and the line.
+
+**Limits of one call.** A call has 4,000 instructions and 40 more for each event in the batch (44,960 for 1,024 events), 16 MiB of memory growth, 256
+operations, and the query limits above. The template script used 19 instructions for each event in the measured batch (1,024 events, half of them kills). When a call passes a limit, or returns a state that is not plain data, it
+is a fault: the operations of the call are dropped and the state stays as it was before the call. The third fault switches the script off for the match.
+
+**Packer errors.** `turts-pack` compiles the files and runs nothing. It exits with 2 and writes no archive.
+
+    template/scripts/main.rn: exports.scripts: syntax error: Expected expression but got `;` at line 13
+    template/scripts/main.rn: exports.scripts: syntax error: Missing item wave_timer_helper at line 13
+    template/manifest.ron: exports.scripts: the script has no `pub fn init(game)`
+    template/manifest.ron: exports.scripts: script files need the capability `scripts.server`; add it to `capabilities`
+    template/manifest.ron: capabilities: capability `scripts.server` is requested but `exports.scripts` lists no file
+    template/manifest.ron: exports.scripts: script path `scripts/main.txt` must be relative, stay inside the archive, and end with .rn
+    template/manifest.ron: engine_api: `exports.scripts` needs engine api 0.2.19; `^0.2.18` admits 0.2.18
+
+The packer cannot find a misspelled method of `game` (`game.spwan_unit`): that call fails when the script runs, with the list of the methods.
+
 ## 9. The mistakes a new modder makes
 
 Each message is the real output of `turts-pack` on the template with one change. Exit code 2 for each message, except the rows
@@ -698,7 +817,9 @@ that say Exit 0. A warning does not stop the pack and the archive is written, so
 | A resource file that you wrote but did not list in `exports.resources` | `` outpost/units/hq.ron: drop_off.rules[1].item: unknown reference `outpost:crystal` (allowed: outpost:credits, outpost:ore) `` |
 | An unknown field | `` template/units/fighter.ron: unknown field `helth` at line 5 column 5; did you mean `health`? (allowed: ...) `` |
 | An `engine_api` range that is too old | `` template/manifest.ron: engine_api: `exports.bots` needs engine api 0.2.15; `^0.2.3` admits 0.2.14 `` |
-| An `engine_api` range that does not accept this engine | `` template/manifest.ron: engine_api: engine api `^0.9.0` does not accept engine `0.2.18` `` |
+| A script with a syntax error | `` template/scripts/main.rn: exports.scripts: syntax error: Expected expression but got `;` at line 13 `` |
+| A script without `pub fn init(game)` | `` template/manifest.ron: exports.scripts: the script has no `pub fn init(game)` `` |
+| An `engine_api` range that does not accept this engine | `` template/manifest.ron: engine_api: engine api `^0.9.0` does not accept engine `0.2.19` `` |
 | A unit file that you wrote but did not list in `exports.units` | Exit 0 and a warning: `` template: units/spare.ron is not listed in exports and is not part of the game ``. The unit is not in the game. |
 | A missing HUD button for an order, or a missing `BuildMenu` list | Exit 0 and a warning: `` template/interface/hud.ron: root: unit `template:hq` has production recipes, but no HUD widget can show them (no List or Grid with the BuildMenu source) `` |
 | A bad HUD colour | `` template/interface/hud.ron: root[0].widget.colour: `#10251` is not a colour; write # and 6 hex digits (#RRGGBB), or 8 with alpha (#RRGGBBAA) `` |

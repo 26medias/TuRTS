@@ -2,7 +2,7 @@
     id: "template",
     version: "0.1.0",
     kind: Game,
-    engine_api: "^0.2.15",
+    engine_api: "^0.2.19",
     dependencies: {},
     exports: (
         units: ["units/hq.ron", "units/worker.ron", "units/barracks.ron", "units/fighter.ron"],
@@ -18,8 +18,9 @@
         combat: ["combat.ron"],
         match: ["match.ron"],
         bots: ["bots/opponent.ron"],
+        scripts: ["scripts/main.rn"],
     ),
     context: Shared,
-    capabilities: [],
+    capabilities: ["scripts.server"],
     license: "LicenseRef-TBD",
 )

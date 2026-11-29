@@ -111,6 +111,7 @@ pub fn derive_tokens(root: &Path) -> Result<TokenCatalog, ScanError> {
             ),
             ("terrain-tool-export", &a.manifest.exports.terrain_tools),
             ("utility-export", &a.manifest.exports.utilities),
+            ("script-export", &a.manifest.exports.scripts),
         ] {
             for path in xs {
                 exports.insert(path.clone());

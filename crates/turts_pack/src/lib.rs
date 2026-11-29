@@ -62,8 +62,11 @@ pub fn load_package_with_terrain_seed(
         .first()
         .and_then(|(_, definition)| definition.victory.as_ref())
         .map(|victory| {
-            let turts_mod_api::VictoryRule::LastTeamStanding { defeat } = victory;
-            let key_groups = defeat
+            // `LastTeamStanding` and `Scripted` both carry the built-in defeat list. What a
+            // `Scripted` rule adds (the script decides outcomes, and an empty list has no built-in
+            // end) belongs to the simulation step of the script runtime, not to this loader.
+            let key_groups = victory
+                .defeat()
                 .iter()
                 .map(|clause| match clause {
                     turts_mod_api::DefeatClause::KeyUnitsLost { units } => units
@@ -135,7 +138,41 @@ pub fn check_package(archive: &PackageArchive) -> Result<(), ModError> {
         }
     }
     turts_mod_runtime::authoring::check_hud(archive)?;
+    check_scripts(archive)?;
     check_bot_factories(archive)
+}
+
+/// Compile the script files of the package and check that `init` and `on_events` exist (API
+/// 0.2.19). A problem is a `ModError` with the file, and the line in the message. Native only: the
+/// wasm32 build has no Rune and no server, so it checks no script.
+#[cfg(not(target_family = "wasm"))]
+fn check_scripts(archive: &PackageArchive) -> Result<(), ModError> {
+    let files = archive.scripts()?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let sources: Vec<turts_script::SourceFile> = files
+        .into_iter()
+        .map(|(path, text)| turts_script::SourceFile { path, text })
+        .collect();
+    turts_script::check_sources(&sources).map_err(|error| {
+        let prefix = match error.kind {
+            turts_script::ScriptErrorKind::Syntax => "syntax error: ",
+            _ => "",
+        };
+        let message = match error.line {
+            Some(line) => format!("{prefix}{} at line {line}", error.message),
+            None => format!("{prefix}{}", error.message),
+        };
+        // A script that is missing an entry point is a problem of the list, not of one file.
+        let file = error.file.as_deref().unwrap_or(MANIFEST_PATH);
+        ModError::new(&archive.manifest.id, "exports.scripts", message).with_file(file)
+    })
+}
+
+#[cfg(target_family = "wasm")]
+fn check_scripts(_archive: &PackageArchive) -> Result<(), ModError> {
+    Ok(())
 }
 
 /// Pack and validate a package before returning archive bytes.

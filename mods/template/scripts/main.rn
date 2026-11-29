@@ -1,0 +1,38 @@
+// A wave timer and a kill bounty. The server runs this file during the match (docs/modding/guide.md,
+// "Scripts"). A script has two entry points:
+//
+//   init(game)                       runs once, before the first tick. It returns the state.
+//   on_events(state, game, events)   runs in each tick that has events. It returns the state.
+//
+// The state is plain data: numbers, bools, strings, lists and objects. The script reads the game
+// with `game.*` queries and changes it only with `game.*` operations; the server checks each
+// operation, as it checks the order of a player.
+
+pub fn init(game) {
+    // 20 ticks make 1 second. A wave comes every 60 seconds.
+    game.set_timer("wave", 20 * 60, true);
+    #{ wave: 0 }
+}
+
+pub fn on_events(state, game, events) {
+    for e in events {
+        match e.kind {
+            "timer" if e.id == "wave" => {
+                state.wave += 1;
+                // Wave 1 is one fighter, wave 2 is two, and so on up to 5.
+                let count = if state.wave < 5 { state.wave } else { 5 };
+                for _ in 0..count {
+                    game.spawn_unit("template:fighter", 1, [34.0, 16.0]);
+                }
+                game.message([0, 1], `Wave ${state.wave} is coming`, 5);
+            }
+            // The owner of the unit that killed it gets 5 credits. killer_slot is -1 when no
+            // unit killed it. The events of one tick are simultaneous: their order means nothing.
+            "unit_destroyed" if e.killer_slot >= 0 && e.killer_slot != e.owner => {
+                game.add_balance(e.killer_slot, "template:credits", 5);
+            }
+            _ => {}
+        }
+    }
+    state
+}
