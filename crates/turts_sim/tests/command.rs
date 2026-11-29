@@ -20,6 +20,8 @@ fn app_with_two_units_on(size: MapSize) -> bevy_app::App {
     let mut app = headless_app(20);
     let origin = PackageId(ORIGIN.to_string());
     let def = UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -190,6 +192,8 @@ fn map_owner_slot_decides_who_may_move_a_unit() {
     let mut app = headless_app(20);
     let origin = PackageId(ORIGIN.to_string());
     let def = UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -449,6 +453,8 @@ fn move_to_mixed_mobile_and_static_units_move_per_unit() {
     let mut app = headless_app(20);
     let origin = PackageId(ORIGIN.to_string());
     let mobile = UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,
@@ -483,6 +489,8 @@ fn move_to_mixed_mobile_and_static_units_move_per_unit() {
         repairer: None,
     };
     let static_def = UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,

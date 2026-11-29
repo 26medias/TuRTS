@@ -73,6 +73,8 @@ fn audit_catalog() -> ContentCatalog {
             let content_id = ContentId::parse(id).unwrap();
             let shooter = id == "audit:shooter";
             let unit = ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_foundation: None,
                 terrain_tools: Vec::new(),

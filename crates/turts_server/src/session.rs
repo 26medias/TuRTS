@@ -2052,6 +2052,8 @@ mod admission_tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -2114,6 +2116,8 @@ mod admission_tests {
         catalog.units.insert(
             id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_foundation: None,
                 terrain_tools: Vec::new(),
@@ -2635,6 +2639,8 @@ mod admission_tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -2681,6 +2687,8 @@ mod admission_tests {
             .insert(
                 id.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -2814,6 +2822,8 @@ mod admission_tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -2876,6 +2886,8 @@ mod admission_tests {
         catalog.units.insert(
             id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_foundation: None,
                 terrain_tools: Vec::new(),
@@ -3329,6 +3341,8 @@ mod admission_tests {
             .register_unit_type(
                 &PackageId::parse("test").unwrap(),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -3372,6 +3386,8 @@ mod admission_tests {
             .insert(
                 static_id.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -3644,6 +3660,8 @@ mod admission_tests {
             .register_unit_type(
                 &PackageId::parse("test").unwrap(),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),
@@ -3687,6 +3705,8 @@ mod admission_tests {
             .insert(
                 static_id.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_foundation: None,
                     terrain_tools: Vec::new(),

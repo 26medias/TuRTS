@@ -1575,6 +1575,8 @@ mod alert_kind_tests {
     fn catalog_with_names() -> crate::content::ClientContent {
         let mut content = crate::content::ClientContent::default();
         let mut worker = turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,

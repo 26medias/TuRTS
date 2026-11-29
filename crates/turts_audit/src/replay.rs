@@ -303,6 +303,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                 validate_operating_state(&operation.before)?;
                 validate_operating_state(&operation.after)?;
                 validate_income_operation(operation)?;
+                validate_upkeep_operation(operation)?;
 
                 if operation.before.economy.tick != operation.after.economy.tick {
                     return Err(format!(
@@ -411,6 +412,16 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                                     turts_sim::EconomyEventKind::IncomeCredited { .. }
                                 )
                             });
+                        // API 0.2.25 (G13): an upkeep payment or clock step runs after the income
+                        // clocks and before the movement, in the same set.
+                        let upkeep = if operation.events.is_empty() {
+                            upkeep_clock_only(operation)
+                        } else {
+                            operation.events.iter().all(|event| {
+                                matches!(event.kind, turts_sim::EconomyEventKind::UpkeepPaid { .. })
+                            })
+                        };
+                        let income = income || upkeep;
                         let before_movement_hold = is_income_hold_operation(operation);
                         let unchanged_before_movement = operation.before == operation.after
                             && validate_clock_continuity(
@@ -9363,7 +9374,15 @@ fn validate_clock_continuity(
         Ok(())
     } else {
         Err(format!(
-            "{label} before snapshot is discontinuous from the prior modeled state"
+            "{label} before snapshot is discontinuous from the prior modeled state: {:?}",
+            audit_differences(
+                &serde_json::to_value(&previous).unwrap_or_default(),
+                &serde_json::to_value(current).unwrap_or_default(),
+                ""
+            )
+            .into_iter()
+            .take(6)
+            .collect::<Vec<_>>()
         ))
     }
 }
@@ -9456,6 +9475,7 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
     let mut income = BTreeMap::<(u8, ContentId), u64>::new();
     let mut active = Vec::new();
     let mut income_sources = BTreeSet::new();
+    let mut upkeep_groups = BTreeMap::<(u8, ContentId, u8), u32>::new();
     for unit in &state.raw_units {
         if state
             .raw_healths
@@ -9547,7 +9567,19 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
                 );
             }
         }
-        if !rows.is_empty() || payload.is_some() {
+        // API 0.2.25 (G13): derive the upkeep groups from the units and the catalog.
+        let upkeep_rows = definition
+            .upkeep
+            .iter()
+            .enumerate()
+            .map(|(index, _)| (definition.id.clone(), index as u8))
+            .collect::<Vec<_>>();
+        for (unit_type, index) in &upkeep_rows {
+            *upkeep_groups
+                .entry((unit.owner_slot, unit_type.clone(), *index))
+                .or_default() += 1;
+        }
+        if !rows.is_empty() || payload.is_some() || !upkeep_rows.is_empty() {
             active.push(OperatingContributionAudit {
                 unit: unit.unit_id,
                 slot: unit.owner_slot,
@@ -9556,6 +9588,7 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
                     .map(|(id, (provided, consumed))| (id, provided, consumed))
                     .collect(),
                 income: payload,
+                upkeep: upkeep_rows,
             });
         }
     }
@@ -9587,6 +9620,14 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
         .into_iter()
         .map(|((slot, resource), amount)| (slot, resource, amount))
         .collect::<Vec<_>>();
+    let live_groups = operating
+        .live_upkeep
+        .iter()
+        .map(|row| ((row.slot, row.unit.clone(), row.index), row.count))
+        .collect::<BTreeMap<_, _>>();
+    if live_groups != upkeep_groups {
+        return Err("upkeep groups differ from the units that pay upkeep".into());
+    }
     if active != operating.active
         || supply != operating.live_supply
         || income != operating.live_income
@@ -9601,6 +9642,135 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
         .any(|clock| !income_sources.contains(&clock.unit))
     {
         return Err("income clock belongs to an inactive source".into());
+    }
+    Ok(())
+}
+
+/// True when the only change of the operation is in the upkeep groups (a clock start or a short mark).
+fn upkeep_clock_only(operation: &OperationAudit) -> bool {
+    let (Some(before), Some(after)) = (
+        &operation.before.raw_operating,
+        &operation.after.raw_operating,
+    ) else {
+        return false;
+    };
+    if before.live_upkeep == after.live_upkeep {
+        return false;
+    }
+    let mut expected = operation.before.clone();
+    if let Some(state) = &mut expected.raw_operating {
+        state.live_upkeep = after.live_upkeep.clone();
+    }
+    expected == operation.after
+}
+
+/// API 0.2.25 (G13): one upkeep payment, derived from the audited state before it. The group must
+/// be due, the event must name the whole group (`units` and `amount = units x upkeep`), the slot
+/// must be able to pay, and the only changes are the event, the balance, and the clock of the group
+/// (a new period from this tick, no backfill, not short).
+fn validate_upkeep_operation(operation: &OperationAudit) -> Result<(), String> {
+    use turts_sim::EconomyEventKind;
+    let Some(event) = operation
+        .events
+        .iter()
+        .find(|event| matches!(event.kind, EconomyEventKind::UpkeepPaid { .. }))
+    else {
+        return Ok(());
+    };
+    let EconomyEventKind::UpkeepPaid {
+        unit,
+        resource,
+        units,
+        amount,
+    } = &event.kind
+    else {
+        unreachable!()
+    };
+    if operation.events.len() != 1 {
+        return Err("an upkeep payment is one event".into());
+    }
+    let before = &operation.before;
+    let now = u64::from(before.economy.tick);
+    let hz = before.tick_hz.ok_or("upkeep has no tick rate")?;
+    let catalog = before.catalog.as_ref().ok_or("upkeep has no catalog")?;
+    let definition = catalog
+        .units
+        .iter()
+        .find(|definition| definition.id == *unit)
+        .ok_or("upkeep unit has no catalog definition")?;
+    let operating = before
+        .raw_operating
+        .as_ref()
+        .ok_or("upkeep has no operating state")?;
+    let matches_row = |index: usize| {
+        definition
+            .upkeep
+            .get(index)
+            .filter(|row| row.resource == resource.to_string())
+    };
+    let group = operating
+        .live_upkeep
+        .iter()
+        .find(|group| {
+            group.slot == event.owner_slot
+                && group.unit == *unit
+                && matches_row(usize::from(group.index)).is_some()
+        })
+        .ok_or("upkeep payment has no group")?;
+    let row = matches_row(usize::from(group.index)).ok_or("upkeep row is missing")?;
+    if group.next_due.is_none_or(|due| due > now) {
+        return Err("upkeep paid before the group was due".into());
+    }
+    let expected_units = group.count;
+    let expected_amount = u64::from(expected_units)
+        .checked_mul(row.amount)
+        .ok_or("upkeep sum overflows")?;
+    if *units != expected_units || *amount != expected_amount {
+        return Err("upkeep payment differs from the units of the group times the upkeep".into());
+    }
+    let period = (u64::from(row.period_ms) * u64::from(hz))
+        .div_ceil(1000)
+        .max(1);
+    let mut expected = before.clone();
+    if Some(event.ordinal) != expected.next_event_ordinal
+        || event.tick != before.economy.tick
+        || event.ordinal.checked_add(1).is_none()
+    {
+        return Err("upkeep event has the wrong ordinal or tick".into());
+    }
+    expected.append_order_event(event.clone());
+    let account = expected
+        .economy
+        .balances
+        .iter_mut()
+        .find(|account| account.slot == event.owner_slot && account.resource == *resource)
+        .ok_or("upkeep balance is missing")?;
+    let available = account
+        .on_hand
+        .checked_sub(account.reserved)
+        .ok_or("upkeep balance reserve exceeds the stock")?;
+    if available < *amount {
+        return Err("upkeep paid from a balance that could not pay it".into());
+    }
+    account.on_hand -= *amount;
+    let index = group.index;
+    let slot = group.slot;
+    let target = expected
+        .raw_operating
+        .as_mut()
+        .and_then(|state| {
+            state
+                .live_upkeep
+                .iter_mut()
+                .find(|row| row.slot == slot && row.unit == *unit && row.index == index)
+        })
+        .ok_or("upkeep group vanished")?;
+    target.next_due = Some(now + period);
+    target.starved = false;
+    if expected != operation.after {
+        return Err(
+            "upkeep payment changed state outside its checked debit, event and clock".into(),
+        );
     }
     Ok(())
 }
@@ -10704,6 +10874,8 @@ mod tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -10762,6 +10934,8 @@ mod tests {
         catalog.units.insert(
             unit_id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -11013,6 +11187,8 @@ mod tests {
             .register_unit_type(
                 &PackageId::parse("fixture").unwrap(),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -11119,6 +11295,8 @@ mod tests {
             .register_unit_type(
                 &PackageId::parse("fixture").unwrap(),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -11241,6 +11419,8 @@ mod tests {
             units: BTreeMap::from([(
                 worker.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -11324,6 +11504,8 @@ mod tests {
         catalog.units.insert(
             depot.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -11516,6 +11698,7 @@ mod tests {
                 provides: Vec::new(),
                 consumes: Vec::new(),
                 income: None,
+                upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
                 acquire: None,
@@ -11954,6 +12137,8 @@ mod tests {
             units: BTreeMap::from([(
                 worker.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -12194,6 +12379,8 @@ mod tests {
             units: BTreeMap::from([(
                 machine.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -12491,6 +12678,8 @@ mod tests {
             units: BTreeMap::from([(
                 producer.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -12740,6 +12929,8 @@ mod tests {
             units: BTreeMap::from([(
                 drill.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -12917,6 +13108,8 @@ mod tests {
             units: BTreeMap::from([(
                 lab.clone(),
                 ResolvedUnit {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -13436,6 +13629,7 @@ mod tests {
                 provides: Vec::new(),
                 consumes: Vec::new(),
                 income: None,
+                upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
                 acquire: None,
@@ -14175,6 +14369,8 @@ mod tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -14234,6 +14430,8 @@ mod tests {
         catalog.units.insert(
             unit_content.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -14549,6 +14747,8 @@ mod tests {
             .register_unit_type(
                 &PackageId::parse("fixture").unwrap(),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -14649,6 +14849,8 @@ mod tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -14708,6 +14910,8 @@ mod tests {
         catalog.units.insert(
             unit_id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -17941,6 +18145,7 @@ mod tests {
                 provides: Vec::new(),
                 consumes: Vec::new(),
                 income: None,
+                upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
                 acquire: None,
@@ -18812,6 +19017,8 @@ mod tests {
         catalog.units.insert(
             unit_id.clone(),
             turts_mod_api::ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,
@@ -18956,6 +19163,7 @@ mod tests {
                 provides: Vec::new(),
                 consumes: Vec::new(),
                 income: None,
+                upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
                 acquire: None,
@@ -19738,6 +19946,8 @@ mod tests {
             .register_unit_type(
                 &PackageId("test".into()),
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_tools: Vec::new(),
                     terrain_cargo: None,
                     terrain_class: None,
@@ -19796,6 +20006,8 @@ mod tests {
         catalog.units.insert(
             unit_id.clone(),
             turts_mod_api::ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_tools: Vec::new(),
                 terrain_cargo: None,
                 terrain_class: None,

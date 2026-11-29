@@ -16,6 +16,8 @@ pub(super) fn cid(local: &str) -> ContentId {
 
 pub(super) fn unit_def(local: &str) -> ResolvedUnit {
     ResolvedUnit {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,

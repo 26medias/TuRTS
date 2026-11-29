@@ -155,6 +155,8 @@ mod tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_cargo: None,
                     terrain_foundation: None,
@@ -230,6 +232,8 @@ mod tests {
         catalog.units.insert(
             unit_id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,

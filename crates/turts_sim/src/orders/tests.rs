@@ -109,6 +109,8 @@ fn gatherer_app() -> (bevy_app::App, bevy_ecs::entity::Entity) {
         .register_unit_type(
             &PackageId("test".into()),
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -177,6 +179,8 @@ fn gatherer_app() -> (bevy_app::App, bevy_ecs::entity::Entity) {
     catalog.units.insert(
         id.clone(),
         turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -844,6 +848,8 @@ fn production_dispatch_reuses_the_spatial_index_for_many_small_envelopes() {
         .register_unit_type(
             &turts_mod_api::PackageId("test".into()),
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -3376,6 +3382,8 @@ fn depleted_gather_writes_last_failure() {
         .register_unit_type(
             &PackageId("test".into()),
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -3488,6 +3496,8 @@ fn queued_gather_that_depletes_before_activation_fails_and_idles() {
         .register_unit_type(
             &PackageId("test".into()),
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,

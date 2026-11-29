@@ -920,6 +920,8 @@ mod tests {
         let drone_id = ContentId::parse("forge:drone").unwrap();
         let shell = ContentId::parse("forge:shell").unwrap();
         let drone = ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -1127,6 +1129,8 @@ mod tests {
         catalog.units.insert(
             producer_id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -1170,6 +1174,8 @@ mod tests {
         catalog.units.insert(
             output_id.clone(),
             ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,

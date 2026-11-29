@@ -3235,6 +3235,8 @@ mod operating_transaction_tests {
 
     fn fixture() -> (bevy_app::App, ResolvedUnit) {
         let definition = ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,

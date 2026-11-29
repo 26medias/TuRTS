@@ -766,6 +766,8 @@ mod tests {
     }
     fn unit(local: &str) -> ResolvedUnit {
         ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,

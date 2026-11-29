@@ -843,6 +843,8 @@ mod operating_tests {
     }
     fn definition(name: &str) -> turts_mod_api::ResolvedUnit {
         turts_mod_api::ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,
@@ -1297,6 +1299,7 @@ mod operating_tests {
                         reason: crate::RejectReason::ArithmeticOverflow,
                         since_tick: 4,
                         resource: None,
+                        loss: false,
                     },
                 ),
             ])));

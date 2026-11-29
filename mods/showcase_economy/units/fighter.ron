@@ -3,6 +3,8 @@
     movement: Some((speed: 4.0)),
     inventory: None, gatherer: None, drop_off: None, producer: None,
     consumes: [(resource: "showcase_economy:food", amount: 1)],
+    // G13: each Fighter costs 1 credit in each 5 seconds. Short of credits, no Fighter fires.
+    upkeep: [(resource: "showcase_economy:credits", amount: 1, period_ms: 5000, when_short: [DisableWeapon])],
     health: Some((max: 100)),
     weapon: Some((range: 6.0, range_mode: TargetSurface, cooldown_ms: 800, damage: 12,
         damage_type: Some("showcase_economy:bullet"), ammo: None, targets: (slots: Enemy))),

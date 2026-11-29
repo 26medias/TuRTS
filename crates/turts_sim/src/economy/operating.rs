@@ -17,6 +17,9 @@ pub struct OperatingHold {
     /// producer. `None` for every other hold, so old audit streams keep their shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<ContentId>,
+    /// G13 and G15 (API 0.2.25): the producer stops because its upkeep is short or it has no source.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loss: bool,
 }
 
 #[derive(Resource, Default)]
@@ -60,10 +63,32 @@ pub(crate) fn hold_for(
     reason: RejectReason,
     resource: Option<ContentId>,
 ) {
+    hold_with(world, unit, reason, resource, false);
+}
+
+/// The hold of a producer that lost its upkeep or its source (G13, G15).
+pub(crate) fn hold_loss(world: &mut World, unit: u32) {
+    hold_with(world, unit, RejectReason::MissingCapability, None, true);
+}
+
+pub(crate) fn has_loss_hold(world: &World, unit: u32) -> bool {
+    world
+        .get_resource::<OperatingHolds>()
+        .and_then(|holds| holds.0.get(&unit))
+        .is_some_and(|hold| hold.loss)
+}
+
+fn hold_with(
+    world: &mut World,
+    unit: u32,
+    reason: RejectReason,
+    resource: Option<ContentId>,
+    loss: bool,
+) {
     if world
         .get_resource::<OperatingHolds>()
         .and_then(|holds| holds.0.get(&unit))
-        .is_some_and(|old| old.reason == reason && old.resource == resource)
+        .is_some_and(|old| old.reason == reason && old.resource == resource && old.loss == loss)
     {
         return;
     }
@@ -84,6 +109,7 @@ pub(crate) fn hold_for(
                 reason,
                 since_tick,
                 resource,
+                loss,
             },
         );
     });

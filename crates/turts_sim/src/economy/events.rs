@@ -73,6 +73,13 @@ pub enum EconomyEventKind {
         balance: ContentId,
         credited: u64,
     },
+    /// API 0.2.25 (G13): one payment of the upkeep of a group (`units` units of type `unit`).
+    UpkeepPaid {
+        unit: ContentId,
+        resource: ContentId,
+        units: u32,
+        amount: u64,
+    },
     ProductionQueued {
         producer: u32,
         job: u64,

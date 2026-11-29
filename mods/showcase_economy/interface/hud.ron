@@ -2,7 +2,7 @@
     id: "hud_main",
     root: [
         (id: "objective", at: Some((anchor: Top, offset: (0.0, 12.0), pivot: None)), size: (w: Px(640.0), h: Px(48.0)),
-            widget: Text(text: Literal("Economy showcase: the Headquarters and Barracks stop at your Food limit (build Farms); Fighters need an Armory. Destroy the enemy Headquarters."), font: None, size: 16, colour: "#ffffff", align: Centre, wrap: true)),
+            widget: Text(text: Literal("Economy showcase: units stop at your Food limit (build Farms); Fighters need an Armory and cost 1 credit upkeep; your Tower fires only near a Pylon. Destroy the enemy Headquarters."), font: None, size: 16, colour: "#ffffff", align: Centre, wrap: true)),
         (id: "credits", at: Some((anchor: TopRight, offset: (-16.0, 12.0), pivot: None)), size: (w: Px(240.0), h: Px(28.0)),
             widget: Text(text: Format("Credits: {0}   Food: {1} / {2}", [Balance("showcase_economy:credits"), Supply("showcase_economy:food", Consumed), Supply("showcase_economy:food", Provided)]), font: None, size: 18, colour: "#ffffff", align: Right, wrap: false)),
         (id: "script_objectives", at: Some((anchor: Top, offset: (0.0, 68.0), pivot: None)), size: (w: Px(520.0), h: Px(48.0)),

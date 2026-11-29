@@ -63,14 +63,15 @@ pub use schema::{
     DamageCell, DamagedEffect, DefeatClause, DistanceFogDef, DropOffDef, DropOffEffect,
     DropOffRule, EffectDef, EffectKind, EnvironmentDef, ExecutionContext, Exports, ExtractorDef,
     Facing, Footprint, GathererDef, GroundDef, GroundOverlayDef, GroundPatchDef, GroundRally,
-    HealthDef, IncomeDef, InserterDef, InventoryDef, ItemStack, MachineDef, Manifest, MapDef,
-    MapSize, MatchDef, ModelAnimations, ModelDef, ModelLod, MovementDef, NodeDef, NodePlacement,
-    PackageKind, PaymentPolicy, Placement, ProducerDef, ProductionDef, Ratio, RecipeDef,
-    RefundRatio, RemovalDef, RepairCost, RepairerDef, ResearchStationDef, ResourceDef,
-    ResourceKind, RunRefunds, Shape, ShortEffect, SitePlacementDef, SlotEconomyInit, SlotRelation,
-    StartOrder, StartPolicy, StartTarget, SupplyAmount, SupplyCounts, SupplyScope, TargetFilter,
-    TechnologyDef, UniqueMap, UnitDef, VictoryRule, VisualDef, VisualEffectDef, VisualEffectRefs,
-    VisualEffectsDef, VisualTarget, WeaponDef, WeaponRangeMode, WeaponStat, WhenShort, WorldPos,
+    HealthDef, IncomeDef, InserterDef, InventoryDef, ItemStack, LossEffect, MachineDef, Manifest,
+    MapDef, MapSize, MatchDef, ModelAnimations, ModelDef, ModelLod, MovementDef, NodeDef,
+    NodePlacement, PackageKind, PaymentPolicy, Placement, PoweredByDef, ProducerDef, ProductionDef,
+    Ratio, RecipeDef, RefundRatio, RemovalDef, RepairCost, RepairerDef, ResearchStationDef,
+    ResourceDef, ResourceKind, RunRefunds, Shape, ShortEffect, SitePlacementDef, SlotEconomyInit,
+    SlotRelation, StartOrder, StartPolicy, StartTarget, SupplyAmount, SupplyCounts, SupplyScope,
+    TargetFilter, TechnologyDef, UniqueMap, UnitDef, UpkeepDef, VictoryRule, VisualDef,
+    VisualEffectDef, VisualEffectRefs, VisualEffectsDef, VisualTarget, WeaponDef, WeaponRangeMode,
+    WeaponStat, WhenShort, WorldPos,
 };
 
 pub use written::Written;

@@ -988,8 +988,8 @@ fn h1_h2_h3_the_key_lists() {
     );
     assert_eq!(
         STATE_KEYS.len(),
-        23,
-        "the 22 of design 6.10 and `gather.waiting.blocked`"
+        24,
+        "the 22 of design 6.10, `gather.waiting.blocked` and `supply_blocked` (API 0.2.25)"
     );
     reds(&[
         (

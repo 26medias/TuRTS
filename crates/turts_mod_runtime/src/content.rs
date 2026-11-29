@@ -439,6 +439,8 @@ fn validate_content_m2(
         catalog.units.insert(
             id.clone(),
             ResolvedUnit {
+                upkeep: value.upkeep,
+                powered_by: value.powered_by,
                 terrain_class: value
                     .terrain_class
                     .as_deref()

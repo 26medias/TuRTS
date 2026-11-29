@@ -1323,3 +1323,148 @@ fn g11_requires_is_checked() {
         assert!(error.contains(message), "{requires}: {error}");
     }
 }
+
+const CREDITS_RESOURCE: (&str, &str, &str) = (
+    MANIFEST,
+    r#"resources: ["resources/wood.ron"],"#,
+    r#"resources: ["resources/wood.ron", "resources/credits.ron"],"#,
+);
+const CREDITS_FILE: (&str, &str) = (
+    "resources/credits.ron",
+    r#"(id: "credits", name: "Credits", unit_name: "credit", kind: Balance)"#,
+);
+const WORKER_GATHERER: &str = "gatherer: Some((items: [\"cedar:wood\"], gather_per_second: 5,\n        unload_per_second: 10, interaction_range: 0.5)),";
+const UPKEEP_ROW: &str = r#"upkeep: [(resource: "cedar:credits", amount: 1, period_ms: 1000, when_short: [DisableWeapon])],"#;
+const ARMED: &str = "drop_off: None, producer: None, weapon: Some((range: 1.0, cooldown_ms: 1, damage: 1, ammo: None, targets: (slots: Other))),";
+
+#[test]
+fn g13_upkeep_needs_api_0_2_25() {
+    let edits: &'static [Edit] = Box::leak(Box::new([
+        CREDITS_RESOURCE,
+        (WORKER, WORKER_TAIL, leak(format!("{ARMED} {UPKEEP_ROW}"))),
+        (WORKER, WORKER_GATHERER, "gatherer: None,"),
+    ]));
+    check_0_2_25(&Case {
+        feature: "upkeep",
+        owner: "",
+        file: WORKER,
+        path: "upkeep",
+        edits,
+        adds: &[CREDITS_FILE],
+    });
+}
+
+#[test]
+fn g15_powered_by_needs_api_0_2_25() {
+    check_0_2_25(&Case {
+        feature: "powered_by",
+        owner: "",
+        file: DEPOT,
+        path: "powered_by",
+        edits: &[(
+            DEPOT,
+            DEPOT_TAIL,
+            r#"(x: 0.0, y: -4.0)])), powered_by: Some((sources: ["cedar:worker"], range: 5.0, when_unpowered: [StopProduction])),"#,
+        )],
+        adds: &[],
+    });
+}
+
+/// G13 and G15. The packer refuses an upkeep or a source rule that cannot work. Red when the checks
+/// of `operating_validation` are missing: each package packs.
+#[test]
+fn g13_g15_rules_are_checked() {
+    let armed = leak(format!("{ARMED} "));
+    let upkeep = |row: &str| leak(format!("{armed}upkeep: [{row}],"));
+    let row = |body: &str| format!(r#"(resource: "cedar:credits", {body})"#);
+    let cases: Vec<(&str, &'static str, &str)> = vec![
+        (
+            WORKER,
+            upkeep(&row(
+                "amount: 0, period_ms: 1000, when_short: [DisableWeapon]",
+            )),
+            "upkeep[0]: amount and period_ms must be positive",
+        ),
+        (
+            WORKER,
+            upkeep(&row("amount: 1, period_ms: 1000, when_short: []")),
+            "upkeep[0].when_short: name at least one effect",
+        ),
+        (
+            WORKER,
+            upkeep(&row(
+                "amount: 1, period_ms: 1000, when_short: [StopProduction]",
+            )),
+            "upkeep[0].when_short[0]: StopProduction needs a producer on the same unit",
+        ),
+        (
+            WORKER,
+            upkeep(&row(
+                "amount: 1, period_ms: 1000, when_short: [DisableWeapon, DisableWeapon]",
+            )),
+            "upkeep[0].when_short[1]: second entry for DisableWeapon",
+        ),
+        (
+            WORKER,
+            leak(format!(
+                "{armed}upkeep: [(resource: \"cedar:wood\", amount: 1, period_ms: 1000, when_short: [DisableWeapon])],"
+            )),
+            "upkeep[0].resource: `cedar:wood` must be a Balance resource",
+        ),
+    ];
+    for (file, replacement, message) in cases {
+        let edits: &'static [Edit] = Box::leak(Box::new([
+            CREDITS_RESOURCE,
+            (file, WORKER_TAIL, replacement),
+            (WORKER, WORKER_GATHERER, "gatherer: None,"),
+        ]));
+        let case = Case {
+            feature: "upkeep",
+            owner: "",
+            file,
+            path: "upkeep",
+            edits,
+            adds: &[CREDITS_FILE],
+        };
+        let error = refusal(&archive("^0.2.25", &case), message).to_string();
+        assert!(error.contains(message), "{message}: {error}");
+    }
+    let powered = |body: &str| -> &'static str {
+        leak(format!("(x: 0.0, y: -4.0)])), powered_by: Some(({body})),"))
+    };
+    let cases: Vec<(&'static str, &str)> = vec![
+        (
+            powered(r#"sources: [], range: 5.0, when_unpowered: [StopProduction]"#),
+            "powered_by.sources: name at least one unit",
+        ),
+        (
+            powered(r#"sources: ["cedar:nothing"], range: 5.0, when_unpowered: [StopProduction]"#),
+            "powered_by.sources[0]: unknown unit `cedar:nothing`",
+        ),
+        (
+            powered(r#"sources: ["cedar:worker"], range: 0.0, when_unpowered: [StopProduction]"#),
+            "powered_by.range: must be finite and positive",
+        ),
+        (
+            powered(r#"sources: ["cedar:worker"], range: 5.0, when_unpowered: []"#),
+            "powered_by.when_unpowered: name at least one effect",
+        ),
+        (
+            powered(r#"sources: ["cedar:worker"], range: 5.0, when_unpowered: [DisableWeapon]"#),
+            "powered_by.when_unpowered[0]: DisableWeapon needs a weapon on the same unit",
+        ),
+    ];
+    for (replacement, message) in cases {
+        let edits: &'static [Edit] = Box::leak(Box::new([(DEPOT, DEPOT_TAIL, replacement)]));
+        let case = Case {
+            feature: "powered_by",
+            owner: "",
+            file: DEPOT,
+            path: "powered_by",
+            edits,
+            adds: &[],
+        };
+        let error = refusal(&archive("^0.2.25", &case), message).to_string();
+        assert!(error.contains(message), "{message}: {error}");
+    }
+}

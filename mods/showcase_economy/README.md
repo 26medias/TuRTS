@@ -18,4 +18,7 @@ Watch two bots (see section 9 of the guide): copy the package, change `start_whe
 | G3 hard limit | `units/hq.ron`, `units/barracks.ron` (`producer.when_short`: `BlockStart`), `resources/food.ron` | The Headquarters provides 4 Food, each Worker and Fighter uses 1. The 4th unit does not start: the job list shows `Not enough: Food` until a Farm (`units/farm.ron`, provides 4) is finished. |
 | G11 requires | `production/train_fighter.ron` (`requires: ["showcase_economy:armory"]`) | The Barracks button `Train Fighter` is disabled with the tooltip `Needs: Armory`. The server refuses the order (`prerequisites_missing`). Build an Armory with the Headquarters; the button turns on. |
 
-The computer player (`bots/opponent.ron`) builds an Armory and Farms, then trains Fighters.
+| G13 upkeep | `units/fighter.ron` (`upkeep`: 1 credit each 5 s, `DisableWeapon`) | Each Fighter costs its owner 1 credit in each 5 seconds. The engine takes the sum for all Fighters in one payment. With no credits left, no Fighter fires until a later payment succeeds. |
+| G15 source in range | `units/tower.ron` (`powered_by`: a Pylon within 10, `DisableWeapon`) | Each side starts with a Tower and no Pylon: the Tower does not fire. Build a Pylon near it (`units/pylon.ron`) and it fires; destroy the Pylon and it stops on the next tick. |
+
+The computer player (`bots/opponent.ron`) builds an Armory, a Pylon and Farms, then trains Fighters.

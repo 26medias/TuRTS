@@ -26,6 +26,8 @@ fn app_with_walker() -> bevy_app::App {
         .register_unit_type(
             &package,
             UnitDef {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_foundation: None,
                 terrain_tools: Vec::new(),

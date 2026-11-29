@@ -7,7 +7,7 @@
     producer: Some((recipes: ["showcase_economy:train_worker"], queue_capacity: 5,
         spawn_offsets: [(x: 0.0, y: 4.0), (x: 4.0, y: 0.0), (x: 0.0, y: -4.0), (x: -4.0, y: 0.0)],
         when_short: [(resource: "showcase_economy:food", effect: BlockStart)])),
-    constructor: Some((buildings: ["showcase_economy:build_farm", "showcase_economy:build_armory"], concurrent_sites: 2, queue_capacity: 4)),
+    constructor: Some((buildings: ["showcase_economy:build_farm", "showcase_economy:build_armory", "showcase_economy:build_pylon", "showcase_economy:build_tower"], concurrent_sites: 2, queue_capacity: 4)),
     build_area: Some(20.0),
     health: Some((max: 800)),
     armour: Some((class: "showcase_economy:structure", flat: 0)),

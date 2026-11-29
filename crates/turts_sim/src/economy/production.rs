@@ -509,7 +509,7 @@ fn advance_producer(world: &mut World, producer: u32) {
     else {
         return;
     };
-    if supply_blocks_start(world, producer) {
+    if loss_halts_work(world, producer) || supply_blocks_start(world, producer) {
         return;
     }
     if world
@@ -622,6 +622,37 @@ fn advance_producer(world: &mut World, producer: u32) {
     if let Some(job) = head.filter(|job| job.stage == JobStage::OutputBlocked) {
         let _ = transaction::capture_operation(world, |world| try_output(world, producer, job.id));
     }
+}
+
+/// G13 and G15 (API 0.2.25): a producer whose upkeep group is short, or that has no source in range,
+/// does not advance its jobs when the rule says `StopProduction`. The job keeps its stage and its
+/// progress; the producer shows a hold (`loss`) until the cause ends.
+fn loss_halts_work(world: &mut World, producer: u32) -> bool {
+    if !world.contains_resource::<power::OperatingResources>() {
+        return false;
+    }
+    let halted = power::definition(world, producer).is_some_and(|definition| {
+        power::slot_of(world, producer).is_some_and(|slot| {
+            super::upkeep::short_with(
+                world,
+                slot,
+                definition,
+                turts_mod_api::LossEffect::StopProduction,
+            )
+        }) || super::powered::lacks_source_with(
+            world,
+            producer,
+            turts_mod_api::LossEffect::StopProduction,
+        )
+    });
+    if halted {
+        super::operating::hold_loss(world, producer);
+        return true;
+    }
+    if super::operating::has_loss_hold(world, producer) {
+        super::operating::clear_hold(world, producer);
+    }
+    false
 }
 
 /// G3 (API 0.2.25): the `BlockStart` rule. A job that is still queued does not start while the
@@ -913,7 +944,11 @@ pub fn queue_progress_rows(
                 });
                 let hold = operating
                     .and_then(|state| state.holds.iter().find(|hold| hold.unit == queue.producer))
-                    .filter(|_| job.stage != JobStage::Queued);
+                    .filter(|hold| {
+                        job.stage != JobStage::Queued
+                            || (hold.loss
+                                && queue.jobs.first().is_some_and(|head| head.id == job.id))
+                    });
                 let supply_block = operating
                     .and_then(|state| state.holds.iter().find(|hold| hold.unit == queue.producer))
                     .and_then(|hold| hold.resource.clone())
@@ -1681,6 +1716,8 @@ mod m3_disabled_legacy_producer_tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_cargo: None,
                     terrain_foundation: None,
@@ -1720,6 +1757,8 @@ mod m3_disabled_legacy_producer_tests {
             .register_unit_type(
                 &package,
                 UnitDef {
+                    upkeep: Vec::new(),
+                    powered_by: None,
                     terrain_class: None,
                     terrain_cargo: None,
                     terrain_foundation: None,
@@ -1757,6 +1796,8 @@ mod m3_disabled_legacy_producer_tests {
             .unwrap();
         let resolved_unit =
             |id: turts_mod_api::ContentId, name: &str, radius, producer, movement| ResolvedUnit {
+                upkeep: Vec::new(),
+                powered_by: None,
                 terrain_class: None,
                 terrain_cargo: None,
                 terrain_foundation: None,
@@ -1972,6 +2013,8 @@ mod m3_disabled_legacy_producer_tests {
         let mut app = exit_app();
         let package = PackageId::parse("wall").unwrap();
         let wall = UnitDef {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,

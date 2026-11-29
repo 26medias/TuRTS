@@ -194,8 +194,8 @@ mod tests {
         assert_eq!(count("gather."), 11);
         let job_states = STATE_KEYS.len() - 7 - 11;
         assert_eq!(
-            job_states, 5,
-            "waiting_for_funds, slowed, disabled, output_blocked, held"
+            job_states, 6,
+            "waiting_for_funds, slowed, disabled, output_blocked, held, supply_blocked"
         );
     }
 }

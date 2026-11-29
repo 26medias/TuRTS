@@ -363,6 +363,9 @@ pub struct CatalogUnitAudit {
     pub consumes: Vec<turts_mod_api::SupplyAmount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub income: Option<turts_mod_api::IncomeDef>,
+    /// API 0.2.25 (G13).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upkeep: Vec<turts_mod_api::UpkeepDef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub producer_when_short: Vec<turts_mod_api::WhenShort>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -482,6 +485,8 @@ pub struct OperatingContributionAudit {
     pub slot: u8,
     pub supply: Vec<(ContentId, u64, u64)>,
     pub income: Option<(ContentId, u64)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upkeep: Vec<(ContentId, u8)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -490,7 +495,21 @@ pub struct OperatingAudit {
     pub effects: Vec<SupplyView>,
     pub live_supply: Vec<SupplyView>,
     pub live_income: Vec<(u8, ContentId, u64)>,
+    /// API 0.2.25 (G13). Absent when no unit has upkeep, so old audit streams keep their shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live_upkeep: Vec<UpkeepGroupAudit>,
     pub active: Vec<OperatingContributionAudit>,
+}
+
+/// One upkeep group: the units of one slot and type that pay one upkeep row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpkeepGroupAudit {
+    pub slot: u8,
+    pub unit: ContentId,
+    pub index: u8,
+    pub count: u32,
+    pub next_due: Option<u64>,
+    pub starved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1441,6 +1460,7 @@ pub fn audit_state(world: &mut World) -> AuditState {
                         provides: d.provides.clone(),
                         consumes: d.consumes.clone(),
                         income: d.income.clone(),
+                        upkeep: d.upkeep.clone(),
                         producer_when_short: d
                             .producer
                             .as_ref()

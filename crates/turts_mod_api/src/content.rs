@@ -127,6 +127,10 @@ pub struct ResolvedUnit {
     pub consumes: Vec<SupplyAmount>,
     /// Validated balance reference. The server converts its period at boot.
     pub income: Option<IncomeDef>,
+    /// API 0.2.25, G13: validated upkeep rows with qualified balance references.
+    pub upkeep: Vec<UpkeepDef>,
+    /// API 0.2.25, G15: the validated source rule.
+    pub powered_by: Option<PoweredByDef>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedNode {

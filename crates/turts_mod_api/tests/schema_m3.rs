@@ -278,6 +278,8 @@ fn visit_package_ron_serialization(dir: &Path) {
 
 fn m3_unit() -> UnitDef {
     UnitDef {
+        upkeep: Vec::new(),
+        powered_by: None,
         terrain_class: None,
         terrain_cargo: None,
         terrain_foundation: None,

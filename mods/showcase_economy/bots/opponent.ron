@@ -12,6 +12,7 @@
             (key: "builders", units: ["showcase_economy:hq"], requires: [Constructor]),
             (key: "farms", units: ["showcase_economy:farm"]),
             (key: "armories", units: ["showcase_economy:armory"]),
+            (key: "pylons", units: ["showcase_economy:pylon"]),
             (key: "workers", units: ["showcase_economy:worker"], requires: [Gatherer]),
             (key: "worker_trainers", units: ["showcase_economy:hq"], requires: [Producer]),
             (key: "trainers", units: ["showcase_economy:barracks"], requires: [Producer]),
@@ -30,9 +31,11 @@
             (key: "fighter", recipe: "showcase_economy:train_fighter", actor_role: "trainers", order: "produce_army", kind: Produce),
             (key: "farm", recipe: "showcase_economy:build_farm", actor_role: "builders", order: "build", kind: Construct),
             (key: "armory", recipe: "showcase_economy:build_armory", actor_role: "builders", order: "build", kind: Construct),
+            (key: "pylon", recipe: "showcase_economy:build_pylon", actor_role: "builders", order: "build", kind: Construct),
         ],
         opening: [
             (key: "build_armory", priority: 40, action: EnsureUnits(role: "armories", count: 1, recipe: "armory")),
+            (key: "build_pylon", priority: 35, action: EnsureUnits(role: "pylons", count: 1, recipe: "pylon")),
             (key: "expand_workers", priority: 30, action: EnsureUnits(role: "workers", count: 3, recipe: "worker")),
         ],
         recovery: [

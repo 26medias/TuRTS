@@ -43,6 +43,8 @@ struct Contribution {
     slot: u8,
     supply: BTreeMap<ContentId, SupplyTotal>,
     income: Option<(ContentId, u64)>,
+    /// G13: the upkeep groups that the unit joins, as (unit type, row index).
+    upkeep: Vec<(ContentId, u8)>,
 }
 
 impl Contribution {
@@ -84,11 +86,17 @@ impl Contribution {
                 income.amount,
             ));
         }
+        contribution.upkeep = unit
+            .upkeep
+            .iter()
+            .enumerate()
+            .map(|(index, _)| (unit.id.clone(), index as u8))
+            .collect();
         Ok(contribution)
     }
 
     fn is_empty(&self) -> bool {
-        self.supply.is_empty() && self.income.is_none()
+        self.supply.is_empty() && self.income.is_none() && self.upkeep.is_empty()
     }
 }
 
@@ -117,6 +125,8 @@ pub(crate) struct OperatingResources {
     pub(crate) effects: BTreeMap<AccountKey, SupplyTotal>,
     live_supply: BTreeMap<AccountKey, SupplyTotal>,
     live_income: BTreeMap<AccountKey, u64>,
+    /// G13: one group for each (slot, unit type, upkeep row). Counts follow creation and removal.
+    pub(crate) live_upkeep: BTreeMap<super::upkeep::GroupKey, super::upkeep::UpkeepGroup>,
     active: BTreeMap<u32, Contribution>,
     slot_count: u8,
     /// M6: Supply resources with `SupplyScope::Network`. They have no slot row.
@@ -130,7 +140,11 @@ pub(crate) fn has_operating_resources(catalog: &ContentCatalog) -> bool {
         .values()
         .any(|resource| matches!(resource.kind, ResourceKind::Supply { .. }))
         || catalog.units.values().any(|unit| {
-            !unit.provides.is_empty() || !unit.consumes.is_empty() || unit.income.is_some()
+            !unit.provides.is_empty()
+                || !unit.consumes.is_empty()
+                || unit.income.is_some()
+                || !unit.upkeep.is_empty()
+                || unit.powered_by.is_some()
         })
         || catalog
             .production
@@ -294,6 +308,12 @@ impl OperatingResources {
         if let Some((key, next)) = activation.income {
             self.live_income.insert(key, next);
         }
+        for (unit_type, index) in &activation.contribution.upkeep {
+            self.live_upkeep
+                .entry((activation.contribution.slot, unit_type.clone(), *index))
+                .or_default()
+                .count += 1;
+        }
         self.active.insert(unit, activation.contribution);
     }
 
@@ -317,6 +337,16 @@ impl OperatingResources {
         {
             assert!(*total >= amount);
             *total -= amount;
+        }
+        for (unit_type, index) in contribution.upkeep {
+            let key = (contribution.slot, unit_type, index);
+            if let Some(group) = self.live_upkeep.get_mut(&key) {
+                group.count = group.count.saturating_sub(1);
+                if group.count == 0 {
+                    // The clock starts afresh when a unit joins again.
+                    self.live_upkeep.remove(&key);
+                }
+            }
         }
     }
 
@@ -484,6 +514,8 @@ pub(crate) fn run_supply(world: &mut World) {
     }
     // M6: the network state swap does not depend on the slot totals.
     crate::utilities::begin_tick(world);
+    // G15: which units that need a source have none in range on this tick.
+    super::powered::refresh(world);
 }
 
 /// Complete zero-inclusive effect records, sorted by slot and qualified resource.
@@ -527,6 +559,20 @@ pub(crate) fn audit_state(world: &World) -> Option<super::views::OperatingAudit>
             .iter()
             .map(|((slot, resource), amount)| (*slot, resource.clone(), *amount))
             .collect(),
+        live_upkeep: state
+            .live_upkeep
+            .iter()
+            .map(
+                |((slot, unit, index), group)| super::views::UpkeepGroupAudit {
+                    slot: *slot,
+                    unit: unit.clone(),
+                    index: *index,
+                    count: group.count,
+                    next_due: group.next_due,
+                    starved: group.starved,
+                },
+            )
+            .collect(),
         active: state
             .active
             .iter()
@@ -540,6 +586,7 @@ pub(crate) fn audit_state(world: &World) -> Option<super::views::OperatingAudit>
                         .map(|(id, total)| (id.clone(), total.provided, total.consumed))
                         .collect(),
                     income: contribution.income.clone(),
+                    upkeep: contribution.upkeep.clone(),
                 },
             )
             .collect(),
@@ -563,7 +610,7 @@ pub(crate) fn definition(world: &World, unit: u32) -> Option<&ResolvedUnit> {
     world.get_resource::<InstalledCatalog>()?.0.units.get(&id)
 }
 
-fn slot_of(world: &World, unit: u32) -> Option<u8> {
+pub(crate) fn slot_of(world: &World, unit: u32) -> Option<u8> {
     world
         .get::<Owner>(unit_entity(world, unit)?)
         .map(|owner| owner.0.0)
@@ -600,14 +647,16 @@ pub(crate) fn weapon_enabled(world: &World, unit: u32) -> bool {
     let Some(slot) = slot_of(world, unit) else {
         return true;
     };
-    definition(world, unit)
-        .and_then(|definition| definition.weapon.as_ref())
-        .is_none_or(|weapon| {
-            !weapon.when_short.iter().any(|entry| {
-                entry.effect == ShortEffect::Disable
-                    && shortage(world, Some(unit), slot, &entry.resource)
-            })
+    let Some(def) = definition(world, unit) else {
+        return true;
+    };
+    def.weapon.as_ref().is_none_or(|weapon| {
+        !weapon.when_short.iter().any(|entry| {
+            entry.effect == ShortEffect::Disable
+                && shortage(world, Some(unit), slot, &entry.resource)
         })
+    }) && !super::upkeep::short_with(world, slot, def, turts_mod_api::LossEffect::DisableWeapon)
+        && !super::powered::lacks_source_with(world, unit, turts_mod_api::LossEffect::DisableWeapon)
 }
 
 pub(crate) fn full_rate() -> Ratio {
@@ -850,6 +899,8 @@ mod tests {
     }
     fn unit(name: &str) -> ResolvedUnit {
         ResolvedUnit {
+            upkeep: Vec::new(),
+            powered_by: None,
             terrain_class: None,
             terrain_cargo: None,
             terrain_foundation: None,

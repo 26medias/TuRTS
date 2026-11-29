@@ -638,6 +638,34 @@ the recipe itself (the first one could never be made), and a name that appears t
 `CostQuote.missing` (the answer of `Query::Affordability`) and refuses a building place (`Query::Placement`) that lacks them. The shipped
 bot controller for units does not ask first: it proposes, and the server refuses until the building exists.
 
+**Upkeep: a cost for each period while a unit lives** (G13). A unit type lists what its owner pays:
+
+    upkeep: [(resource: "mygame:credits", amount: 1, period_ms: 5000, when_short: [DisableWeapon])],
+
+`resource` is a `Balance`. The engine keeps one group for each slot, unit type and upkeep row: the number of live units, the tick of the next
+payment, and whether the last payment failed. In each period it takes `count x amount` from the slot balance in one payment (exact integers; one
+ledger write for the whole group, no write for each unit and no work for each unit on a tick). The clock of a group starts on the first tick after
+its first unit joins and restarts when the group has no unit. A unit that joins later pays from the next period of the group. When the balance
+cannot pay the whole sum, the whole group is short: its `when_short` effects apply to every unit of the group, the payment is tried again on each
+tick, and a late payment starts a new period (no backfill). No unit is chosen to pay or to fall short, so the unit id decides nothing. Effects are a
+closed list: `DisableWeapon` (the weapon neither fires nor acquires, as `WhenShort` `Disable` on a weapon) and `StopProduction` (the jobs of a
+producer do not advance and it shows a hold). The packer needs a weapon for `DisableWeapon`, a producer for `StopProduction`, a positive amount and
+period, a `Balance` resource, and one row for each resource. The movement of a unit is not slowed and no damage is done over time (not in 0.2.25).
+Shipped RTS games use a continuous flow that stalls (Supreme Commander) or a pool that blocks new units (supply); a periodic group payment is the
+cheap form that keeps exact integer accounting. At 1,000 immobile units the mean tick was 4.0 to 4.4 ms with and without upkeep; the difference
+(about plus or minus 0.25 ms) is below the noise between two runs (`cargo test --release -p turts_pack --test lane_e_econ -- --ignored --nocapture
+upkeep_cost`). The audit checks each payment (`UpkeepPaid` event): the group is due, the amount is the units times the upkeep, the balance could pay.
+
+**A building that needs a source in range: `powered_by`** (G15). A unit lists the source units that it needs:
+
+    powered_by: Some((sources: ["mygame:pylon"], range: 10.0, when_unpowered: [DisableWeapon])),
+
+The unit works only while its owner has a finished, living unit of a listed type within `range` (centre to centre). Once at the start of each
+tick the engine does one pass over the units: it collects the sources and the units that need one, and tests the distances, so a catalog with no
+`powered_by` pays nothing. The effects are the same closed list as for upkeep. A unit with no source in range stops at once, and works again on the
+tick that a source is in range again (a new Pylon, or a Pylon that is built nearer). A destroyed source counts as gone on the next tick. A source
+does not need a source itself (no chains). A site is not a unit that works, and a site of a source does not count.
+
 ## orders/
 
 What it is for: what the player can tell a unit to do. `rules.ron` says what a right-click means.

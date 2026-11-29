@@ -545,3 +545,260 @@ fn a_required_building_of_another_slot_does_not_count() {
         Err(RejectReason::PrerequisitesMissing)
     );
 }
+
+fn weapon(damage: u64) -> ResolvedWeapon {
+    ResolvedWeapon {
+        range: 30.0,
+        range_mode: WeaponRangeMode::Centre,
+        cooldown_ms: 500,
+        damage,
+        ammo: None,
+        targets: TargetFilter {
+            slots: SlotRelation::Other,
+        },
+        damage_type: None,
+        bonus: vec![],
+        when_short: vec![],
+    }
+}
+fn add_unit(
+    fixture: &mut Fixture,
+    local: &str,
+    mobile: bool,
+    edit: impl FnOnce(&mut ResolvedUnit),
+) {
+    let base = fixture.catalog.units[&cid("factory")].clone();
+    let mut unit = bare(&base, local, mobile);
+    unit.health = Some(HealthDef { max: 1000 });
+    edit(&mut unit);
+    fixture.catalog.units.insert(cid(local), unit);
+}
+fn upkeep(amount: u64, effects: Vec<LossEffect>) -> UpkeepDef {
+    UpkeepDef {
+        resource: cid("credits").to_string(),
+        amount,
+        period_ms: 1000,
+        when_short: effects,
+    }
+}
+fn upkeep_fixture(credits: u64, products: usize) -> Fixture {
+    let mut fixture = Fixture::new();
+    fixture.unit("product").upkeep = vec![upkeep(2, vec![LossEffect::DisableWeapon])];
+    fixture.map.placements = vec![];
+    for index in 0..products {
+        fixture
+            .map
+            .placements
+            .push(placement("product", 10.0 + index as f32 * 3.0, 20.0));
+    }
+    fixture.map.slot_economy = vec![SlotEconomyInit {
+        slot: 0,
+        balances: vec![BalanceAmount {
+            balance: cid("credits").to_string(),
+            amount: credits,
+        }],
+    }];
+    fixture
+}
+fn groups(app: &mut App) -> Vec<turts_sim::economy::views::UpkeepGroupAudit> {
+    audit(app).raw_operating.unwrap().live_upkeep
+}
+
+/// G13. A group of 5 units pays one sum (5 x 2) in each period, and the engine keeps one group.
+/// Red when the upkeep is not charged: the balance stays 1000. Red when it is charged for each
+/// unit with a separate group: `groups` has 5 rows.
+#[test]
+fn upkeep_is_one_payment_for_the_whole_group_in_each_period() {
+    let mut app = upkeep_fixture(1000, 5).app();
+    run(&mut app, 45);
+    let rows = groups(&mut app);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].count, 5);
+    assert!(!rows[0].starved);
+    assert_eq!(
+        balance(&audit(&mut app)),
+        1000 - 2 * 5 * 2,
+        "two periods of 5 x 2"
+    );
+}
+
+/// G13. When the slot cannot pay the whole sum, the group is short and the weapon is disabled for
+/// every unit of the group; a later income lets it pay and the weapon works again. Red when
+/// `DisableWeapon` is not applied (the dummy keeps losing health while short).
+#[test]
+fn a_short_upkeep_group_loses_its_weapon_until_the_slot_can_pay() {
+    let mut fixture = upkeep_fixture(12, 0);
+    fixture.map.placements = vec![
+        placement("product", 20.0, 20.0),
+        placement("provider", 40.0, 40.0),
+        placement("dummy", 24.0, 20.0),
+    ];
+    fixture.map.placements[2].owner_slot = 1;
+    fixture.unit("product").weapon = Some(weapon(7));
+    fixture.unit("product").acquire = Some(AcquireDef {
+        range: 30.0,
+        leash: 30.0,
+    });
+    fixture.unit("product").upkeep[0].amount = 10;
+    add_unit(&mut fixture, "dummy", false, |_| {});
+    add_unit(&mut fixture, "provider", false, |unit| {
+        unit.income = Some(IncomeDef {
+            resource: cid("credits").to_string(),
+            amount: 100,
+            period_ms: 5000,
+        });
+    });
+    let mut app = fixture.app();
+    let dummy = unit_id(&app, "dummy");
+    run(&mut app, 30);
+    let early = health(&app, dummy);
+    assert!(
+        early < 1000,
+        "funded: the first period is paid and the weapon fires"
+    );
+    run(&mut app, 30);
+    assert!(groups(&mut app)[0].starved, "2 credits cannot pay 10");
+    let frozen = health(&app, dummy);
+    run(&mut app, 30);
+    assert_eq!(health(&app, dummy), frozen, "short: no shot");
+    run(&mut app, 50);
+    assert!(!groups(&mut app)[0].starved, "the income paid the group");
+    assert!(health(&app, dummy) < frozen, "paid: the weapon works again");
+}
+
+fn power_fixture() -> Fixture {
+    let mut fixture = Fixture::new();
+    fixture.map.placements = vec![
+        placement("factory", 8.0, 8.0),
+        placement("builder", 54.0, 8.0),
+        placement("turret", 30.0, 14.0),
+        placement("dummy", 30.0, 40.0),
+    ];
+    fixture.map.placements[3].owner_slot = 1;
+    add_unit(&mut fixture, "turret", false, |unit| {
+        unit.weapon = Some(weapon(7));
+        unit.acquire = Some(AcquireDef {
+            range: 30.0,
+            leash: 30.0,
+        });
+        unit.powered_by = Some(PoweredByDef {
+            sources: vec![cid("relay").to_string()],
+            range: 8.0,
+            when_unpowered: vec![LossEffect::DisableWeapon],
+        });
+    });
+    add_unit(&mut fixture, "dummy", false, |_| {});
+    fixture.unit("factory").powered_by = Some(PoweredByDef {
+        sources: vec![cid("relay").to_string()],
+        range: 25.0,
+        when_unpowered: vec![LossEffect::StopProduction],
+    });
+    fixture.ticks("build_relay", 3);
+    fixture.ticks("train", 3);
+    fixture
+}
+
+/// G15. A turret and a factory need a relay in range. With no relay the weapon does not fire and
+/// the job does not advance; a relay that is finished in range gives both back; when the relay is
+/// destroyed they stop again. Red when `powered_by` is not applied (the dummy loses health in the
+/// first phase) and when the source is not rechecked (the turret fires after the relay is gone).
+#[test]
+fn a_unit_without_a_source_in_range_loses_its_weapon_and_its_production() {
+    let mut app = power_fixture().app();
+    let dummy = unit_id(&app, "dummy");
+    let factory = unit_id(&app, "factory");
+    let builder = unit_id(&app, "builder");
+    queue(&mut app, factory, "train");
+    run(&mut app, 30);
+    assert_eq!(
+        health(&app, dummy),
+        1000,
+        "no relay: the turret does not fire"
+    );
+    assert_eq!(
+        count(&app, "product"),
+        0,
+        "no relay: the factory does not train"
+    );
+    assert!(
+        matches!(
+            head_state(&app, factory),
+            Some(turts_sim::economy::events::RecordStateRow::Held)
+        ),
+        "the job shows a hold: {:?}",
+        head_state(&app, factory)
+    );
+    let relay = build(&mut app, builder, "build_relay", 30.0, 8.0);
+    run(&mut app, 25);
+    assert!(
+        health(&app, dummy) < 1000,
+        "a relay in range: the turret fires"
+    );
+    assert_eq!(
+        count(&app, "product"),
+        1,
+        "a relay in range: the factory trains"
+    );
+    let seen = health(&app, dummy);
+    remove(&mut app, relay);
+    run(&mut app, 3);
+    let after_loss = health(&app, dummy);
+    run(&mut app, 30);
+    assert_eq!(
+        health(&app, dummy),
+        after_loss,
+        "the relay is gone: no more shots"
+    );
+    assert!(after_loss <= seen);
+}
+
+/// G13 cost at 1,000 units. Not a pass or fail test of speed (a machine decides that); it prints
+/// the mean tick time of 1,000 immobile units with no upkeep, with upkeep that is paid, and with
+/// upkeep that is short, and it asserts only that upkeep stays one group. Run:
+/// `cargo test --release -p turts_pack --test lane_e_econ -- --ignored --nocapture upkeep_cost`.
+#[test]
+#[ignore]
+fn upkeep_cost_at_one_thousand_units() {
+    let measure = |label: &str, with_upkeep: bool, credits: u64| {
+        let mut fixture = upkeep_fixture(credits, 0);
+        fixture
+            .catalog
+            .units
+            .get_mut(&cid("product"))
+            .unwrap()
+            .movement = None;
+        if !with_upkeep {
+            fixture.unit("product").upkeep.clear();
+        }
+        for index in 0..1000 {
+            let (column, row) = (index % 28, index / 28);
+            fixture.map.placements.push(placement(
+                "product",
+                2.0 + column as f32 * 2.2,
+                2.0 + row as f32 * 1.7,
+            ));
+        }
+        let mut app = fixture.app();
+        run(&mut app, 20);
+        let start = std::time::Instant::now();
+        run(&mut app, 400);
+        let micros = start.elapsed().as_micros() as f64 / 400.0;
+        if with_upkeep {
+            let rows = groups(&mut app);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].count, 1000);
+        }
+        println!("{label}: {micros:.1} us for each tick (1,000 units)");
+        micros
+    };
+    for round in 0..2 {
+        let none = measure("no upkeep      ", false, 1_000_000_000);
+        let paid = measure("upkeep paid    ", true, 1_000_000_000);
+        let short = measure("upkeep short   ", true, 0);
+        println!(
+            "round {round}: paid - none = {:.1} us, short - none = {:.1} us",
+            paid - none,
+            short - none
+        );
+    }
+}
