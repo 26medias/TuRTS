@@ -71,6 +71,7 @@ pub struct GroundExtension {
     #[uniform(103)]
     pub fog_grid: Vec4,
     #[texture(104)]
+    #[sampler(105)]
     pub fog_texture: Option<Handle<Image>>,
 }
 impl GroundExtension {
@@ -89,7 +90,11 @@ impl MaterialExtension for GroundExtension {
 pub(crate) fn register(app: &mut App) {
     bevy::shader::load_shader_library!(app, "ground.wesl");
     app.add_plugins(MaterialPlugin::<GroundMaterial>::default());
-    app.add_systems(Update, sync_fog);
+    app.init_resource::<crate::fog_field::FogField>();
+    app.add_systems(
+        Update,
+        (crate::fog_field::update_fog_field, sync_fog).chain(),
+    );
 }
 
 /// Keep authored pixels separate from each quality-limited GPU image.
@@ -129,76 +134,126 @@ pub fn sync_quality(
     }
 }
 
-/// Upload the accepted coverage mask once per completed basis. Authored ground pixels stay intact.
-fn sync_fog(
-    state: Res<crate::ingest::ReplicaState>,
-    mut materials: ResMut<Assets<GroundMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut cached: Local<Option<(turts_mod_api::KnowledgeBasis, Handle<Image>)>>,
-) {
-    let knowledge = state
-        .replica
-        .as_ref()
-        .and_then(|replica| replica.knowledge.as_ref());
-    let Some(knowledge) = knowledge else {
-        for (_, material) in materials.iter_mut() {
-            material.extension.fog_grid.w = 0.;
-        }
-        *cached = None;
-        return;
+fn stale_materials(
+    materials: &Assets<GroundMaterial>,
+    grid: Vec4,
+    texture: &Option<Handle<Image>>,
+) -> Vec<AssetId<GroundMaterial>> {
+    materials
+        .iter()
+        .filter(|(_, material)| {
+            material.extension.fog_grid != grid || &material.extension.fog_texture != texture
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Point every ground material at the shared fog field (fog_field.rs). A material is written
+/// only when its fog settings differ, so a still frame marks no material changed.
+fn sync_fog(field: Res<crate::fog_field::FogField>, mut materials: ResMut<Assets<GroundMaterial>>) {
+    let (grid, texture) = match field.world.as_ref() {
+        Some(texture) => (field.grid, Some(texture.clone())),
+        None => (Vec4::ZERO, None),
     };
-    if cached
-        .as_ref()
-        .is_none_or(|(basis, _)| *basis != knowledge.basis)
-    {
-        use bevy::{
-            asset::RenderAssetUsages,
-            render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-        };
-        let cells = knowledge.grid.columns * knowledge.grid.rows;
-        let width = cells.min(1024);
-        let height = cells.div_ceil(width);
-        let mut pixels = vec![0; (width * height * 4) as usize];
-        for cell in 0..cells {
-            let level = match crate::visibility::cell_state(knowledge, cell) {
-                crate::visibility::FogCell::Unexplored => 16,
-                crate::visibility::FogCell::Remembered => 90,
-                crate::visibility::FogCell::Observed => 255,
-            };
-            pixels[cell as usize * 4..cell as usize * 4 + 4]
-                .copy_from_slice(&[level, level, level, 255]);
+    for id in stale_materials(&materials, grid, &texture) {
+        if let Some(mut material) = materials.get_mut(id) {
+            material.extension.fog_grid = grid;
+            material.extension.fog_texture = texture.clone();
         }
-        let image = Image::new(
-            Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            pixels,
-            TextureFormat::Rgba8Unorm,
-            RenderAssetUsages::default(),
-        );
-        let handle = if let Some((_, handle)) = cached.as_ref() {
-            let handle = handle.clone();
-            if let Some(mut existing) = images.get_mut(&handle) {
-                *existing = image;
-            }
-            handle
-        } else {
-            images.add(image)
-        };
-        *cached = Some((knowledge.basis.clone(), handle));
     }
-    if let Some((_, texture)) = cached.as_ref() {
-        for (_, material) in materials.iter_mut() {
-            material.extension.fog_grid = Vec4::new(
-                knowledge.grid.cell_size,
-                knowledge.grid.columns as f32,
-                knowledge.grid.rows as f32,
-                1.,
-            );
-            material.extension.fog_texture = Some(texture.clone());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{fog_field::FogField, ingest::ReplicaState};
+    use std::sync::Arc;
+    use turts_mod_api::{
+        ContentId, KnowledgeBasis, KnowledgeSnapshot, ObservationPhase, VisibilityGrid, WorldPos,
+    };
+
+    fn knowledge() -> KnowledgeSnapshot {
+        KnowledgeSnapshot {
+            basis: KnowledgeBasis {
+                match_id: 1,
+                map: ContentId::parse("test:map").unwrap(),
+                tick: 1,
+                phase: ObservationPhase::Completed,
+            },
+            viewer: 0,
+            grid: VisibilityGrid {
+                size: WorldPos { x: 6.0, y: 4.0 },
+                cell_size: 2.0,
+                columns: 3,
+                rows: 2,
+            },
+            observed: vec![1],
+            explored: vec![3],
+            remembered_units: vec![],
+            remembered_nodes: vec![],
+            retention_truncated: false,
         }
+    }
+
+    /// Defect: the ground still gets a strip-packed texture (3 x 2 cells become 6 x 1), or the
+    /// material is rewritten every frame, or it keeps a texture after the knowledge is gone.
+    #[test]
+    fn ground_materials_read_the_shared_field_and_are_written_once() {
+        let mut replica = crate::replica::Replica::new(20);
+        replica.knowledge = Some(Arc::new(knowledge()));
+        let mut app = App::new();
+        app.insert_resource(ReplicaState {
+            replica: Some(replica),
+            ..default()
+        })
+        .init_resource::<Time>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<GroundMaterial>>()
+        .init_resource::<FogField>()
+        .add_systems(
+            Update,
+            (crate::fog_field::update_fog_field, sync_fog).chain(),
+        );
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<GroundMaterial>>()
+            .add(GroundMaterial {
+                base: default(),
+                extension: GroundExtension {
+                    layer: default(),
+                    texture: None,
+                    fog_grid: Vec4::ZERO,
+                    fog_texture: None,
+                },
+            });
+        app.update();
+        let texture = app.world().resource::<FogField>().world.clone().unwrap();
+        let materials = app.world().resource::<Assets<GroundMaterial>>();
+        let extension = &materials.get(&handle).unwrap().extension;
+        assert_eq!(extension.fog_grid, Vec4::new(2.0, 3.0, 2.0, 1.0));
+        assert_eq!(extension.fog_texture.as_ref(), Some(&texture));
+        let image = app
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&texture)
+            .unwrap();
+        assert_eq!((image.width(), image.height()), (3, 2));
+        // After one frame no material is stale, so a still frame writes none.
+        let field = app.world().resource::<FogField>();
+        let stale = stale_materials(
+            app.world().resource::<Assets<GroundMaterial>>(),
+            field.grid,
+            &field.world,
+        );
+        assert!(stale.is_empty());
+        {
+            let mut state = app.world_mut().resource_mut::<ReplicaState>();
+            state.replica.as_mut().unwrap().knowledge = None;
+        }
+        app.update();
+        let materials = app.world().resource::<Assets<GroundMaterial>>();
+        let extension = &materials.get(&handle).unwrap().extension;
+        assert_eq!(extension.fog_grid.w, 0.0);
+        assert!(extension.fog_texture.is_none());
     }
 }

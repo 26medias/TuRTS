@@ -26,7 +26,7 @@ struct MinimapChildren {
     pings: HashMap<u64, [Entity; 2]>,
     frame: Vec<Entity>,
     fog: Vec<Entity>,
-    fog_basis: Option<(turts_mod_api::KnowledgeBasis, Vec2)>,
+    fog_image: Option<(Handle<Image>, Vec2)>,
     remembered: HashMap<(bool, u32), Entity>,
 }
 
@@ -165,12 +165,13 @@ fn sync_minimap(world: &mut World) {
             .take::<MinimapChildren>()
             .unwrap_or_default();
 
-        let fog_basis = knowledge
-            .as_ref()
-            .map(|knowledge| (knowledge.basis.clone(), size));
-        if children.fog_basis != fog_basis {
-            sync_fog(world, root, &mut children.fog, knowledge.as_deref(), size);
-            children.fog_basis = fog_basis;
+        let fog_image = world
+            .get_resource::<crate::fog_field::FogField>()
+            .and_then(|field| field.minimap.clone().map(|image| (image, field.view_cells)))
+            .filter(|_| knowledge.is_some());
+        if children.fog_image != fog_image {
+            sync_fog(world, root, &mut children.fog, fog_image.clone());
+            children.fog_image = fog_image;
         }
         let remembered = knowledge
             .as_ref()
@@ -524,70 +525,47 @@ fn marker_node(left: f32, top: f32, width: f32, height: f32) -> Node {
     }
 }
 
-/// Rasterize accepted knowledge into bounded minimap rows, then merge equal adjacent cells.
+/// One image over the whole minimap. Its texels are the same smooth field as the ground fog
+/// (fog_field.rs), so the two always agree. The GPU filter blends the texels.
 fn sync_fog(
     world: &mut World,
     root: Entity,
     entities: &mut Vec<Entity>,
-    knowledge: Option<&turts_mod_api::KnowledgeSnapshot>,
-    size: Vec2,
+    image: Option<(Handle<Image>, Vec2)>,
 ) {
-    let mut desired = Vec::new();
-    if let Some(knowledge) = knowledge {
-        use crate::visibility::{FogCell, position_state};
-        let width = (size.x.ceil() as u32).clamp(1, 512);
-        let height = (size.y.ceil() as u32).clamp(1, 512);
-        let pixel = Vec2::new(size.x / width as f32, size.y / height as f32);
-        for y in 0..height {
-            let state = |x: u32| {
-                position_state(knowledge, {
-                    let at = turts_interaction::minimap::minimap_to_map(
-                        Vec2::new(
-                            (x as f32 + 0.5) / width as f32,
-                            (y as f32 + 0.5) / height as f32,
-                        ),
-                        Vec2::new(knowledge.grid.size.x, knowledge.grid.size.y),
-                    );
-                    turts_mod_api::WorldPos { x: at.x, y: at.y }
-                })
-                .unwrap_or(FogCell::Unexplored)
-            };
-            let mut x = 0;
-            while x < width {
-                let first = x;
-                let fog = state(x);
-                x += 1;
-                while x < width && state(x) == fog {
-                    x += 1;
-                }
-                let colour = match fog {
-                    FogCell::Observed => continue,
-                    FogCell::Remembered => Color::srgba(0.01, 0.015, 0.025, 0.65),
-                    FogCell::Unexplored => Color::srgb(0.008, 0.01, 0.015),
-                };
-                desired.push((
-                    marker_node(
-                        first as f32 * pixel.x,
-                        y as f32 * pixel.y,
-                        (x - first) as f32 * pixel.x,
-                        pixel.y,
-                    ),
-                    colour,
-                ));
-            }
-        }
-    }
-    while entities.len() > desired.len() {
-        if let Some(entity) = entities.pop() {
+    let Some((handle, view_cells)) = image else {
+        for entity in entities.drain(..) {
             let _ = world.despawn(entity);
         }
+        return;
+    };
+    let node = ImageNode {
+        image: handle,
+        // Show only the map part of the last cell row and column.
+        rect: Some(Rect::new(0.0, 0.0, view_cells.x, view_cells.y)),
+        ..default()
+    };
+    if let Some(entity) = entities.first().copied() {
+        world.entity_mut(entity).insert(node);
+        return;
     }
-    for (index, (node, colour)) in desired.into_iter().enumerate() {
-        if entities.len() <= index {
-            entities.push(spawn_marker(world, root));
-        }
-        update_marker(world, entities[index], node, colour, 1);
-    }
+    let entity = world
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+            node,
+            ZIndex(1),
+            bevy::picking::Pickable::IGNORE,
+        ))
+        .id();
+    world.entity_mut(root).add_child(entity);
+    entities.push(entity);
 }
 
 #[cfg(test)]
@@ -752,5 +730,34 @@ mod tests {
             world.get::<BackgroundColor>(*vertical).unwrap().0,
             Color::srgb_u8(255, 204, 0)
         );
+    }
+
+    /// Defect: the minimap fog is a pile of per-row rectangles with cell-sized steps, not the
+    /// shared smooth field.
+    #[test]
+    fn minimap_fog_is_one_image_of_the_shared_field() {
+        let mut world = World::new();
+        let root = world.spawn(Node::default()).id();
+        let mut images = Assets::<Image>::default();
+        let handle = images.add(Image::default());
+        let mut entities = Vec::new();
+        sync_fog(
+            &mut world,
+            root,
+            &mut entities,
+            Some((handle.clone(), Vec2::new(4.0, 3.0))),
+        );
+        sync_fog(
+            &mut world,
+            root,
+            &mut entities,
+            Some((handle.clone(), Vec2::new(4.0, 3.0))),
+        );
+        assert_eq!(entities.len(), 1, "one fog entity, reused");
+        let node = world.get::<ImageNode>(entities[0]).unwrap();
+        assert_eq!(node.image, handle);
+        assert_eq!(node.rect, Some(Rect::new(0.0, 0.0, 4.0, 3.0)));
+        sync_fog(&mut world, root, &mut entities, None);
+        assert!(entities.is_empty());
     }
 }
