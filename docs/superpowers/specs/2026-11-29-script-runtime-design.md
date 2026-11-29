@@ -333,8 +333,14 @@ the completed world directly, with its own paged queries and the budgets of sect
 ### 14.6 Tick order
 
 The script step is one exclusive system with a total order against: bots `drive`, `admit_player_commands`,
-`command_script::apply_script`, and the replay `prepare`. Order: `Construction`, replay `prepare`, **script
+`command_script::apply_script`, the replay `prepare` and the forfeit of the host `disconnect::watch_connections`.
+Order: `Construction`, **`watch_connections`** (the forfeit of a player who did not come back), replay `prepare`, **script
 step**, **`GameOps`**, bots `drive`, `admit_player_commands`, `dispatch_staged`, `apply_script`, `Commands`.
+The forfeit is first (decided 2026-11-29, after a review: it had no order against the script step, and a script `end_match(1)` in the
+tick of a forfeit of slot 1 gave Defeat to both slots). The script sees the forfeit as the event `outcome_changed` in the next tick, like
+every event. The test A15 builds the real systems of the gap, the forfeit included, with the ambiguity check as an error (red with 7
+ambiguities when the forfeit has no edge). `end_match(team)` is refused with `outcome_final` when every slot of the team has an outcome
+already, as `set_outcome` is for a decided slot.
 Bots therefore see the result of script operations of the same tick. The pinned order tests are updated in the
 same change (`session.rs:1995`, `plugin.rs:556`).
 

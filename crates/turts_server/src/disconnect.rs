@@ -38,8 +38,13 @@ pub fn install(app: &mut App, secs: u32, tick_hz: u16) {
     app.insert_resource(DisconnectGrace::new(secs, tick_hz));
     app.add_systems(
         FixedPreUpdate,
+        // The forfeit is the first write of the tick after Construction: before the replay input,
+        // the script step and the game operations (design 14.6). The script sees the result as
+        // an `outcome_changed` event in the next tick, like every event.
         watch_connections
             .after(SimSet::Construction)
+            .before(crate::script_hook::ScriptStep)
+            .before(SimSet::GameOps)
             .before(SimSet::Commands),
     );
 }

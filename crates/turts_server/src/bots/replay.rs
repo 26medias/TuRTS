@@ -181,6 +181,7 @@ pub(crate) fn add_prepare_system(app: &mut App) {
         FixedPreUpdate,
         prepare
             .after(SimSet::Construction)
+            .after(crate::disconnect::watch_connections)
             .before(crate::script_hook::ScriptStep)
             .before(super::drive)
             .before(session::admit_player_commands),
