@@ -279,7 +279,7 @@ def main():
     for e in hud:
         nine = "Some((%d, %d, %d, %d))" % tuple(e["nine_slice"]) if e.get("nine_slice") else "None"
         hud_images += '    (id: "%s", path: "%s", nine_slice: %s),\n' % (e["id"], e["file"], nine)
-    ground = "".join('    (id: "%s", path: "assets/ground/%s.png", nine_slice: None),\n' % (i, f) for i, f in [("ground_wasteland", "wasteland_dust"), ("ground_concrete", "base_concrete"), ("ground_road", "road_dirt")])
+    ground = "".join('    (id: "%s", path: "assets/ground/%s.png", nine_slice: None),\n' % (i, f) for i, f in [("ground_wasteland", "wasteland_dust_grey"), ("ground_concrete", "base_concrete_dark"), ("ground_road", "road_dirt")])
     cursors = ", ".join('(id: "%s", image: "%s", hotspot: (%d, %d))' % (e["id"], e["id"], e["hotspot"][0], e["hotspot"][1]) for e in hud if e["kind"] == "pointer")
     w("assets/assets.ron", """(images: [
 %s%s%s], fonts: [], sounds: [], cursors: [%s], models: [%s])
@@ -343,7 +343,7 @@ def write_readme(table):
         elif e["kind"] == "pointer":
             note = "hot spot (1, 1)" + (("; cursor context `%s` in `interface/hud.ron`" % contexts[e["id"]]) if e["id"] in contexts else "; for a high-DPI screen (no context uses it yet)")
         ids.append("| `%s` | `%s` | %s | %s |" % (e["id"], e["file"], e["purpose"], note))
-    for i, f, p in [("ground_wasteland", "assets/ground/wasteland_dust.png", "base ground of the map (`ground.base_colour`, tile 16 m); used by the gallery"), ("ground_concrete", "assets/ground/base_concrete.png", "overlay for base areas (`ground.overlay.base_colour`, tile 16 m); the gallery has one patch under the Human buildings"), ("ground_road", "assets/ground/road_dirt.png", "overlay for roads and tracks (tile 12 m); declared, a map has one overlay layer")]:
+    for i, f, p in [("ground_wasteland", "assets/ground/wasteland_dust_grey.png", "base ground of the map (`ground.base_colour`, tile 16 m); used by the gallery"), ("ground_concrete", "assets/ground/base_concrete_dark.png", "overlay for base areas (`ground.overlay.base_colour`, tile 16 m); the gallery has one patch under the Human buildings"), ("ground_road", "assets/ground/road_dirt.png", "overlay for roads and tracks (tile 12 m); declared, a map has one overlay layer")]:
         ids.append("| `%s` | `%s` | %s | 1024 by 1024, opaque |" % (i, f, p))
     ids.append("| `portrait_<unit id>` | `assets/portraits/<unit id>.png` | portrait and icon of each of the 37 units | 256 by 256 |")
     w("README.md", README_HEAD + "## Table of the models\n\n" + "\n".join(rows) + "\n\n## Declared image ids (`assets/assets.ron`)\n\nThe two order icons that the order files use are `icon_order_move`, `icon_order_stop` and `icon_order_attack`. The HUD of this package is a test layout (two nine-slice test panels, the selection panel): the design lane writes the real one with these ids.\n\n" + "\n".join(ids) + "\n\n" + README_TAIL)

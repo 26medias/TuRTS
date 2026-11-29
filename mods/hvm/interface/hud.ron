@@ -32,7 +32,7 @@
     cursors: {"default": "cursor_default", "move": "cursor_move", "attack": "cursor_attack", "gather": "cursor_gather", "repair": "cursor_repair", "rally": "cursor_rally", "place": "cursor_place", "forbidden": "cursor_invalid"},
     camera: (pitch: 0.75, yaw: 0.0, field_of_view: 50.0, minimum: 2.5, maximum: 260.0,
         start: Point(70.0, 70.0), height: 90.0, margin: 20.0, pan_speed: 120.0, edge_band: false),
-    light: Some((direction: (-0.45, -1.0, -0.6), colour: "#ffe8c4", illuminance: 2600.0, ambient: 40.0)),
+    light: Some((direction: (-0.45, -1.0, -0.6), colour: "#fff0dc", illuminance: 5200.0, ambient: 100.0)),
     slot_colours: ["#2f7fff", "#ff2d6f", "#009E73", "#D55E00", "#56B4E9", "#CC79A7", "#F0E442", "#000000"],
     world: (ground: "#3f4448", grid: "#4d5357", selection: "#ffffff", health: "#00ff00",
         range: "#ffffff", show_range: false,

@@ -184,8 +184,8 @@ The two order icons that the order files use are `icon_order_move`, `icon_order_
 | `skin_button_pressed_small` | `assets/hud/skin/button_pressed_small_b10.png` | nine-slice: button pressed, for small widgets | nine-slice, border 10 px |
 | `skin_button_disabled` | `assets/hud/skin/button_disabled_b20.png` | nine-slice: button disabled | nine-slice, border 20 px |
 | `skin_button_disabled_small` | `assets/hud/skin/button_disabled_small_b10.png` | nine-slice: button disabled, for small widgets | nine-slice, border 10 px |
-| `ground_wasteland` | `assets/ground/wasteland_dust.png` | base ground of the map (`ground.base_colour`, tile 16 m); used by the gallery | 1024 by 1024, opaque |
-| `ground_concrete` | `assets/ground/base_concrete.png` | overlay for base areas (`ground.overlay.base_colour`, tile 16 m); the gallery has one patch under the Human buildings | 1024 by 1024, opaque |
+| `ground_wasteland` | `assets/ground/wasteland_dust_grey.png` | base ground of the map (`ground.base_colour`, tile 16 m); used by the gallery | 1024 by 1024, opaque |
+| `ground_concrete` | `assets/ground/base_concrete_dark.png` | overlay for base areas (`ground.overlay.base_colour`, tile 16 m); the gallery has one patch under the Human buildings | 1024 by 1024, opaque |
 | `ground_road` | `assets/ground/road_dirt.png` | overlay for roads and tracks (tile 12 m); declared, a map has one overlay layer | 1024 by 1024, opaque |
 | `portrait_<unit id>` | `assets/portraits/<unit id>.png` | portrait and icon of each of the 37 units | 256 by 256 |
 
