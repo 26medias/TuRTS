@@ -16,7 +16,9 @@ for these features. It has plain shapes and no art. Copy a part of it, not the w
 
     cargo run -p turts_pack -- mods/showcase_factions            # writes mods/showcase_factions.tar (delete it after)
 
-    # Two computers against each other, Rushers against Builders, as fast as the machine goes:
+    # Two computers against each other, Rushers against Builders, as fast as the machine goes. The two
+    # profiles have `start_when: HumanPresent` (the computer waits for a person), so run this on a scratch copy
+    # of the folder where `bots/*.ron` say `start_when: MatchRunning`:
     turts_server server.ron --max-speed --exit-at-match-end --stats stats.json \
         --slot-option 0,faction,rushers --slot-option 1,faction,builders \
         --bot 0,showcase_factions:opponent_rushers,1 --bot 1,showcase_factions:opponent_builders,2

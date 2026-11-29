@@ -1,5 +1,5 @@
 (
-    id: "opponent_rushers", name: "Rushers opponent", decision_ms: 1000, start_when: MatchRunning,
+    id: "opponent_rushers", name: "Rushers opponent", decision_ms: 1000, start_when: HumanPresent,
     for_option: Some((option: "faction", is: "rushers")),
     controllers: [
         (key: "opening", factory: "engine:opening", config: Null, quota: (queries: 4, candidates: 512, rows: 128, proposals: 4)),
