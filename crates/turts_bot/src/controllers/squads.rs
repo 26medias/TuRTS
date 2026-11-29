@@ -12,7 +12,7 @@ impl StockController {
             let Some(units) = self.units(frame, &rule.role, queries) else {
                 continue;
             };
-            if units.len() < rule.min_units as usize {
+            if units.len() < self.squad_min_units(frame, rule) {
                 continue;
             }
             let Some(anchors) = self.units(frame, &rule.anchor_role, queries) else {
@@ -48,15 +48,20 @@ impl StockController {
             };
             targets.retain(|u| !u.site);
             targets.sort_by(|a, b| target_rank(a, b, anchor.position, rule.defend_radius));
-            let target = targets.first();
-            if target.is_some_and(|first| {
-                targets.get(1).is_some_and(|next| {
-                    target_rank(first, next, anchor.position, rule.defend_radius)
-                        == std::cmp::Ordering::Equal
-                })
-            }) {
+            // Equal ranks are refused, unless the profile lets the seed choose among them.
+            let tied = targets.first().map_or(0, |first| {
+                targets
+                    .iter()
+                    .take_while(|next| {
+                        target_rank(first, next, anchor.position, rule.defend_radius)
+                            == std::cmp::Ordering::Equal
+                    })
+                    .count()
+            });
+            let Some(pick) = self.tie_pick(frame, &format!("target/{}", rule.key), tied) else {
                 continue;
-            }
+            };
+            let target = targets.get(pick);
             let remembered = if target.is_none() {
                 match self.collect(
                     Query::RememberedUnits(UnitQuery {
@@ -137,6 +142,28 @@ impl StockController {
     }
 }
 impl StockController {
+    /// The army size that starts the attack of a rule: `min_units`, changed by a seeded share of
+    /// up to `variation.squad_size_percent` percent, and never below 1.
+    pub(super) fn squad_min_units(
+        &self,
+        frame: &BotFrame<'_>,
+        rule: &turts_mod_api::BotSquadRule,
+    ) -> usize {
+        let percent = u64::from(
+            frame
+                .profile
+                .variation
+                .squad_size_percent
+                .min(MAX_VARIATION_PERCENT),
+        );
+        if percent == 0 {
+            return rule.min_units as usize;
+        }
+        let factor =
+            100 - percent + self.draw(frame, &format!("size/{}", rule.key), 2 * percent + 1);
+        ((u64::from(rule.min_units) * factor + 50) / 100).max(1) as usize
+    }
+
     /// The nearest enemy start location (to the anchor) that this slot has not explored.
     /// Distance, then coordinates, decide. A slot number or unit identifier never does.
     fn unexplored_start(

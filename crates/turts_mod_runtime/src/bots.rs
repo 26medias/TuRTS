@@ -3,7 +3,7 @@ use crate::content::{error, local_id};
 use std::collections::{BTreeMap, BTreeSet};
 use turts_mod_api::{
     BotDef, BotGoalAction, BotRecipeKind, BotValue, Capability, ContentCatalog, ContentId,
-    ModError, PackageId,
+    MAX_VARIATION_DELAY_MS, MAX_VARIATION_PERCENT, ModError, PackageId,
 };
 
 const MAX_CONFIG_DEPTH: usize = 16;
@@ -48,6 +48,18 @@ fn validate_bot(
     }
     if bot.decision_ms == 0 {
         return Err(fail("decision_ms", "must be positive"));
+    }
+    if bot.variation.start_delay_ms > MAX_VARIATION_DELAY_MS {
+        return Err(fail(
+            "variation.start_delay_ms",
+            &format!("must be at most {MAX_VARIATION_DELAY_MS} (two minutes)"),
+        ));
+    }
+    if bot.variation.squad_size_percent > MAX_VARIATION_PERCENT {
+        return Err(fail(
+            "variation.squad_size_percent",
+            &format!("must be at most {MAX_VARIATION_PERCENT}"),
+        ));
     }
     if bot.controllers.is_empty() || bot.controllers.len() > 32 {
         return Err(fail("controllers", "must contain 1 to 32 instances"));

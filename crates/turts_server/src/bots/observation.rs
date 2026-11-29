@@ -1240,6 +1240,7 @@ mod tests {
                 ],
                 ..Default::default()
             },
+            variation: Default::default(),
             controllers: vec![],
         };
         assert_eq!(
@@ -1319,6 +1320,7 @@ mod tests {
                 .collect(),
                 ..Default::default()
             },
+            variation: Default::default(),
             controllers: vec![],
         };
         let expected = [
@@ -1363,6 +1365,7 @@ mod tests {
             decision_ms: 1000,
             start_when: turts_mod_api::BotStartWhen::MatchRunning,
             knowledge: Default::default(),
+            variation: Default::default(),
             controllers: vec![],
         };
         let proposal = Proposal {

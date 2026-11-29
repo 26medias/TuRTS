@@ -31,7 +31,7 @@ pub struct VisibilityDef {
     pub sharing: VisionSharing,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_limit: Option<u32>,
-    /// API 0.2.18: public start locations, the same fact that a person reads from the map
+    /// API 0.2.19: public start locations, the same fact that a person reads from the map
     /// preview. Every bot reads them from tick 0, with no sight needed. Empty by default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub start_locations: Vec<StartLocation>,
