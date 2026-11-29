@@ -235,6 +235,34 @@ ticks for the seeds 1 to 6 (21680, 16101, 16267, 14249, 24283, 23291), and the s
 `variation` every seed gave 16096. The shipped `mods/holdfast` has a `variation` (`start_delay_ms: 30000, squad_size_percent: 18, choose_ties: true`) since 2026-11-29.
 To balance a game, run many seeds (see "Run many matches fast").
 
+### What the computer can do with the stock controllers (API 0.2.29)
+
+All of this is data in `bots/opponent.ron`. The controllers are the same four. A game gives names and numbers; the engine gives
+the decision machinery and never reads a rule of a game. Every new field has a default, so a profile of an older API
+loads and plays as before. `mods/showcase_bots` shows each feature in the smallest match (read its README first). Each field needs
+`engine_api` `^0.2.29`. Every order of the computer goes through the same checks as the order of a person, and it reads only what its
+slot sees (the fog audit of the bot tests runs each tick).
+
+#### Research
+
+A recipe binding of the kind `Research` names a technology. Its actor role is a role of research stations (units with `research`).
+Its order is an order with `behaviour: Produce` and `target: Content` (a person researches with the same order; see `mods/forge/orders`).
+The goal `Research` goes in `opening` or `recovery`:
+
+    roles:   [(key: "labs", units: ["mygame:lab"], requires: [Research]), ...],
+    orders:  [(key: "research", order: "mygame:order_research", actor_role: "labs"), ...],
+    recipes: [(key: "sharper", recipe: "mygame:sharper", actor_role: "labs", order: "research", kind: Research), ...],
+    opening: [(key: "upgrade", priority: 40, action: Research(recipe: "sharper")), ...],
+
+The computer orders the technology when a station is free, the slot has not researched it, and the balance pays for it. The
+coordinator refuses an order that the balance cannot pay and the goal asks again at the next decision, so the order of
+priorities decides what the computer buys first. It asks once: when the slot has the technology the goal stays quiet, and a
+station that works is not given a second order. Research costs go through the same reservations as unit costs, so research and
+production cannot spend the same stock. The packer checks that the recipe is a technology, that the station lists it, and that a
+unit goal (`EnsureUnits`, `EnsureSupply`, a production target) does not use a `Research` binding.
+Not done: the computer does not save money for a technology (no reservation before the order). Put the research goal at a higher
+`priority` than the unit goals only if you want it to be bought first when both are affordable.
+
 ## 7. Pack it
 
 Copy the package to a scratch folder first. The packer writes `DIR.tar` next to `DIR`.

@@ -286,7 +286,8 @@ impl StockController {
             return;
         };
         let target = match recipe.kind {
-            BotRecipeKind::Produce => BotTarget::Content(content),
+            // A technology is ordered like a unit recipe: the same order, a content target.
+            BotRecipeKind::Produce | BotRecipeKind::Research => BotTarget::Content(content),
             BotRecipeKind::Construct => {
                 let Some(point) = self.placement(&actor, &recipe, queries) else {
                     return;
@@ -395,6 +396,26 @@ impl StockController {
                 if supply.provided.saturating_sub(supply.consumed) < *amount {
                     self.build(frame, &goal.key, rank, goal.priority, recipe, queries, out);
                 }
+            }
+            BotGoalAction::Research { recipe } => {
+                // Industry practice (Age of Empires 2, StarCraft): the computer researches an
+                // upgrade as soon as a station is free and the balance pays for it.
+                let Some(binding) = frame
+                    .profile
+                    .knowledge
+                    .recipes
+                    .iter()
+                    .find(|r| &r.key == recipe && r.kind == BotRecipeKind::Research)
+                else {
+                    return;
+                };
+                let Ok(technology) = ContentId::parse(&binding.recipe) else {
+                    return;
+                };
+                if frame.researched.contains(&technology) {
+                    return;
+                }
+                self.build(frame, &goal.key, rank, goal.priority, recipe, queries, out);
             }
             BotGoalAction::Gather {
                 role,

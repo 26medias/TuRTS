@@ -1,0 +1,51 @@
+(
+ id: "opponent", name: "Showcase opponent", decision_ms: 1000, start_when: MatchRunning,
+ controllers: [
+  (key: "opening", factory: "engine:opening", config: Null, quota: (queries: 4, candidates: 512, rows: 128, proposals: 4)),
+  (key: "economy", factory: "engine:economy", config: Null, quota: (queries: 12, candidates: 1536, rows: 384, proposals: 12)),
+  (key: "production", factory: "engine:production", config: Null, quota: (queries: 8, candidates: 1024, rows: 256, proposals: 2)),
+  (key: "squads", factory: "engine:squads", config: Null, quota: (queries: 8, candidates: 1024, rows: 256, proposals: 8)),
+ ],
+ knowledge: (
+  roles: [
+   (key: "home", units: ["showcase_bots:hq"]),
+   (key: "workers", units: ["showcase_bots:worker"], requires: [Gatherer]),
+   (key: "builders", units: ["showcase_bots:hq"], requires: [Constructor]),
+   (key: "worker_trainers", units: ["showcase_bots:hq"], requires: [Producer]),
+   (key: "trainers", units: ["showcase_bots:barracks"], requires: [Producer]),
+   (key: "labs", units: ["showcase_bots:lab"], requires: [Research]),
+   (key: "rifles", units: ["showcase_bots:rifle"]),
+   (key: "army", units: ["showcase_bots:rifle", "showcase_bots:lancer", "showcase_bots:rider"], requires: [Movement, Weapon]),
+  ],
+  orders: [
+   (key: "worker_train", order: "showcase_bots:order_produce", actor_role: "worker_trainers"),
+   (key: "army_train", order: "showcase_bots:order_produce", actor_role: "trainers"),
+   (key: "build", order: "showcase_bots:order_construct", actor_role: "builders"),
+   (key: "research", order: "showcase_bots:order_research", actor_role: "labs"),
+   (key: "gather", order: "showcase_bots:order_gather", actor_role: "workers"),
+   (key: "attack", order: "showcase_bots:order_attack", actor_role: "army"),
+   (key: "move", order: "showcase_bots:order_move", actor_role: "army"),
+  ],
+  recipes: [
+   (key: "worker", recipe: "showcase_bots:train_worker", actor_role: "worker_trainers", order: "worker_train", kind: Produce),
+   (key: "barracks", recipe: "showcase_bots:build_barracks", actor_role: "builders", order: "build", kind: Construct),
+   (key: "lab", recipe: "showcase_bots:build_lab", actor_role: "builders", order: "build", kind: Construct),
+   (key: "sharper", recipe: "showcase_bots:sharper", actor_role: "labs", order: "research", kind: Research),
+   (key: "rifle", recipe: "showcase_bots:train_rifle", actor_role: "trainers", order: "army_train", kind: Produce),
+  ],
+  opening: [
+   (key: "workers", priority: 60, action: EnsureUnits(role: "workers", count: 6, recipe: "worker")),
+   (key: "barracks", priority: 50, action: EnsureUnits(role: "trainers", count: 1, recipe: "barracks")),
+   (key: "lab", priority: 45, action: EnsureUnits(role: "labs", count: 1, recipe: "lab")),
+   (key: "upgrade", priority: 40, action: Research(recipe: "sharper")),
+  ],
+  recovery: [
+   (key: "recover_worker", priority: 100, action: EnsureUnits(role: "workers", count: 1, recipe: "worker")),
+   (key: "harvest_ore", priority: 90, action: Gather(role: "workers", resource: "showcase_bots:ore", order: "gather")),
+  ],
+  production: [
+   (key: "rifles", role: "rifles", count: 8, recipe: "rifle", priority: 30),
+  ],
+  squads: [(key: "main", role: "army", min_units: 6, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 8.0, priority: 50, search_starts: true)],
+ ),
+)

@@ -351,6 +351,8 @@ impl PackageArchive {
         mc_content.production = production_files;
         mc_content.technologies = technology_files;
         mc_content.matches = match_files;
+        // A bot file that does not parse is refused by `content()`; here it adds no feature.
+        mc_content.bot_features = crate::bots::BotFeatures::of(&self.bots().unwrap_or_default());
         mc_content.mobile_weapon_present = catalog
             .units
             .values()

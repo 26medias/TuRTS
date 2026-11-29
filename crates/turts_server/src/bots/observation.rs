@@ -134,20 +134,33 @@ impl ObservationBasis {
     fn quote(&self, actor: UnitId, production: &ContentId) -> Option<CostQuote> {
         let unit = self.own_unit(actor)?;
         let definition = self.catalog.units.get(&unit.content)?;
-        let recipe = self.catalog.production.get(production)?;
-        if !definition
-            .producer
-            .as_ref()
-            .is_some_and(|p| p.recipes.contains(production))
-            && !definition
-                .constructor
+        // A technology has costs like a recipe (API 0.2.29): its station is a unit with `research`.
+        let costs = if let Some(recipe) = self.catalog.production.get(production) {
+            if !definition
+                .producer
                 .as_ref()
-                .is_some_and(|p| p.buildings.contains(production))
-        {
-            return None;
-        }
+                .is_some_and(|p| p.recipes.contains(production))
+                && !definition
+                    .constructor
+                    .as_ref()
+                    .is_some_and(|p| p.buildings.contains(production))
+            {
+                return None;
+            }
+            &recipe.costs
+        } else {
+            let technology = self.catalog.technologies.get(production)?;
+            if !definition
+                .research
+                .as_ref()
+                .is_some_and(|r| r.technologies.contains(production))
+            {
+                return None;
+            }
+            &technology.costs
+        };
         let mut sums = BTreeMap::<SpendKey, u64>::new();
-        for cost in &recipe.costs {
+        for cost in costs {
             let endpoint = match cost.source {
                 CostSource::SlotBalance => SourceEndpoint::SlotBalance(self.slot),
                 CostSource::ProducerInventory => SourceEndpoint::Inventory {
@@ -889,13 +902,21 @@ impl ProposalVerifier for ObservationVerifier<'_> {
                     .current
                     .quote(*id, content)
                     .ok_or(ProposalRejection::NotObserved)?;
-                let recipe = self
+                let payment = self
                     .current
                     .catalog
                     .production
                     .get(content)
+                    .map(|recipe| recipe.payment)
+                    .or_else(|| {
+                        self.current
+                            .catalog
+                            .technologies
+                            .get(content)
+                            .map(|technology| technology.payment)
+                    })
                     .ok_or(ProposalRejection::InvalidOrder)?;
-                (quote.costs, Some(recipe.payment))
+                (quote.costs, Some(payment))
             } else {
                 (Vec::new(), None)
             };

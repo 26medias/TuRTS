@@ -81,6 +81,17 @@ fn run_with_metadata(
     role_counts: &[RoleCount],
     supply: &[SupplyObservation],
 ) -> Vec<Proposal> {
+    run_full(policy, profile, queries, basis, role_counts, supply, &[])
+}
+fn run_full(
+    policy: &mut dyn BotController,
+    profile: &BotDef,
+    queries: &mut dyn BotQueries,
+    basis: BasisId,
+    role_counts: &[RoleCount],
+    supply: &[SupplyObservation],
+    researched: &[ContentId],
+) -> Vec<Proposal> {
     let actor = BotActor {
         slot: 0,
         profile: id("fixture:opponent"),
@@ -115,6 +126,7 @@ fn run_with_metadata(
         reconciliation: &batch,
         role_counts,
         supply,
+        researched,
     };
     let mut sink = ProposalBuffer::new("policy", 32, 256);
     policy.step(&frame, queries, &mut sink);
@@ -842,6 +854,7 @@ fn frame_for<'a>(
         reconciliation: batch,
         role_counts: &[],
         supply: &[],
+        researched: &[],
     }
 }
 fn empty_batch() -> ReconcileBatch {
@@ -1112,4 +1125,86 @@ fn gathering_ignores_remembered_stands_that_were_empty_when_last_seen() {
         memory(vec![remembered(31, 10., 0., 0)]),
     ]));
     assert!(run(&mut controller(), &profile(), &mut q).is_empty());
+}
+
+/// A profile with one research station role and the goal Research (API 0.2.29).
+fn research_profile() -> BotDef {
+    let mut p = profile();
+    p.knowledge.roles.push(BotRole {
+        key: "labs".into(),
+        units: vec!["fixture:lab".into()],
+        requires: vec![],
+    });
+    p.knowledge.orders.push(BotOrderBinding {
+        key: "research".into(),
+        order: "fixture:order_research".into(),
+        actor_role: "labs".into(),
+    });
+    p.knowledge.recipes.push(BotRecipeBinding {
+        key: "upgrade".into(),
+        recipe: "fixture:sharper".into(),
+        actor_role: "labs".into(),
+        order: "research".into(),
+        kind: BotRecipeKind::Research,
+    });
+    p.knowledge.recovery = vec![BotGoal {
+        key: "get_upgrade".into(),
+        priority: 80,
+        action: BotGoalAction::Research {
+            recipe: "upgrade".into(),
+        },
+    }];
+    p
+}
+fn lab(unit_id: u32, activity: OwnActivity) -> UnitObservation {
+    let mut row = unit(unit_id, 4., 4.);
+    row.content = id("fixture:lab");
+    row.own.as_mut().unwrap().activity = activity;
+    row
+}
+/// Red when the goal Research proposes nothing (for example when `build` has no Research arm).
+#[test]
+fn an_idle_station_gets_an_ordinary_content_order_for_the_technology() {
+    let mut q = Pages(VecDeque::from([page(
+        QueryData::Units(vec![lab(11, OwnActivity::Idle)]),
+        PageState::Complete,
+    )]));
+    let proposals = run(&mut controller(), &research_profile(), &mut q);
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].actors, vec![11]);
+    assert_eq!(proposals[0].order.content, id("fixture:order_research"));
+    assert_eq!(
+        proposals[0].order.target,
+        BotTarget::Content(id("fixture:sharper"))
+    );
+    assert_eq!(proposals[0].priority, 80);
+}
+/// Red when the controller asks again for a technology that the slot has already: the engine
+/// would refuse it with `already_researched` at every decision.
+#[test]
+fn a_researched_technology_is_not_ordered_again() {
+    let mut q = Pages(VecDeque::from([page(
+        QueryData::Units(vec![lab(11, OwnActivity::Idle)]),
+        PageState::Complete,
+    )]));
+    let done = [id("fixture:sharper")];
+    let proposals = run_full(
+        &mut controller(),
+        &research_profile(),
+        &mut q,
+        1,
+        &[],
+        &[],
+        &done,
+    );
+    assert!(proposals.is_empty());
+}
+/// A station that works (a running research job) is not idle: no second order for it.
+#[test]
+fn a_working_station_is_left_alone() {
+    let mut q = Pages(VecDeque::from([page(
+        QueryData::Units(vec![lab(11, OwnActivity::Working)]),
+        PageState::Complete,
+    )]));
+    assert!(run(&mut controller(), &research_profile(), &mut q).is_empty());
 }

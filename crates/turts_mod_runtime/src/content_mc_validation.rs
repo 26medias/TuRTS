@@ -49,6 +49,8 @@ pub(crate) struct ParsedMcContent {
     /// A unit has a weapon and movement. API 0.2.2 and older refuse it ("weapons must be
     /// static"). `PackageArchive::content` sets it from the resolved catalog.
     pub(crate) mobile_weapon_present: bool,
+    /// The bot features of API 0.2.29 that need the parsed value (`archive.rs` sets them).
+    pub(crate) bot_features: crate::bots::BotFeatures,
 }
 
 struct ImageInfo {

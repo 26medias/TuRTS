@@ -1,0 +1,1 @@
+(id: "order_construct", name: "Place building", behaviour: Construct, target: ContentAtPoint, fire: None, engage: None, icon: "icon_order_produce", hotkey: "key_produce", cursor: None, card: None, units: ["showcase_bots:hq"], description: "Place building.")

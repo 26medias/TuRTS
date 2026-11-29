@@ -9381,6 +9381,57 @@ fn advance_operating_snapshot(state: &mut AuditState) {
             view.supply.clone_from(&operating.effects);
         }
     }
+    refresh_operating_rates(state);
+}
+
+/// The rate of a producer or a constructor follows the frozen supply of its slot (`when_short`).
+/// A supply that turns short or turns whole at a tick (a unit that a bot or a person trains over
+/// a limit) changes the rates of the producers of that slot at the next freeze, so the model
+/// must move them together with `view.supply`. Rows that the model cannot decide stay as they are.
+fn refresh_operating_rates(state: &mut AuditState) {
+    let Some(catalog) = state.catalog.as_ref() else {
+        return;
+    };
+    let Some(view) = state.economy.operating.as_ref() else {
+        return;
+    };
+    let mut refreshed = Vec::new();
+    for (index, row) in view.rates.iter().enumerate() {
+        let Some(unit) = state
+            .economy
+            .units
+            .iter()
+            .find(|unit| unit.unit_id == row.unit)
+        else {
+            continue;
+        };
+        let Some(definition) = catalog
+            .units
+            .iter()
+            .find(|definition| definition.id.to_string() == unit.content_id)
+        else {
+            continue;
+        };
+        let producer =
+            construct_capability_rate(state, unit.owner_slot, &definition.producer_when_short);
+        let constructor = construct_capability_rate(
+            state,
+            unit.owner_slot,
+            definition
+                .constructor
+                .as_ref()
+                .map_or(&[], |capability| capability.when_short.as_slice()),
+        );
+        if let (Ok(producer), Ok(constructor)) = (producer, constructor) {
+            refreshed.push((index, producer, constructor));
+        }
+    }
+    if let Some(view) = &mut state.economy.operating {
+        for (index, producer, constructor) in refreshed {
+            view.rates[index].producer = producer;
+            view.rates[index].constructor = constructor;
+        }
+    }
 }
 
 fn validate_operating_state(state: &AuditState) -> Result<(), String> {

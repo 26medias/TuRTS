@@ -6,6 +6,29 @@ use turts_mod_api::{
     MAX_VARIATION_DELAY_MS, MAX_VARIATION_PERCENT, ModError, PackageId,
 };
 
+/// The features of API 0.2.29 that a bot profile uses and that a raw-file walk cannot see,
+/// because the file reader drops the name of an enum variant (`version_table.rs`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BotFeatures {
+    /// A recipe of the kind `Research`, or the goal `Research`.
+    pub research: bool,
+}
+
+impl BotFeatures {
+    pub(crate) fn of(bots: &[(String, BotDef)]) -> Self {
+        let mut features = Self::default();
+        for (_, bot) in bots {
+            let k = &bot.knowledge;
+            features.research |= k.recipes.iter().any(|r| r.kind == BotRecipeKind::Research)
+                || k.opening
+                    .iter()
+                    .chain(&k.recovery)
+                    .any(|g| matches!(g.action, BotGoalAction::Research { .. }));
+        }
+        features
+    }
+}
+
 const MAX_CONFIG_DEPTH: usize = 16;
 const MAX_CONFIG_ITEMS: usize = 4096;
 const MAX_CONFIG_BYTES: usize = 65536;
@@ -169,9 +192,13 @@ fn validate_bot(
                 turts_mod_api::Behaviour::UnloadCargo => Some(Capability::CargoUnloader),
                 _ => None,
             };
-            if (!order.units.is_empty() && !order.units.contains(unit))
-                || required.is_some_and(|cap| !has_capability(def, cap))
-            {
+            // A research station orders its technologies with a `Produce` order (API 0.2.29).
+            let capable = required.is_none_or(|cap| {
+                has_capability(def, cap)
+                    || (order.behaviour == turts_mod_api::Behaviour::Produce
+                        && has_capability(def, Capability::Research))
+            });
+            if (!order.units.is_empty() && !order.units.contains(unit)) || !capable {
                 return Err(fail(
                     &format!("{path}.actor_role"),
                     "role cannot issue this order",
@@ -210,12 +237,23 @@ fn validate_bot(
             ));
         }
         let id = reference(origin, file, &format!("{path}.recipe"), &binding.recipe)?;
-        if !catalog.production.contains_key(&id) {
+        if binding.kind == BotRecipeKind::Research {
+            if !catalog.technologies.contains_key(&id) {
+                return Err(fail(
+                    &format!("{path}.recipe"),
+                    "unknown technology; a recipe of the kind Research names a technology",
+                ));
+            }
+        } else if !catalog.production.contains_key(&id) {
             return Err(fail(&format!("{path}.recipe"), "unknown production recipe"));
         }
         for unit in &role.units {
             let def = &catalog.units[&ContentId::parse(unit).expect("validated reference")];
             let eligible = match binding.kind {
+                BotRecipeKind::Research => def
+                    .research
+                    .as_ref()
+                    .is_some_and(|r| r.technologies.contains(&id)),
                 BotRecipeKind::Produce => def
                     .producer
                     .as_ref()
@@ -233,7 +271,7 @@ fn validate_bot(
             }
         }
         let expected = match binding.kind {
-            BotRecipeKind::Produce => turts_mod_api::Behaviour::Produce,
+            BotRecipeKind::Produce | BotRecipeKind::Research => turts_mod_api::Behaviour::Produce,
             BotRecipeKind::Construct => turts_mod_api::Behaviour::Construct,
         };
         if catalog.orders[&ContentId::parse(&order.order).expect("validated order")].behaviour
@@ -253,6 +291,12 @@ fn validate_bot(
         let recipe = recipes
             .get(recipe)
             .ok_or_else(|| fail(&format!("{path}.recipe"), "unknown recipe binding"))?;
+        if recipe.kind == BotRecipeKind::Research {
+            return Err(fail(
+                &format!("{path}.recipe"),
+                "a recipe of the kind Research makes no unit; use the goal Research",
+            ));
+        }
         let output = &catalog.production
             [&ContentId::parse(&recipe.recipe).expect("validated recipe")]
             .output_unit;
@@ -317,6 +361,17 @@ fn validate_bot(
                                 "gatherer cannot collect this resource",
                             ));
                         }
+                    }
+                }
+                BotGoalAction::Research { recipe } => {
+                    let binding = recipes
+                        .get(recipe.as_str())
+                        .ok_or_else(|| fail(&format!("{path}.recipe"), "unknown recipe binding"))?;
+                    if binding.kind != BotRecipeKind::Research {
+                        return Err(fail(
+                            &format!("{path}.recipe"),
+                            "the goal Research needs a recipe binding of the kind Research",
+                        ));
                     }
                 }
                 BotGoalAction::EnsureSupply {

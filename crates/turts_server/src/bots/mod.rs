@@ -520,6 +520,14 @@ fn drive_inner(world: &mut World, host: &mut BotHost, execution: &mut BotExecuti
                 consumed: s.consumed,
             })
             .collect::<Vec<_>>();
+        // API 0.2.29: the technologies that this slot finished. Each is a public fact of the slot.
+        let researched = view
+            .m3
+            .research
+            .iter()
+            .filter(|row| row.slot == bot.actor.slot)
+            .map(|row| row.technology.clone())
+            .collect::<Vec<_>>();
         let Some(lease) = bot.lease.as_mut() else {
             diagnose(bot, "candidate observation basis is missing".into());
             continue;
@@ -541,6 +549,7 @@ fn drive_inner(world: &mut World, host: &mut BotHost, execution: &mut BotExecuti
                 reconciliation: &batch,
                 role_counts: &counts,
                 supply: &supply,
+                researched: &researched,
             };
             let mut buffer = ProposalBuffer::new(
                 &controller.key,
@@ -690,6 +699,9 @@ mod tests {
 
 #[cfg(test)]
 mod scenarios;
+
+#[cfg(test)]
+mod scenarios_showcase;
 
 #[cfg(test)]
 pub(crate) mod replay;

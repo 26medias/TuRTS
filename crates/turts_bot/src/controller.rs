@@ -54,6 +54,8 @@ pub struct BotFrame<'a> {
     pub reconciliation: &'a ReconcileBatch,
     pub role_counts: &'a [RoleCount],
     pub supply: &'a [SupplyObservation],
+    /// API 0.2.29. The technologies that this slot has researched.
+    pub researched: &'a [ContentId],
 }
 /// Implementations own match-local state. No native preemption/sandbox is promised.
 pub trait BotController: Send + Sync {

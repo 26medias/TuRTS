@@ -120,6 +120,7 @@ fn step(instance: &mut ControllerInstance, profile: &BotDef, actor: &BotActor) -
         reconciliation: &accounting,
         role_counts: &[],
         supply: &[],
+        researched: &[],
     };
     let mut sink = ProposalBuffer::new(&instance.key, 1, 1);
     instance.controller.step(&frame, &mut Queries, &mut sink);

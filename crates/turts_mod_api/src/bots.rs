@@ -136,11 +136,15 @@ pub struct BotOrderBinding {
     pub actor_role: String,
 }
 
-/// Construction and unit production remain distinct authored actions.
+/// Construction, unit production and research remain distinct authored actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BotRecipeKind {
     Produce,
     Construct,
+    /// API 0.2.29. The `recipe` of the binding is a technology. The actor role is a role of
+    /// research stations (units with `research`), and its order is an order with the behaviour
+    /// `Produce` that takes a content id (a human researches with the same order).
+    Research,
 }
 
 /// A recipe binding names its source role and ordinary order binding.
@@ -182,6 +186,11 @@ pub enum BotGoalAction {
         provider_role: String,
         recipe: String,
     },
+    /// API 0.2.29. Research the technology of a recipe binding of the kind `Research` when it is
+    /// not yet researched and no station of the slot works on it. The computer pays like a person:
+    /// the coordinator refuses the order when the balance cannot pay, and it asks again at the
+    /// next decision.
+    Research { recipe: String },
 }
 
 /// Desired completed and pending production, rather than repeated queue requests.
