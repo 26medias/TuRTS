@@ -67,10 +67,19 @@ every victory rule.
   test (a licence fixture that needed the network) is repaired.
 - Two agents hit processes or ports of other sessions (a name-pattern kill, a fixed port). Briefs now forbid both.
 
+## Final state of the session (95cd2268)
+
+- All gates pass: fmt, clippy, the wasm32 check, 222 test groups of the workspace, 29 of the server, the boundary
+  check, the QA checks. `scripts/acceptance.sh` passes on ef8f1895 (exit 0, 19 groups of process tests).
+- The six readiness probes pass on the final build: Holdfast and Outpost, first-click at 1280x720 and 1024x768, buttons.
+- The review repairs are merged. The reviewer checked them one time: PASS with findings; its three new items are
+  repaired too (forfeit ordered before the script step; no lockout of the launcher; error text cut to a fixed size).
+  Every script operation passes the audit. The limit of living script-spawned units is 600.
+- The play folder `/home/julien/Data/work-dir/TuRTS/play-release1` is built from 95cd2268.
+
 ## Not done
 
 - The public address (no gcloud account to use).
 - Final art and sound (placeholder; the CEO supplies the 3D asset source).
-- `scripts/acceptance.sh` on the merged branch.
 - Holdfast does not use bot variation or start orders yet (game calls).
 - Frame time of the smooth fog on a quiet computer.
