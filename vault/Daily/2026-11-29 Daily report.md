@@ -67,19 +67,34 @@ every victory rule.
   test (a licence fixture that needed the network) is repaired.
 - Two agents hit processes or ports of other sessions (a name-pattern kill, a fixed port). Briefs now forbid both.
 
-## Final state of the session (95cd2268)
+## Final state of the session (9841ea4c)
 
-- All gates pass: fmt, clippy, the wasm32 check, 222 test groups of the workspace, 29 of the server, the boundary
-  check, the QA checks. `scripts/acceptance.sh` passes on ef8f1895 (exit 0, 19 groups of process tests).
-- The six readiness probes pass on the final build: Holdfast and Outpost, first-click at 1280x720 and 1024x768, buttons.
-- The review repairs are merged. The reviewer checked them one time: PASS with findings; its three new items are
-  repaired too (forfeit ordered before the script step; no lockout of the launcher; error text cut to a fixed size).
-  Every script operation passes the audit. The limit of living script-spawned units is 600.
-- The play folder `/home/julien/Data/work-dir/TuRTS/play-release1` is built from 95cd2268.
+- All gates pass: fmt, clippy, the wasm32 check, 224 test groups of the workspace, 30 of the server, the boundary
+  check, the QA checks. `scripts/acceptance.sh` passes on 9841ea4c (exit 0, 19 groups of process tests).
+- The six readiness probes pass on the final build: Holdfast and Outpost, first-click at 1280x720 and 1024x768,
+  buttons. (The Outpost buttons probe has nothing to click before a unit is selected; its order buttons are
+  checked by the first-click probe.)
+- CI: all four jobs pass on ae468497 (check, agents, browser m2, browser t7-m3). The browser job had died three
+  times in the fat LTO link of the browser client; 12 GB of swap in the job repaired it. Two timing bounds that
+  a slow runner did not meet are repaired.
+- The independent review: FAIL first, then repairs, then one recheck (PASS with findings), then the three new
+  findings repaired. Every script operation passes the audit. A script can have at most 600 living spawned units.
+- After the review: 13 of 33 "unbuilt" schema features built (bars, cursors, labels, state alerts,
+  DisconnectedFor); match statistics on the result screen and the "opponent is away" line (protocol 13, engine
+  API 0.2.24); a deploy bundle with an installer, proven in a container with no cloud command
+  (`scripts/host/package-host.sh`, `docs/measurements/host-deploy-proof.log`, `host-capacity.md`); bots
+  that go on to a remembered tree stand (63 of 64 bot matches end; it was 55 of 64).
+- Game calls made alone (recorded, the CEO may reverse): the Holdfast computer varies with its seed (first attack
+  at 5.6 to 7.5 minutes over 16 seeds); start orders were tried and withdrawn because the first-click probe fails
+  on moving, overlapping villagers; the Outpost hill needs 180 seconds and an army.
+- The CEO allowed the stop of the Inkling LLM server to free GPU memory; `inkling-llm.service` was stopped (it
+  is still enabled).
+- The play folder `/home/julien/Data/work-dir/TuRTS/play-release1` is built from 9841ea4c.
 
 ## Not done
 
 - The public address (no gcloud account to use).
 - Final art and sound (placeholder; the CEO supplies the 3D asset source).
-- Holdfast does not use bot variation or start orders yet (game calls).
+- One of 64 computer-against-computer Holdfast matches has no result (seed 59); a match with a person is not affected.
+- 20 "unbuilt" schema lines stay unbuilt, each with a reason (the list is in the lane report; the larger ones need a person's HUD design).
 - Frame time of the smooth fog on a quiet computer.
