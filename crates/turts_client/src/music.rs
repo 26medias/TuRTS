@@ -23,6 +23,9 @@ use bevy::{
 use turts_mod_api::{InterfaceDef, PlaylistOrder};
 use turts_net_protocol::Outcome;
 
+/// The least age of a track before the next one may start after it ended by itself.
+const MIN_TRACK_SECS: f64 = 1.0;
+
 /// A track of the plan: the qualified sound id and its length in seconds (`None` when the
 /// header of the file gives none; the player then waits for the track to end).
 #[derive(Clone, Debug, PartialEq)]
@@ -267,9 +270,14 @@ impl Director {
             Phase::Playing { started, track } => {
                 let fade = self.plan.fade_of(&track);
                 if !input.current_alive {
-                    // The voice ended by itself (a track with no length, or a late frame).
-                    self.advance();
-                    self.start_current(input.now, None, &mut actions);
+                    // The voice ended by itself (a track with no length, a file that does not
+                    // decode, or an audio device that takes the sound very fast). The next track
+                    // waits until the ended one is `MIN_TRACK_SECS` old, so that a failing track
+                    // never makes a new voice in each frame.
+                    if input.now - started >= MIN_TRACK_SECS {
+                        self.advance();
+                        self.start_current(input.now, None, &mut actions);
+                    }
                 } else if let Some(secs) = track.secs
                     && input.now - started >= f64::from(secs - fade)
                 {
@@ -334,16 +342,14 @@ pub(crate) fn collect_music_inputs(
     runtime: Res<MusicRuntime>,
     mut inputs: ResMut<MusicInputs>,
 ) {
-    let joined = state
-        .as_deref()
-        .filter(|state| state.replica.is_some())
-        .and_then(|state| state.welcome);
+    // No replica resource (a test app): the inputs stay as the test set them.
+    let Some(state) = state.as_deref() else {
+        return;
+    };
+    let joined = state.replica.as_ref().and(state.welcome);
     inputs.in_match = joined.is_some();
     inputs.match_id = joined.map(|welcome| welcome.match_id);
-    inputs.outcome = state
-        .as_deref()
-        .and_then(|state| state.replica.as_ref())
-        .and_then(|replica| replica.outcome());
+    inputs.outcome = state.replica.as_ref().and_then(|replica| replica.outcome());
     inputs.new_plan = None;
     if inputs.match_id.is_some() && inputs.match_id != runtime.match_id {
         inputs.new_plan = acquired.as_deref().and_then(|acquired| {
@@ -680,6 +686,24 @@ mod tests {
             ..frame(31.0)
         });
         assert_eq!(started(&end), ["p:lose"]);
+    }
+
+    #[test]
+    fn a_track_that_ends_at_once_does_not_make_a_new_voice_in_each_frame() {
+        let mut director = Director::new(plan(false), 1);
+        director.step(frame(0.0));
+        let dead = |now| Input {
+            current_alive: false,
+            ..frame(now)
+        };
+        for step in 1..10 {
+            let now = f64::from(step) * 0.1;
+            assert!(
+                director.step(dead(now)).is_empty(),
+                "no new voice before the ended track is one second old (t = {now})"
+            );
+        }
+        assert_eq!(started(&director.step(dead(1.0))), ["p:b"]);
     }
 
     #[test]
