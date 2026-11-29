@@ -151,6 +151,7 @@ pub(crate) fn validate_mc(archive: &PackageArchive) -> Result<ParsedMcContent, M
                 &format!("images[{index}].path"),
                 header.width,
                 header.height,
+                header.bit_depth,
             )?;
             let decoded = decoded_bytes(header.width, header.height).ok_or_else(|| {
                 error(
@@ -909,6 +910,7 @@ pub fn check_locked_set_caps(archives: &[&PackageArchive]) -> Result<(), ModErro
                     &format!("images[{index}].path"),
                     header.width,
                     header.height,
+                    header.bit_depth,
                 )?;
                 let decoded = decoded_bytes(header.width, header.height).ok_or_else(|| {
                     error(
@@ -1876,7 +1878,19 @@ fn check_dimensions(
     field: &str,
     width: u32,
     height: u32,
+    bit_depth: u8,
 ) -> Result<(), ModError> {
+    if bit_depth > 8 {
+        // wgpu has no 16 bit format on WebGPU: the browser client panics on such a file.
+        return Err(error(
+            package,
+            file,
+            field,
+            format!(
+                "PNG has {bit_depth} bits for each channel; save it with 8 bits (the browser cannot show a 16 bit image)"
+            ),
+        ));
+    }
     if width > MAX_IMAGE_DIMENSION {
         return Err(error(
             package,

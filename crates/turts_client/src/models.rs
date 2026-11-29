@@ -261,7 +261,9 @@ fn limited_texture(
     let limit = quality.texture_limit();
     if source.width() <= limit && source.height() <= limit {
         let mut result = source.clone();
-        result.asset_usage = bevy::asset::RenderAssetUsages::default();
+        // The render copy keeps no CPU data: with the default usage each model texture was held twice
+        // in the browser memory (the glTF original and this copy; 41 textures of 2048 by 2048 made 1.9 GB).
+        result.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
         let result = images.add(result);
         cache.insert((handle.id(), quality), result.clone());
         return result;
@@ -273,7 +275,7 @@ fn limited_texture(
     let mut result = Image::from_dynamic(
         scaled,
         source.texture_descriptor.format.is_srgb(),
-        bevy::asset::RenderAssetUsages::default(),
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
     );
     result.sampler = source.sampler.clone();
     let result = images.add(result);
@@ -462,6 +464,10 @@ pub(crate) fn sync_models(
         let Some(document) = gltf.source.as_ref() else {
             continue;
         };
+        // The loader has the bytes: drop the second copy that the memory reader holds.
+        source
+            .0
+            .remove_asset(Path::new(&format!("{}.glb", id.replace(':', "/"))));
         let mut primitives = Vec::new();
         let mut complete = true;
         let scenes: Vec<_> = document

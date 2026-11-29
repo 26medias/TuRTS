@@ -1219,8 +1219,13 @@ The four icons of the template are 1 by 1 pixel placeholder images (the same byt
 ], fonts: [], sounds: [], cursors: [], models: [])
 ```
 
+A PNG must have 8 bits for each channel. The browser cannot show a 16 bit PNG (the client would stop), so the packer refuses it with the field and the fix: save the file with 8 bits.
+The same holds for a PNG texture inside a model. Textures cost memory: a 2048 by 2048 texture is 16 MB decoded, and the client keeps every model of the package, so a package of 40 models needs
+about 0.7 GB for the pixels. Use 1024 by 1024 textures when you can.
+
 Likely mistakes and the real messages:
 
+    template/assets/assets.ron: images[0].path: PNG has 16 bits for each channel; save it with 8 bits (the browser cannot show a 16 bit image)
     template/orders/move.ron: icon: unknown image asset `icon_order_mvoe`
     template/assets/assets.ron: images[1].path: asset file `assets/icon_order_stop.png` is missing
     skirmish/assets/assets.ron: models.path: missing model `assets/models/soldier_anim.glb`

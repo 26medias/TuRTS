@@ -99,6 +99,15 @@ pub fn inspect_glb(package: &str, file: &str, bytes: &[u8]) -> Result<ModelInfo,
         ) {
             return Err(fail("images", "image bytes must be PNG or JPEG".into()));
         }
+        if format == Some(image::ImageFormat::Png)
+            && crate::asset_headers::png_header(data).is_some_and(|header| header.bit_depth > 8)
+        {
+            return Err(fail(
+                "images",
+                "PNG texture has more than 8 bits for each channel; the browser cannot show it"
+                    .into(),
+            ));
+        }
         let (w, h) = reader
             .into_dimensions()
             .map_err(|e| fail("images", e.to_string()))?;
