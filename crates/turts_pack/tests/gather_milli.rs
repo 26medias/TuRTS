@@ -28,11 +28,29 @@ fn files(rate: &str) -> BTreeMap<String, String> {
         assert!(text.contains(from), "{path} lacks {from}");
         *text = text.replacen(from, to, 1);
     };
-    edit(&mut files, "manifest.ron", "engine_api: \"^0.2\"", "engine_api: \"^0.2.20\"");
-    edit(&mut files, "units/worker.ron", "capacity: 10,", "capacity: 1000000000,");
-    edit(&mut files, "units/worker.ron", "gather_per_second: 5,", rate);
+    edit(
+        &mut files,
+        "manifest.ron",
+        "engine_api: \"^0.2\"",
+        "engine_api: \"^0.2.20\"",
+    );
+    edit(
+        &mut files,
+        "units/worker.ron",
+        "capacity: 10,",
+        "capacity: 1000000000,",
+    );
+    edit(
+        &mut files,
+        "units/worker.ron",
+        "gather_per_second: 5,",
+        rate,
+    );
     let map = files.get_mut("maps/test.ron").unwrap();
-    *map = map.replace("remaining: 1000)", &format!("remaining: {START_REMAINING})"));
+    *map = map.replace(
+        "remaining: 1000)",
+        &format!("remaining: {START_REMAINING})"),
+    );
     files
 }
 
@@ -87,13 +105,23 @@ fn run_exact(hz: u16, milli: u64) {
         }
     }
     let exact = u128::from(milli) * gathering_ticks / (1000 * u128::from(hz));
-    assert!(gathering_ticks > 9_000, "the worker walked too long: {gathering_ticks}");
+    assert!(
+        gathering_ticks > 9_000,
+        "the worker walked too long: {gathering_ticks}"
+    );
     assert_eq!(u128::from(extracted(&app)), exact, "hz {hz} milli {milli}");
 }
 
 #[test]
 fn a_fractional_rate_totals_the_exact_rational_sum_over_10000_ticks() {
-    for (hz, milli) in [(20, 1500), (20, 1), (10, 333), (30, 1999), (60, 2500), (25, 7)] {
+    for (hz, milli) in [
+        (20, 1500),
+        (20, 1),
+        (10, 333),
+        (30, 1999),
+        (60, 2500),
+        (25, 7),
+    ] {
         run_exact(hz, milli);
     }
 }
@@ -103,7 +131,11 @@ fn a_fractional_rate_totals_the_exact_rational_sum_over_10000_ticks() {
 fn a_whole_rate_in_thousandths_equals_the_old_field_on_every_tick() {
     let run = |rate: &str| {
         let mut app = scenario_with(files(rate), 20);
-        assert!(apply_command(app.world_mut(), &gather_command()).outcome.is_ok());
+        assert!(
+            apply_command(app.world_mut(), &gather_command())
+                .outcome
+                .is_ok()
+        );
         (0..6_000)
             .map(|_| {
                 app.update();
@@ -114,7 +146,10 @@ fn a_whole_rate_in_thousandths_equals_the_old_field_on_every_tick() {
     let old = run("gather_per_second: 5,");
     let new = run("gather_per_second_milli: Some(5000),");
     let first_difference = old.iter().zip(&new).position(|(a, b)| a != b);
-    assert!(first_difference.is_none(), "the runs differ at tick {first_difference:?}");
+    assert!(
+        first_difference.is_none(),
+        "the runs differ at tick {first_difference:?}"
+    );
     assert!(*old.last().unwrap() > 1_000);
 }
 
@@ -168,11 +203,19 @@ fn packer_says(rate: &str, engine_api: &str) -> Option<String> {
 #[test]
 fn the_packer_checks_the_two_rate_fields() {
     let says = |rate: &str, engine: &str| packer_says(rate, engine).unwrap_or_default();
-    assert_eq!(packer_says("gather_per_second_milli: Some(1500),", "^0.2.20"), None);
-    assert_eq!(packer_says("gather_per_second: 5,", "^0.2.19"), None, "the old field needs no new API");
+    assert_eq!(
+        packer_says("gather_per_second_milli: Some(1500),", "^0.2.20"),
+        None
+    );
+    assert_eq!(
+        packer_says("gather_per_second: 5,", "^0.2.19"),
+        None,
+        "the old field needs no new API"
+    );
     assert!(
-        says("gather_per_second_milli: Some(1500),", "^0.2.19")
-            .contains("`gatherer.gather_per_second_milli` needs engine api 0.2.20; `^0.2.19` admits 0.2.19"),
+        says("gather_per_second_milli: Some(1500),", "^0.2.19").contains(
+            "`gatherer.gather_per_second_milli` needs engine api 0.2.20; `^0.2.19` admits 0.2.19"
+        ),
         "{}",
         says("gather_per_second_milli: Some(1500),", "^0.2.19")
     );
@@ -185,7 +228,8 @@ fn the_packer_checks_the_two_rate_fields() {
             .contains("gatherer.gather_per_second_milli: must be positive")
     );
     assert!(
-        says("gather_per_second: 0,", "^0.2.20").contains("gatherer.gather_per_second: must be positive"),
+        says("gather_per_second: 0,", "^0.2.20")
+            .contains("gatherer.gather_per_second: must be positive"),
         "{}",
         says("gather_per_second: 0,", "^0.2.20")
     );

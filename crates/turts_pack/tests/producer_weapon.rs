@@ -35,7 +35,10 @@ fn replace_in(path: &Path, from: &str, to: &str) {
 fn scratch_package(name: &str, engine_api: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("turts-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/holdfast"), &root);
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/holdfast"),
+        &root,
+    );
     replace_in(
         &root.join("manifest.ron"),
         "engine_api: \"^0.2.18\"",
@@ -189,7 +192,8 @@ fn the_combination_needs_api_0_2_20() {
         Err(error) => error.to_string(),
     };
     assert!(
-        message.contains("`weapon beside producer` needs engine api 0.2.20; `^0.2.19` admits 0.2.19"),
+        message
+            .contains("`weapon beside producer` needs engine api 0.2.20; `^0.2.19` admits 0.2.19"),
         "{message}"
     );
     let _ = fs::remove_dir_all(&root);

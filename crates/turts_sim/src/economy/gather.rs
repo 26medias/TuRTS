@@ -109,8 +109,8 @@ impl RateCarry {
             .ok_or(RejectReason::ArithmeticOverflow)?;
         let denominator = scale * u128::from(tick_hz);
         let budget = numerator / denominator;
-        self.0 = u32::try_from(numerator % denominator)
-            .map_err(|_| RejectReason::ArithmeticOverflow)?;
+        self.0 =
+            u32::try_from(numerator % denominator).map_err(|_| RejectReason::ArithmeticOverflow)?;
         u64::try_from(budget).map_err(|_| RejectReason::ArithmeticOverflow)
     }
 }
