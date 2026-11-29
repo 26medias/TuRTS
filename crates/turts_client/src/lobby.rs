@@ -216,6 +216,69 @@ fn label(parent: &mut ChildSpawnerCommands, id: &str, value: String, size: f32) 
     ));
 }
 
+/// The title of the lobby comes from the package of the match: "Holdfast lobby" for `holdfast`. With no
+/// accepted package the title is "Game lobby".
+pub(crate) fn lobby_title(acquired: Option<&AcquiredPackages>) -> String {
+    let id = acquired.and_then(|acquired| {
+        acquired
+            .0
+            .verified_root_mod
+            .as_ref()
+            .map(|root| root.id.as_str())
+            .or(acquired.0.presentation.interface_package.as_deref())
+    });
+    let Some(id) = id else {
+        return "Game lobby".into();
+    };
+    let mut words = id.replace(['_', '-'], " ");
+    if let Some(first) = words.chars().next() {
+        words = first.to_uppercase().chain(words.chars().skip(1)).collect();
+    }
+    format!("{words} lobby")
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+    use crate::acquire::{Acquired, PresentationContent, VerifiedRootMod};
+
+    fn acquired(root: Option<&str>, interface: Option<&str>) -> AcquiredPackages {
+        AcquiredPackages(Acquired {
+            lockfile_hash: "test".into(),
+            verified_root_mod: root.map(|id| VerifiedRootMod {
+                id: id.into(),
+                version: "0.1.0".into(),
+            }),
+            visuals: Default::default(),
+            map_size: (1.0, 1.0),
+            unit_names: Default::default(),
+            content: Default::default(),
+            presentation: PresentationContent {
+                interface_package: interface.map(str::to_owned),
+                ..Default::default()
+            },
+        })
+    }
+
+    /// Red when the title is the fixed words "Skirmish lobby" for every package.
+    #[test]
+    fn the_lobby_title_comes_from_the_package() {
+        assert_eq!(
+            lobby_title(Some(&acquired(Some("holdfast"), None))),
+            "Holdfast lobby"
+        );
+        assert_eq!(
+            lobby_title(Some(&acquired(None, Some("skirmish")))),
+            "Skirmish lobby"
+        );
+        assert_eq!(
+            lobby_title(Some(&acquired(Some("old_keep"), None))),
+            "Old keep lobby"
+        );
+        assert_eq!(lobby_title(None), "Game lobby");
+    }
+}
+
 pub(crate) fn sync_ui(
     phase: Option<Res<Phase>>,
     lobby: Option<Res<ClientLobby>>,
@@ -267,6 +330,7 @@ pub(crate) fn sync_ui(
         .unwrap_or_default();
     let you = state.you.unwrap();
     let ready = state.seats[usize::from(you)].ready;
+    let title = lobby_title(acquired.as_deref());
     ui.root = Some(
         commands
             .spawn((
@@ -299,7 +363,7 @@ pub(crate) fn sync_ui(
                         BackgroundColor(Color::srgb(0.06, 0.12, 0.10)),
                     ))
                     .with_children(|panel| {
-                        label(panel, "lobby.title", "Skirmish lobby".into(), 28.0);
+                        label(panel, "lobby.title", title.clone(), 28.0);
                         label(
                             panel,
                             "lobby.instructions",

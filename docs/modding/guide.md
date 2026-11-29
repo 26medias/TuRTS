@@ -382,6 +382,19 @@ The producer lists the recipe in its `producer.recipes`. A cost can name more th
 )
 ```
 
+A recipe can have a key: `hotkey: Some("key_train_fighter")`. The text is the name of an action of `input/bindings.ron`.
+When the player selects a producer that has the recipe, the key trains the unit (the same order as the button). When the
+player selects a constructor that has the recipe, the key starts the placement of the building (the same as the button). The key works
+for the first unit of the selection, and the server still checks the cost: a key for a unit that the slot cannot pay shows the
+text `reasons["insufficient_balance"]`. A button with `hotkey_label: true` shows the key, for example `Crossbowman [X]`.
+Each recipe has its own action, so the default keys are unique, as for every action. A recipe with no `hotkey` keeps only its button.
+Shipped RTS games use one of two ways: a fixed key for each button place (StarCraft II grid keys), or a key for each unit
+(Age of Empires II). The engine uses a key for each recipe, because the mod then keeps the same key when it moves the button.
+
+```ron
+(id: "train_soldier", name: "Crossbowman", output_unit: "holdfast:soldier", duration_ms: 10000, hotkey: Some("key_train_soldier"), ...)
+```
+
 Likely mistakes and the real messages:
 
     template/production/train_fighter.ron: output_unit: unknown reference `template:figther` (allowed: template:barracks, template:fighter, template:hq, template:worker)
@@ -563,6 +576,83 @@ dependencies; a placed widget counts as shown, even when its `visible` list neve
 smart or rally rule in `orders/rules.ron` names (a mouse click gives it), for an order that a `CommandCard`, `TerrainTools` or
 `UtilityRoutes` list shows, or for the `Produce`, `Construct`, `CancelProduction`, `CancelConstruction`, `UtilityRoute` and `Surrender` orders.
 An order with a hotkey but no button still gets the warning: the player has no sign of the key.
+
+### Hints
+
+A hint is a short line of help that shows on a condition and goes away when the player did the thing. `interface/hud.ron` has a list
+`hints`; each has `id`, `kind`, `text`, `starts` and `done`. Show the line with a widget that has `visible: [HintShown]` and
+`Text(text: Bind(Hint), ...)`. Tutorial games (StarCraft II, Age of Empires II) show one line at a time, in order, and the line leaves
+when the player does the step. The rule is the same:
+
+- `kind: Step` is one step of the first match. The engine shows the first step that is not done and whose `starts` holds. A step is
+  done in the first update in which its `done` holds, and it stays done. A step that is done at the start never shows.
+- `kind: Situation` shows when its `starts` holds and its `done` does not hold. A situation shows before a step. It is not kept:
+  when the state comes back, the line comes back.
+- `hint_fallback: Some("text")` shows when a step is not done and no hint starts. With no `hint_fallback` there is no line.
+
+The conditions (`HintCondition`): `MatchStarted`; `OwnUnits(units: [..], state: Pending | Site | Complete | Any, at_least: n)` (a
+`Pending` unit is a building that the castle holds or has accepted and that has no site yet); `OwnJob(production: "pkg:recipe")`
+(a unit in a queue, a held order or a site of this recipe); `OwnRally(unit: "pkg:castle")`; `OrderAccepted(order: "pkg:order",
+target: Point | Unit | Any)`; `SupplyShort("pkg:power")`; `JobOnHold(secs: 10.0)`; `HintDone("id")`; `HintShownFor(id: "id", secs: 5.0)`;
+`Selected(units: [..])`; `StepCurrent("id")`; and `All([..])`, `Any([..])`, `Not(..)`.
+
+```ron
+hints: [
+    (id: "gather", kind: Step, text: "Drag a box around your villagers, then right-click a tree stand.",
+        starts: MatchStarted, done: OrderAccepted(order: "holdfast:order_gather", target: Any)),
+    (id: "train", kind: Step, text: "Select the castle and press V to train a villager.",
+        starts: HintDone("gather"), done: OwnJob(production: "holdfast:train_worker")),
+],
+```
+
+### The placement ghost
+
+When the player starts a building (a button or the `hotkey` of the recipe), a ghost follows the pointer. The `world` block sets how it looks:
+
+- `placement: Some((valid: "#4fd36b", invalid: "#ff5a3c", stripes: true))`: the colour of the ghost ring on a spot that the server accepts, the colour on a spot
+  that it refuses, and diagonal stripes in the ring of a refused spot (they help a player who cannot tell the two colours apart). With
+  no `placement`, the ghost is a green or a red ring.
+- `build_area_ring: Some((colour: "#f2d27a", width: 2.0))`: the ring of the build area of each own unit that has `build_area`, drawn while the recipe
+  needs one (`placement.in_build_area`). The radius is the footprint of the unit plus `build_area`, as the server checks it.
+- `gap_ring: Some((colour: "#ff9f40", width: 1.0))`: the ghost footprint grown by the `placement.gap` of the recipe.
+- `width` is in pixels, about: a line wider than 1 is drawn as up to four rings.
+
+A `visible: [Placing]` widget shows only while the ghost follows the pointer (use it for a one-line help). A click on a refused spot shows the
+notice of the cause: `reasons["site_blocked"]` and the other `site_*` keys. The key `placement_unknown` is for a spot whose area the player
+has not seen yet (fog of war): the client cannot check it, so it refuses the click and shows `reasons["placement_unknown"]`. With no text
+in `reasons`, the engine words are used ("Something is in the way", "You cannot see that spot well enough to build there").
+The checks use the rules of the server, never the mesh that the player sees.
+
+### Alerts and notices
+
+An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.
+Each alert rule has a `trigger`, a `text`, a `sound` (or `None`), a `cooldown`, a `priority` and a `minimap_ping`. The triggers that
+read the state of your slot are:
+
+- `GathererIdle(seconds)`: an own unit with the `gatherer` capability that has no order for longer than `seconds`. A gatherer that
+  waits for a reason ("the stand is empty") is the case of `GathererWaiting`, not of this trigger. With `select_on_click: true`,
+  a click on the line also selects the unit: this is the idle-worker button of Age of Empires II and StarCraft II.
+- `ConstructionComplete`: a building of your slot that was a site and is now finished. The place is the building.
+- `InsufficientFunds("pkg:credits")`: the server refused an order of your unit because the slot could not pay, and the slot holds
+  less than one recipe of that unit costs in this resource; or a job or a site waits for this resource (`ChargeOverTime`).
+  The line shows the text of the rule. The notice line also shows `reasons["insufficient_balance"]`.
+- `ProductionComplete` with `sound_when: QueueEmpty`: the line shows for each unit; the sound plays only when the producer has no
+  job left. The default is `sound_when: Always`.
+
+A rule makes one line for each event unit, unless the units are closer than `coalesce_radius`: write a large radius (for example 400.0) when one line for all units is enough. A line leaves the alert list after 20 seconds.
+The list shows the oldest lines first, and only `max_items` of them, so give the list as many items as the HUD can carry (holdfast: 5). A notice (the red line for an order that a unit cannot do) leaves the screen
+after 6 seconds, in `Bind(LastNotice)` and in the list `List(source: Notices, ...)`. The list shows the notices that are on the
+screen, the newest first. Each row has `Item(Name)`, `Item(Title)` and `Item(Body)`; all three hold the text.
+
+```ron
+(id: "idle_villager", trigger: GathererIdle(8.0), select_on_click: true, sound: Some("voice_villager_select"),
+    text: "A villager is idle. Click to select it.", minimap_ping: true, cooldown: 30.0, priority: 6, coalesce_radius: 400.0),
+(id: "no_credits", trigger: InsufficientFunds("holdfast:credits"), sound: Some("voice_error"), text: "Not enough credits.",
+    minimap_ping: false, cooldown: 4.0, priority: 8, coalesce_radius: 0.0),
+```
+
+A `Format` text keeps its words as you write them. `Format("{0}: {1}", [Item(Name), Item(Reason)])` shows `Crossbowman:` when
+the reason is empty, so write a text that reads well with an empty value.
 
 **The packer does not check these. It exits with 0:** a missing result box, the colours of `slot_colours`, `light` and `world`,
 and a widget that is hidden for ever. Open the game and look.

@@ -34,6 +34,11 @@ struct FeedbackRuntime {
     result_cursor: usize,
     cooldowns: BTreeMap<String, f64>,
     wait_started: BTreeMap<(String, u32), u32>,
+    /// The tick at which each own gatherer began to have no order, for each rule (`GathererIdle`).
+    idle_started: BTreeMap<(String, u32), u32>,
+    /// The own units whose order the server refused for lack of funds in this frame
+    /// (`InsufficientFunds`). The refusal names no resource, so the rule decides.
+    funds_refused: Vec<u32>,
     next_ping_id: u64,
     previous_selection: Vec<u32>,
     joined_match: Option<u64>,
@@ -120,6 +125,62 @@ pub fn reason_text(reason: CommandRejectReason, overrides: &BTreeMap<String, Str
     }
 }
 
+/// The words of a notice when the mod `reasons` map has no text for its key. A refused building
+/// spot names its cause in the engine words; a key that the engine does not know gets the plain line.
+pub fn notice_fallback(key: &str) -> &'static str {
+    match key {
+        "no_applicable_order" => "Cannot do that",
+        "placement_unknown" => "You cannot see that spot well enough to build there",
+        "site_outside_map" => "Outside the map",
+        "site_out_of_area" => "Too far from your base",
+        "site_blocked" => "Something is in the way",
+        "site_near_building" => "Too close to a building",
+        "site_near_resource" => "Too close to a resource",
+        "construction_queue_full" => "The construction queue is full",
+        _ => "Order unavailable",
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::notice_fallback;
+
+    /// Every cause of a refused building spot has its own words, so the player never reads
+    /// "Order unavailable" for a spot. Red when a key falls to the plain line.
+    #[test]
+    fn each_site_reason_key_has_its_own_engine_words() {
+        for key in turts_mod_api::keys::REASON_KEYS
+            .iter()
+            .filter(|key| key.starts_with("site_") || **key == "placement_unknown")
+        {
+            assert_ne!(notice_fallback(key), "Order unavailable", "{key}");
+        }
+        assert_eq!(notice_fallback("not_a_key"), "Order unavailable");
+    }
+}
+
+/// How long a notice line stays on the screen, in seconds. Shipped RTS games show an error line
+/// for a few seconds (Age of Empires II about 4, StarCraft II about 5).
+pub const NOTICE_SECS: f64 = 6.0;
+
+/// How long an alert row stays in the alert list, in seconds.
+pub const ALERT_ROW_SECS: f64 = 20.0;
+
+/// The entries of a feed that are younger than `secs` at time `now`. An entry with no `at` (a
+/// test feed) never expires.
+pub fn fresh_entries(entries: &[serde_json::Value], now: f64, secs: f64) -> Vec<serde_json::Value> {
+    entries
+        .iter()
+        .filter(|entry| {
+            entry
+                .get("at")
+                .and_then(serde_json::Value::as_f64)
+                .is_none_or(|at| now - at < secs)
+        })
+        .cloned()
+        .collect()
+}
+
 pub fn format_notice(unit_name: &str, reason_text: &str, count: usize) -> String {
     if count <= 1 {
         format!("{unit_name}: {reason_text}")
@@ -151,6 +212,7 @@ fn update_feedback(
 ) {
     frame.notices.clear();
     frame.alerts.clear();
+    runtime.funds_refused.clear();
     frame.audio_started.clear();
     let now = time.elapsed_secs_f64();
     if let (Some(state), Some(acquired)) = (state.as_deref(), acquired.as_deref()) {
@@ -162,6 +224,8 @@ fn update_feedback(
             runtime.no_orders_notice_sent = false;
             runtime.cooldowns.clear();
             runtime.wait_started.clear();
+            runtime.idle_started.clear();
+            runtime.funds_refused.clear();
             runtime.previous_selection.clear();
             runtime.result_cursor = results.as_deref().map_or(0, |results| results.0.len());
         }
@@ -218,6 +282,9 @@ fn update_feedback(
                     }
                     let mut grouped = Vec::<(String, CommandRejectReason, String, usize)>::new();
                     for refusal in refused {
+                        if refusal.reason == CommandRejectReason::InsufficientBalance {
+                            runtime.funds_refused.push(refusal.unit.0);
+                        }
                         let key = state
                             .replica
                             .as_ref()
@@ -436,7 +503,7 @@ fn update_feedback(
                     ));
                 }
                 frame.alerts.push(serde_json::json!({"id":event.rule_id,"text":event.text,"unit":event.unit,"position":event.position}));
-                alert_feed.0.push(serde_json::json!({"id":event.rule_id,"text":event.text,"message":event.text,"unit":event.unit,"position":event.position}));
+                alert_feed.0.push(serde_json::json!({"id":event.rule_id,"text":event.text,"message":event.text,"unit":event.unit,"position":event.position,"select":event.select,"at":now}));
                 if let Some(position) = event.position
                     && event.minimap_ping
                 {
@@ -550,11 +617,7 @@ fn update_feedback(
                     else {
                         continue;
                     };
-                    let fallback = if key == "no_applicable_order" {
-                        "Cannot do that"
-                    } else {
-                        "Order unavailable"
-                    };
+                    let fallback = notice_fallback(key);
                     let text = acquired
                         .0
                         .presentation
@@ -629,7 +692,14 @@ fn update_feedback(
             }
         }
     }
-    notices.0.extend(frame.notices.iter().cloned());
+    // Each line carries the time it came at: the widgets drop a notice after `NOTICE_SECS` and an
+    // alert row after `ALERT_ROW_SECS` (the debug feeds keep the whole list).
+    notices
+        .0
+        .extend(frame.notices.iter().cloned().map(|mut notice| {
+            notice["at"] = serde_json::json!(now);
+            notice
+        }));
     while notices.0.len() > 32 {
         notices.0.remove(0);
     }
@@ -679,6 +749,8 @@ struct AlertEvent {
     unit: u32,
     position: Option<turts_net_protocol::Pos>,
     priority: i16,
+    /// `select_on_click` (API 0.2.4, row H17): a click on the alert row selects `unit`.
+    select: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -924,8 +996,9 @@ fn collect_alert_events(
                     rule_id != &rule.id || waiting_units.contains(unit)
                 });
             }
-            // API 0.2.4 (row H4): triggers that `UI-ALERT` and `UI2-CONN` build later. Stubs:
-            // they raise no alert until then (the packer refuses a package that writes one).
+            // API 0.2.4 (row H4): the state triggers. `SlotDisconnected` and `SlotReconnected`
+            // are stubs of `UI2-CONN`: they raise no alert until it builds them (the packer
+            // refuses a package that writes one).
             AlertTrigger::ConstructionComplete => units.extend(alert_state::construction_complete(
                 current, previous, slot, rule, runtime,
             )),
@@ -936,10 +1009,10 @@ fn collect_alert_events(
                 current, previous, slot, rule, runtime,
             )),
             AlertTrigger::InsufficientFunds(_) => units.extend(alert_state::insufficient_funds(
-                current, previous, slot, rule, runtime,
+                current, previous, slot, content, rule, runtime,
             )),
             AlertTrigger::GathererIdle(_) => units.extend(alert_state::gatherer_idle(
-                current, previous, slot, rule, runtime,
+                current, slot, content, rule, runtime,
             )),
             AlertTrigger::SlotDisconnected => units.extend(alert_connection::slot_disconnected(
                 current, previous, slot, rule, runtime,
@@ -1016,14 +1089,23 @@ fn collect_alert_events(
             }) {
                 continue;
             }
+            // `sound_when: QueueEmpty` (API 0.2.4, row H21): the line always shows; the sound plays
+            // only when the producer of the event has no job left after this completion.
+            let queue_busy = rule.sound_when == turts_mod_api::SoundWhen::QueueEmpty
+                && current
+                    .economy
+                    .queues
+                    .iter()
+                    .any(|queue| queue.producer.0 == unit && !queue.jobs.is_empty());
             events.push(AlertEvent {
                 rule_id: rule.id.clone(),
                 text: rule.text.clone(),
-                sound: rule.sound.clone(),
+                sound: if queue_busy { None } else { rule.sound.clone() },
                 minimap_ping: rule.minimap_ping,
                 unit,
                 position,
                 priority: rule.priority,
+                select: rule.select_on_click && unit != 0,
             });
         }
     }
@@ -1267,7 +1349,7 @@ fn distance_squared(a: turts_net_protocol::Pos, b: turts_net_protocol::Pos) -> f
 }
 
 /// The contract of the alert trigger stubs of L0-CORE: a rule with a 0.2.4 trigger raises no alert
-/// while its owner task has not built the trigger. The replica holds one own unit, so a stub that
+/// while its owner task has not built the trigger (`SlotDisconnected`, `SlotReconnected`). The replica holds one own unit, so a stub that
 /// returns that unit raises an alert and the test is red. The owner task replaces its test.
 #[cfg(test)]
 mod stub_tests {
@@ -1322,17 +1404,6 @@ mod stub_tests {
             events.is_empty(),
             "the trigger {trigger:?} must raise no alert until its owner builds it"
         );
-    }
-
-    #[test]
-    fn state_triggers_raise_no_alert_until_ui_alert_builds_them() {
-        for trigger in [
-            AlertTrigger::ConstructionComplete,
-            AlertTrigger::InsufficientFunds("test:credits".into()),
-            AlertTrigger::GathererIdle(5.0),
-        ] {
-            assert_raises_no_alert(trigger);
-        }
     }
 
     #[test]

@@ -33,6 +33,7 @@ pub struct TestWorld {
     pub producible: Vec<(UnitId, String)>,
     pub jobs: Vec<(UnitId, JobId)>,
     pub repairable: Vec<(UnitId, UnitId)>,
+    pub recipe_hotkeys: BTreeMap<String, String>,
 }
 
 impl Default for TestWorld {
@@ -136,6 +137,7 @@ impl Default for TestWorld {
             producible: Vec::new(),
             jobs: Vec::new(),
             repairable: Vec::new(),
+            recipe_hotkeys: BTreeMap::new(),
         }
     }
 }
@@ -164,6 +166,9 @@ impl WorldView for TestWorld {
     }
     fn input_map(&self) -> &InputMapDef {
         &self.input
+    }
+    fn recipe_hotkeys(&self) -> &BTreeMap<String, String> {
+        &self.recipe_hotkeys
     }
     fn runtime_binding_overrides(&self) -> &BTreeMap<String, Vec<Binding>> {
         &self.runtime_bindings

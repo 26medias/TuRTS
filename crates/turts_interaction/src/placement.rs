@@ -34,6 +34,11 @@ pub struct Ghost {
     pub radius: f32,
     pub valid: bool,
     pub reason: Option<String>,
+    /// `placement.gap` of the recipe: the ghost keeps this distance from other buildings.
+    pub gap: f32,
+    /// The rings of the build area of the own units that give one: the centre and the outer radius
+    /// (the footprint radius and `build_area`). Empty when the recipe needs no build area.
+    pub areas: Vec<(Vec2, f32)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +118,8 @@ fn ghost(core: &Core, px: Vec2, world: &dyn WorldView, view: &Viewport) -> Optio
                 radius: recipe.radius,
                 valid: false,
                 reason: Some("placement_unknown".into()),
+                gap: recipe.gap,
+                areas: areas(facts, recipe, world),
             });
         }
     }
@@ -144,7 +151,28 @@ fn ghost(core: &Core, px: Vec2, world: &dyn WorldView, view: &Viewport) -> Optio
         radius: recipe.radius,
         valid: reason.is_none(),
         reason,
+        gap: recipe.gap,
+        areas: areas(facts, recipe, world),
     })
+}
+
+/// The build-area rings of the own slot, for the ghost that needs a build area.
+fn areas(facts: &Facts, recipe: &Recipe, world: &dyn WorldView) -> Vec<(Vec2, f32)> {
+    if !recipe.in_build_area {
+        return Vec::new();
+    }
+    facts
+        .build_sources
+        .get(&world.own_slot().0)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|source| {
+            (
+                Vec2::new(source.footprint.centre.x, source.footprint.centre.y),
+                source.footprint.radius + source.build_area,
+            )
+        })
+        .collect()
 }
 
 pub fn intercept(
@@ -232,15 +260,26 @@ pub fn on_input(
     _now_ms: u64,
     effects: &mut Vec<Effect>,
 ) {
+    start(core, input, world, effects);
+}
+
+/// Start the placement mode for a recipe. The button of the build menu and the `hotkey` of a
+/// recipe both end here, so they cannot differ. It returns true when the mode started.
+pub(super) fn start(
+    core: &mut Core,
+    input: &Input,
+    world: &dyn WorldView,
+    effects: &mut Vec<Effect>,
+) -> bool {
     if core.ui_capture.is_some() {
-        return;
+        return false;
     }
     let Some(unit) = world
         .units()
         .iter()
         .find(|unit| unit.id.0 == input.constructor && unit.owner_slot == world.own_slot())
     else {
-        return;
+        return false;
     };
     let facts = world.placement_facts();
     if !facts
@@ -249,14 +288,14 @@ pub fn on_input(
         .is_some_and(|recipes| recipes.contains(&input.content))
         || !facts.recipes.contains_key(&input.content)
     {
-        return;
+        return false;
     }
     let Some(order) = world.orders().iter().find(|order| {
         order.behaviour == Behaviour::Construct
             && order.target == TargetKind::ContentAtPoint
             && (order.units.is_empty() || order.units.contains(&unit.content_id))
     }) else {
-        return;
+        return false;
     };
     core.placement = State {
         taking_input: true,
@@ -270,6 +309,7 @@ pub fn on_input(
     effects.push(Effect::Cursor {
         context: order.cursor.clone().unwrap_or_else(|| "default".into()),
     });
+    true
 }
 
 pub fn update(

@@ -81,6 +81,8 @@ pub struct SourceContext<'a> {
 pub struct CoreFeed {
     pub placement: place::Feed,
     pub hint: hint::Feed,
+    /// The texts of the notices that are still on the screen, the newest first (`Source::Notices`).
+    pub notices: Vec<String>,
 }
 
 impl CoreFeed {
@@ -89,7 +91,27 @@ impl CoreFeed {
         Self {
             placement: place::feed(core),
             hint: hint::feed(core),
+            notices: Vec::new(),
         }
+    }
+
+    /// The same feed with the hint line that shows now.
+    pub fn with_hint(mut self, hint: hint::Feed) -> Self {
+        self.hint = hint;
+        self
+    }
+
+    /// The same feed with the notices that are on the screen. `notices` is the feed of
+    /// `NoticesFeed`, already cut to the fresh entries.
+    pub fn with_notices(mut self, notices: &[serde_json::Value]) -> Self {
+        self.notices = notices
+            .iter()
+            .rev()
+            .filter_map(|notice| notice.get("text").or_else(|| notice.get("message")))
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        self
     }
 
     /// An empty feed, for a context that has no core.
@@ -1382,11 +1404,27 @@ fn alert_rows(alerts: &[serde_json::Value]) -> SourceData {
                     && x.abs() <= f32::MAX as f64
                     && y.abs() <= f32::MAX as f64
                 {
+                    // `select_on_click` (API 0.2.4, row H17): the click also selects the unit.
+                    let select = alert
+                        .get("select")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
+                    let unit = alert
+                        .get("unit")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|unit| u32::try_from(unit).ok());
                     item.set(
                         ItemField::Action,
-                        WidgetAction::CenterCamera {
-                            x: x as f32,
-                            y: y as f32,
+                        match unit {
+                            Some(unit) if select => WidgetAction::FocusAlert {
+                                x: x as f32,
+                                y: y as f32,
+                                unit: Some(unit),
+                            },
+                            _ => WidgetAction::CenterCamera {
+                                x: x as f32,
+                                y: y as f32,
+                            },
                         },
                     );
                 }

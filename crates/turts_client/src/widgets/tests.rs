@@ -2807,3 +2807,180 @@ fn a_list_and_a_grid_do_not_take_the_pointer_but_a_box_with_a_fill_does() {
     assert!(ignores(list), "a list must not take the pointer");
     assert!(!ignores(panel), "a panel with a fill must take the pointer");
 }
+
+/// A notice leaves the screen after `NOTICE_SECS`, in the last-notice text and in the `Notices`
+/// list. Red when `fresh_entries` keeps every entry (the notice of 75 s that the player saw).
+#[test]
+fn the_notices_list_shows_the_fresh_notices_newest_first_and_a_notice_leaves_after_its_time() {
+    use crate::feedback::{NOTICE_SECS, fresh_entries};
+    let feed = vec![
+        serde_json::json!({"text": "old", "at": 0.0}),
+        serde_json::json!({"text": "new", "at": 4.0}),
+        serde_json::json!({"text": "no time"}),
+    ];
+    let replica = crate::replica::Replica::new(20);
+    let content = crate::content::ClientContent::default();
+    let groups = BTreeMap::new();
+    let bindings = BTreeMap::new();
+    let input_map = turts_mod_api::InputMapDef {
+        actions: Vec::new(),
+        engine_overrides: Vec::new(),
+    };
+    let rows_at = |now: f64| {
+        let fresh = fresh_entries(&feed, now, NOTICE_SECS);
+        let core = sources::CoreFeed::default().with_notices(&fresh);
+        let context = sources::SourceContext {
+            binding_labels: None,
+            replica: &replica,
+            content: &content,
+            selection: &[],
+            owner_slot: 0,
+            interface: None,
+            interface_package: Some("test"),
+            control_groups: &groups,
+            alerts: &[],
+            bindings: &bindings,
+            input_map: &input_map,
+            guide: &[],
+            guide_open: false,
+            sound_on: false,
+            last_notice: None,
+            core: &core,
+        };
+        sources::read_source(&turts_mod_api::Source::Notices, context)
+            .items
+            .iter()
+            .map(|row| {
+                row.get(ItemField::Name)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows_at(5.0), ["no time", "new", "old"]);
+    assert_eq!(
+        rows_at(7.0),
+        ["no time", "new"],
+        "6 s after 0.0 the old notice is gone"
+    );
+    assert_eq!(
+        rows_at(11.0),
+        ["no time"],
+        "an entry with no time never expires"
+    );
+}
+
+/// The hint line of `mods/holdfast`: each step shows until the player did the thing, and the next
+/// one comes. Red when the facts miss an accepted order, a job or a pending building.
+#[test]
+fn the_hint_line_follows_the_steps_of_the_holdfast_list_and_goes_away_with_the_last() {
+    use turts_net_protocol::{
+        Activity, EconomyState, JobId, JobStage, JobState, OrderSummary, OrderTarget, Pos,
+        QueueState, SlotId, Snapshot, UnitId, UnitOrderRecord, UnitSnapshot,
+    };
+    let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/holdfast");
+    let archive = turts_mod_runtime::archive::PackageArchive::parse(
+        &turts_mod_runtime::pack::pack_dir(&base).unwrap(),
+    )
+    .unwrap();
+    let content = crate::content::ClientContent::from_archives(&[archive]).unwrap();
+    let interface: turts_mod_api::InterfaceDef =
+        ron::from_str(&std::fs::read_to_string(base.join("interface/hud.ron")).unwrap()).unwrap();
+    let unit = |id: u32, name: &str| UnitSnapshot {
+        unit_id: UnitId(id),
+        content_id: format!("holdfast:{name}"),
+        owner_slot: SlotId(0),
+        facing: None,
+        pos: Pos {
+            x: id as f32,
+            y: 1.0,
+        },
+        site: false,
+    };
+    let mut replica = crate::replica::Replica::new(20);
+    replica.set_context(crate::replica::ReplicaContext::new(content.clone(), 0));
+    replica.apply_snapshot(
+        &Snapshot {
+            tick: 10,
+            units: vec![unit(1, "worker"), unit(2, "base")],
+            economy: EconomyState::default(),
+            ..Default::default()
+        },
+        bevy::platform::time::Instant::now(),
+    );
+    let order = |order: &str, target: OrderTarget| UnitOrderRecord {
+        unit: UnitId(0),
+        activity: Activity::Gathering,
+        current: Some(OrderSummary {
+            order: order.into(),
+            target,
+        }),
+        queued: vec![],
+        last_failure: None,
+        rally: None,
+    };
+    let mut engine = sources::hint::HintEngine::default();
+    let mut shown = |replica: &crate::replica::Replica, now: f64| {
+        sources::hint::update(&mut engine, 1, &interface, replica, &content, &[], 0, now)
+            .shown
+            .and_then(|line| line.id)
+    };
+    assert_eq!(shown(&replica, 0.0).as_deref(), Some("gather"));
+    // A gather order of an own villager ends step 1.
+    replica.last_applied_tick = Some(11);
+    replica.unit_orders.insert(
+        1,
+        order(
+            "holdfast:order_gather",
+            OrderTarget::Point(Pos { x: 3.0, y: 3.0 }),
+        ),
+    );
+    assert_eq!(shown(&replica, 1.0).as_deref(), Some("train"));
+    // A villager in the queue of the castle ends step 2.
+    replica.last_applied_tick = Some(12);
+    replica.economy.queues.push(QueueState {
+        producer: UnitId(2),
+        enabled: true,
+        jobs: vec![JobState {
+            id: JobId(1),
+            recipe: "holdfast:train_worker".into(),
+            stage: JobStage::Running,
+            duration_ticks: 240,
+            charged: vec![],
+            reserved: vec![],
+        }],
+    });
+    assert_eq!(shown(&replica, 2.0).as_deref(), Some("barracks"));
+    // A placement that the server accepted but with no site yet counts as the Barracks.
+    replica.last_applied_tick = Some(13);
+    replica.unit_orders.insert(
+        2,
+        order(
+            "holdfast:order_construct",
+            OrderTarget::ContentAtPoint {
+                content: "holdfast:build_barracks".into(),
+                point: Pos { x: 9.0, y: 9.0 },
+            },
+        ),
+    );
+    assert_eq!(
+        shown(&replica, 3.0),
+        None,
+        "step 4 waits for a finished Barracks"
+    );
+    replica.last_applied_tick = Some(14);
+    replica.units.insert(
+        3,
+        crate::replica::UnitReplica {
+            content_id: "holdfast:barracks".into(),
+            owner_slot: 0,
+            facing: None,
+            samples: Default::default(),
+        },
+    );
+    assert_eq!(shown(&replica, 4.0).as_deref(), Some("soldiers"));
+    replica.last_applied_tick = Some(15);
+    replica.economy.queues[0].jobs[0].recipe = "holdfast:train_swordsman".into();
+    assert_eq!(shown(&replica, 5.0), None, "the last step is done: no line");
+}

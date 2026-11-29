@@ -105,8 +105,24 @@ pub(in crate::widgets) fn source_sites(context: SourceContext<'_>) -> SourceData
     }
 }
 
-pub(in crate::widgets) fn source_notices(_context: SourceContext<'_>) -> SourceData {
-    no_rows()
+/// The notices that are on the screen, the newest first. Each row has the text in `Name`, `Title`
+/// and `Body`. A notice leaves the list after `feedback::NOTICE_SECS` seconds.
+pub(in crate::widgets) fn source_notices(context: SourceContext<'_>) -> SourceData {
+    SourceData {
+        scalar: None,
+        items: context
+            .core
+            .notices
+            .iter()
+            .map(|text| {
+                let mut row = ItemData::default();
+                row.set(ItemField::Name, text.as_str());
+                row.set(ItemField::Title, text.as_str());
+                row.set(ItemField::Body, text.as_str());
+                row
+            })
+            .collect(),
+    }
 }
 
 pub(in crate::widgets) fn source_selection_types(_context: SourceContext<'_>) -> SourceData {

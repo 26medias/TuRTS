@@ -481,7 +481,7 @@ raw_case!(
 raw_case!(
     o8_hotkey,
     "hotkey",
-    "UI-HUD",
+    "",
     HIRE,
     "hotkey",
     &[(HIRE, HIRE_TAIL, "payment: ReserveThenCharge, hotkey: None,")]
@@ -517,7 +517,7 @@ raw_case!(
 raw_case!(
     h14_hints,
     "hints",
-    "UI-HINT",
+    "",
     HUD,
     "hints",
     &[(HUD, GUIDE, "    guide: [],\n    hints: [],")]
@@ -525,7 +525,7 @@ raw_case!(
 raw_case!(
     h14_hint_fallback,
     "hint_fallback",
-    "UI-HINT",
+    "",
     HUD,
     "hint_fallback",
     &[(HUD, GUIDE, "    guide: [],\n    hint_fallback: None,")]
@@ -638,7 +638,7 @@ raw_case!(
 raw_case!(
     h11_world_placement,
     "world.placement",
-    "UI-PLACE",
+    "",
     HUD,
     "world.placement",
     &[(HUD, WORLD_END, r##"health: "#00ff00"), placement: None),"##)]
@@ -856,7 +856,7 @@ trigger_case!(
     h4_construction_complete,
     "ConstructionComplete",
     "AlertTrigger::ConstructionComplete",
-    "UI-ALERT"
+    ""
 );
 trigger_case!(
     h4_supply_short,
@@ -874,7 +874,7 @@ trigger_case!(
     h4_gatherer_idle,
     "GathererIdle(5.0)",
     "AlertTrigger::GathererIdle",
-    "UI-ALERT"
+    ""
 );
 trigger_case!(
     h4_slot_disconnected,
@@ -906,7 +906,7 @@ fn h7_value_variants_in_a_text_widget() {
             "Value::MatchStats",
             "UI2-RESULT",
         ),
-        ("Bind(Hint)", "Value::Hint", "UI-HINT"),
+        ("Bind(Hint)", "Value::Hint", ""),
         (
             "Bind(SelectionPrimary(Activity))",
             "PrimaryField::Activity",
@@ -947,10 +947,10 @@ fn h7_value_variants_in_a_text_widget() {
 #[test]
 fn h10_predicates_in_a_visible_list() {
     for (predicate, feature, owner) in [
-        ("Placing", "Predicate::Placing", "UI-PLACE"),
+        ("Placing", "Predicate::Placing", ""),
         ("MatchOver", "Predicate::MatchOver", ""),
         ("OutcomeIs(Victory)", "Predicate::OutcomeIs", ""),
-        ("HintShown", "Predicate::HintShown", "UI-HINT"),
+        ("HintShown", "Predicate::HintShown", ""),
         (
             r#"SupplyShort("cedar:wood")"#,
             "Predicate::SupplyShort",
@@ -981,7 +981,7 @@ fn h7_source_variants_in_a_list_widget() {
     for (source, feature, owner) in [
         ("ConstructionQueue", "Source::ConstructionQueue", "UI-HUD"),
         ("Sites", "Source::Sites", ""),
-        ("Notices", "Source::Notices", "UI-HUD"),
+        ("Notices", "Source::Notices", ""),
         ("SelectionTypes", "Source::SelectionTypes", "UI-HUD"),
     ] {
         let widget = format!(

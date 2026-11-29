@@ -14,6 +14,9 @@ pub struct ClientContent {
     pub selection_priority: Vec<String>,
     pub camera: Option<CameraDef>,
     pub terrain: Option<std::sync::Arc<crate::terrain::store::Layout>>,
+    /// API 0.2.4, row O8: the input action of each production recipe that writes a `hotkey`, by the
+    /// qualified recipe id.
+    pub recipe_hotkeys: std::collections::BTreeMap<String, String>,
 }
 impl Default for ClientContent {
     fn default() -> Self {
@@ -50,6 +53,7 @@ impl Default for ClientContent {
             selection_priority: Vec::new(),
             camera: None,
             terrain: None,
+            recipe_hotkeys: Default::default(),
         }
     }
 }
@@ -304,6 +308,18 @@ impl ClientContent {
         } else {
             None
         };
+        // API 0.2.4, row O8: the key of a recipe is client data; the server never reads it.
+        let mut recipe_hotkeys = std::collections::BTreeMap::new();
+        for archive in archives {
+            for (_, production) in archive.production()? {
+                if let Some(action) = production.hotkey {
+                    recipe_hotkeys.insert(
+                        ContentId::new(&archive.id(), &production.id).to_string(),
+                        action,
+                    );
+                }
+            }
+        }
         Ok(Self {
             catalog,
             shapes,
@@ -313,6 +329,7 @@ impl ClientContent {
             selection_priority,
             camera,
             terrain,
+            recipe_hotkeys,
         })
     }
 }

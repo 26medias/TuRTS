@@ -86,6 +86,9 @@ struct VisualAssets {
     tooltip_size: u16,
     tooltip_font: Option<String>,
     health_bar_size: Vec2,
+    /// The colours of the placement ghost and its rings (`world.placement`, `world.build_area_ring`,
+    /// `world.gap_ring`).
+    placement_style: placement::Style,
 }
 
 #[derive(SystemParam)]
@@ -104,7 +107,6 @@ struct VisualInputs<'w> {
     widget_assets: Option<Res<'w, crate::widgets::assets::WidgetAssets>>,
     visuals: ResMut<'w, VisualState>,
     markers_shown: ResMut<'w, MarkersShown>,
-    placement_feed: Res<'w, placement::Feed>,
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -189,7 +191,6 @@ impl Plugin for VisualsPlugin {
         }
         app.insert_gizmo_config(OrderMarkerGizmoConfigGroup, order_marker_gizmo_config());
         app.add_plugins(MaterialPlugin::<RingOverlayMaterial>::default());
-        placement::register(app);
         app.init_resource::<VisualAssets>()
             .init_resource::<HealthDisplay>()
             .init_resource::<VisualState>()
@@ -283,6 +284,7 @@ fn prepare_assets(
                 f32::from(style.health_bar.height),
             )
         });
+        assets.placement_style = placement::Style::from_world(world);
         create_shared_meshes(&mut assets, &mut meshes);
         assets.ring_overlay_materials = ring_overlay_materials;
         assets.neutral_ring_overlays = neutral_ring_overlays;
@@ -330,7 +332,6 @@ fn draw_world_visuals(
         widget_assets,
         mut visuals,
         mut markers_shown,
-        placement_feed,
     } = inputs;
     markers_shown.0.clear();
     sync_session(
@@ -363,19 +364,7 @@ fn draw_world_visuals(
     let (camera, camera_transform) = camera_pair;
     let local_slot = welcome.slot;
     if let Some(ghost) = &runtime.placement_ghost {
-        let colour = if ghost.valid {
-            Color::srgb(0.2, 1.0, 0.4)
-        } else {
-            Color::srgb(1.0, 0.2, 0.2)
-        };
-        marker_gizmos.circle(
-            Isometry3d::new(
-                Vec3::new(ghost.point.x, ghost.height + 0.08, ghost.point.y),
-                Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
-            ),
-            ghost.radius,
-            colour,
-        );
+        placement::draw(&mut marker_gizmos, ghost, &assets.placement_style);
     }
     let selected_ids: HashSet<u32> = selected.0.iter().copied().collect();
     let presented_by_id: HashMap<u32, _> = presented
@@ -477,7 +466,6 @@ fn draw_world_visuals(
 
     // The concerns of the later tasks (L0-CORE): each draws into `desired`, after the last present
     // concern and before `update_health_fills`.
-    placement::draw(&mut desired, &placement_feed);
 
     update_health_fills(&mut fills, &health_fractions);
     reconcile_visual_entities(

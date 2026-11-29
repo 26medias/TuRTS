@@ -313,6 +313,12 @@ pub(super) fn button_text(
                 .get(&id)
                 .map(|order| order.hotkey.clone())
         }),
+        // API 0.2.4, row O8: a build or train button shows the key of its recipe.
+        Some(primitives::WidgetAction::Place { content, .. })
+        | Some(primitives::WidgetAction::Produce {
+            content_id: content,
+            ..
+        }) => context.content.recipe_hotkeys.get(&content).cloned(),
         _ => None,
     };
     if let Some(label) = action_name

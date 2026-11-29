@@ -82,50 +82,33 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("rally", "L-RLY"),
     use_line("ground_rally: ApplyFirst", "L-RLY"),
     // L-REP: `repairer` (R1), `Repair` (O4), `OwnDamaged`, `needs: Repairer` (O6).
-    // UI-HINT: `hints`, `hint_fallback` (H14), `start_selection` (H18), `Value::Hint`,
-    // `Predicate::HintShown`.
-    line("hints", "UI-HINT"),
-    line("hint_fallback", "UI-HINT"),
+    // UI-HINT: `hints`, `hint_fallback`, `Value::Hint` and `Predicate::HintShown` are built (lane hud);
+    // `start_selection` (H18) is not.
     line("start_selection", "UI-HINT"),
-    line("Value::Hint", "UI-HINT"),
-    line("Predicate::HintShown", "UI-HINT"),
-    // UI-ALERT: `alerts[].kind`, `clear_after` (H6), `units` (H5), `select_on_click`, `{unit}`
-    // (H17), `focus` (H22), `sound_when` (H21), `alert_sound_gap_secs` (H20), the triggers
-    // `ConstructionComplete`, `SupplyShort`, `SupplyRestored`, `InsufficientFunds`,
-    // `GathererIdle` (H4).
+    // UI-ALERT: `alerts[].kind`, `clear_after` (H6), `{unit}` (H17), `focus` (H22),
+    // `alert_sound_gap_secs` (H20). Built (lane hud): `select_on_click`, `sound_when`, and the triggers
+    // `ConstructionComplete`, `InsufficientFunds`, `GathererIdle`.
     line("alerts.kind", "UI-ALERT"),
     line("alerts.clear_after", "UI-ALERT"),
-    line("alerts.select_on_click", "UI-ALERT"),
     use_line("placeholder {unit}", "UI-ALERT"),
     line("alerts.focus", "UI-ALERT"),
-    line("alerts.sound_when", "UI-ALERT"),
     line("alert_sound_gap_secs", "UI-ALERT"),
-    line("AlertTrigger::ConstructionComplete", "UI-ALERT"),
-    line("AlertTrigger::InsufficientFunds", "UI-ALERT"),
-    line("AlertTrigger::GathererIdle", "UI-ALERT"),
     // UI2-CONN: the triggers `SlotDisconnected`, `SlotReconnected` (H4), `Value::Connection`.
     line("AlertTrigger::SlotDisconnected", "UI2-CONN"),
     line("AlertTrigger::SlotReconnected", "UI2-CONN"),
     line("Value::Connection", "UI2-CONN"),
-    // UI-PLACE: `world.placement`, `world.build_area_ring`, `world.gap_ring`,
-    // `world.progress_bar` (H11), the cursor context `place` (H2), `Predicate::Placing`.
-    line("world.placement", "UI-PLACE"),
-    line("world.build_area_ring", "UI-PLACE"),
-    line("world.gap_ring", "UI-PLACE"),
+    // UI-PLACE: `world.progress_bar` (H11) and the cursor context `place` (H2). Built (lane hud):
+    // `world.placement`, `world.build_area_ring`, `world.gap_ring`, `Predicate::Placing`.
     line("world.progress_bar", "UI-PLACE"),
     line("cursors.place", "UI-PLACE"),
-    line("Predicate::Placing", "UI-PLACE"),
     // UI-LABEL: `world.unit_labels` (H24, errata E10, E22).
     line("world.unit_labels", "UI-LABEL"),
-    // UI-HUD: `role` (H19), `hotkey` (O8), `card` (O10), `Value::Supply`, the list sources
-    // `ConstructionQueue`, `Sites`, `SelectionTypes`, `Notices` (in `Source` only: orchestrator
-    // ruling M3), `Predicate::SupplyShort`, `ItemHas`, the item fields `Role`, `State`, `Paid`,
-    // `Refund`, `Badge`.
+    // UI-HUD: `role` (H19), `card` (O10), `Value::Supply`, the list sources `ConstructionQueue`,
+    // `Sites`, `SelectionTypes`, `Predicate::SupplyShort`, `ItemHas`, the item fields `Role`,
+    // `State`, `Paid`, `Refund`, `Badge`. Built (lane hud): `hotkey` (O8) and `Source::Notices`.
     line("role", "UI-HUD"),
-    line("hotkey", "UI-HUD"),
     line("card", "UI-HUD"),
     line("Source::SelectionTypes", "UI-HUD"),
-    line("Source::Notices", "UI-HUD"),
     line("Predicate::ItemHas", "UI-HUD"),
     line("ItemField::Role", "UI-HUD"),
     line("ItemField::Badge", "UI-HUD"),

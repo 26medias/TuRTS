@@ -891,6 +891,19 @@ impl Core {
             ) {
                 effects.push(Effect::CameraChanged);
             }
+        } else if world
+            .recipe_hotkeys()
+            .values()
+            .any(|name| name.as_str() == action)
+        {
+            self.record_named_dispatch(
+                source.input_index,
+                source.origin,
+                source.code,
+                action,
+                None,
+            );
+            self.dispatch_recipe_hotkey(action, world, effects);
         } else if let Some(order) = world.orders().iter().find(|order| order.hotkey == action) {
             self.record_named_dispatch(
                 source.input_index,
@@ -965,6 +978,66 @@ impl Core {
                 effects.push(Effect::ShellAction {
                     action: "menu".into(),
                 });
+            }
+        }
+    }
+
+    /// API 0.2.4, row O8: the key of a production recipe. The primary selected own unit starts the
+    /// recipe that names this action: the placement mode for a constructor (the same path as the
+    /// build button), a train order for a producer (the same path as the train button). The server
+    /// checks the cost, so a key for a recipe that the slot cannot pay gives the refusal notice.
+    fn dispatch_recipe_hotkey(
+        &mut self,
+        action: &str,
+        world: &dyn WorldView,
+        effects: &mut Vec<Effect>,
+    ) {
+        let Some(primary) = self.selected.first().copied() else {
+            return;
+        };
+        let Some(unit) = world
+            .units()
+            .iter()
+            .find(|unit| unit.id == primary && unit.owner_slot == world.own_slot())
+        else {
+            return;
+        };
+        let recipes: Vec<String> = world
+            .recipe_hotkeys()
+            .iter()
+            .filter(|(_, name)| name.as_str() == action)
+            .map(|(recipe, _)| recipe.clone())
+            .collect();
+        for recipe in recipes {
+            let constructs = world
+                .placement_facts()
+                .constructors
+                .get(&primary.0)
+                .is_some_and(|recipes| recipes.contains(&recipe));
+            if constructs {
+                let input = placement::Input {
+                    constructor: primary.0,
+                    content: recipe,
+                };
+                if placement::start(self, &input, world, effects) {
+                    return;
+                }
+            } else if world.can_produce(unit, &recipe)
+                && let Some(order) = world.orders().iter().find(|order| {
+                    order.behaviour == Behaviour::Produce
+                        && order.target == TargetKind::Content
+                        && (order.units.is_empty() || order.units.contains(&unit.content_id))
+                })
+            {
+                let order = order.id.clone();
+                self.on_ui_order(
+                    &order,
+                    &[primary],
+                    &UiOrderTarget::Content(recipe),
+                    world,
+                    effects,
+                );
+                return;
             }
         }
     }
