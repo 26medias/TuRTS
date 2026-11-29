@@ -126,7 +126,7 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     line("PrimaryField::Cargo", "UI2-HUD"),
     line("world.cargo_bar", "UI2-HUD"),
     line("world.health_bar.scale_to_footprint", "UI2-HUD"),
-    line("world.rally", "UI2-HUD"),
+    // `world.rally` is built (`turts_client::visuals::queued`).
     // `cursors.repair` and `cursors.rally` are built (`turts_client::widgets::cursor`).
     // L-FX-PRES: `exports.visual_effects` (A3), the visual `effects` with `fire` and `death`
     // (V3, V4), and `world.float_text` (H11). L3 of the review of `L0-API1`: no plan task reads the

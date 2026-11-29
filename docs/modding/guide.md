@@ -840,6 +840,15 @@ The checks use the rules of the server, never the mesh that the player sees.
 A package that writes no `place` cursor keeps the cursor it had before while it places a building. `mods/holdfast` has seven cursors (the files are in `assets/cursors/`).
 Age of Empires II, Warcraft III and StarCraft II also change the pointer for each of these contexts.
 
+### Lines and bars in the world
+
+The `world` block of `interface/hud.ron` also styles what the engine draws on the map. Every field is optional; with none, the engine style stays.
+
+- `rally: Some((colour: "#7fe0ff", width: 2.0))` (API 0.2.4): the line from a selected producer to its rally point, with a flag on the point.
+  The line shows only for an own producer that is selected and has a rally point (right-click the ground with the producer selected). `width` is in pixels, about:
+  a line wider than 1 is drawn as up to four lines side by side. With no `rally`, the line is amber and one pixel wide.
+  StarCraft II, Age of Empires II and Warcraft III also show the rally line of the selected producer only.
+
 ### Alerts and notices
 
 An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.

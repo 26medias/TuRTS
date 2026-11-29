@@ -657,6 +657,14 @@ raw_case!(
     )]
 );
 raw_case!(
+    h11_world_rally,
+    "world.rally",
+    "",
+    HUD,
+    "world.rally",
+    &[(HUD, WORLD_END, r##"health: "#00ff00"), rally: None),"##)]
+);
+raw_case!(
     h11_world_placement,
     "world.placement",
     "",

@@ -89,6 +89,8 @@ struct VisualAssets {
     /// The colours of the placement ghost and its rings (`world.placement`, `world.build_area_ring`,
     /// `world.gap_ring`).
     placement_style: placement::Style,
+    /// The line to a rally point (`world.rally`).
+    rally_style: queued::RallyStyle,
 }
 
 #[derive(SystemParam)]
@@ -285,6 +287,7 @@ fn prepare_assets(
             )
         });
         assets.placement_style = placement::Style::from_world(world);
+        assets.rally_style = queued::RallyStyle::from_world(world);
         create_shared_meshes(&mut assets, &mut meshes);
         assets.ring_overlay_materials = ring_overlay_materials;
         assets.neutral_ring_overlays = neutral_ring_overlays;
@@ -462,6 +465,7 @@ fn draw_world_visuals(
         replica,
         &presented_by_id,
         local_slot,
+        &assets.rally_style,
     );
 
     // The concerns of the later tasks (L0-CORE): each draws into `desired`, after the last present
