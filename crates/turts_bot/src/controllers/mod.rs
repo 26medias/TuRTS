@@ -1,4 +1,5 @@
 //! Game-independent stock policies. All names and thresholds come from BotKnowledge.
+mod balance;
 mod rules;
 mod squads;
 use crate::*;
@@ -332,6 +333,7 @@ impl StockController {
                 amount,
                 provider_role,
                 recipe,
+                include_pending,
             } => {
                 let Ok(resource) = ContentId::parse(resource) else {
                     return;
@@ -339,14 +341,25 @@ impl StockController {
                 let Some(supply) = frame.supply.iter().find(|s| s.resource == resource) else {
                     return;
                 };
-                if frame
-                    .role_counts
-                    .iter()
-                    .any(|r| &r.role == provider_role && r.pending > 0)
+                // With `include_pending` the work in progress is in the figures, so a second
+                // provider may start; without it one provider at a time (the old rule).
+                if !include_pending
+                    && frame
+                        .role_counts
+                        .iter()
+                        .any(|r| &r.role == provider_role && r.pending > 0)
                 {
                     return;
                 }
-                if supply.provided.saturating_sub(supply.consumed) < *amount {
+                let (provided, consumed) = if *include_pending {
+                    (
+                        supply.provided.saturating_add(supply.pending_provided),
+                        supply.consumed.saturating_add(supply.pending_consumed),
+                    )
+                } else {
+                    (supply.provided, supply.consumed)
+                };
+                if provided.saturating_sub(consumed) < *amount {
                     self.build(frame, &goal.key, rank, goal.priority, recipe, queries, out);
                 }
             }
@@ -374,7 +387,12 @@ impl StockController {
                 role,
                 resource,
                 order,
+                workers,
             } => {
+                if let Some(cap) = workers {
+                    self.gather_capped(frame, goal, rank, *cap, queries, out);
+                    return;
+                }
                 let Some(units) = self.units(frame, role, queries) else {
                     return;
                 };
@@ -417,41 +435,49 @@ impl StockController {
                     units.into_iter().filter(idle).collect(),
                     frame.quota.proposals as usize,
                 );
-                for (i, actor) in units.iter().enumerate() {
-                    let mut nodes = stands.clone();
-                    nodes.sort_by(|a, b| {
-                        distance(actor.position, a.1).total_cmp(&distance(actor.position, b.1))
-                    });
-                    let Some(first) = nodes.first() else { continue };
-                    let tied = nodes
-                        .iter()
-                        .take_while(|n| {
-                            distance(actor.position, n.1) == distance(actor.position, first.1)
-                        })
-                        .count();
-                    let Some(pick) = self.tie_pick(frame, &format!("node/{}/{i}", goal.key), tied)
-                    else {
-                        continue;
-                    };
-                    let node = nodes[pick].0;
-                    if let Some(order) = self.order(frame, order, BotTarget::Node(node)) {
-                        let _ = out.propose(Proposal {
-                            source_basis: self.basis.unwrap_or(frame.basis),
-                            task: TaskKey::new(
-                                &self.key,
-                                &goal.key,
-                                format!("actor/{}", actor.unit),
-                            ),
-                            actors: vec![actor.unit],
-                            order,
-                            priority: goal.priority,
-                            goal_order: rank as u32,
-                        });
-                    }
-                    if i + 1 >= frame.quota.proposals as usize {
-                        break;
-                    }
-                }
+                self.send_gatherers(frame, goal, rank, order, &units, &stands, out);
+            }
+        }
+    }
+    /// Send each of `actors` (already ranked, idle) to its nearest stand with a gather order.
+    /// Two equal distances are refused unless the profile lets the seed choose among them.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn send_gatherers(
+        &mut self,
+        frame: &BotFrame<'_>,
+        goal: &turts_mod_api::BotGoal,
+        rank: usize,
+        order: &str,
+        actors: &[UnitObservation],
+        stands: &[(NodeId, WorldPos)],
+        out: &mut dyn ProposalSink,
+    ) {
+        for (i, actor) in actors.iter().enumerate() {
+            let mut nodes = stands.to_vec();
+            nodes.sort_by(|a, b| {
+                distance(actor.position, a.1).total_cmp(&distance(actor.position, b.1))
+            });
+            let Some(first) = nodes.first() else { continue };
+            let tied = nodes
+                .iter()
+                .take_while(|n| distance(actor.position, n.1) == distance(actor.position, first.1))
+                .count();
+            let Some(pick) = self.tie_pick(frame, &format!("node/{}/{i}", goal.key), tied) else {
+                continue;
+            };
+            let node = nodes[pick].0;
+            if let Some(order) = self.order(frame, order, BotTarget::Node(node)) {
+                let _ = out.propose(Proposal {
+                    source_basis: self.basis.unwrap_or(frame.basis),
+                    task: TaskKey::new(&self.key, &goal.key, format!("actor/{}", actor.unit)),
+                    actors: vec![actor.unit],
+                    order,
+                    priority: goal.priority,
+                    goal_order: rank as u32,
+                });
+            }
+            if i + 1 >= frame.quota.proposals as usize {
+                break;
             }
         }
     }

@@ -12,6 +12,10 @@ use turts_mod_api::{
 pub(crate) struct BotFeatures {
     /// A recipe of the kind `Research`, or the goal `Research`.
     pub research: bool,
+    /// A `Gather` goal with `workers`.
+    pub gather_workers: bool,
+    /// An `EnsureSupply` goal with `include_pending: true`.
+    pub supply_pending: bool,
 }
 
 impl BotFeatures {
@@ -24,6 +28,17 @@ impl BotFeatures {
                     .iter()
                     .chain(&k.recovery)
                     .any(|g| matches!(g.action, BotGoalAction::Research { .. }));
+            for goal in k.opening.iter().chain(&k.recovery) {
+                match &goal.action {
+                    BotGoalAction::Gather { workers, .. } => {
+                        features.gather_workers |= workers.is_some()
+                    }
+                    BotGoalAction::EnsureSupply {
+                        include_pending, ..
+                    } => features.supply_pending |= *include_pending,
+                    _ => {}
+                }
+            }
         }
         features
     }
@@ -355,7 +370,11 @@ fn validate_bot(
                     role,
                     resource,
                     order,
+                    workers,
                 } => {
+                    if *workers == Some(0) {
+                        return Err(fail(&format!("{path}.workers"), "must be positive"));
+                    }
                     let r = roles.get(role.as_str()).ok_or_else(|| {
                         unknown_role(origin, file, &format!("{path}.role"), role, &roles)
                     })?;
@@ -406,6 +425,7 @@ fn validate_bot(
                     amount,
                     provider_role,
                     recipe,
+                    ..
                 } => {
                     if *amount == 0 {
                         return Err(fail(&format!("{path}.amount"), "must be positive"));

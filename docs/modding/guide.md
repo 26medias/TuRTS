@@ -313,6 +313,29 @@ A goal in `opening` or `recovery` may have `when: [ ... ]`. The goal acts only w
 With a `Field` placement and a `when`, a package says when to build a second base (or a forward pylon) and where. A goal with a
 condition that does not hold proposes nothing, so it costs no quota. Needs `engine_api` `^0.2.29`.
 
+#### Workers between resources, and supply with the work in progress
+
+A `Gather` goal sends every idle unit of its role to the nearest stand of its resource. Two goals for one role would fight over
+the same idle units, so API 0.2.29 adds a target:
+
+    (key: "harvest_crystal", priority: 95, action: Gather(role: "workers", resource: "mygame:crystal", order: "gather", workers: Some(3)),
+     when: [RoleAtLeast(role: "outposts", count: 1)]),
+    (key: "harvest_ore", priority: 90, action: Gather(role: "workers", resource: "mygame:ore", order: "gather")),
+
+- `workers: Some(n)` keeps `n` units of the role on this resource. A unit counts when its current order is a gather order at a stand of
+  the resource (a stand that the slot sees). Idle units fill the gap first, the ones nearest to a stand. When too few units are idle,
+  one unit at a time moves from a resource whose goal has no target, or has more units than its target. A goal with a target at its
+  number moves nobody. So two goals with targets, or one with and one without, split one kind of worker between two resources.
+  Give the goal with a target a higher `priority` than the goal without one: the coordinator gives an idle unit to the higher one.
+- Several kinds of gatherer need no new field: one `Gather` goal for each role and resource (see `knowledge.roles`). Several resources
+  of one kind (food and fuel) are several `Gather` and `EnsureSupply` goals.
+- `EnsureSupply(..., include_pending: true)` counts the work in progress: the units in production add to what is used, the buildings
+  under construction add to what is provided. The computer then orders the next farm or pylon before the limit is reached, and it may have more
+  than one in progress. The packer needs `engine_api` `^0.2.29`. In `mods/showcase_bots` the food limit was short for 18 ticks without it and for 0 ticks with it
+  (headroom 1, seed 42, 2,600 ticks; `cargo test -p turts_server the_computer_builds_supply`).
+- Extension point: a hard supply limit or a recipe requirement (other engine work in progress) will give the controllers a reason for a
+  refusal. The controllers do not read one yet: the coordinator's refusal reasons stay the diagnostic (`RejectedProposal`).
+
 ## 7. Pack it
 
 Copy the package to a scratch folder first. The packer writes `DIR.tar` next to `DIR`.

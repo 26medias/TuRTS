@@ -214,3 +214,44 @@ fn bad_placement_rules_and_conditions_are_refused_with_their_path() {
         );
     }
 }
+
+/// Red when the rows of the worker target and of the pending count are missing from the version table.
+#[test]
+fn worker_targets_and_pending_supply_need_api_0_2_29() {
+    let gather = r#"(key: "crystal", priority: 95, action: Gather(role: "workers", resource: "showcase_bots:crystal", order: "gather", workers: Some(2)))"#;
+    let with_gather = |bot: String| {
+        bot.replace(
+            "(key: \"research\", order: \"showcase_bots:order_research\", actor_role: \"labs\"),",
+            "(key: \"research\", order: \"showcase_bots:order_research\", actor_role: \"labs\"),\n   (key: \"gather\", order: \"showcase_bots:order_gather\", actor_role: \"workers\"),",
+        )
+        .replace(
+            "(key: \"workers\", units: [\"showcase_bots:worker\"]),",
+            "(key: \"workers\", units: [\"showcase_bots:worker\"], requires: [Gatherer]),",
+        )
+    };
+    let mut f = with_bot(with_gather(mini_bot("", gather)));
+    assert_eq!(
+        refusal(&f),
+        None,
+        "the mini profile with a worker target loads at 0.2.29"
+    );
+    edit(&mut f, "manifest.ron", "^0.2.29", "^0.2.24");
+    let error = refusal(&f).expect("refused below 0.2.29");
+    assert!(error.contains("bot goal Gather workers"), "{error}");
+    let supply = r#"(key: "food", priority: 110, action: EnsureSupply(resource: "showcase_bots:food", amount: 4, provider_role: "pylons", recipe: "pylon", include_pending: true))"#;
+    let mut f = with_bot(mini_bot("", supply));
+    assert_eq!(refusal(&f), None);
+    edit(&mut f, "manifest.ron", "^0.2.29", "^0.2.24");
+    let error = refusal(&f).expect("refused below 0.2.29");
+    assert!(
+        error.contains("bot goal EnsureSupply include_pending"),
+        "{error}"
+    );
+    // A target of 0 workers is no target.
+    let zero = gather.replace("Some(2)", "Some(0)");
+    let error = refused(with_gather(mini_bot("", &zero)));
+    assert!(
+        error.contains("opening[0].workers") && error.contains("must be positive"),
+        "{error}"
+    );
+}

@@ -2,7 +2,7 @@
     id: "lancer", name: "Lancer", vision: Some((radius: 12.0)), footprint: Circle(radius: 0.6),
     movement: Some((speed: 3.8)),
     inventory: None, gatherer: None, drop_off: None, producer: None,
-    consumes: [(resource: "showcase_bots:food", amount: 1)],
+    consumes: [(resource: "showcase_bots:food", amount: 2)],
     health: Some((max: 110)),
     weapon: Some((range: 3.0, range_mode: TargetSurface, cooldown_ms: 800, damage: 12, damage_type: Some("showcase_bots:lance"), ammo: None, targets: (slots: Enemy))),
     armour: Some((class: "showcase_bots:body", flat: 0)),

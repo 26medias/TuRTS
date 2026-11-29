@@ -61,6 +61,7 @@ fn profile() -> BotDef {
                     role: "workers".into(),
                     resource: "fixture:ore".into(),
                     order: "gather".into(),
+                    workers: None,
                 },
             }],
             ..Default::default()
@@ -387,12 +388,15 @@ fn pending_supply_provider_prevents_duplicate_construction_and_loss_replans() {
         amount: 4,
         provider_role: "housing".into(),
         recipe: "replacement".into(),
+        include_pending: false,
     };
     p.knowledge.recipes[0].kind = BotRecipeKind::Construct;
     let supply = [SupplyObservation {
         resource: id("fixture:beds"),
         provided: 0,
         consumed: 0,
+        pending_provided: 0,
+        pending_consumed: 0,
     }];
     let counts = [RoleCount {
         role: "housing".into(),
@@ -1582,4 +1586,197 @@ fn a_goal_acts_only_when_every_condition_holds() {
     };
     assert!(ask(vec![dry(150)], 0, 0));
     assert!(!ask(vec![dry(100)], 0, 0));
+}
+
+// ---- API 0.2.29: workers between resources, supply with the work in progress ----
+
+fn node_of(item: &str, node_id: u32, x: f32, y: f32) -> NodeObservation {
+    let mut row = node(node_id, x, y);
+    row.item = id(item);
+    row
+}
+fn worker_on(unit_id: u32, x: f32, y: f32, node_id: Option<u32>) -> UnitObservation {
+    let mut row = at("fixture:worker", unit_id, x, y);
+    if let Some(node_id) = node_id {
+        let own = row.own.as_mut().unwrap();
+        own.activity = OwnActivity::Gathering;
+        own.current_order = Some(BotOrder {
+            content: id("fixture:gather"),
+            target: BotTarget::Node(node_id),
+            queue: BotQueueMode::Replace,
+            group: 0,
+        });
+    }
+    row
+}
+/// A profile with two gather goals for one role: crystal with a target, ore without.
+fn two_resource_profile(crystal_workers: u32, ore_workers: Option<u32>) -> BotDef {
+    let mut p = profile();
+    p.knowledge.recovery = vec![
+        BotGoal {
+            when: vec![],
+            key: "crystal".into(),
+            priority: 95,
+            action: BotGoalAction::Gather {
+                role: "workers".into(),
+                resource: "fixture:crystal".into(),
+                order: "gather".into(),
+                workers: Some(crystal_workers),
+            },
+        },
+        BotGoal {
+            when: vec![],
+            key: "ore".into(),
+            priority: 90,
+            action: BotGoalAction::Gather {
+                role: "workers".into(),
+                resource: "fixture:ore".into(),
+                order: "gather".into(),
+                workers: ore_workers,
+            },
+        },
+    ];
+    p
+}
+fn gather_table(workers: Vec<UnitObservation>) -> Table {
+    let mut table = Table::new();
+    table.units = workers;
+    table.nodes = vec![
+        node_of("fixture:ore", 1, 30., 0.),
+        node_of("fixture:crystal", 2, 0., 30.),
+    ];
+    table
+}
+fn targets_of(proposals: &[Proposal], goal: &str) -> Vec<(u32, BotTarget)> {
+    proposals
+        .iter()
+        .filter(|p| p.task.goal == goal)
+        .map(|p| (p.actors[0], p.order.target.clone()))
+        .collect()
+}
+
+/// Red when the target is ignored: all four idle workers would go to the crystal.
+#[test]
+fn a_worker_target_sends_only_that_many_idle_units_to_its_resource() {
+    let mut table = gather_table(vec![
+        worker_on(10, 2., 1., None),
+        worker_on(11, 4., 2., None),
+        worker_on(12, 6., 3., None),
+        worker_on(13, 8., 4., None),
+    ]);
+    let proposals = run(
+        &mut controller(),
+        &two_resource_profile(2, None),
+        &mut table,
+    );
+    let crystal = targets_of(&proposals, "crystal");
+    assert_eq!(crystal.len(), 2, "{proposals:?}");
+    assert!(
+        crystal
+            .iter()
+            .all(|(_, target)| *target == BotTarget::Node(2))
+    );
+    // The ordinary goal (no target) still sends every idle unit to its stand.
+    assert_eq!(targets_of(&proposals, "ore").len(), 4);
+}
+
+/// Units that already work on the resource count: one of two is there, so one more goes.
+#[test]
+fn a_worker_target_counts_the_units_that_already_work_on_the_resource() {
+    let mut table = gather_table(vec![
+        worker_on(10, 2., 1., Some(2)),
+        worker_on(11, 4., 2., None),
+        worker_on(12, 6., 3., None),
+    ]);
+    let proposals = run(
+        &mut controller(),
+        &two_resource_profile(2, None),
+        &mut table,
+    );
+    assert_eq!(targets_of(&proposals, "crystal").len(), 1, "{proposals:?}");
+    let mut table = gather_table(vec![
+        worker_on(10, 2., 1., Some(2)),
+        worker_on(11, 4., 2., Some(2)),
+        worker_on(12, 6., 3., None),
+    ]);
+    let proposals = run(
+        &mut controller(),
+        &two_resource_profile(2, None),
+        &mut table,
+    );
+    assert!(
+        targets_of(&proposals, "crystal").is_empty(),
+        "{proposals:?}"
+    );
+}
+
+/// With no idle unit, one unit leaves a resource that has no target or a surplus; a resource at its
+/// own target gives none. Red when no unit moves, or when a unit leaves a resource at its target.
+#[test]
+fn a_worker_target_takes_one_unit_from_a_resource_that_has_a_surplus() {
+    let busy = || {
+        vec![
+            worker_on(10, 20., 1., Some(1)),
+            worker_on(11, 24., 2., Some(1)),
+            worker_on(12, 28., 3., Some(1)),
+        ]
+    };
+    let mut table = gather_table(busy());
+    let proposals = run(
+        &mut controller(),
+        &two_resource_profile(1, None),
+        &mut table,
+    );
+    let crystal = targets_of(&proposals, "crystal");
+    assert_eq!(crystal.len(), 1, "one unit moves at a time: {proposals:?}");
+    assert_eq!(crystal[0].1, BotTarget::Node(2));
+    // The ore goal asks for all three on ore: no surplus, no donor.
+    let mut table = gather_table(busy());
+    let proposals = run(
+        &mut controller(),
+        &two_resource_profile(1, Some(3)),
+        &mut table,
+    );
+    assert!(
+        targets_of(&proposals, "crystal").is_empty(),
+        "{proposals:?}"
+    );
+}
+
+/// Supply with the work in progress. Headroom 10 - 6 = 4 is enough for `amount: 4`, but three
+/// units in production take 3 of it. Red when `include_pending` is ignored.
+#[test]
+fn a_provider_is_ordered_before_the_units_in_production_use_up_the_headroom() {
+    let make = |include_pending: bool| {
+        let mut p = recovery_profile();
+        p.knowledge.recovery[0].action = BotGoalAction::EnsureSupply {
+            resource: "fixture:beds".into(),
+            amount: 4,
+            provider_role: "housing".into(),
+            recipe: "replacement".into(),
+            include_pending,
+        };
+        p.knowledge.recipes[0].kind = BotRecipeKind::Construct;
+        p
+    };
+    let supply = [SupplyObservation {
+        resource: id("fixture:beds"),
+        provided: 10,
+        consumed: 6,
+        pending_provided: 0,
+        pending_consumed: 3,
+    }];
+    let ask = |include_pending: bool| {
+        let mut table = Table::new();
+        table.units = vec![at("fixture:trainer", 7, 4., 4.)];
+        let mut p = make(include_pending);
+        p.knowledge.roles.push(BotRole {
+            key: "housing".into(),
+            units: vec!["fixture:house".into()],
+            requires: vec![],
+        });
+        !run_with_metadata(&mut controller(), &p, &mut table, 1, &[], &supply).is_empty()
+    };
+    assert!(!ask(false), "the old rule sees headroom 4");
+    assert!(ask(true), "the work in progress leaves headroom 1");
 }

@@ -24,7 +24,7 @@
  (node: "showcase_bots:ore_patch", pos: (x: 48, y: 32), remaining: 2500),
     ],
     slot_economy: [
-        (slot: 0, balances: [(balance: "showcase_bots:metal", amount: 300)]),
-        (slot: 1, balances: [(balance: "showcase_bots:metal", amount: 300)]),
+        (slot: 0, balances: [(balance: "showcase_bots:metal", amount: 400)]),
+        (slot: 1, balances: [(balance: "showcase_bots:metal", amount: 400)]),
     ],
 )

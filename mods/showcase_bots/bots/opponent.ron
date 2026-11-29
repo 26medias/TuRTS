@@ -46,7 +46,7 @@
    (key: "rifle", recipe: "showcase_bots:train_rifle", actor_role: "trainers", order: "army_train", kind: Produce),
   ],
   opening: [
-   (key: "workers", priority: 60, action: EnsureUnits(role: "workers", count: 6, recipe: "worker")),
+   (key: "workers", priority: 60, action: EnsureUnits(role: "workers", count: 8, recipe: "worker")),
    (key: "pylon", priority: 55, action: EnsureUnits(role: "pylons", count: 1, recipe: "pylon")),
    (key: "barracks", priority: 50, action: EnsureUnits(role: "trainers", count: 1, recipe: "barracks")),
    (key: "lab", priority: 45, action: EnsureUnits(role: "labs", count: 1, recipe: "lab")),
@@ -57,12 +57,15 @@
     when: [RoleAtLeast(role: "workers", count: 6), StockAtLeast(resource: "showcase_bots:metal", amount: 100)]),
   ],
   recovery: [
+   (key: "food", priority: 110, action: EnsureSupply(resource: "showcase_bots:food", amount: 4, provider_role: "pylons", recipe: "pylon", include_pending: true)),
    (key: "recover_worker", priority: 100, action: EnsureUnits(role: "workers", count: 1, recipe: "worker")),
+   (key: "harvest_crystal", priority: 95, action: Gather(role: "workers", resource: "showcase_bots:crystal", order: "gather", workers: Some(3)),
+    when: [RoleAtLeast(role: "outposts", count: 1)]),
    (key: "harvest_ore", priority: 90, action: Gather(role: "workers", resource: "showcase_bots:ore", order: "gather")),
   ],
   production: [
-   (key: "rifles", role: "rifles", count: 8, recipe: "rifle", priority: 30),
+   (key: "rifles", role: "rifles", count: 12, recipe: "rifle", priority: 30),
   ],
-  squads: [(key: "main", role: "army", min_units: 6, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 8.0, priority: 50, search_starts: true)],
+  squads: [(key: "main", role: "army", min_units: 10, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 8.0, priority: 50, search_starts: true)],
  ),
 )

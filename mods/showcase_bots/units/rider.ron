@@ -2,7 +2,7 @@
     id: "rider", name: "Rider", vision: Some((radius: 12.0)), footprint: Circle(radius: 0.6),
     movement: Some((speed: 5.5)),
     inventory: None, gatherer: None, drop_off: None, producer: None,
-    consumes: [(resource: "showcase_bots:food", amount: 1)],
+    consumes: [(resource: "showcase_bots:food", amount: 2)],
     health: Some((max: 90)),
     weapon: Some((range: 6.0, range_mode: TargetSurface, cooldown_ms: 800, damage: 10, damage_type: Some("showcase_bots:pierce"), ammo: None, targets: (slots: Enemy))),
     armour: Some((class: "showcase_bots:mounted", flat: 0)),

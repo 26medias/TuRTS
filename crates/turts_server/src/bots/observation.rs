@@ -1113,8 +1113,27 @@ fn supply_totals(
     resource: &ContentId,
 ) -> Result<(u64, u64), ProposalRejection> {
     let live = basis.supply.iter().find(|row| row.resource == *resource);
-    let mut provided = live.map_or(0, |row| row.provided);
-    let mut consumed = live.map_or(0, |row| row.consumed);
+    let (pending_provided, pending_consumed) = pending_supply(basis, resource)?;
+    let provided = live
+        .map_or(0, |row| row.provided)
+        .checked_add(pending_provided)
+        .ok_or(ProposalRejection::ArithmeticOverflow)?;
+    let consumed = live
+        .map_or(0, |row| row.consumed)
+        .checked_add(pending_consumed)
+        .ok_or(ProposalRejection::ArithmeticOverflow)?;
+    Ok((provided, consumed))
+}
+
+/// What the work in progress of the slot will add to the supply `resource`: the units in
+/// production, the buildings under construction, and the held construction requests. Returns
+/// (provided, consumed). The controllers read it as `SupplyObservation::pending_*` (API 0.2.29).
+pub(crate) fn pending_supply(
+    basis: &ObservationBasis,
+    resource: &ContentId,
+) -> Result<(u64, u64), ProposalRejection> {
+    let mut provided = 0u64;
+    let mut consumed = 0u64;
     let pending = basis
         .works
         .iter()

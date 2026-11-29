@@ -287,12 +287,26 @@ pub enum BotGoalAction {
         role: String,
         resource: ContentRef,
         order: String,
+        /// API 0.2.29. Keep this many units of the role on this resource (units that carry out a
+        /// gather order at a stand of it). Idle units fill the gap first; when too few are idle, one
+        /// unit at a time moves from a resource whose goal has no target or a surplus. Two goals
+        /// with targets, or one goal with a target and one without, balance a unit role between
+        /// two resources. A goal with a target needs a higher `priority` than the goal without one.
+        /// Default: none (every idle unit of the role goes to this resource).
+        #[serde(default)]
+        workers: Option<u32>,
     },
     EnsureSupply {
         resource: ContentRef,
         amount: u64,
         provider_role: String,
         recipe: String,
+        /// API 0.2.29. Count the supply that work in progress will provide and consume (units in
+        /// production, buildings under construction), so that the next provider is ordered
+        /// before the limit stops production, and more than one provider may be in progress.
+        /// Default: false (the supply of finished units, one provider at a time).
+        #[serde(default)]
+        include_pending: bool,
     },
     /// API 0.2.29. Research the technology of a recipe binding of the kind `Research` when it is
     /// not yet researched and no station of the slot works on it. The computer pays like a person:

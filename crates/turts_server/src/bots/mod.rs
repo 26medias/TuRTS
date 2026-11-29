@@ -514,10 +514,17 @@ fn drive_inner(world: &mut World, host: &mut BotHost, execution: &mut BotExecuti
             .into_iter()
             .flat_map(|op| op.supply.iter())
             .filter(|s| s.slot == bot.actor.slot)
-            .map(|s| SupplyObservation {
-                resource: s.resource.clone(),
-                provided: s.provided,
-                consumed: s.consumed,
+            .map(|s| {
+                // API 0.2.29: the work in progress, from the same facts as the verifier.
+                let (pending_provided, pending_consumed) =
+                    observation::pending_supply(&current, &s.resource).unwrap_or((0, 0));
+                SupplyObservation {
+                    resource: s.resource.clone(),
+                    provided: s.provided,
+                    consumed: s.consumed,
+                    pending_provided,
+                    pending_consumed,
+                }
             })
             .collect::<Vec<_>>();
         // API 0.2.29: the technologies that this slot finished. Each is a public fact of the slot.

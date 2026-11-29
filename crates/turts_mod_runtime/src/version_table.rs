@@ -126,6 +126,16 @@ fn bot_research(_: &Manifest, content: &ParsedMcContent) -> bool {
     content.bot_features.research
 }
 
+/// VAR: a `Gather` goal with a worker target (API 0.2.29).
+fn bot_gather_workers(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.bot_features.gather_workers
+}
+
+/// VAR: an `EnsureSupply` goal that counts the work in progress (API 0.2.29).
+fn bot_supply_pending(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.bot_features.supply_pending
+}
+
 /// COMBO: a unit with a weapon and movement.
 fn mobile_weapon_present(_: &Manifest, content: &ParsedMcContent) -> bool {
     content.mobile_weapon_present
@@ -285,6 +295,16 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Bots,
         &["knowledge", "recovery", "when"],
     ),
+    VersionTableRow {
+        name: "bot goal Gather workers",
+        detect: Detect::Parsed(bot_gather_workers),
+        since_api: "0.2.29",
+    },
+    VersionTableRow {
+        name: "bot goal EnsureSupply include_pending",
+        detect: Detect::Parsed(bot_supply_pending),
+        since_api: "0.2.29",
+    },
     // API 0.2.29: the computer researches (a recipe kind and a goal of a bot profile).
     VersionTableRow {
         name: "bot recipe kind Research",

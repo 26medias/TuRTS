@@ -151,3 +151,106 @@ fn the_computer_builds_where_its_site_rules_say() {
     // It stands outside the build area of the base (14): a second base, not a building at home.
     assert!(apart(outposts[0], hq) > 14.0);
 }
+
+/// The unit orders of slot 1 workers that point at a node of `item`: (units on it).
+fn workers_on(app: &App, node_ids: &[u32]) -> usize {
+    use turts_sim::economy::views::UnitOrderTargetView;
+    let view = turts_sim::completed_world(app.world());
+    view.unit_orders
+        .iter()
+        .filter(|row| {
+            view.units
+                .iter()
+                .any(|unit| unit.unit_id == row.unit_id && unit.owner_slot == 1 && unit.content_id.ends_with(":worker"))
+        })
+        .filter(|row| {
+            row.current
+                .as_ref()
+                .is_some_and(|order| matches!(order.target, UnitOrderTargetView::Node(node) if node_ids.contains(&node.0)))
+        })
+        .count()
+}
+
+/// Two gather goals for one role: the crystal goal keeps 3 workers on crystal (once an outpost
+/// stands), the ore goal takes all the others. Red when the target is ignored (every idle worker
+/// goes to the crystal, or none goes) or when a worker moves without a target (it would
+/// reach 4 or more).
+#[test]
+fn the_computer_splits_its_workers_between_two_resources_by_the_targets() {
+    let mut app = showcase_app(42, |_| {});
+    let crystal: Vec<u32> = turts_sim::completed_world(app.world())
+        .nodes
+        .iter()
+        .filter(|node| node.content_id.local == "crystal_patch")
+        .map(|node| node.id.0)
+        .collect();
+    assert!(!crystal.is_empty());
+    let mut most = 0;
+    let mut first_at = None;
+    for _ in 0..2600 {
+        step(&mut app);
+        let now = workers_on(&app, &crystal);
+        most = most.max(now);
+        if now > 0 && first_at.is_none() {
+            first_at = Some(turts_sim::completed_world(app.world()).tick);
+        }
+        if ended(&app) {
+            break;
+        }
+    }
+    let glass = turts_sim::completed_world(app.world())
+        .economy
+        .balances
+        .iter()
+        .find(|row| row.slot == 1 && row.resource.local == "glass")
+        .map_or(0, |row| row.on_hand);
+    eprintln!("crystal workers: most {most}, first at {first_at:?}, glass {glass}");
+    assert_eq!(most, 3, "the crystal goal keeps 3 workers, never more");
+    assert!(glass > 0, "crystal reached a receiver");
+}
+
+/// The ticks in which the food of slot 1 was short (more consumed than provided): production
+/// ran slow in those ticks.
+fn short_ticks(app: &mut App, ticks: u32) -> u32 {
+    let mut short = 0;
+    for _ in 0..ticks {
+        step(app);
+        let view = turts_sim::completed_world(app.world());
+        if view
+            .operating
+            .as_ref()
+            .into_iter()
+            .flat_map(|op| op.supply.iter())
+            .any(|row| row.slot == 1 && row.resource.local == "food" && row.consumed > row.provided)
+        {
+            short += 1;
+        }
+        if ended(app) {
+            break;
+        }
+    }
+    short
+}
+
+/// The goal `food` counts the work in progress: it orders the next Pylon while units are still in
+/// production, so the limit is not reached. The control turns the count off (the rule before API
+/// 0.2.29: finished units only, one provider at a time). Red when `include_pending` does nothing.
+#[test]
+fn the_computer_builds_supply_before_the_limit_stops_production() {
+    let with = short_ticks(&mut showcase_app(42, |_| {}), 2600);
+    let without = short_ticks(
+        &mut showcase_app(42, |bot| {
+            for goal in &mut bot.knowledge.recovery {
+                if let turts_mod_api::BotGoalAction::EnsureSupply {
+                    include_pending, ..
+                } = &mut goal.action
+                {
+                    *include_pending = false;
+                }
+            }
+        }),
+        2600,
+    );
+    eprintln!("ticks with the food short: with the count {with}, without {without}");
+    assert!(with < without, "with {with}, without {without}");
+}

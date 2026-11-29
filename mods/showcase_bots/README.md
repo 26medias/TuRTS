@@ -21,3 +21,11 @@ Look at: `bots/opponent.ron`, the `placement` of the recipes `pylon`, `barracks`
 - The Outpost (a second base) stands at the crystal field that no base covers (`around: Field(...)`). The goal waits until the
   computer has 6 workers and 100 metal (`when: [RoleAtLeast(...), StockAtLeast(...)]`).
 The Command post has `concurrent_sites: 4`, as many as `open_sites_per_slot` in `match.ron`. Run `cargo test -p turts_server the_computer_builds_where`.
+
+## Workers between resources and supply (API 0.2.29)
+
+Look at: the goals `harvest_crystal` (`workers: Some(3)`, `when` an outpost stands), `harvest_ore` (no target) and `food`
+(`EnsureSupply` with `include_pending: true`) in `bots/opponent.ron`.
+- Once the Outpost stands the computer keeps three workers on crystal and the rest on ore. Run `cargo test -p turts_server the_computer_splits`.
+- Each Rifleman uses 2 food. The goal `food` orders a Pylon before the units in production use up the headroom
+  (`cargo test -p turts_server the_computer_builds_supply` compares it with the same profile with `include_pending: false`).
