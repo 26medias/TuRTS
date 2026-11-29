@@ -1,0 +1,16 @@
+(
+    id: "surveyor",
+    name: "Surveyor",
+    footprint: Circle(radius: 0.5),
+    movement: Some((speed: 3.0)),
+    inventory: None,
+    gatherer: None,
+    drop_off: None,
+    producer: None,
+    terrain_class: Some("showcase_industry:light"),
+    // A surveyor that stands still for 3 seconds reveals the buried ground within 6 units of itself
+    // to its owner. Move it to scan somewhere else.
+    vision: Some((radius: 10.0, survey: Some((radius: 6.0, duration_ms: 3000)))),
+    health: Some((max: 60)),
+    removal: Some((by_command: false, contents: Destroy)),
+)

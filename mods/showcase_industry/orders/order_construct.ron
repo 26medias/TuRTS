@@ -1,0 +1,1 @@
+(id: "order_construct", name: "Place building", behaviour: Construct, target: ContentAtPoint, fire: None, engage: None, icon: "icon_order_move", hotkey: "key_construct", cursor: None, card: None, units: ["showcase_industry:builder"], description: "Place building.")

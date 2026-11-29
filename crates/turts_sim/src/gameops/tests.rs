@@ -77,7 +77,10 @@ fn scene(options: Options) -> App {
     catalog.units.insert(other.id.clone(), other);
     let worker = catalog.units.get_mut(&cid(WORKER)).unwrap();
     worker.health = Some(HealthDef { max: 100 });
-    worker.vision = Some(VisionDef { radius: 4.0 });
+    worker.vision = Some(VisionDef {
+        radius: 4.0,
+        survey: None,
+    });
     if options.armed {
         worker.weapon = Some(turts_mod_api::ResolvedWeapon {
             damage_type: None,

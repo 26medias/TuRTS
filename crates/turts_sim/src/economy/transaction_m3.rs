@@ -904,6 +904,17 @@ impl Transaction<'_> {
             .ok_or(RejectReason::IntegrityViolation)
     }
 
+    /// Stage the writes of a finished belt piece that joins a line (API 0.2.28, G7).
+    pub(crate) fn stage_conveyor_join(&mut self, plan: crate::economy::conveyor::JoinPlan) {
+        self.mark_m3();
+        for (key, line) in plan.lines {
+            self.writes.conveyor_lines.insert(key, line);
+        }
+        for (piece, row) in plan.pieces {
+            self.writes.piece_line.insert(piece, row);
+        }
+    }
+
     pub(crate) fn stage_conveyor_line(&mut self, id: u32, line: BeltLine) {
         self.mark_m3();
         self.writes.conveyor_lines.insert(id, Some(line));

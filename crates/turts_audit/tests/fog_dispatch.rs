@@ -66,7 +66,10 @@ impl Run {
         let archive = PackageArchive::parse(&pack_dir(&path).unwrap()).unwrap();
         let mut catalog = archive.content().unwrap();
         let mut map = archive.maps().unwrap().remove(0).1;
-        catalog.units.get_mut(&cid("worker")).unwrap().vision = Some(VisionDef { radius: VISION });
+        catalog.units.get_mut(&cid("worker")).unwrap().vision = Some(VisionDef {
+            radius: VISION,
+            survey: None,
+        });
         map.nodes.clear();
         map.placements = placements.unwrap_or_else(|| {
             GROUP_1

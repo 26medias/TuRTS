@@ -1,0 +1,13 @@
+(
+    id: "build_turret",
+    name: "Turret",
+    output_unit: "showcase_industry:turret",
+    duration_ms: 2000,
+    costs: [(resource: "showcase_industry:credits", amount: 40, source: SlotBalance)],
+    payment: ChargeOnQueue,
+    cancel_refunds: (
+        queued: (numerator: 1, denominator: 1),
+        running: (numerator: 1, denominator: 2),
+        output_blocked: (numerator: 1, denominator: 2),
+    ),
+)

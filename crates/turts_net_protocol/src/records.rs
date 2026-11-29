@@ -356,6 +356,9 @@ pub struct DeltaRecords {
     /// Protocol 11 (M6): `Some` replaces the whole owner utility view; `None` is no change.
     #[serde(default)]
     pub utilities: Option<crate::utilities::UtilityView>,
+    /// Protocol 14 (G9): `Some` replaces the whole survey view of the viewer slot; `None` is no change.
+    #[serde(default)]
+    pub surveys: Option<crate::survey::SurveyView>,
     /// Protocol 12: `Some` replaces the whole notice state of the viewer slot (the messages and
     /// objectives that a script gave it); `None` is no change.
     #[serde(default)]
@@ -391,6 +394,9 @@ pub struct SnapshotRecords {
     /// Protocol 11 (M6): the owner utility view.
     #[serde(default)]
     pub utilities: Option<crate::utilities::UtilityView>,
+    /// Protocol 14 (G9): the survey view of the viewer slot. `None` when it surveyed nothing.
+    #[serde(default)]
+    pub surveys: Option<crate::survey::SurveyView>,
     /// Protocol 12: the notices of the viewer slot. `None` when it has none.
     #[serde(default)]
     pub notices: Option<crate::notices::SlotNotices>,

@@ -156,18 +156,20 @@ fn construction_definitions_reach_the_resolved_catalog() {
     });
     let mut recipe = recipe;
     recipe.value.output_unit = "cedar:tower".into();
-    let refusal = validate(
+    // API 0.2.28 (G7): a constructor can build a drill, an arm or a belt piece. The catalog
+    // resolves it; the version table row gates the use by the engine API.
+    let catalog = validate(
         vec![builder, tower],
         vec![resource("wood", ResourceKind::Item)],
         vec![],
         vec![recipe],
     )
-    .unwrap_err();
+    .expect("a constructor that builds a drill resolves");
     assert!(
-        refusal
-            .to_string()
-            .contains("construction of extractors, inserters, and conveyors is not supported"),
-        "{refusal}"
+        catalog
+            .units
+            .get(&ContentId::parse("cedar:tower").unwrap())
+            .is_some_and(|unit| unit.extractor.is_some())
     );
 }
 

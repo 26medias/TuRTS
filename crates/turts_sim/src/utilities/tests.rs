@@ -155,7 +155,10 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
     if opts.vision {
         for unit in &mut units {
             if unit.id == cid("builder") {
-                unit.vision = Some(VisionDef { radius: 3.0 });
+                unit.vision = Some(VisionDef {
+                    radius: 3.0,
+                    survey: None,
+                });
             }
         }
     }
@@ -288,6 +291,7 @@ pub(super) fn catalog(opts: &Opts) -> ContentCatalog {
                 },
             ],
             placed_removal: TerrainPlacedRemoval::NoYield,
+            survey_marker: None,
         },
     );
     for (name, operation) in [

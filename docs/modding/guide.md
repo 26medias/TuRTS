@@ -27,6 +27,8 @@ Part 2, the reference (one section for each file kind):
 
 - [manifest.ron](#manifestron), [units/](#units), [production/](#production), [orders/](#orders),
   [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron)
+- [Logistics that a player builds](#logistics-that-a-player-builds-api-0228) (drill, belt, arm: `mods/showcase_industry`),
+  [Ground survey, props, site look and wreck](#ground-survey-props-site-look-and-wreck-api-0228)
 - [interface/](#interface) (with hints, the placement ghost, alerts and notices), [input/](#input),
   [maps/](#maps), [match.ron](#matchron), [bots/](#bots), [visuals/](#visuals), [assets/](#assets),
   [Sound and music](#sound-and-music), [effects/](#effects)
@@ -600,6 +602,108 @@ Likely mistakes and the real messages:
     template/production/train_fighter.ron: output_unit: unknown reference `template:figther` (allowed: template:barracks, template:fighter, template:hq, template:worker)
     template/production/train_fighter.ron: costs[0].resource: unknown reference `template:credit` (allowed: template:credits, template:ore)
     template/production/train_fighter.ron: missing field `costs` at line 5 column 1
+
+## Logistics that a player builds (API 0.2.28)
+
+What it is for: a drill, a belt and an arm are units like any other. A constructor can build them, a player lays them from an empty map,
+and the match runs them in the same way as the ones that a map places (`mods/forge`). `mods/showcase_industry` is the example: one
+builder, 200 credits, an ore vein and a target drone. The player lays a drill, an arm, a belt, a press and a turret; the turret kills the drone.
+Factorio and Satisfactory do the same: you drag a belt, turn a part with a key, and each piece has a price. A part is placed when you click, and not
+before it finds its neighbours.
+
+**What you write.**
+
+- A recipe in `production/` whose `output_unit` has `extractor`, `inserter` or `conveyor`, and a constructor that lists it in `constructor.buildings`.
+  Before API 0.2.28 the packer refused this (`construction of extractors, inserters, and conveyors is not supported in this engine build`).
+  The recipe costs and `cancel_refunds` work as for a building: each belt piece is its own site with its own cost, and a cancel gives back the
+  `running` share. Give the constructor enough `concurrent_sites` and `queue_capacity` for a long belt: a drag of 40 pieces is 40 orders.
+- `placement: Some((gap: 0.0, ...))` on the units of the line. A `gap` of exactly 0 lifts the least gap that the packer asks for (the largest
+  mobile diameter plus 0.2), so that belt pieces, arms and machines can touch. Between two buildings the larger `gap` still counts: a belt
+  beside a house keeps the gap of the house. A `gap` between 0 and the least is refused as before.
+- A drill needs `inventory` and `extractor` as always. The engine binds it to the nearest node in `extractor.interaction_range` of its edge. A
+  drill with no such node is refused (`target_invalid`) and costs nothing.
+- An arm (`inserter`) takes from the unit at `reach` behind it and gives to the unit at `reach` in front of it. A belt piece or an arm is placed with a
+  facing; with no facing the order is refused (`target_invalid`). An arm that is placed before its neighbours is not an error: it
+  looks for its two ends every fifth tick until it has both (a map arm and an arm of a destroyed neighbour do the same).
+- `engine_overrides: [(name: "rotate", bindings: [Key(code: "KeyR", mods: [])])]` in `input/bindings.ron` binds the engine action `rotate`.
+  It has no default key, because any key can clash with a key of your game. A recipe that makes a belt piece or an arm needs a game that binds it.
+
+**What the player does.** Choose a belt in the build menu, press and drag along the ground, and release: one order for each piece, along the
+longer side first, with one corner (the piece at the corner faces the second leg). `rotate` turns the next piece or arm before the click. A drill
+ghost snaps to the nearest ore node. The ghost shows the side as an arrow, and each piece of a drag in the green or red of `world.placement`.
+One drag lays at most 60 pieces (the server takes 64 orders in a burst).
+
+**How the belt joins.** A line is a chain. The piece after the last piece of a line is the cell that the last piece faces. When a piece is finished
+it joins the line that leads into it and the line that it leads into, so the order in which the sites finish does not matter. A piece that
+faces the middle of another line, or that no piece faces, is a line of its own: items do not cross from one line to another by themselves.
+Use an arm to move items from one line to another. Two belts that cross do not connect. Removing a piece (`removal`) splits the line.
+
+**API version.** A package that uses any of these needs `engine_api: "^0.2.28"`. The version table names them:
+`constructor builds a drill, an arm or a belt`, `placement.gap: 0.0` and `engine action rotate`. With `^0.2.24` the packer says
+`constructor builds a drill, an arm or a belt needs engine api 0.2.28; ^0.2.24 admits 0.2.24`.
+
+**The audit.** `--economy-log` and `turts_audit` check a match that builds a line. The audit has its own copy of the rule (a belt piece or an
+arm needs a facing; a drill needs a node in reach), and it takes the drill, arm and belt operations of a map with terrain.
+
+## Ground survey, props, site look and wreck (API 0.2.28)
+
+`mods/showcase_industry` shows each of these. They are rules or presentation that any package can use; none is built for one game.
+
+### Ground survey (`vision.survey`, G9)
+
+What it is for: a deposit below the ground that a player must find. Civilization (a geologist or prospector) and Stellaris (a survey ship) show a hidden
+resource to the owner only. The engine keeps the geology private (`terrain` with `generation`, section "maps/"); a survey moves one cell of it into
+the knowledge of one slot.
+
+```ron
+(id: "surveyor", ..., vision: Some((radius: 10.0, survey: Some((radius: 6.0, duration_ms: 3000)))), ...)
+(id: "ore_seam", ..., placed_removal: NoYield, survey_marker: Some((colour: "#ffcc33", label: "Ore seam")))
+```
+
+- A unit with `vision.survey` that **stands still** for `duration_ms` reveals the cells within `radius` of itself to **its owner's slot**. A move
+  starts the count again at the new place. A unit scans without an order, and each place once; move it to scan another place. A site does not scan.
+  `radius` is at most 64 units and `duration_ms` at most 600,000 (the packer refuses 0 and larger values: `vision.survey.radius`).
+- A terrain material with a `survey_marker` is a deposit. A surveyed cell shows each buried layer of such a material below the natural top of its column:
+  `bottom` and `top` are elevation steps of the datum, not heights above the surface, so a surface that moves does not move the deposit. A dug cell
+  shows what is left, and a filled cell does not show the fill. Layers of a material with no marker are never shown. `colour` is `#RRGGBB` and `label`
+  has 1 to 32 characters.
+- Privacy. The server sends the survey view to the slot that surveyed, and to no other slot. A client of another slot gets no record, so a modified
+  client cannot read a deposit that it did not find. The names of the materials are public (the terrain dictionary); the place of a deposit is not.
+  Discovery belongs to the slot. A team that shares knowledge is a rule for a later API.
+- The view rides the snapshot and the delta of the slot (wire protocol 14, `records.surveys`). A delta holds it only on a tick where it changed.
+- The player sees a faint square on each surveyed cell and a ring with a column in the marker colour on each deposit cell.
+- A computer player reads the same finds with the query `Query::Deposits(DepositQuery { material })` (`turts_bot`): one row for each surveyed cell
+  with at least one layer, in cell order. A slot that surveyed nothing gets an empty page. The stock bot controllers do not survey (a bot recipe is `Produce` or
+  `Construct`); a controller of your own can send a surveyor with an ordinary move order.
+- Needs `engine_api: "^0.2.28"`. The version table names `vision.survey` and `terrain material survey_marker`.
+
+### A work prop (`work_prop`, G16)
+
+What it is for: the scanner that stands on the ground while a surveyor works; a drill bit at a node while a worker gathers. It is presentation only.
+
+```ron
+(target: Unit("showcase_industry:surveyor"), shape: Capsule(radius: 0.4, height: 1.2),
+ work_prop: Some((when: Survey, prop: (shape: Cuboid(x: 0.9, y: 0.9, z: 0.5), colour: "#ffcc33"), offset: 1.1)))
+```
+
+`when` is `Survey` (the prop stands beside the unit while it scans, `offset` units along the x axis of the map) or `Gather` (the prop stands at the node
+while the unit takes from it). A prop is a plain `Capsule` or `Cuboid`; a glTF prop is not built yet. The client reads the own slot's records only, so it
+never shows a prop for a unit that it may not see.
+
+### The site look (`site`)
+
+A building under construction was the finished model with fewer health points. With `site: Some((stage: Some((shape: ..., colour: "#c9b27c")), outline: true))`
+the client draws a stage that rises from 15 percent of its height to the whole as the site progresses, and a ring in the team colour around the footprint.
+The stage and the ring go away when the site completes.
+
+### The wreck (`wreck`)
+
+`wreck: Some((prop: (shape: Cuboid(x: 1.2, y: 1.2, z: 0.3), colour: "#3a3a3a"), secs: 20))`: a unit of this visual that dies leaves the prop for `secs`
+seconds (1 to 600) at the place where it died. A wreck has no rule: it does not block a unit, it holds no resource and it is not a unit. The client
+places it when its death presentation releases the death of the unit (the same moment as the `death` effect); the server knows nothing of it.
+
+The packer checks the colours, the shapes (every size positive; a capsule taller than its two caps), `offset` (finite, at most 32) and `secs`. The version
+table names `visual.work_prop`, `visual.site` and `visual.wreck`.
 
 ## orders/
 

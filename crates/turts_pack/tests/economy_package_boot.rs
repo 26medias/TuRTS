@@ -680,6 +680,9 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 },
                 effects: None,
                 model: None,
+                work_prop: None,
+                site: None,
+                wreck: None,
             },
             VisualDef {
                 target: VisualTarget::Unit("cedar:worker".into()),
@@ -689,6 +692,9 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 },
                 effects: None,
                 model: None,
+                work_prop: None,
+                site: None,
+                wreck: None,
             },
             VisualDef {
                 target: VisualTarget::Node("cedar:grove".into()),
@@ -699,6 +705,9 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 },
                 effects: None,
                 model: None,
+                work_prop: None,
+                site: None,
+                wreck: None,
             },
         ]
     );

@@ -3650,7 +3650,10 @@ fn arrival_yield_fog_fixture(enemy: Vec2, visible: bool, actor: Vec2) -> (Option
         .unwrap();
         let mut definition = catalog.units.values().next().unwrap().clone();
         definition.id = turts_mod_api::ContentId::parse("fixture_pkg:walker").unwrap();
-        definition.vision = Some(turts_mod_api::VisionDef { radius: 64.0 });
+        definition.vision = Some(turts_mod_api::VisionDef {
+            radius: 64.0,
+            survey: None,
+        });
         definition.health = None;
         catalog.units.insert(definition.id.clone(), definition);
         app.insert_resource(turts_sim::bootstrap::InstalledCatalog(catalog));

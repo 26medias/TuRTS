@@ -462,6 +462,29 @@ pub(crate) fn project(
         supply,
         start_locations: Vec::new(),
         knowledge: permissions.knowledge(slot).map(Arc::new),
+        deposits: turts_sim::survey::owner_survey(view, slot)
+            .map(|row| {
+                row.view
+                    .deposits
+                    .iter()
+                    .map(|deposit| turts_bot::DepositObservation {
+                        cell: turts_mod_api::TerrainCell {
+                            x: deposit.cell.0,
+                            y: deposit.cell.1,
+                        },
+                        layers: deposit
+                            .layers
+                            .iter()
+                            .map(|layer| turts_bot::DepositLayerObservation {
+                                material: layer.material.clone(),
+                                bottom: layer.bottom,
+                                top: layer.top,
+                            })
+                            .collect(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         area: ObservedArea {
             min: area.min,
             max: area.max,

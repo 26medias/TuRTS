@@ -48,6 +48,8 @@ pub struct PresentationContent {
     pub effect_visuals: BTreeMap<String, turts_mod_api::VisualEffectRefs>,
     pub models: BTreeMap<String, std::sync::Arc<[u8]>>,
     pub model_visuals: BTreeMap<String, turts_mod_api::ModelDef>,
+    /// API 0.2.28: the work prop, the site look and the wreck of each unit, by qualified id.
+    pub props: BTreeMap<String, UnitProps>,
     pub model_bounds: BTreeMap<String, ([f32; 3], [f32; 3])>,
     pub ground: Option<turts_mod_api::GroundDef>,
     /// Selected map needs the ground shader's authoritative visibility mask.
@@ -64,6 +66,14 @@ pub struct PresentationContent {
     pub music: BTreeMap<String, std::sync::Arc<[u8]>>,
     pub cursor_assets: BTreeMap<String, (String, (u16, u16))>,
     pub cursors: BTreeMap<String, (String, (u16, u16))>,
+}
+
+/// The props of one visual (API 0.2.28): client presentation only.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UnitProps {
+    pub work_prop: Option<turts_mod_api::WorkPropDef>,
+    pub site: Option<turts_mod_api::SiteLookDef>,
+    pub wreck: Option<turts_mod_api::WreckDef>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -221,6 +231,16 @@ fn presentation_from_archives(
             let target = match visual.target {
                 turts_mod_api::VisualTarget::Unit(id) | turts_mod_api::VisualTarget::Node(id) => id,
             };
+            if visual.work_prop.is_some() || visual.site.is_some() || visual.wreck.is_some() {
+                presentation.props.insert(
+                    target.clone(),
+                    UnitProps {
+                        work_prop: visual.work_prop.clone(),
+                        site: visual.site.clone(),
+                        wreck: visual.wreck.clone(),
+                    },
+                );
+            }
             if let Some(model) = visual.model {
                 presentation.model_visuals.insert(target.clone(), model);
             }

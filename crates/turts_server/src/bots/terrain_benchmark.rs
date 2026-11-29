@@ -33,7 +33,10 @@ fn authored(fog: bool) -> pipeline::Fixture {
     tool_worker.gatherer = None;
     tool_worker.weapon = None;
     tool_worker.acquire = None;
-    tool_worker.vision = Some(VisionDef { radius: 6.0 });
+    tool_worker.vision = Some(VisionDef {
+        radius: 6.0,
+        survey: None,
+    });
     tool_worker.terrain_tools = vec![id("tw7_dig"), id("tw7_fill")];
     tool_worker.terrain_cargo = Some(TerrainCargoDef {
         unload_per_second: 20,
@@ -88,6 +91,7 @@ fn authored(fog: bool) -> pipeline::Fixture {
                 },
             ],
             placed_removal: TerrainPlacedRemoval::NoYield,
+            survey_marker: None,
         },
     );
     for (name, operation) in [

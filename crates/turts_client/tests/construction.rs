@@ -573,6 +573,7 @@ fn two_sites_and_one_held(duration: u64) -> App {
                 OrderTargetSim::ContentAtPoint {
                     content: cid("build_tower"),
                     point: Vec2::new(x, 10.0),
+                    facing: None,
                 },
             ));
     }

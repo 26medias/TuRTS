@@ -345,6 +345,12 @@ pub struct CatalogNodeAudit {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CatalogUnitAudit {
+    /// API 0.2.28 (G7): a belt piece or an arm has a side; its construction order needs a facing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub directed: bool,
+    /// API 0.2.28 (G7): the reach of a drill beside the node that it bores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extractor_reach: Option<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terrain_tools: Vec<ContentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -713,6 +719,10 @@ pub struct WorldView {
     /// `notices`: not audited state, not in the equality.
     #[serde(skip)]
     pub connections: Option<std::sync::Arc<crate::connections::MatchConnections>>,
+    /// What each slot found with a ground survey (API 0.2.28, G9). A transport cache like
+    /// `notices`: not audited state, not in the equality. Read it with `crate::survey::owner_survey`.
+    #[serde(skip)]
+    pub surveys: Option<std::sync::Arc<crate::survey::SurveySnapshot>>,
     #[serde(
         default,
         skip_serializing_if = "super::construction::ConstructionState::is_empty"
@@ -738,6 +748,7 @@ impl PartialEq for WorldView {
             terrain: _,
             notices: _,
             connections: _,
+            surveys: _,
             operating,
             utilities,
             match_outcomes,
@@ -753,6 +764,7 @@ impl PartialEq for WorldView {
             terrain: _,
             notices: _,
             connections: _,
+            surveys: _,
             operating: other_operating,
             utilities: other_utilities,
             match_outcomes: other_outcomes,
@@ -961,6 +973,7 @@ pub fn world_view(world: &mut World) -> WorldView {
         },
         operating: operating_view(world),
         utilities: crate::utilities::shared_snapshot(world),
+        surveys: crate::survey::shared_snapshot(world),
         match_outcomes: world
             .get_resource::<crate::outcome::MatchOutcomes>()
             .cloned(),
@@ -1056,7 +1069,7 @@ fn unit_order_summary(order: &crate::orders::Order) -> UnitOrderSummaryView {
             crate::orders::OrderTargetSim::Content(content) => {
                 UnitOrderTargetView::Content(content.clone())
             }
-            crate::orders::OrderTargetSim::ContentAtPoint { content, point } => {
+            crate::orders::OrderTargetSim::ContentAtPoint { content, point, .. } => {
                 UnitOrderTargetView::ContentAtPoint {
                     content: content.clone(),
                     point: WorldPos {
@@ -1363,6 +1376,7 @@ pub fn audit_state(world: &mut World) -> AuditState {
                             })
                             .collect(),
                         placed_removal: row.placed_removal,
+                        survey_marker: row.survey_marker.clone(),
                     })
                     .collect(),
                 terrain_tools: c
@@ -1421,6 +1435,8 @@ pub fn audit_state(world: &mut World) -> AuditState {
                     .units
                     .iter()
                     .map(|(id, d)| CatalogUnitAudit {
+                        directed: d.inserter.is_some() || d.conveyor.is_some(),
+                        extractor_reach: d.extractor.as_ref().map(|e| e.interaction_range),
                         terrain_tools: d.terrain_tools.clone(),
                         terrain_cargo: d.terrain_cargo,
                         terrain_class: d.terrain_class.clone(),

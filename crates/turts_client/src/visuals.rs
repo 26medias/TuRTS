@@ -13,6 +13,7 @@ mod markers;
 mod materials;
 mod order_markers;
 mod placement;
+mod props;
 mod queued;
 mod rings;
 mod session;
@@ -202,7 +203,12 @@ impl Plugin for VisualsPlugin {
         }
         app.insert_gizmo_config(OrderMarkerGizmoConfigGroup, order_marker_gizmo_config());
         app.add_plugins(MaterialPlugin::<RingOverlayMaterial>::default());
-        app.init_resource::<VisualAssets>()
+        app.init_resource::<props::PropState>()
+            .add_systems(
+                Update,
+                props::sync_props.after(crate::present::update_presented),
+            )
+            .init_resource::<VisualAssets>()
             .init_resource::<HealthDisplay>()
             .init_resource::<VisualState>()
             .add_systems(

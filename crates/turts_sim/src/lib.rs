@@ -21,6 +21,7 @@ pub mod receipts;
 pub mod registry;
 pub mod rules_adapter;
 pub mod slots;
+pub mod survey;
 pub mod terrain;
 pub mod unit_index;
 pub mod utilities;

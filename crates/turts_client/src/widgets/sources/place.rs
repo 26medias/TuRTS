@@ -85,6 +85,7 @@ mod tests {
         facts.recipes.insert(
             "t:tower".into(),
             turts_interaction::placement::Recipe {
+                lay: Default::default(),
                 radius: 1.0,
                 gap: 1.0,
                 node_clearance: 1.0,

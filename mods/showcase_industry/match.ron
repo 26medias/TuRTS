@@ -1,0 +1,6 @@
+(
+    // The drone is the key unit of slot 1. When the turret that the player built kills it,
+    // the match ends. The builder is the key unit of slot 0.
+    victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["showcase_industry:drone", "showcase_industry:builder"])])),
+    open_sites_per_slot: Some(64),
+)

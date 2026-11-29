@@ -239,6 +239,7 @@ impl Fixture {
                     },
                 ],
                 placed_removal: TerrainPlacedRemoval::NoYield,
+                survey_marker: None,
             },
         );
         for (name, operation) in [
@@ -958,7 +959,10 @@ fn source_death_fixture(rate: u64, work_density: u32) -> Fixture {
         let mut scout = catalog.units[&id("rifleman")].clone();
         scout.id = id("sight_scout");
         scout.name = "Scout".into();
-        scout.vision = Some(VisionDef { radius: 6.0 });
+        scout.vision = Some(VisionDef {
+            radius: 6.0,
+            survey: None,
+        });
         scout.health = Some(HealthDef { max: 100 });
         scout.removal = Some(RemovalDef {
             by_command: true,
@@ -968,7 +972,10 @@ fn source_death_fixture(rate: u64, work_density: u32) -> Fixture {
         let mut enemy = catalog.units[&id("harvester")].clone();
         enemy.id = id("enemy_tool");
         enemy.name = "Enemy tool".into();
-        enemy.vision = Some(VisionDef { radius: 6.0 });
+        enemy.vision = Some(VisionDef {
+            radius: 6.0,
+            survey: None,
+        });
         enemy.movement = None;
         enemy.terrain_foundation = Some(TerrainFoundation::ForbidEdit);
         enemy.weapon = Some(ResolvedWeapon {
@@ -1141,7 +1148,10 @@ fn paired_unseen_ridge_worlds_plan_and_report_equally_until_physical_contact() {
             let mut enemy = catalog.units[&id("harvester")].clone();
             enemy.id = id("private_worker");
             enemy.name = "Private worker".into();
-            enemy.vision = Some(VisionDef { radius: 6.0 });
+            enemy.vision = Some(VisionDef {
+                radius: 6.0,
+                survey: None,
+            });
             catalog.units.insert(enemy.id.clone(), enemy);
             map.placements.push(Placement {
                 unit: id("private_worker").to_string(),

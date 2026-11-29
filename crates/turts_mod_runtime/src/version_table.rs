@@ -199,6 +199,35 @@ fn gather_milli(_: &Manifest, content: &ParsedMcContent) -> bool {
             .is_some_and(|gatherer| gatherer.gather_per_second_milli.is_some())
     })
 }
+/// API 0.2.28 (G7): a constructor builds a drill, an arm or a belt piece. The packer refused it
+/// before. The recipe names the output unit, so the row reads the unit that the recipe makes.
+fn constructor_builds_logistics(_: &Manifest, content: &ParsedMcContent) -> bool {
+    let local = |reference: &str| reference.rsplit(':').next().unwrap_or(reference).to_owned();
+    content.units.iter().any(|(_, builder)| {
+        builder.constructor.as_ref().is_some_and(|constructor| {
+            constructor.buildings.iter().any(|recipe| {
+                let recipe = local(recipe);
+                content.production.iter().any(|(_, production)| {
+                    production.id == recipe
+                        && content.units.iter().any(|(_, output)| {
+                            output.id == local(&production.output_unit)
+                                && (output.extractor.is_some()
+                                    || output.inserter.is_some()
+                                    || output.conveyor.is_some())
+                        })
+                })
+            })
+        })
+    })
+}
+/// API 0.2.28 (G7): a unit with `placement.gap: 0.0` (a packed unit). The packer refused any gap
+/// below the least gap before.
+fn packed_placement(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content
+        .units
+        .iter()
+        .any(|(_, unit)| unit.placement.is_some_and(|placement| placement.gap == 0.0))
+}
 fn armour_modifier(_: &Manifest, content: &ParsedMcContent) -> bool {
     content.technologies.iter().any(|(_, technology)| {
         technology
@@ -1057,6 +1086,46 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
     // order is the order of the first refusal, and a package that writes a `title` below 0.2.22
     // and also uses an older feature is refused for the older feature first, as before.
     raw("title", "0.2.22", RawGroup::Manifest, &["title"]),
+    // API 0.2.28 (G16 and the site and wreck looks): client-only props of a visual.
+    raw(
+        "visual.work_prop",
+        "0.2.28",
+        RawGroup::Visuals,
+        &["work_prop"],
+    ),
+    raw("visual.site", "0.2.28", RawGroup::Visuals, &["site"]),
+    raw("visual.wreck", "0.2.28", RawGroup::Visuals, &["wreck"]),
+    // API 0.2.28 (G9): a ground survey (`vision.survey`) and the marker of a surveyed deposit.
+    raw(
+        "vision.survey",
+        "0.2.28",
+        RawGroup::Units,
+        &["vision", "survey"],
+    ),
+    raw(
+        "terrain material survey_marker",
+        "0.2.28",
+        RawGroup::TerrainMaterials,
+        &["survey_marker"],
+    ),
+    // API 0.2.28 (G7): the engine action that turns an arm or a belt piece before it is placed.
+    VersionTableRow {
+        name: "engine action rotate",
+        detect: Detect::Variant("engine action rotate"),
+        since_api: "0.2.28",
+    },
+    // API 0.2.28 (G7): a packed unit (`placement.gap: 0.0`).
+    VersionTableRow {
+        name: "placement.gap: 0.0",
+        detect: Detect::Parsed(packed_placement),
+        since_api: "0.2.28",
+    },
+    // API 0.2.28 (G7): a constructor that builds a drill, an arm or a belt piece.
+    VersionTableRow {
+        name: "constructor builds a drill, an arm or a belt",
+        detect: Detect::Parsed(constructor_builds_logistics),
+        since_api: "0.2.28",
+    },
 ];
 
 impl Detect {
@@ -1568,6 +1637,7 @@ pub(crate) mod support {
             RawGroup::Match => "match",
             RawGroup::VisualEffects => "visual_effects",
             RawGroup::Bots => "bots",
+            RawGroup::TerrainMaterials => "terrain_materials",
         }
     }
 

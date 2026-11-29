@@ -1786,6 +1786,8 @@ const ENGINE_ACTION_NAMES: &[&str] = &[
     "utility_view",
     "utility_deeper",
     "utility_shallower",
+    // API 0.2.28 (G7): turns an arm or a belt piece before it is placed.
+    "rotate",
 ];
 
 fn is_engine_action(name: &str) -> bool {

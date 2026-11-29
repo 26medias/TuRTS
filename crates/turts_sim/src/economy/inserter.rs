@@ -98,13 +98,22 @@ pub(crate) fn run_inserters(world: &mut World) {
         return;
     }
     let tick_hz = u32::from(world.resource::<SimClock>().tick_hz);
+    let tick = world.resource::<crate::world::Tick>().0;
+    let mut geometry = None;
     for unit in units {
         if world.resource::<Disabled>().0.contains(&unit) {
             continue;
         }
-        let Some(snapshot) = world.resource::<Inserters>().0.get(&unit).cloned() else {
+        let Some(mut snapshot) = world.resource::<Inserters>().0.get(&unit).cloned() else {
             continue;
         };
+        // API 0.2.28 (G7): an arm with a missing end looks again, so that an arm that a player
+        // built before its belt, or a belt that was rebuilt, joins up.
+        let rebound = rebind_ends(world, unit, &snapshot, &mut geometry, tick);
+        if let Some((source, destination)) = rebound {
+            snapshot.source = source;
+            snapshot.destination = destination;
+        }
         let Some((swing_ticks, return_ticks, hand_accepts)) = arm_parameters(world, unit, tick_hz)
         else {
             continue;
@@ -117,6 +126,10 @@ pub(crate) fn run_inserters(world: &mut World) {
             .map(|id| endpoint_kind(world, id, false));
         let _ = transact(world, |tx| {
             let mut state = tx.inserter_state(unit)?;
+            if rebound.is_some() {
+                state.source = snapshot.source;
+                state.destination = snapshot.destination;
+            }
             match state.stage {
                 ArmStage::AtSource(_) => {
                     pick_item(
@@ -163,6 +176,48 @@ pub(crate) fn run_inserters(world: &mut World) {
             Ok(())
         });
     }
+}
+
+/// Ticks between two looks for a missing end of an arm.
+const REBIND_TICKS: u32 = 5;
+
+/// The ends of an arm that misses one, when the units around it now give one.
+fn rebind_ends(
+    world: &World,
+    unit: u32,
+    snapshot: &InserterState,
+    geometry: &mut Option<Vec<crate::boot_m3::BootUnit>>,
+    tick: u32,
+) -> Option<(Option<u32>, Option<u32>)> {
+    if snapshot.source.is_some() && snapshot.destination.is_some()
+        || !tick.is_multiple_of(REBIND_TICKS)
+    {
+        return None;
+    }
+    let entity = unit_entity(world, unit)?;
+    let facing = world.get::<crate::world::UnitFacing>(entity)?.0;
+    let position = world.get::<crate::Position>(entity)?.0;
+    let owner = world.get::<crate::Owner>(entity)?.0.0;
+    let unit_type = world.get::<UnitType>(entity)?;
+    let content =
+        ContentId::parse(&world.resource::<UnitTypes>().get(unit_type.0)?.content_id).ok()?;
+    let reach = world
+        .resource::<InstalledCatalog>()
+        .0
+        .units
+        .get(&content)?
+        .inserter
+        .as_ref()?
+        .reach;
+    if geometry.is_none() {
+        *geometry = Some(crate::boot_m3::world_geometry(world).ok()?);
+    }
+    let (source, destination) =
+        crate::boot_m3::arm_endpoints(geometry.as_ref()?, position, owner, facing, reach);
+    let source = snapshot.source.or(source);
+    let destination = snapshot.destination.or(destination);
+    (source != snapshot.source || destination != snapshot.destination)
+        .then_some((source, destination))
 }
 
 fn arm_parameters(

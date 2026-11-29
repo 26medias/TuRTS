@@ -85,6 +85,10 @@ pub enum OrderTarget {
     ContentAtPoint {
         content: ContentRef,
         point: Pos,
+        /// API 0.2.28 (G7): the side that a placed belt piece, arm or drill faces. A building
+        /// that has no direction ignores it.
+        #[serde(default)]
+        facing: Option<Facing>,
     },
     /// API17 terrain operation through the ordinary queued command path.
     TerrainWork(turts_mod_api::TerrainDesignation),

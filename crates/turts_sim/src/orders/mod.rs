@@ -105,6 +105,9 @@ pub enum OrderTargetSim {
     ContentAtPoint {
         content: ContentId,
         point: Vec2,
+        /// API 0.2.28 (G7): the side that a placed belt piece or arm faces.
+        #[serde(default)]
+        facing: Option<turts_mod_api::Facing>,
     },
     TerrainWork {
         tool: ContentId,

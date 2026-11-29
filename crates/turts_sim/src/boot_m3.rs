@@ -130,38 +130,7 @@ pub(crate) fn resolve_spawn_capability_binding(
     let catalog = world
         .get_resource::<InstalledCatalog>()
         .ok_or(RejectReason::IntegrityViolation)?;
-    let types = world
-        .get_resource::<UnitTypes>()
-        .ok_or(RejectReason::IntegrityViolation)?;
-    let mut geometry = Vec::new();
-    for entity in world.iter_entities() {
-        let (Some(id), Some(kind), Some(owner), Some(pos)) = (
-            entity.get::<UnitId>(),
-            entity.get::<UnitType>(),
-            entity.get::<Owner>(),
-            entity.get::<Position>(),
-        ) else {
-            continue;
-        };
-        let entry = types.get(kind.0).ok_or(RejectReason::IntegrityViolation)?;
-        let content =
-            ContentId::parse(&entry.content_id).map_err(|_| RejectReason::IntegrityViolation)?;
-        let unit = catalog
-            .0
-            .units
-            .get(&content)
-            .ok_or(RejectReason::IntegrityViolation)?;
-        geometry.push(BootUnit {
-            id: id.0,
-            owner: owner.0.0,
-            pos: pos.0,
-            radius: entry.radius,
-            is_inserter: unit.inserter.is_some(),
-            has_main_inventory: unit.inventory.is_some(),
-            has_output_inventory: unit.output_inventory.is_some(),
-            is_conveyor: unit.conveyor.is_some(),
-        });
-    }
+    let geometry = world_geometry(world)?;
     let mut binding = CapabilityBinding::default();
     if let Some(extractor) = &definition.extractor {
         let inventory = definition
@@ -199,6 +168,106 @@ pub(crate) fn resolve_spawn_capability_binding(
         );
     }
     Ok(binding)
+}
+
+/// The finished units that an arm can take from or give to. A site is not one of them: it holds
+/// no item and has no belt line yet (API 0.2.28, G7).
+pub(crate) fn world_geometry(world: &World) -> Result<Vec<BootUnit>, RejectReason> {
+    let catalog = world
+        .get_resource::<InstalledCatalog>()
+        .ok_or(RejectReason::IntegrityViolation)?;
+    let types = world
+        .get_resource::<UnitTypes>()
+        .ok_or(RejectReason::IntegrityViolation)?;
+    let sites = world.get_resource::<crate::economy::construction::ConstructionState>();
+    let mut geometry = Vec::new();
+    for entity in world.iter_entities() {
+        let (Some(id), Some(kind), Some(owner), Some(pos)) = (
+            entity.get::<UnitId>(),
+            entity.get::<UnitType>(),
+            entity.get::<Owner>(),
+            entity.get::<Position>(),
+        ) else {
+            continue;
+        };
+        if sites.is_some_and(|state| state.sites.contains_key(&id.0)) {
+            continue;
+        }
+        let entry = types.get(kind.0).ok_or(RejectReason::IntegrityViolation)?;
+        let content =
+            ContentId::parse(&entry.content_id).map_err(|_| RejectReason::IntegrityViolation)?;
+        let unit = catalog
+            .0
+            .units
+            .get(&content)
+            .ok_or(RejectReason::IntegrityViolation)?;
+        geometry.push(BootUnit {
+            id: id.0,
+            owner: owner.0.0,
+            pos: pos.0,
+            radius: entry.radius,
+            is_inserter: unit.inserter.is_some(),
+            has_main_inventory: unit.inventory.is_some(),
+            has_output_inventory: unit.output_inventory.is_some(),
+            is_conveyor: unit.conveyor.is_some(),
+        });
+    }
+    Ok(geometry)
+}
+
+/// The two ends of an arm at a point that faces a side: the unit that it takes from and the unit
+/// that it gives to. An end that matches no unit, two units, or a unit of another slot is `None`;
+/// the arm waits and looks again (API 0.2.28, G7).
+pub(crate) fn arm_endpoints(
+    geometry: &[BootUnit],
+    position: Vec2,
+    owner_slot: u8,
+    facing: Facing,
+    reach: f32,
+) -> (Option<u32>, Option<u32>) {
+    let direction = facing_vector(facing);
+    (
+        resolve_endpoint(geometry, position - direction * reach, owner_slot, true).ok(),
+        resolve_endpoint(geometry, position + direction * reach, owner_slot, false).ok(),
+    )
+}
+
+/// The capability binding of a building that a player built. It never fails: a drill with no
+/// node in reach does nothing, and an arm whose end is not there yet looks again later.
+pub(crate) fn resolve_site_capability_binding(
+    world: &World,
+    definition: &ResolvedUnit,
+    position: Vec2,
+    owner_slot: u8,
+    facing: Option<Facing>,
+) -> CapabilityBinding {
+    let mut binding = CapabilityBinding::default();
+    if let (Some(extractor), Some(inventory), Some(catalog), Some(nodes)) = (
+        &definition.extractor,
+        &definition.inventory,
+        world.get_resource::<InstalledCatalog>(),
+        world.get_resource::<SurfaceNodes>(),
+    ) {
+        let Footprint::Circle { radius } = definition.footprint;
+        binding.extractor_node = bind_extractor_node(
+            &nodes.0,
+            &catalog.0,
+            position,
+            radius,
+            extractor.interaction_range,
+            &inventory.accepts,
+        )
+        .ok();
+    }
+    if let (Some(inserter), Some(facing)) = (&definition.inserter, facing)
+        && let Ok(geometry) = world_geometry(world)
+    {
+        let (source, destination) =
+            arm_endpoints(&geometry, position, owner_slot, facing, inserter.reach);
+        binding.inserter_source = source;
+        binding.inserter_destination = destination;
+    }
+    binding
 }
 
 #[derive(Debug, Default)]
@@ -442,7 +511,7 @@ pub(crate) fn stage_m3_map(
 }
 
 #[derive(Debug, Clone)]
-struct BootUnit {
+pub(crate) struct BootUnit {
     id: u32,
     owner: u8,
     pos: Vec2,
@@ -470,7 +539,7 @@ fn sorted_item_table(catalog: &ContentCatalog) -> Result<ItemTable, String> {
     Ok(ItemTable(items))
 }
 
-fn bind_extractor_node(
+pub(crate) fn bind_extractor_node(
     nodes: &[NodeRecord],
     catalog: &ContentCatalog,
     position: Vec2,

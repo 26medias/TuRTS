@@ -2,7 +2,7 @@
 
 use super::{Core, Effect, InputEvent, Vec2, Viewport, WorldView};
 use std::collections::BTreeMap;
-use turts_mod_api::{Behaviour, Button, TargetKind};
+use turts_mod_api::{Behaviour, Button, Facing, TargetKind};
 use turts_net_protocol::{OrderEnvelope, OrderTarget, Pos, QueueMode, UnitId};
 use turts_rules::placement::{self, BuildSource, Circle, Obstacle, Point, QueueFill};
 
@@ -13,6 +13,75 @@ pub struct State {
     content: String,
     order: String,
     pressed: Option<(Button, Vec2)>,
+    /// API 0.2.28 (G7): the side that the next belt piece or arm faces. `None` is `PosX`.
+    facing: Option<Facing>,
+}
+
+/// The side after `facing` when the player presses the `rotate` action.
+fn turned(facing: Facing) -> Facing {
+    match facing {
+        Facing::PosX => Facing::PosY,
+        Facing::PosY => Facing::NegX,
+        Facing::NegX => Facing::NegY,
+        Facing::NegY => Facing::PosX,
+    }
+}
+
+/// The most pieces of one drag: the server admits 64 orders in one burst.
+pub const MAX_LINE_PIECES: usize = 60;
+
+/// The pieces of a belt that a drag lays from `from` to `to` (world points), on a grid of
+/// `pitch`. The line runs along the longer side first and turns once, as a belt does in Factorio.
+/// A piece faces the next piece; the last piece keeps the side of the leg before it, or `single`
+/// when the drag is one cell. A corner is the last piece of the first leg: it faces the second leg.
+pub fn belt_path(from: Vec2, to: Vec2, pitch: f32, single: Facing) -> Vec<(Vec2, Facing)> {
+    let cell = |point: Vec2| {
+        (
+            (point.x / pitch).round() as i32,
+            (point.y / pitch).round() as i32,
+        )
+    };
+    let (x0, y0) = cell(from);
+    let (x1, y1) = cell(to);
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let mut cells = vec![(x0, y0)];
+    let mut push = |x: i32, y: i32| cells.push((x, y));
+    if dx.abs() >= dy.abs() {
+        let step = dx.signum();
+        for i in 1..=dx.abs() {
+            push(x0 + step * i, y0);
+        }
+        let step = dy.signum();
+        for i in 1..=dy.abs() {
+            push(x1, y0 + step * i);
+        }
+    } else {
+        let step = dy.signum();
+        for i in 1..=dy.abs() {
+            push(x0, y0 + step * i);
+        }
+        let step = dx.signum();
+        for i in 1..=dx.abs() {
+            push(x0 + step * i, y1);
+        }
+    }
+    cells.truncate(MAX_LINE_PIECES);
+    let side = |a: (i32, i32), b: (i32, i32)| match (b.0 - a.0, b.1 - a.1) {
+        (1, 0) => Facing::PosX,
+        (-1, 0) => Facing::NegX,
+        (0, 1) => Facing::PosY,
+        _ => Facing::NegY,
+    };
+    let mut facings: Vec<Facing> = cells
+        .windows(2)
+        .map(|pair| side(pair[0], pair[1]))
+        .collect();
+    facings.push(facings.last().copied().unwrap_or(single));
+    cells
+        .into_iter()
+        .zip(facings)
+        .map(|((x, y), facing)| (Vec2::new(x as f32 * pitch, y as f32 * pitch), facing))
+        .collect()
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -26,8 +95,21 @@ pub struct Output {
     pub ghost: Option<Ghost>,
 }
 
+/// One piece of the belt that a drag would lay.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GhostPiece {
+    pub point: Vec2,
+    pub facing: Facing,
+    pub valid: bool,
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ghost {
+    /// API 0.2.28 (G7): the side that the building faces (an arm, a belt piece), if it has one.
+    pub facing: Option<Facing>,
+    /// API 0.2.28 (G7): the pieces of a belt drag. Empty for any other placement.
+    pub line: Vec<GhostPiece>,
     pub content: String,
     pub point: Vec2,
     pub height: f32,
@@ -41,8 +123,23 @@ pub struct Ghost {
     pub areas: Vec<(Vec2, f32)>,
 }
 
+/// How a building is laid (API 0.2.28, G7). It comes from the output unit of the recipe.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Lay {
+    /// One click puts the building at the point.
+    #[default]
+    Point,
+    /// An arm: one click, and the `rotate` action turns it before the click.
+    Facing,
+    /// A belt piece: one click, or a drag that lays a line on a grid of `pitch`.
+    Line { pitch: f32 },
+    /// A drill: the ghost snaps beside the nearest node, within `reach` of its edge.
+    Drill { reach: f32 },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recipe {
+    pub lay: Lay,
     pub radius: f32,
     pub gap: f32,
     pub node_clearance: f32,
@@ -78,8 +175,78 @@ fn cancel(core: &mut Core, effects: &mut Vec<Effect>) {
     });
 }
 
-fn ghost(core: &Core, px: Vec2, world: &dyn WorldView, view: &Viewport) -> Option<Ghost> {
-    let point = super::projection::screen_to_world_on(px, view, core.camera, world)?;
+/// The point where the building would stand for a pointer on the ground. A belt piece goes to the
+/// grid; a drill goes beside the nearest node, at half of its reach from the node edge.
+fn snapped(raw: Vec2, recipe: &Recipe, facts: &Facts) -> Vec2 {
+    match recipe.lay {
+        Lay::Line { pitch } if pitch > 0.0 => Vec2::new(
+            (raw.x / pitch).round() * pitch,
+            (raw.y / pitch).round() * pitch,
+        ),
+        Lay::Drill { reach } => facts
+            .nodes
+            .iter()
+            .map(|node| (Vec2::new(node.centre.x, node.centre.y), node.radius))
+            .min_by(|a, b| a.0.distance(raw).total_cmp(&b.0.distance(raw)))
+            .filter(|(centre, node_radius)| {
+                centre.distance(raw) <= recipe.radius + node_radius + reach + SNAP_SLACK
+            })
+            .map_or(raw, |(centre, node_radius)| {
+                let away = (raw - centre)
+                    .try_normalize()
+                    .unwrap_or(Vec2::new(1.0, 0.0));
+                centre + away * (recipe.radius + node_radius + reach * 0.5)
+            }),
+        _ => raw,
+    }
+}
+
+/// How far from the reach of a drill a node still pulls the ghost to it.
+const SNAP_SLACK: f32 = 3.0;
+
+fn ghost(
+    core: &Core,
+    px: Vec2,
+    drag_from: Option<Vec2>,
+    world: &dyn WorldView,
+    view: &Viewport,
+) -> Option<Ghost> {
+    let raw = super::projection::screen_to_world_on(px, view, core.camera, world)?;
+    let facts = world.placement_facts();
+    let recipe = facts.recipes.get(&core.placement.content)?;
+    let mut shown = ghost_at(core, snapped(raw, recipe, facts), world)?;
+    let side = core.placement.facing.unwrap_or(Facing::PosX);
+    match recipe.lay {
+        Lay::Facing => shown.facing = Some(side),
+        Lay::Line { pitch } => {
+            shown.facing = Some(side);
+            if let Some(start) = drag_from
+                && start.distance(px) > super::CLICK_DRAG_PIXELS
+                && let Some(from) =
+                    super::projection::screen_to_world_on(start, view, core.camera, world)
+            {
+                let from = snapped(from, recipe, facts);
+                shown.line = belt_path(from, shown.point, pitch, side)
+                    .into_iter()
+                    .map(|(point, facing)| {
+                        let piece = ghost_at(core, point, world);
+                        GhostPiece {
+                            point,
+                            facing,
+                            valid: piece.as_ref().is_some_and(|piece| piece.valid),
+                            reason: piece.and_then(|piece| piece.reason),
+                        }
+                    })
+                    .collect();
+            }
+        }
+        _ => {}
+    }
+    Some(shown)
+}
+
+/// The verdict of the shared placement rule for a building at `point`.
+fn ghost_at(core: &Core, point: Vec2, world: &dyn WorldView) -> Option<Ghost> {
     let facts = world.placement_facts();
     let recipe = facts.recipes.get(&core.placement.content)?;
     let bounds = world.map_size()?;
@@ -112,6 +279,8 @@ fn ghost(core: &Core, px: Vec2, world: &dyn WorldView, view: &Viewport) -> Optio
         );
         if region.is_none_or(|region| !observed_region(knowledge, region)) {
             return Some(Ghost {
+                facing: None,
+                line: Vec::new(),
                 content: core.placement.content.clone(),
                 point,
                 height,
@@ -143,8 +312,19 @@ fn ghost(core: &Core, px: Vec2, world: &dyn WorldView, view: &Viewport) -> Optio
         .or_else(|| match verdict {
             placement::Verdict::Valid => None,
             placement::Verdict::Refused { reason, .. } => Some(reason.key().into()),
+        })
+        .or_else(|| match recipe.lay {
+            // A drill needs a node within its reach (the server checks the item too).
+            Lay::Drill { reach } => (!facts.nodes.iter().any(|node| {
+                Vec2::new(node.centre.x, node.centre.y).distance(point)
+                    <= recipe.radius + node.radius + reach + 0.001
+            }))
+            .then(|| "target_invalid".to_owned()),
+            _ => None,
         });
     Some(Ghost {
+        facing: None,
+        line: Vec::new(),
         content: core.placement.content.clone(),
         point,
         height,
@@ -194,6 +374,19 @@ pub fn intercept(
             cancel(core, effects);
             true
         }
+        InputEvent::KeyDown { code, .. }
+            if core.action_for_key(code, world).as_deref() == Some("rotate") =>
+        {
+            let oriented = world
+                .placement_facts()
+                .recipes
+                .get(&core.placement.content)
+                .is_some_and(|recipe| matches!(recipe.lay, Lay::Facing | Lay::Line { .. }));
+            if oriented {
+                core.placement.facing = Some(turned(core.placement.facing.unwrap_or(Facing::PosX)));
+            }
+            true
+        }
         InputEvent::PointerDown {
             button,
             px,
@@ -214,6 +407,46 @@ pub fn intercept(
             core.held_modifier_actions
                 .remove(&format!("pointer:{button:?}"));
             let pressed = core.placement.pressed.take();
+            // A drag with the left button lays a belt along the pointer (API 0.2.28, G7).
+            if core.ui_capture.is_none()
+                && !over_widget
+                && *button == Button::Left
+                && pressed.is_some_and(|(down, start)| {
+                    down == *button && start.distance(*px) > super::CLICK_DRAG_PIXELS
+                })
+                && let Some(shown) = ghost(core, *px, pressed.map(|(_, start)| start), world, view)
+                && !shown.line.is_empty()
+            {
+                let mut laid = 0;
+                for piece in shown.line.iter().filter(|piece| piece.valid) {
+                    effects.push(Effect::Send(OrderEnvelope {
+                        order: core.placement.order.clone(),
+                        units: vec![UnitId(core.placement.constructor)],
+                        target: OrderTarget::ContentAtPoint {
+                            content: core.placement.content.clone(),
+                            point: Pos {
+                                x: piece.point.x,
+                                y: piece.point.y,
+                            },
+                            facing: Some(piece.facing),
+                        },
+                        queue: QueueMode::Replace,
+                        group: 0,
+                    }));
+                    laid += 1;
+                }
+                if laid > 0 {
+                    cancel(core, effects);
+                } else if let Some(reason) =
+                    shown.line.iter().find_map(|piece| piece.reason.clone())
+                {
+                    effects.push(Effect::Notice {
+                        text_key: reason,
+                        units: vec![UnitId(core.placement.constructor)],
+                    });
+                }
+                return true;
+            }
             if core.ui_capture.is_none()
                 && !over_widget
                 && pressed.is_some_and(|(down, start)| {
@@ -222,7 +455,7 @@ pub fn intercept(
             {
                 if *button == Button::Right {
                     cancel(core, effects);
-                } else if let Some(ghost) = ghost(core, *px, world, view) {
+                } else if let Some(ghost) = ghost(core, *px, None, world, view) {
                     if ghost.valid {
                         effects.push(Effect::Send(OrderEnvelope {
                             order: core.placement.order.clone(),
@@ -233,6 +466,7 @@ pub fn intercept(
                                     x: ghost.point.x,
                                     y: ghost.point.y,
                                 },
+                                facing: ghost.facing,
                             },
                             queue: QueueMode::Replace,
                             group: 0,
@@ -303,6 +537,7 @@ pub(super) fn start(
         content: input.content.clone(),
         order: order.id.clone(),
         pressed: None,
+        facing: None,
     };
     core.pending_order = Some(order.id.clone());
     core.pointer_down = None;
@@ -343,7 +578,13 @@ pub fn update(
     let shown = if core.ui_capture.is_none() {
         core.pointer.and_then(|(px, over_widget)| {
             (!over_widget)
-                .then(|| ghost(core, px, world, view))
+                .then(|| {
+                    let drag_from = core
+                        .placement
+                        .pressed
+                        .and_then(|(button, start)| (button == Button::Left).then_some(start));
+                    ghost(core, px, drag_from, world, view)
+                })
                 .flatten()
         })
     } else {

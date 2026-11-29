@@ -568,6 +568,7 @@ mod tests {
         world.resource_mut::<ConstructionState>().sites.insert(
             1,
             super::super::construction::Site {
+                facing: None,
                 origin: None,
 
                 funding: None,

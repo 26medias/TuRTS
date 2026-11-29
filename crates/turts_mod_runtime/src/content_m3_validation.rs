@@ -441,7 +441,15 @@ pub(crate) fn validate_m3(manifest: &Manifest, catalog: &ContentCatalog) -> Resu
                 "production output unit does not exist",
             )
         })?;
-        if output.inserter.is_some() {
+        // API 0.2.28 (G7): a constructor gives the facing of an arm (the order carries it), so an
+        // arm is a construction output. A producer has no facing to give.
+        if output.inserter.is_some()
+            && !catalog.units.values().any(|unit| {
+                unit.constructor
+                    .as_ref()
+                    .is_some_and(|constructor| constructor.buildings.contains(&production.id))
+            })
+        {
             let file = catalog
                 .source_files
                 .get(&production.id)
@@ -451,7 +459,7 @@ pub(crate) fn validate_m3(manifest: &Manifest, catalog: &ContentCatalog) -> Resu
                 &origin,
                 file,
                 "output_unit",
-                "production output cannot declare an inserter because it has no facing field",
+                "production output cannot declare an inserter because a producer has no facing to give; a constructor can build it",
             ));
         }
     }

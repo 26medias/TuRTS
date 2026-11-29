@@ -86,7 +86,10 @@ pub(super) fn authored_fixture(fog: bool, concentrated: bool) -> Fixture {
     sight.acquire = None;
     sight.inventory = None;
     sight.gatherer = None;
-    sight.vision = Some(VisionDef { radius: 12. });
+    sight.vision = Some(VisionDef {
+        radius: 12.,
+        survey: None,
+    });
     catalog.units.insert(sight.id.clone(), sight);
     let mut stationary = catalog.units[&id("soldier")].clone();
     stationary.id = id("sv7_stationary");

@@ -948,8 +948,15 @@ pub(crate) fn validate_records(records: &[EconomyLogRecord]) -> Result<(), Strin
                 {
                     credits.resumed.insert(unit, operation.after.economy.tick);
                 }
+                // API 0.2.28 (G7): a map with terrain can hold a drill, an arm and a belt. Their
+                // operations move items between inventories with no terrain work; the general
+                // audit checks them (conservation, events, the arm and belt rows).
+                let logistics = operation.before.raw_inserters != operation.after.raw_inserters
+                    || operation.before.raw_extractors != operation.after.raw_extractors
+                    || operation.before.raw_belts != operation.after.raw_belts;
                 if !stepped && !unloaded {
-                    if operation.before.raw_terrain.is_some()
+                    if !logistics
+                        && operation.before.raw_terrain.is_some()
                         && operation.events.is_empty()
                         && operation.before.raw_queues == operation.after.raw_queues
                         && operation.before.economy.construction

@@ -165,6 +165,7 @@ fn issue(app: &mut bevy_app::App, units: Vec<u32>, construction: bool) -> turts_
                     OrderTargetSim::ContentAtPoint {
                         content: id("hire"),
                         point: turts_sim::Vec2::new(24.0, 24.0),
+                        facing: None,
                     }
                 } else {
                     OrderTargetSim::Content(id("hire"))

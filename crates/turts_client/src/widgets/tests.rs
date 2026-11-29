@@ -3313,6 +3313,7 @@ fn the_hint_line_follows_the_steps_of_the_holdfast_list_and_goes_away_with_the_l
             OrderTarget::ContentAtPoint {
                 content: "holdfast:build_barracks".into(),
                 point: Pos { x: 9.0, y: 9.0 },
+                facing: None,
             },
         ),
     );

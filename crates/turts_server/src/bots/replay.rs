@@ -408,7 +408,7 @@ fn bot_command(record: &ActorLogRecord) -> Result<EmittedCommand, String> {
         OrderTarget::Node(node) => BotTarget::Node(node.0),
         OrderTarget::Job(job) => BotTarget::Job(job.0),
         OrderTarget::Content(content) => BotTarget::Content(ContentId::parse(content)?),
-        OrderTarget::ContentAtPoint { content, point } => BotTarget::ContentAtPoint {
+        OrderTarget::ContentAtPoint { content, point, .. } => BotTarget::ContentAtPoint {
             content: ContentId::parse(content)?,
             point: WorldPos {
                 x: point.x,

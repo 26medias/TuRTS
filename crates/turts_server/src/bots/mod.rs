@@ -703,6 +703,9 @@ mod terrain_benchmark;
 mod visibility_benchmark;
 
 #[cfg(test)]
+#[path = "../survey_wire_tests.rs"]
+mod survey_wire_tests;
+#[cfg(test)]
 #[path = "../terrain_wire_tests.rs"]
 mod terrain_wire_tests;
 

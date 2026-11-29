@@ -113,6 +113,48 @@ pub(crate) fn validate_presentation(archive: &PackageArchive) -> Result<(), ModE
     }
     let locals: Vec<String> = effect_ids.iter().map(|id| pack.qualified(id)).collect();
     for (file, visual) in archive.visuals_unchecked()? {
+        // API 0.2.28 (G16): the props, the site look and the wreck.
+        let mut props: Vec<(&str, &turts_mod_api::PropDef)> = Vec::new();
+        if let Some(work) = &visual.work_prop {
+            if !work.offset.is_finite() || work.offset.abs() > 32.0 {
+                return Err(pack.fail(
+                    &file,
+                    "work_prop.offset",
+                    "must be a finite distance of at most 32 units",
+                ));
+            }
+            props.push(("work_prop.prop", &work.prop));
+        }
+        if let Some(stage) = visual.site.as_ref().and_then(|site| site.stage.as_ref()) {
+            props.push(("site.stage", stage));
+        }
+        if let Some(wreck) = &visual.wreck {
+            if wreck.secs == 0 || wreck.secs > 600 {
+                return Err(pack.fail(&file, "wreck.secs", "must be between 1 and 600"));
+            }
+            props.push(("wreck.prop", &wreck.prop));
+        }
+        for (path, prop) in props {
+            pack.colour(&file, &format!("{path}.colour"), &prop.colour)?;
+            let sound = match prop.shape {
+                turts_mod_api::Shape::Capsule { radius, height } => {
+                    radius.is_finite()
+                        && height.is_finite()
+                        && radius > 0.0
+                        && height > 2.0 * radius
+                }
+                turts_mod_api::Shape::Cuboid { x, y, z } => {
+                    [x, y, z].iter().all(|side| side.is_finite() && *side > 0.0)
+                }
+            };
+            if !sound {
+                return Err(pack.fail(
+                    &file,
+                    &format!("{path}.shape"),
+                    "every size must be positive and a capsule must be taller than its caps",
+                ));
+            }
+        }
         let Some(effects) = &visual.effects else {
             continue;
         };
@@ -739,7 +781,10 @@ impl Pack {
                 }
                 let (diameter, id) = &largest;
                 let least = diameter + 0.2;
-                if placement.gap < least {
+                // API 0.2.28 (G7): a `gap` of exactly 0 is a packed unit (a belt piece, an arm,
+                // a drill, a press). It lifts the least gap. Between two buildings the larger
+                // gap still applies, so a packed unit beside an ordinary building keeps its gap.
+                if placement.gap != 0.0 && placement.gap < least {
                     return Err(self.fail(
                         file,
                         "placement.gap",
