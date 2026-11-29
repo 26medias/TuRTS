@@ -26,6 +26,8 @@ pub struct HostedLobby {
     budgets: BTreeMap<Entity, (f64, f64)>,
     last_broadcast: Option<(u32, u32)>,
     pub start: Option<MatchStart>,
+    /// The booted package, for the reload at the start of a match that has lobby options.
+    reload: Option<std::sync::Arc<crate::boot::Booted>>,
 }
 
 impl HostedLobby {
@@ -46,7 +48,22 @@ impl HostedLobby {
             budgets: BTreeMap::new(),
             last_broadcast: None,
             start: None,
+            reload: None,
         }
+    }
+
+    /// The lobby options of the package (API 0.2.27, G1): the seats pick them before the start,
+    /// and the world loads with the picks at the start boundary (`boot::reload_with_options`).
+    pub fn with_options(
+        mut self,
+        definition: &turts_mod_api::MatchDef,
+        booted: std::sync::Arc<crate::boot::Booted>,
+    ) -> Self {
+        self.room = self
+            .room
+            .with_option_schema(crate::room::OptionSchema::from_definition(definition));
+        self.reload = Some(booted);
+        self
     }
 
     pub fn waiting(&self) -> bool {
@@ -93,6 +110,7 @@ impl HostedLobby {
                         },
                         ready: seat.is_some_and(|seat| seat.ready),
                         colour: seat.map_or(index, |seat| seat.colour),
+                        options: seat.map_or_else(Vec::new, |seat| seat.options.clone()),
                     }
                 })
                 .collect(),
@@ -203,6 +221,9 @@ pub fn receive_actions(
                         None
                     }
                     LobbyActionKind::SetColour(colour) => lobby.room.set_colour(key, colour).err(),
+                    LobbyActionKind::SetOption { option, choice } => {
+                        lobby.room.set_option(key, option, choice).err()
+                    }
                 }
             };
             if let Some(reason) = refusal {
@@ -246,7 +267,29 @@ pub fn drive(world: &mut World) {
             start_tick: 1,
             teams: plan.claims.iter().map(|claim| claim.slot.0).collect(),
             colours: plan.claims.iter().map(|claim| claim.colour).collect(),
+            options: if lobby.room.seats().schema().choices.is_empty() {
+                Vec::new()
+            } else {
+                plan.claims
+                    .iter()
+                    .map(|claim| claim.options.clone())
+                    .collect()
+            },
         };
+        // The seats made their choices: load the package again with them, before the sight context
+        // and the first completed world. The units of the default load go; the start sets of the
+        // choices come (`MatchDef::resolve_map`).
+        if !start.options.is_empty()
+            && let Some(booted) = lobby.reload.clone()
+        {
+            let chosen = turts_mod_api::SlotOptions::from_rows(start.options.clone());
+            if let Err(error) = crate::boot::reload_with_options(world, &booted, &chosen) {
+                eprintln!("turts_server: cannot load the package for the lobby choices: {error}");
+                world.write_message(bevy::app::AppExit::error());
+                world.insert_resource(lobby);
+                return;
+            }
+        }
         let hz = world.resource::<Advertised>().tick_hz;
         let match_id = world.resource::<crate::stats::MatchId>().0;
         // No restricted world is published before the lobby's final teams exist.

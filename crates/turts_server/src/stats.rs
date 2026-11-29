@@ -359,6 +359,7 @@ mod tests {
     fn cli(stats: Option<&Path>) -> Cli {
         Cli {
             computer_slot: None,
+            slot_options: Vec::new(),
             bots: vec![],
             config: PathBuf::from("server.ron"),
             tick_log: None,

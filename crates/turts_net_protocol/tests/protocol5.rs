@@ -17,8 +17,8 @@ where
 }
 
 #[test]
-fn the_protocol_version_is_12() {
-    assert_eq!(NET_PROTOCOL_VERSION, 13);
+fn the_protocol_version_is_14() {
+    assert_eq!(NET_PROTOCOL_VERSION, 14);
 }
 
 #[test]
@@ -34,6 +34,7 @@ fn the_lobby_and_match_records_round_trip() {
                 },
                 ready: true,
                 colour: 2,
+                options: vec![1, 0],
             },
             Seat {
                 index: 1,
@@ -42,12 +43,14 @@ fn the_lobby_and_match_records_round_trip() {
                 },
                 ready: false,
                 colour: 0,
+                options: vec![],
             },
             Seat {
                 index: 2,
                 occupant: SeatOccupant::Open,
                 ready: false,
                 colour: 1,
+                options: vec![],
             },
         ],
         settings: vec![],
@@ -62,6 +65,14 @@ fn the_lobby_and_match_records_round_trip() {
     round_trip(LobbyAction {
         revision: 9,
         action: LobbyActionKind::SetReady(true),
+    });
+    // Protocol 14 (G1): a lobby choice.
+    round_trip(LobbyAction {
+        revision: 9,
+        action: LobbyActionKind::SetOption {
+            option: 1,
+            choice: 2,
+        },
     });
     for reason in LobbyRefusal::ALL {
         round_trip(LobbyRefused {
@@ -79,6 +90,7 @@ fn the_lobby_and_match_records_round_trip() {
             start_tick: 1,
             teams: vec![0, 1],
             colours: vec![0, 1],
+            options: vec![vec![1, 0], vec![0, 0]],
         },
     });
     round_trip(MatchState {
@@ -111,6 +123,7 @@ fn the_lobby_and_match_records_round_trip() {
             units_trained: 5,
             units_lost: 1,
             units_destroyed: 4,
+            neutral_destroyed: 3,
             structures_completed: 2,
             structures_lost: 0,
             structures_destroyed: 1,

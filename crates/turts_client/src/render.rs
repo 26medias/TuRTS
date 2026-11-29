@@ -325,6 +325,14 @@ fn sync_slot_materials(
             })
         })
         .collect();
+    // The last entry is the neutral owner (API 0.2.27).
+    let [red, green, blue] = crate::palette::NEUTRAL_RGB;
+    let neutral = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(red, green, blue),
+        unlit: true,
+        ..default()
+    });
+    slots.0.push(neutral);
 }
 
 fn parse_hex(value: &str) -> Color {
@@ -595,7 +603,14 @@ pub fn sync_units(
         else {
             continue;
         };
-        let Some(material) = palette.0.get(usize::from(owner_slot)).cloned() else {
+        let Some(material) = palette
+            .0
+            .get(crate::palette::owner_palette_index(
+                owner_slot,
+                palette.0.len(),
+            ))
+            .cloned()
+        else {
             continue;
         };
         let rotation = state

@@ -18,6 +18,12 @@ pub struct BotDef {
     /// seed always give the same match, and so do different seeds).
     #[serde(default, skip_serializing_if = "BotVariation::is_none")]
     pub variation: BotVariation,
+    /// API 0.2.27 (G1). When set, the profile plays a slot that holds this lobby choice (for
+    /// example `(option: "faction", is: "machines")`). `--computer-slot` picks the one profile
+    /// whose `for_option` fits the option of the computer slot; a profile with no `for_option` fits
+    /// every choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_option: Option<crate::options::OptionTest>,
 }
 
 /// How far the stock controllers of a profile may differ from one match to the next. A seeded

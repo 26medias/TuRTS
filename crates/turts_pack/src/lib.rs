@@ -22,6 +22,18 @@ pub fn load_package_with_terrain_seed(
     archive: &PackageArchive,
     seed: Option<turts_sim::terrain::PrivateTerrainSeed>,
 ) -> Result<(), ModError> {
+    load_package_with_options(world, archive, None, seed)
+}
+
+/// Load the package for the lobby choices `options` (API 0.2.27, G1). `None` gives every slot the
+/// default choice of each option. The start sets that the choices pick join the map before the one
+/// staging step, so every check of a placement applies to them too.
+pub fn load_package_with_options(
+    world: &mut World,
+    archive: &PackageArchive,
+    options: Option<&turts_mod_api::SlotOptions>,
+    seed: Option<turts_sim::terrain::PrivateTerrainSeed>,
+) -> Result<(), ModError> {
     turts_mod_runtime::resolve::resolve(&archive.manifest, &[])?;
     let catalog = archive.content()?;
     let maps = archive.maps()?;
@@ -37,6 +49,22 @@ pub fn load_package_with_terrain_seed(
         .get_resource::<SimClock>()
         .map_or(DEFAULT_TICK_HZ, |clock| clock.tick_hz);
     let origin = turts_mod_api::PackageId(archive.manifest.id.clone());
+    let matches = archive.match_defs()?;
+    let resolved_map;
+    let mut chosen = None;
+    let map = match matches.first() {
+        Some((_, definition))
+            if !definition.options.is_empty() || !definition.start_sets.is_empty() =>
+        {
+            let slots = options.cloned().unwrap_or_else(|| {
+                turts_mod_api::SlotOptions::defaults(definition, turts_mod_api::SLOT_COUNT)
+            });
+            resolved_map = definition.resolve_map(map, &slots);
+            chosen = Some(turts_sim::MatchOptions::new(definition, slots));
+            &resolved_map
+        }
+        _ => map,
+    };
     turts_mod_runtime::terrain::validate_terrain_catalog(&origin, &catalog)?;
     let terrain = turts_mod_runtime::terrain::validate_terrain_map(&origin, file, map, &catalog)?;
     // Start orders (design 6.5, rows M3 and U8): a placed unit with no `start_order` of its own
@@ -71,7 +99,6 @@ pub fn load_package_with_terrain_seed(
         terrain,
         seed,
     )?;
-    let matches = archive.match_defs()?;
     let construction_limit = matches
         .first()
         .and_then(|(_, definition)| definition.open_sites_per_slot);
@@ -110,6 +137,12 @@ pub fn load_package_with_terrain_seed(
         })
         .transpose()?;
     install_package(world, staged);
+    world.insert_resource(chosen.unwrap_or_default());
+    world.insert_resource(turts_sim::NeutralRules::new(
+        matches
+            .first()
+            .map_or(&Default::default(), |(_, definition)| &definition.neutral),
+    ));
     turts_sim::install_spawn_orders(world, spawn_orders);
     if let Some(limit) = construction_limit {
         world.insert_resource(turts_sim::economy::construction::ConstructionLimit(limit));
@@ -155,6 +188,50 @@ fn spawn_orders(
     Ok(found)
 }
 
+/// Load the package once for each legal combination of lobby choices (API 0.2.27, G1): a start set
+/// that overlaps a placement of the map, or a slot with no start at all, is an error of the
+/// package, not a surprise in the lobby. The message names the combination.
+fn check_option_combinations(archive: &PackageArchive) -> Result<(), ModError> {
+    let matches = archive.match_defs()?;
+    let Some((_, definition)) = matches.first() else {
+        return Ok(());
+    };
+    if definition.options.is_empty() {
+        return Ok(());
+    }
+    for slots in definition.all_slot_options(turts_mod_api::SLOT_COUNT) {
+        let mut app = headless_app(DEFAULT_TICK_HZ);
+        load_package_with_options(
+            app.world_mut(),
+            archive,
+            Some(&slots),
+            Some(turts_sim::terrain::PrivateTerrainSeed::new(0)),
+        )
+        .map_err(|mut error| {
+            let combination = (0..turts_mod_api::SLOT_COUNT)
+                .map(|slot| {
+                    let picks = definition
+                        .options
+                        .iter()
+                        .map(|option| {
+                            let key = definition
+                                .choice_key(&slots, slot, &option.key)
+                                .unwrap_or("?");
+                            format!("{}={key}", option.key)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("slot {slot}: {picks}")
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            error.message = format!("{} (for the choices {combination})", error.message);
+            error
+        })?;
+    }
+    Ok(())
+}
+
 /// Refuse a bot profile whose controller factory the host does not register. The server
 /// builds its registry from the stock factories (`turts_server/src/bots/mod.rs`); the same
 /// registry gives the known names here, so the packer and the host cannot disagree.
@@ -179,6 +256,7 @@ pub fn check_package(archive: &PackageArchive) -> Result<(), ModError> {
                 archive,
                 Some(turts_sim::terrain::PrivateTerrainSeed::new(0)),
             )?;
+            check_option_combinations(archive)?;
             visuals_by_content(std::slice::from_ref(archive))?;
         }
         PackageKind::Library => {

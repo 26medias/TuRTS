@@ -508,6 +508,75 @@ class Http(HttpCase):
         self.assertEqual(raw_status, "404")
 
 
+class LobbyOptions(HttpCase):
+    """API 0.2.27, G1: the lobby options of a package reach the landing page and the match server."""
+
+    def setUp(self):
+        super().setUp()
+        import tarfile
+        package = self.tmp / "showcase.tar"
+        with tarfile.open(package, "w") as archive:
+            for name in ("manifest.ron", "match.ron"):
+                archive.add(ROOT / "mods/showcase_factions" / name, arcname=name)
+        self.game = th.Game("showcase", "Showcase", "Factions.", package)
+        self.config.games = [self.game]
+        self.config.game_by_name = {"showcase": self.game}
+
+    def test_the_options_of_the_package_are_read_from_its_match_file(self):
+        # Red if the reader cannot parse match.ron: the landing page would show no choice for a game that has one.
+        self.assertEqual(self.game.options, [{
+            "key": "faction", "label": "Faction", "default": "builders", "distinct": False,
+            "choices": [{"key": "builders", "label": "Builders"}, {"key": "rushers", "label": "Rushers"}]}])
+        self.assertEqual(self.game.public()["options"], self.game.options)
+        self.assertEqual(th.package_options(self.tmp / "pack/skirmish.tar"), [], "a file that is not a package gives none")
+
+    def test_a_computer_match_passes_the_picks_to_the_server_as_slot_options(self):
+        # Red if the host drops the picks: the player would get the default side, whatever the page showed.
+        status, _, body = self.post({"mode": "computer", "game": "showcase", "options": {
+            "you": {"faction": "rushers"}, "computer": {"faction": "builders"}}})
+        self.assertEqual(status, 201, body)
+        match = self.match(json.loads(body)["match_id"])
+        argv = json.loads((match.dir / "record.json").read_text())["argv"]
+        picks = [argv[i + 1] for i, text in enumerate(argv) if text == "--slot-option"]
+        self.assertEqual(picks, ["0,faction,rushers", "1,faction,builders"])
+        self.assertEqual(argv[argv.index("--computer-slot") + 1], "1")
+
+    def test_no_picks_pass_no_slot_option(self):
+        # Red if the host invents a pick: a package with no pick must keep its own defaults.
+        status, _, body = self.post({"mode": "computer", "game": "showcase"})
+        self.assertEqual(status, 201, body)
+        argv = json.loads((self.match(json.loads(body)["match_id"]).dir / "record.json").read_text())["argv"]
+        self.assertNotIn("--slot-option", argv)
+
+    def test_a_pick_that_the_package_does_not_have_is_refused_and_starts_nothing(self):
+        # Red if a typo or a made-up choice reaches the server command line.
+        for options in ({"you": {"faction": "pirates"}}, {"you": {"side": "rushers"}}, {"me": {}}, "rushers"):
+            status, _, body = self.post({"mode": "computer", "game": "showcase", "options": options})
+            self.assertEqual(status, 400, options)
+            self.assertEqual(json.loads(body)["error"]["code"], "bad_options")
+        self.assertEqual(self.host.matches, {})
+
+    def test_a_friend_match_has_no_picks_in_the_call(self):
+        # Red if the host accepts picks for a match that two people pick in the lobby: the picks would be lost.
+        status, _, body = self.post({"mode": "friend", "game": "showcase", "options": {"you": {"faction": "rushers"}}})
+        self.assertEqual(status, 400, body)
+        self.assertEqual(self.host.matches, {})
+
+    def test_a_mirror_is_refused_only_when_the_option_is_distinct(self):
+        # Red if the host lets both sides take one choice of a distinct option: the server would refuse to start.
+        same = {"you": {"faction": "rushers"}, "computer": {"faction": "rushers"}}
+        self.assertEqual(self.post({"mode": "computer", "game": "showcase", "options": same})[0], 201)
+        self.game.options[0]["distinct"] = True
+        status, _, body = self.post({"mode": "computer", "game": "showcase", "options": same})
+        self.assertEqual(status, 400, body)
+
+    def test_the_landing_page_shows_the_choices_and_sends_them(self):
+        # Red if the page has no selects for the options or does not put them in the request.
+        text = (ROOT / "scripts/host/landing.html").read_text()
+        for needle in ("game.options", "select.dataset.option", "body.options = options", "'computer'"):
+            self.assertIn(needle, text)
+
+
 class MatchEnd(HttpCase):
     """A match with a result: the server exits by itself, the table is freed, and the page can ask the host."""
 
@@ -838,7 +907,7 @@ class Games(HttpCase):
         self.assertEqual(status, 200)
         games = json.loads(body)["games"]
         self.assertEqual([g["name"] for g in games], ["one", "two"])
-        self.assertEqual(games[0], {"name": "one", "title": "Game One", "description": "The first game."})
+        self.assertEqual(games[0], {"name": "one", "title": "Game One", "description": "The first game.", "options": []})
         self.assertNotIn(str(self.tmp), body.decode())
         self.assertNotIn("package", body.decode())
 
@@ -889,7 +958,7 @@ class Games(HttpCase):
     def test_the_landing_page_builds_a_card_with_both_buttons_for_each_game(self):
         # Red if the page does not read the list of games, or does not send the game name with the request.
         text = (ROOT / "scripts/host/landing.html").read_text()
-        for needle in ("/api/games", "Play against the computer", "Play with a friend", "JSON.stringify({mode, game})", "textContent"):
+        for needle in ("/api/games", "Play against the computer", "Play with a friend", "JSON.stringify(body)", "textContent"):
             self.assertIn(needle, text)
         self.assertNotIn("innerHTML", text, "game texts must not be inserted as HTML")
 
@@ -1094,7 +1163,7 @@ class Deploy(HttpCase):
             {"games": [{"name": "one", "title": "", "description": "First.", "package": "one.tar"}]}))
         args = th.parse_args(["--prepared", str(self.tmp), "--games-file", str(self.tmp / "games/games.json")])
         self.assertEqual([g.public() for g in args.games],
-                         [{"name": "one", "title": "Game One", "description": "First."}])
+                         [{"name": "one", "title": "Game One", "description": "First.", "options": []}])
         self.assertEqual(args.games[0].package, (self.tmp / "games/one.tar").resolve())
 
 

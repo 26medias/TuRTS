@@ -69,6 +69,10 @@ pub(crate) struct Header {
     /// The host installed the work receipts of the bots. A watched order of Construct keeps its
     /// command member in the state, so the replay needs the same resource.
     pub receipts: bool,
+    /// API 0.2.27 (G1): the lobby choice of each option for each slot, as the indexes of
+    /// `match.ron`. The replay loads the package with them. Empty: the package has no option.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -243,6 +247,9 @@ fn record_inputs(world: &mut World) {
     let match_id = world
         .get_resource::<crate::stats::MatchId>()
         .map_or(0, |id| id.0);
+    let options = world
+        .get_resource::<turts_sim::MatchOptions>()
+        .map_or_else(Vec::new, |options| options.slots.rows().to_vec());
     let mut recorder = world.resource_mut::<MatchRecorder>();
     if !recorder.header_done {
         recorder.header_done = true;
@@ -255,6 +262,7 @@ fn record_inputs(world: &mut World) {
             teams,
             owners: owners.clone(),
             receipts: has_receipts,
+            options,
         };
         recorder.owners = owners.clone();
         recorder.write(&Line::Header(header));
@@ -553,7 +561,10 @@ pub(crate) fn run_replay_command(cfg: &HostConfig, record_path: &Path) -> Result
         ));
     }
     let mut app = turts_sim::headless_app(cfg.tick_hz);
-    crate::boot::boot(app.world_mut(), cfg, &bytes).map_err(|error| error.to_string())?;
+    let chosen = (!record.header.options.is_empty())
+        .then(|| turts_mod_api::SlotOptions::from_rows(record.header.options.clone()));
+    crate::boot::boot_resolved(app.world_mut(), cfg, &bytes, chosen.as_ref())
+        .map_err(|error| error.to_string())?;
     prepare(&mut app, &record.header)?;
     let summary = run_replay(&mut app, record)?;
     Ok(format!(

@@ -449,6 +449,15 @@ fn on_welcome(hooks: &mut IngestHooks, state: &mut ReplicaState, welcome: &Welco
     }
     // The match clock counts from the start tick of `Welcome` (design 6.7.13).
     replica.set_match_start(welcome.start.start_tick);
+    // API 0.2.27 (G14): the own lobby choices, for `Predicate::SlotOption` and the hints.
+    replica.set_slot_options(
+        welcome
+            .start
+            .options
+            .get(usize::from(welcome.slot_id.0))
+            .cloned()
+            .unwrap_or_default(),
+    );
     state.replica = Some(replica);
     state.match_start = Some(welcome.start.clone());
     state.welcome = Some(WelcomeInfo {

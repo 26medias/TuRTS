@@ -22,8 +22,12 @@ fn public_loading_path_has_no_native_hooks() {
     let pack_main = source(&root.join("crates/turts_pack/src/main.rs"));
     let pack_lib = source(&root.join("crates/turts_pack/src/lib.rs"));
     assert!(
-        function_has_call(&boot, "boot", "turts_pack::load_package_with_terrain_seed"),
-        "server boot must call the public terrain-aware package loader"
+        function_has_call(
+            &boot,
+            "boot_archive",
+            "turts_pack::load_package_with_options"
+        ),
+        "server boot must call the public terrain-aware package loader (with the lobby options)"
     );
     assert!(
         function_has_call(&pack_main, "run", "turts_pack::pack_checked"),
@@ -45,6 +49,14 @@ fn public_loading_path_has_no_native_hooks() {
         function_has_call(
             &pack_lib,
             "load_package_with_terrain_seed",
+            "load_package_with_options"
+        ),
+        "the terrain-aware public loader must forward through the loader with the lobby options"
+    );
+    assert!(
+        function_has_call(
+            &pack_lib,
+            "load_package_with_options",
             "turts_mod_runtime::terrain::validate_terrain_map"
         ),
         "the public loader must validate authored terrain rather than bypass runtime checks"

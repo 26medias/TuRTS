@@ -350,6 +350,8 @@ pub struct Replica {
     /// The recovery tail lost data (an overflow, or a hole older than the grace): a snapshot must
     /// then cover the high-water tick, and the `ahead` hold is refused.
     tail_lost: bool,
+    /// The lobby choices of the own slot (API 0.2.27): the index of the choice of each option.
+    slot_options: Vec<u8>,
 }
 
 impl Replica {
@@ -401,7 +403,41 @@ impl Replica {
             gap_anchor: None,
             gap_seen: false,
             tail_lost: false,
+            slot_options: Vec::new(),
         }
+    }
+
+    /// Take the lobby choices of the own slot from `Welcome.start.options` (API 0.2.27, G14).
+    pub fn set_slot_options(&mut self, options: Vec<u8>) {
+        self.slot_options = options;
+    }
+
+    /// The lobby choices of the own slot as (option key, choice key) pairs, in the order of
+    /// `match.ron`. Empty when the package has no option or the `Welcome` has not come.
+    pub fn slot_option_pairs(&self) -> Vec<(String, String)> {
+        let Some(context) = &self.context else {
+            return Vec::new();
+        };
+        context
+            .content
+            .lobby_options
+            .iter()
+            .zip(&self.slot_options)
+            .filter_map(|(option, choice)| {
+                option
+                    .choices
+                    .get(usize::from(*choice))
+                    .map(|choice| (option.key.clone(), choice.key.clone()))
+            })
+            .collect()
+    }
+
+    /// True when the own slot has a finished unit of this type (a building site does not count).
+    /// `Predicate::OwnHas` (API 0.2.27).
+    pub fn own_has_finished(&self, slot: u8, content_id: &str) -> bool {
+        self.units.iter().any(|(id, unit)| {
+            unit.owner_slot == slot && unit.content_id == content_id && !self.is_site(*id)
+        })
     }
 
     /// Validate all transaction tables before changing any active presentation state.

@@ -14,9 +14,9 @@ use std::collections::BTreeSet;
 use turts_mod_api::PaymentPolicy;
 use turts_mod_api::{
     AlertTrigger, Behaviour, ButtonAction, ButtonIcon, Capability, DefeatClause, GroundRally,
-    InterfaceDef, ItemField, Manifest, MatchDef, OrderRulesDef, Predicate, PrimaryField, Primitive,
-    ResourceKind, SlotRelation, SmartOrder, SmartTarget, Source, StartPolicy, StatField,
-    TargetKind, TextValue, UnitDef, Value, Widget,
+    HintCondition, InterfaceDef, ItemField, Manifest, MatchDef, OrderRulesDef, Predicate,
+    PrimaryField, Primitive, ResourceKind, SlotRelation, SmartOrder, SmartTarget, Source,
+    StartPolicy, StatField, TargetKind, TextValue, UnitDef, Value, Widget,
 };
 
 use crate::content_mc_validation::ParsedMcContent;
@@ -305,6 +305,20 @@ struct InterfaceWalk<'a> {
     file: &'a str,
 }
 
+/// The hint conditions that API 0.2.27 added (`SlotOption`), through `All`, `Any` and `Not`.
+fn hint_condition(uses: &mut Uses, file: &str, condition: &HintCondition, path: &str) {
+    match condition {
+        HintCondition::SlotOption { .. } => uses.push("HintCondition::SlotOption", file, path),
+        HintCondition::All(list) | HintCondition::Any(list) => {
+            for inner in list {
+                hint_condition(uses, file, inner, path);
+            }
+        }
+        HintCondition::Not(inner) => hint_condition(uses, file, inner, path),
+        _ => {}
+    }
+}
+
 fn interface_uses(uses: &mut Uses, file: &str, interface: &InterfaceDef) {
     let mut walk = InterfaceWalk { uses, file };
     for (index, alert) in interface.alerts.iter().enumerate() {
@@ -326,6 +340,16 @@ fn interface_uses(uses: &mut Uses, file: &str, interface: &InterfaceDef) {
         // look at the edition: `unbuilt.rs` asks for the edition 0.2.4 only, and no version
         // row names a placeholder.
         walk.placeholders(&alert.text, &format!("{path}.text"), true);
+    }
+    for (index, hint) in interface.hints.iter().enumerate() {
+        for (field, condition) in [("starts", &hint.starts), ("done", &hint.done)] {
+            hint_condition(
+                walk.uses,
+                file,
+                condition,
+                &format!("hints[{index}].{field}"),
+            );
+        }
     }
     for widget in &interface.root {
         walk.widget(widget, &format!("root[{}]", widget.id));
@@ -470,6 +494,9 @@ impl InterfaceWalk<'_> {
                 self.push("StatField::StructuresDestroyed", path);
             }
             Value::MatchStats(StatField::Spent(_)) => self.push("StatField::Spent", path),
+            Value::MatchStats(StatField::NeutralDestroyed) => {
+                self.push("StatField::NeutralDestroyed", path);
+            }
             Value::Item(field) => self.item_field(*field, path),
             Value::SelectionPrimary(field) => self.primary_field(*field, path),
             Value::Format(pattern, values) => {
@@ -550,6 +577,8 @@ impl InterfaceWalk<'_> {
             Predicate::HintShown => Some("Predicate::HintShown"),
             Predicate::SoundOn => Some("Predicate::SoundOn"),
             Predicate::SlotAway => Some("Predicate::SlotAway"),
+            Predicate::SlotOption { .. } => Some("Predicate::SlotOption"),
+            Predicate::OwnHas(_) => Some("Predicate::OwnHas"),
             _ => None,
         };
         if let Some(name) = name {

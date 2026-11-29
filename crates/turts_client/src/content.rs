@@ -17,6 +17,9 @@ pub struct ClientContent {
     /// API 0.2.4, row O8: the input action of each production recipe that writes a `hotkey`, by the
     /// qualified recipe id.
     pub recipe_hotkeys: std::collections::BTreeMap<String, String>,
+    /// API 0.2.27 (G1): the lobby options of the root package, for the lobby screen and for
+    /// `Predicate::SlotOption`. Empty when the package declares none.
+    pub lobby_options: Vec<turts_mod_api::LobbyOptionDef>,
 }
 impl Default for ClientContent {
     fn default() -> Self {
@@ -54,6 +57,7 @@ impl Default for ClientContent {
             camera: None,
             terrain: None,
             recipe_hotkeys: Default::default(),
+            lobby_options: Vec::new(),
         }
     }
 }
@@ -320,6 +324,17 @@ impl ClientContent {
                 }
             }
         }
+        // API 0.2.27 (G1): the lobby options of the root package (the first match file).
+        let mut lobby_options = Vec::new();
+        for archive in archives {
+            if root.is_some_and(|id| archive.manifest.id != id) {
+                continue;
+            }
+            if let Some((_, definition)) = archive.match_defs()?.into_iter().next() {
+                lobby_options = definition.options;
+                break;
+            }
+        }
         Ok(Self {
             catalog,
             shapes,
@@ -330,6 +345,7 @@ impl ClientContent {
             camera,
             terrain,
             recipe_hotkeys,
+            lobby_options,
         })
     }
 }

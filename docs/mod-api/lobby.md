@@ -40,3 +40,13 @@ Welcome's colour indices map player slots to the interface palette for models, r
 
 The client retains the latest Ready and colour choices while older actions are in flight.
 An older matching snapshot does not acknowledge a newer choice.
+
+## Lobby options (API 0.2.27)
+
+A package can declare options in `match.ron` (for example a faction), and each seat picks one choice of each option before the start. The seat table holds the choices;
+a pick changes only the own seat, clears the Ready of that seat and cancels a countdown, as a colour change does. An option with `distinct: true` refuses a choice that
+another seat holds (`option_taken`). An unknown option or choice is refused (`option_unknown`). At the start the host loads the package again with the picks
+(`MatchDef::resolve_map`), so the start units and balances of each slot come from its choice. `Welcome.start.options` tells every client the choice of every slot. After the start
+nobody can change a choice. See "Lobby options and start sets" in docs/modding/guide.md.
+
+Protocol 14: `Seat.options`, `LobbyActionKind::SetOption`, `LobbyRefusal::OptionUnknown` and `OptionTaken`, `MatchStart.options`, and `SlotStats.neutral_destroyed`.

@@ -155,6 +155,149 @@ def package_title(package):
     return value.strip() or None
 
 
+class _Ron:
+    """A small reader for the part of RON that a package file uses: structs, lists, tuples, strings, numbers, names.
+
+    It exists so that the host can read the lobby options of a package (match.ron) with the Python standard
+    library only. The packer has checked the file before. A file that this reader cannot read gives no options."""
+
+    def __init__(self, text):
+        self.text = text
+        self.at = 0
+
+    def skip(self):
+        text = self.text
+        while self.at < len(text):
+            if text[self.at].isspace():
+                self.at += 1
+            elif text.startswith("//", self.at):
+                end = text.find("\n", self.at)
+                self.at = len(text) if end < 0 else end
+            elif text.startswith("/*", self.at):
+                end = text.find("*/", self.at)
+                if end < 0:
+                    raise ValueError("comment")
+                self.at = end + 2
+            else:
+                break
+
+    def value(self):
+        self.skip()
+        text = self.text
+        if self.at >= len(text):
+            raise ValueError("end")
+        char = text[self.at]
+        if char == '"':
+            return self.string()
+        if char == "[":
+            return self.items("]")
+        if char == "(":
+            return self.items(")")
+        if char == "{":
+            return self.mapping()
+        if char.isdigit() or char in "-+.":
+            match = re.compile(r"[-+]?[0-9][0-9_]*(\.[0-9_]*)?([eE][-+]?[0-9]+)?|[-+]?\.[0-9]+").match(text, self.at)
+            if not match:
+                raise ValueError("number")
+            self.at = match.end()
+            raw = match.group(0).replace("_", "")
+            return float(raw) if ("." in raw or "e" in raw.lower()) else int(raw)
+        match = re.compile(r"[A-Za-z_][A-Za-z0-9_]*").match(text, self.at)
+        if not match:
+            raise ValueError("value")
+        name = match.group(0)
+        self.at = match.end()
+        self.skip()
+        if self.at < len(text) and text[self.at] == "(":
+            return {"$variant": name, "$value": self.items(")")}
+        if name == "true":
+            return True
+        if name == "false":
+            return False
+        return {"$variant": name, "$value": None} if name != "None" else None
+
+    def string(self):
+        end = self.at + 1
+        text = self.text
+        while end < len(text) and text[end] != '"':
+            end += 2 if text[end] == "\\" else 1
+        if end >= len(text):
+            raise ValueError("string")
+        raw = text[self.at:end + 1]
+        self.at = end + 1
+        return json.loads(raw)
+
+    def mapping(self):
+        self.at += 1
+        result = {}
+        while True:
+            self.skip()
+            if self.at >= len(self.text):
+                raise ValueError("unclosed")
+            if self.text[self.at] == "}":
+                self.at += 1
+                return result
+            key = self.value()
+            self.skip()
+            if self.text[self.at] != ":":
+                raise ValueError("map")
+            self.at += 1
+            result[key if isinstance(key, str) else json.dumps(key)] = self.value()
+            self.skip()
+            if self.at < len(self.text) and self.text[self.at] == ",":
+                self.at += 1
+
+    def items(self, close):
+        self.at += 1
+        fields, values = {}, []
+        while True:
+            self.skip()
+            if self.at >= len(self.text):
+                raise ValueError("unclosed")
+            if self.text[self.at] == close:
+                self.at += 1
+                break
+            match = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*:").match(self.text, self.at)
+            if match and close == ")":
+                self.at = match.end()
+                fields[match.group(1)] = self.value()
+            else:
+                values.append(self.value())
+            self.skip()
+            if self.at < len(self.text) and self.text[self.at] == ",":
+                self.at += 1
+        return fields if fields else values
+
+
+def package_options(package):
+    """The lobby options of a package (API 0.2.27): a list of {key, label, choices: [{key, label}], default, distinct}.
+
+    The list is empty when the package has no option or when its match.ron cannot be read."""
+    try:
+        with tarfile.open(package) as archive:
+            def read(name):
+                member = archive.extractfile(name)
+                return member.read().decode("utf-8") if member else ""
+            manifest = _Ron(read("manifest.ron")).value()
+            files = manifest["exports"].get("match") or []
+            options = []
+            for name in files:
+                options = _Ron(read(name)).value().get("options") or []
+                if options:
+                    break
+    except (OSError, KeyError, tarfile.TarError, UnicodeDecodeError, ValueError, AttributeError, TypeError):
+        return []
+    result = []
+    for option in options:
+        try:
+            result.append({"key": option["key"], "label": option["label"], "default": option["default"],
+                           "distinct": bool(option.get("distinct", False)),
+                           "choices": [{"key": c["key"], "label": c["label"]} for c in option["choices"]]})
+        except (KeyError, TypeError):
+            return []
+    return result
+
+
 class Game:
     """One game that a visitor can start: a name for the API, texts for the landing page, a package archive.
 
@@ -172,10 +315,38 @@ class Game:
         self.name = name
         self.title = title.strip()
         self.description = description.strip()
+        self.options = package_options(self.package)
 
     def public(self):
         """What the landing page may see. The package path stays private."""
-        return {"name": self.name, "title": self.title, "description": self.description}
+        return {"name": self.name, "title": self.title, "description": self.description, "options": self.options}
+
+    def slot_options(self, picks):
+        """The --slot-option values for the picks of a computer match. picks is {"you": {option: choice},
+        "computer": {...}} or None. Returns a list of "SLOT,OPTION,CHOICE" texts, or raises HostError.
+
+        The names are checked against the options of the package; an option that is not named keeps its default."""
+        if picks is None:
+            return []
+        if not isinstance(picks, dict) or set(picks) - {"you", "computer"}:
+            raise HostError(HTTPStatus.BAD_REQUEST, "bad_options", 'The options must have only "you" and "computer".')
+        if picks and not self.options:
+            raise HostError(HTTPStatus.BAD_REQUEST, "bad_options", "This game has no options.")
+        known = {o["key"]: o for o in self.options}
+        chosen = {}
+        for side, slot in (("you", 0), ("computer", 1)):
+            side_picks = picks.get(side, {})
+            if not isinstance(side_picks, dict):
+                raise HostError(HTTPStatus.BAD_REQUEST, "bad_options", "Each side needs an object of choices.")
+            for key, choice in side_picks.items():
+                option = known.get(key)
+                if option is None or choice not in [c["key"] for c in option["choices"]]:
+                    raise HostError(HTTPStatus.BAD_REQUEST, "bad_options", "This option or choice does not exist.")
+                chosen[(slot, key)] = choice
+        for key, option in known.items():
+            if option["distinct"] and chosen.get((0, key)) is not None and chosen.get((0, key)) == chosen.get((1, key)):
+                raise HostError(HTTPStatus.BAD_REQUEST, "bad_options", f"Both sides cannot pick the same {option['label']}.")
+        return [f"{slot},{key},{choice}" for (slot, key), choice in sorted(chosen.items())]
 
 
 MAX_HANDLER_THREADS = 64
@@ -302,6 +473,7 @@ class Ended:
         self.token = match.token
         self.game = match.game
         self.mode = match.mode
+        self.slot_options = match.slot_options
         self.successor = match.successor
         self.state = state
         self.ended = now
@@ -324,6 +496,8 @@ class Match:
         self.ever_connected = False
         self.process = None
         self.ready = False
+        # The lobby choices of a computer match, as "SLOT,OPTION,CHOICE" texts for --slot-option (API 0.2.27).
+        self.slot_options = []
         # The id of the match that "Play again" made from this one. A second player who asks for
         # "Play again" gets the same new match, so two friends meet again.
         self.successor = None
@@ -469,23 +643,27 @@ class Host:
             text += f"    disconnect_grace_secs: {int(self.config.disconnect_grace_secs)},\n"
         return text + ")\n"
 
-    def server_argv(self, mode, directory):
+    def server_argv(self, mode, directory, slot_options=()):
         # --exit-at-match-end: the server ends itself soon after the result, so the table is freed.
         argv = [str(self.config.server_bin), str(directory / "server.ron"), "--stats", str(directory / "stats.json"),
                 "--exit-at-match-end"]
         if mode == "computer":
             argv += ["--computer-slot", "1"]
+            for text in slot_options:
+                argv += ["--slot-option", text]
         return argv
 
-    def create_match(self, mode, owner, game=None, again=None):
+    def create_match(self, mode, owner, game=None, again=None, options=None):
         """Start one match server and return what the visitor needs. Raises HostError.
 
         game is the name of a game of the list. It may be left out only when the list has one game.
         again is the token of a match that is over: "Play again". The new match has the game and the mode
         of that match, and every player who asks with the same token gets the same new match.
+        options (API 0.2.27) is {"you": {option: choice}, "computer": {...}} for a computer match: the side
+        that each player takes. A friend match has no options here: each friend picks in the lobby.
         """
         if again is None:
-            return self._create_match(mode, owner, game)
+            return self._create_match(mode, owner, game, options)
         if not isinstance(again, str) or not TOKEN_SHAPE.match(again):
             raise HostError(HTTPStatus.BAD_REQUEST, "bad_token", "This match is not known.")
         with self.again_lock:  # two friends press the button at the same time: one new match
@@ -499,11 +677,12 @@ class Host:
                 successor = self.matches.get(record.successor) if record.successor else None
             if successor is not None and successor.ready and successor.process.poll() is None:
                 return self._describe(successor)
-            result = self._create_match(record.mode, owner, record.game.name)
+            result = self._create_match(record.mode, owner, record.game.name,
+                                        slot_options=list(getattr(record, "slot_options", [])))
             record.successor = result["match_id"]
             return result
 
-    def _create_match(self, mode, owner, game=None):
+    def _create_match(self, mode, owner, game=None, options=None, slot_options=None):
         if mode not in MODES:
             raise HostError(HTTPStatus.BAD_REQUEST, "bad_mode", 'The mode must be "computer" or "friend".')
         cfg = self.config
@@ -514,6 +693,11 @@ class Host:
         if not isinstance(game, str) or game not in cfg.game_by_name:
             raise HostError(HTTPStatus.BAD_REQUEST, "unknown_game", "This game does not exist on this host.")
         chosen = cfg.game_by_name[game]
+        if slot_options is None:
+            if mode != "computer" and options:
+                raise HostError(HTTPStatus.BAD_REQUEST, "bad_options",
+                                "A match with a friend has no options here: each player picks in the lobby.")
+            slot_options = chosen.slot_options(options)
         for attempt in range(3):
             with self.lock:
                 if self.closed:
@@ -532,6 +716,7 @@ class Host:
                 match_id = secrets.token_hex(4)
                 directory = cfg.out / "matches" / match_id
                 match = Match(match_id, mode, owner, directory, http_port, ws_port, self.clock(), chosen)
+                match.slot_options = list(slot_options)
                 self.matches[match_id] = match  # the table is taken now, before the slow start
             try:
                 self._start(match)
@@ -552,7 +737,7 @@ class Host:
         env = {k: os.environ[k] for k in ENV_ALLOWED if k in os.environ}
         log = (match.dir / "server.log").open("wb")
         try:
-            match.process = subprocess.Popen(self.server_argv(match.mode, match.dir), cwd=match.dir, stdout=log,
+            match.process = subprocess.Popen(self.server_argv(match.mode, match.dir, match.slot_options), cwd=match.dir, stdout=log,
                                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
                                              start_new_session=True)
         except OSError as error:
@@ -939,7 +1124,7 @@ def make_handler(host):
                 return self.send_json(HTTPStatus.BAD_REQUEST, {"error": {
                     "code": "bad_mode", "message": 'The mode must be "computer" or "friend".'}})
             try:
-                result = host.create_match(mode, owner, body.get("game"), again)
+                result = host.create_match(mode, owner, body.get("game"), again, body.get("options"))
             except HostError as error:
                 extra = {"Retry-After": str(error.retry_after)} if error.retry_after else {}
                 return self.send_json(error.status, {"error": {"code": error.code, "message": error.message}}, extra)

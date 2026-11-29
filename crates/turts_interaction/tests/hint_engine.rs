@@ -277,3 +277,45 @@ fn the_other_conditions_read_their_facts() {
     facts.rallies.insert("g:castle".into());
     assert_eq!(shown(&mut engine, &defs, None, &facts, 11.0), None);
 }
+
+/// API 0.2.27 (G14): a hint for one faction. Red when `SlotOption` is ignored (the hint of the
+/// other faction would show) or when it reads the wrong key.
+#[test]
+fn a_hint_for_one_lobby_choice_shows_only_to_that_choice() {
+    let defs = [
+        situation(
+            "machines_only",
+            C::SlotOption {
+                option: "faction".into(),
+                is: "machines".into(),
+            },
+            C::Not(Box::new(C::MatchStarted)),
+        ),
+        situation(
+            "humans_only",
+            C::SlotOption {
+                option: "faction".into(),
+                is: "humans".into(),
+            },
+            C::Not(Box::new(C::MatchStarted)),
+        ),
+    ];
+    let mut facts = started();
+    facts.slot_options = vec![("faction".into(), "machines".into())];
+    let mut engine = Engine::default();
+    assert_eq!(
+        shown(&mut engine, &defs, None, &facts, 0.0).as_deref(),
+        Some("machines_only")
+    );
+    facts.slot_options = vec![("faction".into(), "humans".into())];
+    assert_eq!(
+        shown(&mut engine, &defs, None, &facts, 1.0).as_deref(),
+        Some("humans_only")
+    );
+    facts.slot_options = vec![];
+    assert_eq!(
+        shown(&mut engine, &defs, None, &facts, 2.0),
+        None,
+        "no choice, no hint"
+    );
+}

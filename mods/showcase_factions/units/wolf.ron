@@ -1,0 +1,14 @@
+// A neutral unit (API 0.2.27, G10): no slot owns it. `match.ron` lists it under `neutral` with the stance Hostile:
+// it attacks the units of every slot that come within `acquire.range` of its place, chases them at most
+// `acquire.leash` from the place, and walks back. It needs no economy: no producer, gatherer or supply.
+(
+    id: "wolf", name: "Wolf", footprint: Circle(radius: 0.5),
+    movement: Some((speed: 4.5)),
+    inventory: None, gatherer: None, drop_off: None, producer: None,
+    health: Some((max: 60)),
+    weapon: Some((range: 1.5, range_mode: TargetSurface, cooldown_ms: 900, damage: 9,
+        damage_type: Some("showcase_factions:bullet"), ammo: None, targets: (slots: Enemy))),
+    armour: Some((class: "showcase_factions:body", flat: 0)),
+    acquire: Some((range: 8.0, leash: 10.0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)

@@ -202,6 +202,39 @@ pub struct Seat {
     pub claimed: bool,
     /// True after `LeaveMatch` (design 6.7.5, row Ended).
     pub left_match: bool,
+    /// The choice of each lobby option of the package (API 0.2.27, G1): the index of the choice,
+    /// in the order of `match.ron`. Empty when the package declares no option.
+    pub options: Vec<u8>,
+}
+
+/// The lobby options of the package as the room needs them (API 0.2.27, G1).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OptionSchema {
+    /// The number of choices of each option.
+    pub choices: Vec<u8>,
+    /// The index of the default choice of each option.
+    pub defaults: Vec<u8>,
+    /// True when two seats cannot hold the same choice of the option.
+    pub distinct: Vec<bool>,
+}
+
+impl OptionSchema {
+    pub fn from_definition(definition: &turts_mod_api::MatchDef) -> Self {
+        let defaults = turts_mod_api::SlotOptions::defaults(definition, 1);
+        Self {
+            choices: definition
+                .options
+                .iter()
+                .map(|option| option.choices.len() as u8)
+                .collect(),
+            defaults: defaults.rows().first().cloned().unwrap_or_default(),
+            distinct: definition
+                .options
+                .iter()
+                .map(|option| option.distinct)
+                .collect(),
+        }
+    }
 }
 
 /// Why `SeatTable::occupy` refused.
@@ -223,6 +256,7 @@ pub struct SeatTable {
     seats: Vec<Option<Seat>>,
     palette_len: u8,
     revision: u32,
+    schema: OptionSchema,
 }
 
 impl SeatTable {
@@ -233,7 +267,36 @@ impl SeatTable {
             seats: vec![None; usize::from(seat_count)],
             palette_len,
             revision: 0,
+            schema: OptionSchema::default(),
         }
+    }
+
+    /// The lobby options of the package.
+    pub fn schema(&self) -> &OptionSchema {
+        &self.schema
+    }
+
+    /// The default choices for a new seat: the default of each option, or for a `distinct` option the
+    /// lowest choice that no other seat holds.
+    fn default_options(&self) -> Vec<u8> {
+        (0..self.schema.choices.len())
+            .map(|option| {
+                let default = self.schema.defaults[option];
+                let held = |choice: u8| {
+                    self.seats
+                        .iter()
+                        .flatten()
+                        .any(|seat| seat.options.get(option) == Some(&choice))
+                };
+                if self.schema.distinct[option] && held(default) {
+                    (0..self.schema.choices[option])
+                        .find(|choice| !held(*choice))
+                        .unwrap_or(default)
+                } else {
+                    default
+                }
+            })
+            .collect()
     }
 
     pub fn seat_count(&self) -> u8 {
@@ -301,6 +364,7 @@ impl SeatTable {
         }
         let index = self.lowest_open_seat().ok_or(SeatError::NoOpenSeat)?;
         let colour = self.lowest_free_colour().ok_or(SeatError::NoFreeColour)?;
+        let options = self.default_options();
         self.seats[usize::from(index)] = Some(Seat {
             player_id,
             connection: Some(connection),
@@ -308,6 +372,7 @@ impl SeatTable {
             ready: false,
             claimed: false,
             left_match: false,
+            options,
         });
         self.revision += 1;
         Ok(index)
@@ -418,6 +483,8 @@ pub struct PlannedClaim {
     pub player_id: u64,
     pub connection: ConnectionKey,
     pub colour: u8,
+    /// The lobby choices of the seat (API 0.2.27).
+    pub options: Vec<u8>,
 }
 
 /// The claims of the start step in index order: seat i gets slot i (design 6.7.3).
@@ -614,6 +681,7 @@ impl Room {
                     player_id: seat.player_id,
                     connection: seat.connection.expect("all_seated checked the connection"),
                     colour: seat.colour,
+                    options: seat.options.clone(),
                 }
             })
             .collect();
@@ -629,6 +697,58 @@ impl Room {
             })
             .expect("the table has the start edge");
         Ok(StartPlan { claims })
+    }
+
+    /// The lobby options of the package. Seats that join later get their defaults.
+    pub fn with_option_schema(mut self, schema: OptionSchema) -> Self {
+        self.seats.schema = schema;
+        self
+    }
+
+    /// A player picks a choice of an option for the own seat (API 0.2.27, G1). A change clears the
+    /// readiness of the seat, like a colour change, and cancels a countdown. `Ok(false)` when the seat
+    /// already holds the choice.
+    pub fn set_option(
+        &mut self,
+        connection: ConnectionKey,
+        option: u8,
+        choice: u8,
+    ) -> Result<bool, turts_net_protocol::LobbyRefusal> {
+        use turts_net_protocol::LobbyRefusal;
+        if !matches!(self.state, RoomState::Lobby | RoomState::Countdown) {
+            return Err(LobbyRefusal::NotInLobby);
+        }
+        let index = self
+            .seats
+            .seat_of_connection(connection)
+            .ok_or(LobbyRefusal::NotInLobby)?;
+        let option_index = usize::from(option);
+        if option_index >= self.seats.schema.choices.len()
+            || choice >= self.seats.schema.choices[option_index]
+        {
+            return Err(LobbyRefusal::OptionUnknown);
+        }
+        if self.seats.schema.distinct[option_index]
+            && self.seats.seats.iter().enumerate().any(|(i, seat)| {
+                i != usize::from(index)
+                    && seat
+                        .as_ref()
+                        .is_some_and(|seat| seat.options.get(option_index) == Some(&choice))
+            })
+        {
+            return Err(LobbyRefusal::OptionTaken);
+        }
+        let seat = self.seats.seats[usize::from(index)].as_mut().unwrap();
+        if seat.options.get(option_index) == Some(&choice) {
+            return Ok(false);
+        }
+        seat.options[option_index] = choice;
+        seat.ready = false;
+        self.seats.revision = self.seats.revision.wrapping_add(1);
+        if self.state == RoomState::Countdown {
+            self.state = RoomState::Lobby;
+        }
+        Ok(true)
     }
 
     pub fn begin_countdown(&mut self) -> bool {
@@ -1229,6 +1349,7 @@ mod tests {
     fn the_claim_step_reports_a_slot_that_is_not_the_seat_index() {
         let plan = StartPlan {
             claims: vec![PlannedClaim {
+                options: Vec::new(),
                 slot: SlotId(0),
                 player_id: ID_A,
                 connection: A,
@@ -1512,5 +1633,114 @@ mod tests {
         assert_eq!(JoinVerdict::TakeSeat.refusal_text(), None);
         assert_eq!(JoinOutcome::Ignored.refusal_text(), None);
         assert_eq!(JoinOutcome::NotRoomPolicy.refusal_text(), None);
+    }
+
+    // ---- Lobby options (API 0.2.27, G1) ----
+
+    /// One option with two choices; `distinct` decides whether two seats may hold the same one.
+    fn option_room(distinct: bool) -> Room {
+        Room::boot(StartPolicy::AllSeated, false, 2, 2).with_option_schema(OptionSchema {
+            choices: vec![2],
+            defaults: vec![0],
+            distinct: vec![distinct],
+        })
+    }
+
+    fn choices_of(room: &Room, seat: u8) -> Vec<u8> {
+        room.seats().seat(seat).expect("seated").options.clone()
+    }
+
+    /// Red when `occupy` does not copy the default choices: a seat would start with no choice, and the
+    /// start would load the package with a table that is too short.
+    #[test]
+    fn a_new_seat_holds_the_default_choice_of_each_option() {
+        let mut room = option_room(false);
+        room.join(A, ID_A);
+        room.join(B, ID_B);
+        assert_eq!(choices_of(&room, 0), vec![0]);
+        assert_eq!(
+            choices_of(&room, 1),
+            vec![0],
+            "a mirror is legal when the option is not distinct"
+        );
+    }
+
+    /// Red when a distinct option gives both seats the default: a package that forbids the mirror
+    /// would start in the mirror.
+    #[test]
+    fn a_distinct_option_gives_the_next_seat_the_lowest_choice_that_is_free() {
+        let mut room = option_room(true);
+        room.join(A, ID_A);
+        room.join(B, ID_B);
+        assert_eq!(choices_of(&room, 0), vec![0]);
+        assert_eq!(choices_of(&room, 1), vec![1]);
+    }
+
+    /// Red when `set_option` is missing, or when it forgets to clear the readiness and bump the
+    /// revision: the other client would not see the choice, and a countdown could go on after a change.
+    #[test]
+    fn a_choice_changes_the_own_seat_clears_readiness_and_bumps_the_revision() {
+        let mut room = option_room(false);
+        room.join(A, ID_A);
+        room.join(B, ID_B);
+        room.set_ready(A, true);
+        let revision = room.seats().revision();
+        assert_eq!(room.set_option(A, 0, 1), Ok(true));
+        assert_eq!(choices_of(&room, 0), vec![1]);
+        assert_eq!(
+            choices_of(&room, 1),
+            vec![0],
+            "the other seat is not changed"
+        );
+        assert!(!room.seats().seat(0).unwrap().ready);
+        assert_eq!(room.seats().revision(), revision.wrapping_add(1));
+        assert_eq!(
+            room.set_option(A, 0, 1),
+            Ok(false),
+            "the same choice changes nothing"
+        );
+    }
+
+    /// Red when a choice or an option out of range is accepted: the start would index past the table.
+    #[test]
+    fn an_unknown_option_or_choice_is_refused() {
+        use turts_net_protocol::LobbyRefusal;
+        let mut room = option_room(false);
+        room.join(A, ID_A);
+        assert_eq!(room.set_option(A, 0, 2), Err(LobbyRefusal::OptionUnknown));
+        assert_eq!(room.set_option(A, 1, 0), Err(LobbyRefusal::OptionUnknown));
+        assert_eq!(
+            room.set_option(B, 0, 0),
+            Err(LobbyRefusal::NotInLobby),
+            "B has no seat"
+        );
+    }
+
+    /// Red when the mirror is allowed on a distinct option.
+    #[test]
+    fn a_distinct_choice_that_another_seat_holds_is_refused() {
+        use turts_net_protocol::LobbyRefusal;
+        let mut room = option_room(true);
+        room.join(A, ID_A);
+        room.join(B, ID_B);
+        assert_eq!(room.set_option(B, 0, 0), Err(LobbyRefusal::OptionTaken));
+        assert_eq!(choices_of(&room, 1), vec![1]);
+    }
+
+    /// Red when the start plan does not carry the choices (the world would load for the defaults).
+    #[test]
+    fn the_start_plan_carries_the_choices_of_each_seat() {
+        let mut room = option_room(false);
+        room.join(A, ID_A);
+        room.join(B, ID_B);
+        room.set_option(B, 0, 1).unwrap();
+        let plan = room.start().unwrap();
+        assert_eq!(plan.claims[0].options, vec![0]);
+        assert_eq!(plan.claims[1].options, vec![1]);
+        // After the start the lobby is closed: a later change is refused (a slot keeps its options).
+        assert_eq!(
+            room.set_option(A, 0, 1),
+            Err(turts_net_protocol::LobbyRefusal::NotInLobby)
+        );
     }
 }

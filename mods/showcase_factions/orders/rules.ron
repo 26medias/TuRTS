@@ -1,0 +1,7 @@
+(queue_depth: 16, smart: [
+    (target: Ground, needs: Movement, order: "showcase_factions:order_move"),
+    (target: ForeignUnitWeaponTarget, needs: Weapon, order: "showcase_factions:order_attack"),
+    (target: ResourceNodeAccepted, needs: Gatherer, order: "showcase_factions:order_gather"),
+    (target: Node, needs: Movement, order: "showcase_factions:order_move"),
+    (target: Content, needs: Producer, order: "showcase_factions:order_produce"),
+])

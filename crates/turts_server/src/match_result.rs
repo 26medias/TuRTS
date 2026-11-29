@@ -56,6 +56,7 @@ fn slot_stats(slot: u8, row: &SlotStatistics, resources: &[String]) -> wire::Slo
         units_trained: row.units_trained,
         units_lost: row.units_lost,
         units_destroyed: row.units_destroyed,
+        neutral_destroyed: row.neutral_destroyed,
         structures_completed: row.structures_completed,
         structures_lost: row.structures_lost,
         structures_destroyed: row.structures_destroyed,

@@ -1163,7 +1163,7 @@ pub struct DamageCell {
 }
 
 /// API 0.2.4, rows A2, K6, M1, M2 (design 6.7.4): the file of `exports.match`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MatchDef {
     /// Absent: `Immediate`.
@@ -1175,6 +1175,16 @@ pub struct MatchDef {
     /// The site cap of design 6.1.
     #[serde(default)]
     pub open_sites_per_slot: Option<u16>,
+    /// API 0.2.27 (G1): what each player picks in the lobby for the own slot (for example the
+    /// faction). Absent: no option.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<crate::options::LobbyOptionDef>,
+    /// API 0.2.27 (G1): the units, the balances and the belt lines that a slot gets for a choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start_sets: Vec<crate::options::StartSetDef>,
+    /// API 0.2.27 (G10): the unit types of the neutral owner. Absent: no neutral unit.
+    #[serde(default, skip_serializing_if = "crate::options::NeutralDef::is_empty")]
+    pub neutral: crate::options::NeutralDef,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
