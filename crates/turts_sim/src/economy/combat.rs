@@ -4549,6 +4549,12 @@ mod tests {
     }
 
     fn convert_app(break_on_damage: bool, victim_damage: u64) -> bevy_app::App {
+        convert_app_with(break_on_damage, victim_damage, false)
+    }
+
+    /// The conversion fixture. With `killer`, a strong unit of slot 1 (unit 4) stands next to the
+    /// victim: it only has the converter as a target until the victim changes sides.
+    fn convert_app_with(break_on_damage: bool, victim_damage: u64, killer: bool) -> bevy_app::App {
         let mut converter = weapon(100, 1);
         converter.id = cid(WEAPON);
         let weapon_def = converter.weapon.as_mut().unwrap();
@@ -4570,16 +4576,21 @@ mod tests {
         ally.weapon.as_mut().unwrap().ammo = None;
         ally.inventory = None;
         ally.movement = Some(turts_mod_api::MovementDef::ground(3.0));
-        let mut app = app_with_units(
-            20,
-            vec![converter, victim, ally],
-            vec![
-                placement(WEAPON, 0, 5.0, 5.0),
-                placement(TARGET, 1, 8.0, 5.0),
-                placement("combat_fixture:ally", 0, 5.0, 9.0),
-            ],
-            BTreeMap::new(),
-        );
+        let mut units = vec![converter, victim, ally];
+        let mut placements = vec![
+            placement(WEAPON, 0, 5.0, 5.0),
+            placement(TARGET, 1, 8.0, 5.0),
+            placement("combat_fixture:ally", 0, 5.0, 9.0),
+        ];
+        if killer {
+            let mut strong = weapon(100, 30);
+            strong.id = cid("combat_fixture:killer");
+            strong.weapon.as_mut().unwrap().ammo = None;
+            strong.inventory = None;
+            units.push(strong);
+            placements.push(placement("combat_fixture:killer", 1, 11.0, 5.0));
+        }
+        let mut app = app_with_units(20, units, placements, BTreeMap::new());
         app.world_mut().resource_mut::<Healths>().0.insert(1, 1000);
         app.world_mut().resource_mut::<Healths>().0.insert(2, 1000);
         app
@@ -4912,5 +4923,47 @@ mod tests {
                 .is_some();
             assert_eq!(chasing, chases, "weapon layers {layers:?}");
         }
+    }
+    /// Red when the statistics keep the old owner of a converted unit: the loss would count for
+    /// slot 1 and the kill for no one.
+    #[test]
+    fn a_converted_unit_that_dies_counts_for_its_new_owner() {
+        let mut app = convert_app_with(false, 1, true);
+        for _ in 0..21 {
+            tick(&mut app);
+        }
+        assert_eq!(owner_of(&app, 2), 0, "converted");
+        let stats = |app: &bevy_app::App| {
+            let stats = app
+                .world()
+                .resource::<crate::match_stats::MatchStatistics>();
+            (
+                stats.slots[0].units_lost,
+                stats.slots[1].units_lost,
+                stats.slots[1].units_destroyed,
+            )
+        };
+        assert_eq!(
+            stats(&app),
+            (0, 0, 0),
+            "a conversion is no loss and no kill"
+        );
+        // The killer of slot 1 now has the converted unit as an enemy; make it die in two shots.
+        app.world_mut().resource_mut::<Healths>().0.insert(2, 40);
+        for _ in 0..6 {
+            tick(&mut app);
+        }
+        assert!(
+            app.world()
+                .resource::<Healths>()
+                .0
+                .get(&2)
+                .is_none_or(|h| *h == 0)
+        );
+        assert_eq!(
+            stats(&app),
+            (1, 0, 1),
+            "slot 0 lost the unit that it converted; slot 1 destroyed it"
+        );
     }
 }
