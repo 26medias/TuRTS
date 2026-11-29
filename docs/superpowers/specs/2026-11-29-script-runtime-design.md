@@ -495,3 +495,32 @@ smallest correct choice that stays inside the intent.
   runtime with no state; the host calls `init` again in the next tick, and the third fault switches the script off. A queue past 65,536 events counts as
   one fault and is cleared.
 - **Language limit found by the proof game.** Rune refuses `list[i] += 1` ("Unsupported binary expression"); the guide says so.
+
+### 14.14 Repairs after the review of the runtime (limits over time, privacy, the forfeit rule)
+
+An independent review attacked the runtime and returned FAIL. These lines record the repairs. Industry practice: RTS engines that run scripts (Warcraft III, Age of
+Empires, StarCraft II triggers) cap the number of objects and the work of a script for each frame in the engine, not in the script.
+
+- **State check in bounded time (H1).** The walk built the full path text for every node, so a state of 66,667 shared nodes under 31 keys of 16 KiB took seconds
+  (the nodes are counted once for each place that holds them). The walk now keeps no path text; a failure builds it from the steps that the walk leaves. The
+  bytes of the keys are checked as they are counted. Tests: the walk of the bomb and of a state of 100,000 nodes takes less than 150 ms (2 ms measured, 770 ms
+  for the old walk); a shared list of 131,071 nodes (1,048,568 bytes, under the byte limit) is stopped only by the node count.
+- **Limits over time (H2).** The engine, in `gameops/apply.rs`, accepts at most `MAX_SPAWNS_PER_TICK` = 16 `spawn_unit` operations in a tick and at most
+  `MAX_SCRIPT_UNITS` = 1,000 living units that a script spawned. Refusals: `too_many_spawns_this_tick`, `too_many_script_units`. The checks run before the search
+  for a free place. `server.ron` can lower both (`script_spawns_per_tick`, `script_units_max`); `boot` inserts `ScriptSpawnLimits` for the live match and the
+  replay. The time of the spawn path: a spawn cloned the whole catalog and the node list; it borrows them now. A profile of 1,000 crowded units shows that the
+  time of a tick is the flock step of the movement (about 50% of the samples), not the spawn: 4.8 ms at 250 units, 12 ms at 500, 64 ms at 1,000 (p50, a 54 by 34
+  field, all units fighting). The limit of 1,000 bounds the cost but does not make it small on a small map. Needs decision: a lower default (500 to 700) or a
+  better crowd step.
+- **Privacy of the serial (M2).** One counter of message serials for each slot. A shared counter let a slot count the messages of another slot.
+- **The forfeit rule (M3).** `run_outcome_check` returned at once for `Scripted(defeat: [])`, so a surrender or a Disconnected forfeit left the other slot undecided. Under
+  every rule, after a forfeit, when only one team has slots that are not Defeated and the match has two teams or more, each undecided slot of that team gets
+  Victory (`OpponentsDefeated`) and the match ends. The write is one audited `Outcome` operation.
+- **The audit of an acquisition (M1).** The audit knew an automatic order only as an Attack point pause. A unit with an acquire capability and no order (a unit that
+  a script spawned) engages an enemy in reach: an operation of the phase `PostMovementOrders` writes the acquired target, the move target and the move rows.
+  `validate_acquire_transition` checks the shape of that change (nothing else changes, no event, no acquired target on a unit with an order, a target that exists).
+  The choice of the enemy is left to the replay. Two later gaps of the audit model stay open for scripted matches: a stale `last_failure` kept by an accepted
+  order, and the movement dispatch counters of a script order (see the report of the repair).
+- **Small repairs.** The match server refuses a file whose real path is outside `static_dir` (L1). A script that is off reads no event and counts no fault (L2). A
+  budget stop in a function with no place of its own names the file, the function and the line of its `fn` (L3). The public host sets a read timeout of 15 s
+  and at most 64 connection threads (L4).

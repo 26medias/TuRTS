@@ -361,8 +361,10 @@ The replay refuses a record of another package (hash) or another tick rate.
 `--economy-log PATH` writes the audit log (about 0.85 MB for each tick of a Holdfast match). The audit (`turts_audit`) validates it:
 `cargo run -p turts_audit --example audit_log -- PATH` prints `AUDIT OK` or the first rule that failed. The audit accepts the orders that the
 engine gives (a command with the origin `Engine`: start orders, spawn orders, the follow order of a rally on a resource node), a
-`Surrender` order, a forfeit of the host (a human who did not come back), and the end of the match (an operation of the phase `Outcome`). It
-checks that an outcome change is recorded, that a result is never changed or removed, and that the end tick is the tick of the change. It does
+`Surrender` order, a forfeit of the host (a human who did not come back), the end of the match (an operation of the phase `Outcome`), and the
+automatic engagement of a unit that has an `acquire` capability and no order (the shape of the change: the acquired target, the move target and the move
+rows; the replay decides which enemy the unit picks). A scripted match can still fail the audit in two places that the model does not cover yet: an order
+that an accepted order does not clear a stale failure from, and the movement dispatch of a script order (`order_units` with a move order). It checks that an outcome change is recorded, that a result is never changed or removed, and that the end tick is the tick of the change. It does
 not decide whether the victory rule holds: the replay does that.
 
 **A scripted match.** A package with a script runs it in this mode, with the same ticks. Pace and seed do not change the result: the same package, the same seed
@@ -1261,7 +1263,7 @@ Units include a building that is still a site.
 
 | Call | Meaning | Reasons of a refusal |
 | --- | --- | --- |
-| `spawn_unit(type, owner, [x, y])` | A unit appears at the point, or at the nearest free place within 8 m. It costs nothing. | `unknown_type`, `bad_slot`, `bad_position`, `no_free_place` |
+| `spawn_unit(type, owner, [x, y])` | A unit appears at the point, or at the nearest free place within 8 m. It costs nothing. The engine accepts at most 16 spawns in one tick and at most 1,000 living units that the script spawned (see "Limits of a script over time"). | `unknown_type`, `bad_slot`, `bad_position`, `no_free_place`, `too_many_spawns_this_tick`, `too_many_script_units` |
 | `remove_unit(unit)` | The unit leaves the match (`cause` `"removed"`). | `unknown_unit`, `spawned_this_tick` |
 | `damage(unit, amount)`, `heal(unit, amount)` | Change health. Damage can destroy (`cause` `"killed"`, `killer_slot` `-1`). Heal stops at the maximum. | `unknown_unit`, `no_health`, `amount_out_of_range` |
 | `add_balance(slot, resource, amount)` | Add to a balance. A negative amount takes away, never below 0 and never from what waiting work holds. | `unknown_resource`, `bad_slot`, `overflow` |
@@ -1281,10 +1283,22 @@ The names of an order, a unit and a resource are content ids with the package na
 to decide: with another rule, `set_outcome` and the end calls are refused with `not_scripted`. A `Scripted` rule with a list of
 `KeyUnitsLost` groups also keeps the built-in defeat of `LastTeamStanding`: a team that loses a whole group is defeated, and the match ends when one team is left.
 Use the list for rules such as "lose your Headquarters and you lose". With an empty list (`Scripted(defeat: [])`) only the script ends the match: write the end
-calls, or the match runs for ever (a fault also ends it, see below).
+calls, or the match runs for ever (a fault also ends it, see below). One exception holds under every victory rule: a forfeit. When a player surrenders, or the host
+forfeits a player who did not come back, and only one team has slots that are not Defeated, each undecided slot of that team gets Victory with the reason
+`OpponentsDefeated` and the match ends. A match with one team is not ended by this rule. The script still gets the event `outcome_changed` for each slot. A
+script that sets a Defeat itself keeps the decision: the rule runs only after a Surrender or a Disconnected forfeit.
 
 **Limits of one call.** A call has 4,000 instructions and 40 more for each event in the batch (44,960 for 1,024 events), 16 MiB of memory growth, 256
 operations, and the query limits above. The template script used 19 instructions for each event in the measured batch (1,024 events, half of them kills). A text is at most 1,024 bytes.
+
+**Limits of a script over time.** The limits of one call do not stop a script that makes the same operations in every tick. The engine
+counts these limits in the simulation, and a refusal comes back as the event `operation_refused`: at most 16 accepted `spawn_unit` operations in one tick
+(`too_many_spawns_this_tick`), and at most 1,000 living units that the script spawned in the match (`too_many_script_units`; a unit that dies or is removed
+makes room). The host can lower both with `script_spawns_per_tick` and `script_units_max` in `server.ron`; a package cannot raise them. Plan for it: spawn a
+wave in a few ticks, not in one tick. Each unit costs time in every tick after it appears, so a script that keeps 1,000 units alive on a small map makes the
+ticks long; the limit is a ceiling, not a target. The check of the state (64 levels, 100,000 nodes, 1 MiB) counts the bytes of the keys too, and its time is in
+proportion to the nodes and the bytes: a state that holds one list many times counts each time. A stop of the budget in a function that has no line of its own
+(an empty `loop { }`, an endless recursion) names the file, the function and the line of its `fn`.
 
 **Faults.** A call that passes a limit, stops with an error (a wrong type, an `unwrap` of an `Err`, a wrong argument), or returns a state that is not plain data is
 a fault. The operations of the call are dropped and the state stays as it was before the call. The server writes the fault to its log and to the `--stats` file
