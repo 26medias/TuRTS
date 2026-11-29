@@ -183,9 +183,9 @@ target/release/turts_client --server http://127.0.0.1:7000 --ws ws://127.0.0.1:7
 ```
 
 `turts_server --help` lists the options and the configuration fields (for example `--computer-slot`, `--bot`,
-`--exit-at-match-end`, `--max-speed`, `--script-log`, `--exit-when-stdin-closes`, and the `server.ron` fields
+`--slot-option` (a lobby choice of a slot, API 0.2.27), `--exit-at-match-end`, `--max-speed`, `--script-log`, `--exit-when-stdin-closes`, and the `server.ron` fields
 `disconnect_grace_secs`, `match_seed` and `start_policy`). `turts_client --help` lists the client options
-(`--solo`, `--headless`, and the test hooks).
+(`--solo`, `--slot-option` with `--solo`, `--headless`, and the test hooks).
 
 ## The games
 
@@ -222,7 +222,7 @@ script runs on the server only. Its design is
 
 Release 1 is the aim. The full project specification is the larger target:
 [RTS-Engine-Project-Specifications.md](RTS-Engine-Project-Specifications.md) (version 0.9). The engine API version is
-0.2.24 and the wire protocol version is 13 (`ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`,
+0.2.29 and the wire protocol version is 15 (`ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`,
 `NET_PROTOCOL_VERSION` in `crates/turts_net_protocol/src/lib.rs`).
 
 | Part of release 1 | State | What is in the code |

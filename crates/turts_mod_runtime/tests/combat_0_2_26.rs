@@ -177,7 +177,7 @@ fn the_showcase_package_needs_api_0_2_26() {
     let archive = PackageArchive::parse(&pack_files(&files).unwrap()).unwrap();
     let error = error_of(&archive);
     assert!(
-        error.contains("needs engine api 0.2.26; `^0.2.24` admits 0.2.24"),
+        error.contains("needs engine api 0.2.26; `^0.2.24` admits 0.2.25"),
         "{error}"
     );
 }

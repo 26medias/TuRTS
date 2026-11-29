@@ -224,6 +224,11 @@ pub(crate) fn run_survey(world: &mut World) {
             if sites.is_some_and(|state| state.sites.contains_key(&id.0)) {
                 continue;
             }
+            // A neutral unit has no player to show the view to (API 0.2.27 with 0.2.28): it
+            // never surveys, so the engine keeps no view for the neutral owner.
+            if crate::neutral::is_neutral_owner(owner.0.0) {
+                continue;
+            }
             surveyors.push((id.0, owner.0.0, position.0, survey));
         }
     }

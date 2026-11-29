@@ -789,7 +789,7 @@ finishes, or a unit that dies, lets the job start on the same tick. The order be
 
 The player sees the job state `supply_blocked` in the job list (`ItemField::State`). The text is `states["supply_blocked"]` plus the
 resource name, for example `Not enough: Food`. The state key is new in 0.2.25. The bot interface shows the job as
-`WorkState::SupplyBlocked(resource)`. Wire protocol 14 carries `RecordState::SupplyBlocked`.
+`WorkState::SupplyBlocked(resource)`. Wire protocol 15 carries `RecordState::SupplyBlocked`.
 
 **A recipe that needs a building or a technology: `requires`** (G11). A recipe lists the units or technologies that the owner needs first:
 
@@ -882,7 +882,7 @@ Use an arm to move items from one line to another. Two belts that cross do not c
 
 **API version.** A package that uses any of these needs `engine_api: "^0.2.28"`. The version table names them:
 `constructor builds a drill, an arm or a belt`, `placement.gap: 0.0` and `engine action rotate`. With `^0.2.24` the packer says
-`constructor builds a drill, an arm or a belt needs engine api 0.2.28; ^0.2.24 admits 0.2.24`.
+`constructor builds a drill, an arm or a belt needs engine api 0.2.28; ^0.2.24 admits 0.2.27`.
 
 **The audit.** `--economy-log` and `turts_audit` check a match that builds a line. The audit has its own copy of the rule (a belt piece or an
 arm needs a facing; a drill needs a node in reach), and it takes the drill, arm and belt operations of a map with terrain.
@@ -912,7 +912,7 @@ the knowledge of one slot.
 - Privacy. The server sends the survey view to the slot that surveyed, and to no other slot. A client of another slot gets no record, so a modified
   client cannot read a deposit that it did not find. The names of the materials are public (the terrain dictionary); the place of a deposit is not.
   Discovery belongs to the slot. A team that shares knowledge is a rule for a later API.
-- The view rides the snapshot and the delta of the slot (wire protocol 14, `records.surveys`). A delta holds it only on a tick where it changed.
+- The view rides the snapshot and the delta of the slot (wire protocol 15, `records.surveys`). A delta holds it only on a tick where it changed.
 - The player sees a faint square on each surveyed cell and a ring with a column in the marker colour on each deposit cell.
 - A computer player reads the same finds with the query `Query::Deposits(DepositQuery { material })` (`turts_bot`): one row for each surveyed cell
   with at least one layer, in cell order. A slot that surveyed nothing gets an empty page. The stock bot controllers do not survey (a bot recipe is `Produce` or
@@ -1130,7 +1130,7 @@ Likely mistakes and the real messages:
 
     showcase_combat/units/drone.ron: movement.layer.Air.height: must be finite, > 0 and <= 50
     showcase_combat/units/flak.ron: unknown variant `Sky` at line 6 column 98 (allowed: Ground, Air, Both)
-    showcase_combat/manifest.ron: engine_api: `movement.layer` needs engine api 0.2.26; `^0.2.24` admits 0.2.24 (written in units/drone.ron: movement.layer)
+    showcase_combat/manifest.ron: engine_api: `movement.layer` needs engine api 0.2.26; `^0.2.24` admits 0.2.25 (written in units/drone.ron: movement.layer)
 
 ### Status effects: `weapon.on_hit`
 
@@ -1160,7 +1160,7 @@ Rules:
   durations do not add up. `Slow` keeps the lower percent while both are active. Different kinds are active together. A `Stun` includes a
   `DisableWeapon`.
 - A hit that kills its target applies nothing. A target that dies takes its effects with it.
-- The server sends the effects to every player who may see the unit (protocol 14). The client draws a marker above the unit (cyan for
+- The server sends the effects to every player who may see the unit (protocol 15). The client draws a marker above the unit (cyan for
   `Stun`, grey for `DisableWeapon`, orange for `Slow`) and the Activity line of the selection panel says "Stunned 3 s" (`SelectionPrimary(Activity)`).
 - The audit log has the event `StatusApplied` for each effect that a hit starts or changes.
 
@@ -1190,7 +1190,7 @@ weapon: Some((range: 7.0, cooldown_ms: 1000, damage: 1, ammo: None, targets: (sl
   forgets its orders; an order of the old owner that is still waiting for it is dropped; a site or a producer with queued work cannot be taken (its payments belong to the old
   owner). Attack orders of the new owner's units against it end with the reason `TargetInvalid`.
 - Statistics: a conversion is not a loss and not a training. A converted unit that is later killed counts for its new owner.
-- The client gets the new owner in the delta (protocol 14), also for `change_owner` of a script.
+- The client gets the new owner in the delta (protocol 15), also for `change_owner` of a script.
 - The audit log has the event `UnitConverted`.
 
 Likely mistakes and the real messages:
@@ -1690,6 +1690,10 @@ neutral: (units: [
 - Scripts see the owner 255 in the events (`unit_spawned`, `unit_destroyed` with `owner: 255`) and can query `game.units(#{ owner: 255 })`. `game.slots()` lists only the slots.
 - The computer treats a hostile neutral unit as an enemy of low priority: a squad attacks a neutral unit only when it stands inside the `defend_radius` of the anchor (a camp at the base), always
   after the units of a slot, and an army never marches to the last place of a neutral unit. The computer has no stance data yet: it can also attack a passive neutral unit inside that radius.
+- With the other mechanisms (merged in release v1): a hostile neutral unit takes a status effect of a weapon `on_hit` (API 0.2.26) as any unit does: a stunned neutral unit does not fire.
+  A converter (`convert`) can take a neutral unit: it becomes a normal unit of the converter's slot, with the upkeep and supply rows of the new owner. A `field` of a slot never reaches a neutral
+  unit, whatever its `slots` relation (`Enemy`, `Other` and `Any` hold for owner 255, so the engine says it in one place); the `field` of a neutral unit follows its own `slots`. A neutral unit never
+  surveys (`vision.survey`): the engine keeps no survey view for owner 255. Ranges of `powered_by` and `field` use the ground position: the height of an air unit (API 0.2.26) does not count.
 - The statistics count the kills of neutral units apart: `StatField::NeutralDestroyed` (`Value::MatchStats(NeutralDestroyed)`). They are not in `UnitsDestroyed`.
 - The engine has two player slots; the neutral owner is not a slot. `mods/showcase_factions` has a wolf and a deer.
 

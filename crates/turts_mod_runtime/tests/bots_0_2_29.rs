@@ -113,7 +113,7 @@ fn research_needs_api_0_2_29() {
     assert!(
         error.contains("bot recipe kind Research")
             && error.contains("needs engine api 0.2.29")
-            && error.contains("admits 0.2.24"),
+            && error.contains("admits 0.2.28"),
         "{error}"
     );
 }

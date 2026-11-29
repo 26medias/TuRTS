@@ -802,3 +802,330 @@ fn upkeep_cost_at_one_thousand_units() {
         );
     }
 }
+
+// ---- Release v1 merge: interactions of lane E economy with lane E combat, lobby and logistics ----
+
+fn credits_of(state: &AuditState, slot: u8) -> u64 {
+    state
+        .economy
+        .balances
+        .iter()
+        .find(|row| row.slot == slot && row.resource == cid("credits"))
+        .map_or(0, |row| row.on_hand)
+}
+fn owner_of(app: &App, unit: u32) -> u8 {
+    view(app)
+        .units
+        .iter()
+        .find(|row| row.unit_id == unit)
+        .unwrap()
+        .owner_slot
+}
+fn damage(app: &mut App, unit: u32, amount: u64) {
+    app.world_mut()
+        .resource_mut::<turts_sim::gameops::GameOpQueue>()
+        .0
+        .push(turts_sim::gameops::GameOp::Damage { unit, amount });
+    app.update();
+}
+/// A weapon that channels a conversion of `ticks` ticks, range 5.
+fn converter_weapon(channel_ms: u64) -> ResolvedWeapon {
+    let mut converter = weapon(1);
+    converter.range = 5.0;
+    converter.targets = TargetFilter::new(SlotRelation::Enemy);
+    converter.convert = Some(ConvertDef {
+        channel_ms,
+        break_on_damage: false,
+        against: vec![],
+    });
+    converter
+}
+fn rows_of(rows: &[turts_sim::economy::views::UpkeepGroupAudit], slot: u8) -> u32 {
+    rows.iter()
+        .filter(|row| row.slot == slot)
+        .map(|row| row.count)
+        .sum()
+}
+
+/// Interaction 1 (API 0.2.26 conversion with 0.2.25 upkeep and supply). A unit that a converter
+/// takes pays its upkeep and uses its supply for the new owner at once. Red when the upkeep group
+/// or the supply total stays with the old owner (slot 0 keeps 3 units and slot 1 has none).
+#[test]
+fn a_converted_unit_takes_its_upkeep_and_supply_rows_to_the_new_owner() {
+    let mut fixture = Fixture::new();
+    fixture.unit("product").upkeep = vec![upkeep(2, vec![LossEffect::DisableWeapon])];
+    fixture.unit("product").consumes = vec![amount("capacity", 1)];
+    fixture.unit("supply").provides = vec![amount("capacity", 10)];
+    add_unit(&mut fixture, "converter", false, |unit| {
+        unit.weapon = Some(converter_weapon(100));
+        unit.acquire = Some(AcquireDef {
+            range: 5.0,
+            leash: 5.0,
+        });
+    });
+    fixture.map.placements = vec![
+        placement("supply", 54.0, 24.0),
+        placement("product", 10.0, 20.0),
+        placement("product", 40.0, 20.0),
+        placement("product", 50.0, 20.0),
+        placement("converter", 12.0, 20.0),
+    ];
+    fixture.map.placements[4].owner_slot = 1;
+    fixture.map.slot_economy = (0..2)
+        .map(|slot| SlotEconomyInit {
+            slot,
+            balances: vec![BalanceAmount {
+                balance: cid("credits").to_string(),
+                amount: 1000,
+            }],
+        })
+        .collect();
+    let mut app = fixture.app();
+    let taken = view(&app)
+        .units
+        .iter()
+        .find(|row| row.content_id == cid("product").to_string() && row.pos.x == 10.0)
+        .unwrap()
+        .unit_id;
+    let before = groups(&mut app);
+    assert_eq!((rows_of(&before, 0), rows_of(&before, 1)), (3, 0));
+    run(&mut app, 10);
+    assert_eq!(owner_of(&app, taken), 1, "the converter took the unit");
+    let rows = groups(&mut app);
+    assert_eq!(
+        (rows_of(&rows, 0), rows_of(&rows, 1)),
+        (2, 1),
+        "the upkeep group follows the owner: {rows:?}"
+    );
+    let supply = audit(&mut app).raw_operating.unwrap().live_supply;
+    let consumed = |slot: u8| {
+        supply
+            .iter()
+            .find(|row| row.slot == slot && row.resource == cid("capacity"))
+            .map_or(0, |row| row.consumed)
+    };
+    assert_eq!((consumed(0), consumed(1)), (2, 1), "{supply:?}");
+    let start = audit(&mut app);
+    run(&mut app, 45);
+    let end = audit(&mut app);
+    assert!(
+        credits_of(&end, 1) < credits_of(&start, 1),
+        "the new owner pays the upkeep of the unit"
+    );
+}
+
+/// Interaction 2 (flight with powered_by and fields). Ranges use the ground position: a flyer at
+/// a height of 40 is in range of a relay and a field that are 6 units away on the ground. Red when
+/// the height joins the distance (the turret stays unpowered, the flyer is not healed).
+#[test]
+fn an_air_unit_is_powered_and_healed_by_its_ground_position() {
+    let mut fixture = power_fixture();
+    fixture.unit("turret").movement = Some(MovementDef {
+        speed: 3.0,
+        layer: MovementLayer::Air { height: 40.0 },
+    });
+    add_unit(&mut fixture, "beacon", false, |unit| {
+        unit.field = Some(FieldDef {
+            radius: 10.0,
+            slots: SlotRelation::Any,
+            affects: vec![],
+            weapon_damage: 0,
+            armour: vec![],
+            repair: Some(FieldRepair {
+                amount: 5,
+                period_ms: 100,
+            }),
+        });
+    });
+    add_unit(&mut fixture, "flyer", true, |unit| {
+        unit.movement = Some(MovementDef {
+            speed: 3.0,
+            layer: MovementLayer::Air { height: 40.0 },
+        });
+    });
+    fixture.map.placements.push(placement("beacon", 54.0, 40.0));
+    fixture.map.placements.push(placement("flyer", 50.0, 40.0));
+    let mut app = fixture.app();
+    let flyer = unit_id(&app, "flyer");
+    let dummy = unit_id(&app, "dummy");
+    let builder = unit_id(&app, "builder");
+    damage(&mut app, flyer, 500);
+    run(&mut app, 30);
+    assert_eq!(
+        health(&app, dummy),
+        1000,
+        "no relay: the flying turret does not fire"
+    );
+    assert!(
+        health(&app, flyer) > 500,
+        "the flyer is 4 units from the beacon on the ground: it heals ({})",
+        health(&app, flyer)
+    );
+    build(&mut app, builder, "build_relay", 30.0, 8.0);
+    run(&mut app, 25);
+    assert!(
+        health(&app, dummy) < 1000,
+        "the relay is 6 units away on the ground: the flying turret is powered"
+    );
+}
+
+/// Interaction 4a (neutral owner with status effects). A hostile neutral unit takes a stun, and a
+/// stunned unit does not fire. Red when the status does not reach a unit of owner 255 (the guard
+/// goes on shooting, the health of the stunner keeps falling).
+#[test]
+fn a_hostile_neutral_unit_can_be_stunned() {
+    let run_case = |stun: bool| -> u64 {
+        let mut fixture = Fixture::new();
+        add_unit(&mut fixture, "stunner", false, |unit| {
+            let mut gun = weapon(1);
+            gun.targets = TargetFilter::new(SlotRelation::Enemy);
+            gun.cooldown_ms = 100;
+            if stun {
+                gun.on_hit = vec![OnHitDef {
+                    effect: StatusEffect::Stun,
+                    duration_ms: 3000,
+                    against: vec![],
+                }];
+            }
+            unit.weapon = Some(gun);
+            unit.acquire = Some(AcquireDef {
+                range: 30.0,
+                leash: 30.0,
+            });
+        });
+        add_unit(&mut fixture, "guard", false, |unit| {
+            let mut gun = weapon(1);
+            gun.targets = TargetFilter::new(SlotRelation::Enemy);
+            gun.cooldown_ms = 100;
+            unit.weapon = Some(gun);
+            unit.acquire = Some(AcquireDef {
+                range: 30.0,
+                leash: 30.0,
+            });
+        });
+        fixture.map.placements = vec![
+            placement("stunner", 10.0, 10.0),
+            placement("guard", 20.0, 10.0),
+        ];
+        fixture.map.placements[1].owner_slot = NEUTRAL_OWNER;
+        let mut app = fixture.app();
+        app.world_mut()
+            .insert_resource(turts_sim::NeutralRules::new(&NeutralDef {
+                units: vec![NeutralUnitDef {
+                    unit: cid("guard").to_string(),
+                    stance: NeutralStance::Hostile,
+                }],
+            }));
+        let stunner = unit_id(&app, "stunner");
+        run(&mut app, 40);
+        health(&app, stunner)
+    };
+    let control = run_case(false);
+    let stunned = run_case(true);
+    assert!(control < 1000, "the control guard shoots: {control}");
+    assert!(
+        stunned > control + 10,
+        "the stunned guard fires far less: {stunned} against {control}"
+    );
+}
+
+/// Interaction 4b (neutral owner with take control). A neutral unit can be converted. It becomes
+/// a normal unit of the slot of the converter. Red when the conversion refuses owner 255 or the
+/// unit stays neutral.
+#[test]
+fn a_neutral_unit_can_be_converted_into_a_unit_of_the_converter() {
+    let mut fixture = Fixture::new();
+    add_unit(&mut fixture, "converter", false, |unit| {
+        unit.weapon = Some(converter_weapon(100));
+        unit.acquire = Some(AcquireDef {
+            range: 5.0,
+            leash: 5.0,
+        });
+    });
+    add_unit(&mut fixture, "idol", false, |_| {});
+    fixture.map.placements = vec![
+        placement("converter", 12.0, 20.0),
+        placement("idol", 10.0, 20.0),
+    ];
+    fixture.map.placements[0].owner_slot = 1;
+    fixture.map.placements[1].owner_slot = NEUTRAL_OWNER;
+    let mut app = fixture.app();
+    app.world_mut()
+        .insert_resource(turts_sim::NeutralRules::new(&NeutralDef {
+            units: vec![NeutralUnitDef {
+                unit: cid("idol").to_string(),
+                stance: NeutralStance::Hostile,
+            }],
+        }));
+    let idol = unit_id(&app, "idol");
+    assert_eq!(owner_of(&app, idol), NEUTRAL_OWNER);
+    run(&mut app, 10);
+    assert_eq!(owner_of(&app, idol), 1, "the idol is a unit of slot 1 now");
+}
+
+/// Interaction 4c (neutral owner with fields). A field of a slot, even with the relation `Any`,
+/// does not reach a neutral unit. Red when the damaged neutral unit heals.
+#[test]
+fn the_field_of_a_slot_does_not_reach_a_neutral_unit() {
+    let mut fixture = Fixture::new();
+    add_unit(&mut fixture, "beacon", false, |unit| {
+        unit.field = Some(FieldDef {
+            radius: 20.0,
+            slots: SlotRelation::Any,
+            affects: vec![],
+            weapon_damage: 0,
+            armour: vec![],
+            repair: Some(FieldRepair {
+                amount: 5,
+                period_ms: 100,
+            }),
+        });
+    });
+    add_unit(&mut fixture, "idol", false, |_| {});
+    add_unit(&mut fixture, "pawn", false, |_| {});
+    fixture.map.placements = vec![
+        placement("beacon", 20.0, 20.0),
+        placement("idol", 22.0, 20.0),
+        placement("pawn", 18.0, 20.0),
+    ];
+    fixture.map.placements[0].owner_slot = 1;
+    fixture.map.placements[1].owner_slot = NEUTRAL_OWNER;
+    let mut app = fixture.app();
+    app.world_mut()
+        .insert_resource(turts_sim::NeutralRules::new(&NeutralDef {
+            units: vec![NeutralUnitDef {
+                unit: cid("idol").to_string(),
+                stance: NeutralStance::Passive,
+            }],
+        }));
+    let (idol, pawn) = (unit_id(&app, "idol"), unit_id(&app, "pawn"));
+    damage(&mut app, idol, 500);
+    damage(&mut app, pawn, 500);
+    run(&mut app, 30);
+    assert!(health(&app, pawn) > 500, "a unit of slot 0 heals");
+    assert_eq!(health(&app, idol), 500, "a neutral unit does not heal");
+}
+
+/// Interaction 8 (BlockStart with construction). A supply-blocked producer does not stop the
+/// constructor of the same slot: a construction is not a producer start. Red when the relay does
+/// not finish while the factory waits.
+#[test]
+fn a_supply_blocked_producer_does_not_stop_the_constructor() {
+    let mut app = block_fixture(0).app();
+    let factory = unit_id(&app, "factory");
+    let builder = unit_id(&app, "builder");
+    queue(&mut app, factory, "train");
+    run(&mut app, 5);
+    assert!(matches!(
+        head_state(&app, factory),
+        Some(turts_sim::economy::events::RecordStateRow::SupplyBlocked(_))
+    ));
+    build(&mut app, builder, "build_relay", 30.0, 8.0);
+    run(&mut app, 20);
+    assert_eq!(count(&app, "relay"), 1, "the relay finished");
+    assert_eq!(count(&app, "product"), 0, "the factory is still blocked");
+    assert!(matches!(
+        head_state(&app, factory),
+        Some(turts_sim::economy::events::RecordStateRow::SupplyBlocked(_))
+    ));
+}

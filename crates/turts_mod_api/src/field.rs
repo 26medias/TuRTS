@@ -23,7 +23,10 @@ pub fn matches_names(names: &[String], list: &[String]) -> bool {
 
 /// The field of a source at `source` reaches a unit at `target`: the centre distance is at most
 /// the radius, the slot relation holds (`relation(slots, source_owner, target_owner)`), and the
-/// armour names match `affects`.
+/// armour names match `affects`. A field of a slot never reaches a neutral unit (API 0.2.27 with
+/// 0.2.26, merge rule): the relations `Enemy`, `Other` and `Any` hold for the neutral owner, so the
+/// rule says it here, once, for the server and the client. The field of a neutral unit (a shrine
+/// that heals) follows its `slots` relation as it is.
 pub fn reaches(
     field: &FieldDef,
     source: (f32, f32),
@@ -35,6 +38,7 @@ pub fn reaches(
 ) -> bool {
     let (dx, dy) = (source.0 - target.0, source.1 - target.1);
     dx * dx + dy * dy <= field.radius * field.radius
+        && (target_owner != crate::NEUTRAL_OWNER || source_owner == crate::NEUTRAL_OWNER)
         && relation(field.slots, source_owner, target_owner)
         && matches_names(target_names, &field.affects)
 }
@@ -59,6 +63,22 @@ mod tests {
             SlotRelation::Same => a == b,
             _ => true,
         }
+    }
+
+    /// Red when a field of a slot reaches a neutral unit (the `Any` relation holds for owner 255), or
+    /// when a neutral source stops reaching units.
+    #[test]
+    fn a_field_of_a_slot_never_reaches_a_neutral_unit() {
+        let any = |_: SlotRelation, _: u8, _: u8| true;
+        let mut field = field();
+        field.slots = SlotRelation::Any;
+        field.affects.clear();
+        let none: Vec<String> = Vec::new();
+        let n = crate::NEUTRAL_OWNER;
+        assert!(reaches(&field, (0.0, 0.0), 0, (1.0, 0.0), 1, &none, &any));
+        assert!(!reaches(&field, (0.0, 0.0), 0, (1.0, 0.0), n, &none, &any));
+        assert!(reaches(&field, (0.0, 0.0), n, (1.0, 0.0), 0, &none, &any));
+        assert!(reaches(&field, (0.0, 0.0), n, (1.0, 0.0), n, &none, &any));
     }
 
     #[test]
