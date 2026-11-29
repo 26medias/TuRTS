@@ -469,7 +469,9 @@ The template has a script, so it asks for the capability `scripts.server`; it ha
 `capabilities: []` and no `scripts` key. A game without a `title` keeps the older `engine_api` that it had.
 
 The match host (`scripts/host/turts_host.py`) takes the title of a game from `--game NAME TITLE DESCRIPTION PACKAGE.tar`; with an empty TITLE it reads
-the `title` of the package.
+the `title` of the package. `--games-file FILE` reads the same facts from a JSON file (`{"games": [{"name", "title", "description", "package"}]}`, the package
+path relative to the file). The server bundle (`scripts/host/package-host.sh`) carries the release games; to add your game to a bundle, add its name to `RELEASE_GAMES` in
+`scripts/package_lib.sh` and a line `name<TAB>one-line description` to `scripts/host/games.tsv`. No schema field changes: a package needs nothing new for the host.
 
 Likely mistakes and the real messages:
 

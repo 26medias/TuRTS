@@ -1,9 +1,11 @@
-# systemd unit for turts_host.py. Copy it to /etc/systemd/system/turts-host.service, change the
-# paths and the user, then: systemctl daemon-reload && systemctl enable --now turts-host
+# systemd unit for turts_host.py. install.sh copies it to /etc/systemd/system/turts-host.service.
 #
-# Layout that this file assumes:
-#   /opt/turts/host/turts_host.py   and   /opt/turts/host/landing.html   (from scripts/host/)
-#   /opt/turts/play/                the prepared folder: bin/turts_server, pack/skirmish.tar, dist/
+# Layout (the server bundle, scripts/host/package-host.sh):
+#   /opt/turts/host/turts_host.py   /opt/turts/host/landing.html   the launcher and the landing page
+#   /opt/turts/bin/turts_server     /opt/turts/dist/               the match server and the browser client
+#   /opt/turts/games/               the game packages and games.json
+#   /etc/turts/host.env             TURTS_HOST_ARGS (written by install.sh, with the domain) and
+#                                   TURTS_EXTRA_ARGS (yours: install.sh keeps it, for example --max-matches 4)
 [Unit]
 Description=TuRTS public match host
 After=network.target
@@ -12,22 +14,18 @@ After=network.target
 Type=simple
 User=turts
 Group=turts
+EnvironmentFile=/etc/turts/host.env
 # StateDirectory gives /var/lib/turts-host, owned by the user above. The match folders go there.
 StateDirectory=turts-host
-ExecStart=/usr/bin/python3 /opt/turts/host/turts_host.py \
-    --prepared /opt/turts/play \
-    --out /var/lib/turts-host \
-    --port 8080 \
-    --routing prefix \
-    --public-origin https://play.example.org \
-    --trust-forwarded \
-    --max-matches 8
+# No --max-matches: the launcher takes --matches-per-vcpu times the CPUs of this machine (default: the
+# measured number, docs/measurements/host-capacity.md). Put --max-matches N in TURTS_EXTRA_ARGS to set it.
+ExecStart=/usr/bin/python3 /opt/turts/host/turts_host.py $TURTS_HOST_ARGS $TURTS_EXTRA_ARGS
 Restart=on-failure
 RestartSec=3
 # On stop, systemd sends SIGTERM to the launcher. The launcher stops its match servers. The default
 # KillMode=control-group then ends any process that is left in this unit.
 TimeoutStopSec=30
-# Limits for one 4 vCPU, 8 GB machine. Measure before you raise max-matches (spec 13.2, D58).
+# Limits for one 4 vCPU, 8 GB machine. Measure before you raise them (spec 13.2, D58).
 MemoryMax=7G
 TasksMax=512
 NoNewPrivileges=true

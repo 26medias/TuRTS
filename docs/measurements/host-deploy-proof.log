@@ -1,0 +1,72 @@
+container turts-deploy-proof-1795963723, published 127.0.0.1:60589->80 only
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+NAME="Ubuntu"
+
+install: installing python3, curl and caddy from the distribution packages
+debconf: delaying package configuration, since apt-utils is not installed
+install: caddy 2.6.2
+install: copying the bundle to /opt/turts
+install: your earlier Caddyfile is saved as /etc/caddy/Caddyfile.before-turts
+install: caddy 2.6.2 is older than 2.7: the Caddyfile has no stream_close_delay (a reload of Caddy then ends open games; install.sh restarts Caddy only when it updates, and the update ends all matches)
+install: stopping the launcher and its matches (if it runs)
+install: starting the launcher
+install: starting caddy
+install: done. Version: {"commit": "4c11bf5b1122", "engine_api": "0.2.23", "protocol": 12, "built_utc": "2026-11-29T14:43:30Z"}
+install: URL: http://turts.test/
+install: Open TCP 80 and 443 on the firewall (and no other port). Logs: journalctl -u turts-host -u caddy (or /var/log/turts in --no-systemd mode).
+
+PASS  install.sh exit 0 (fresh image)
+PASS  landing page answers through Caddy  [200]
+PASS  games list has Holdfast and Outpost with manifest titles  [{'holdfast': {'name': 'holdfast', 'title': 'Holdfast', 'description': 'A short castle skirmish. Gather timber, train an army, hold the first attack, then destroy the enemy castle.'}, 'outpost': {'name]
+PASS  GET /api/health is ok through Caddy  [{"ok": true}]
+PASS  GET /api/version has commit, engine api, protocol  [{"commit": "4c11bf5b1122", "engine_api": "0.2.23", "protocol": 12, "built_utc": "2026-11-29T14:43:30Z"}]
+PASS  without --max-matches the table count is matches-per-vcpu (2) times the CPUs  [tables 52, CPUs 26]
+PASS  only port 80 listens outside 127.0.0.1 (launcher, match servers and the Caddy admin port are loopback)  [[80]]
+PASS  an unknown token gives 404 at the auth path  [404]
+PASS  the auth path is closed from outside (Caddy 404)  [404]
+PASS  holdfast: native client joined through http://turts.test/m/<token> and /w/<token>/  [{"welcomed": true, "slot": 0, "rejected_reason": null, "error": null}]
+PASS  holdfast: advertisement through Caddy token path  [200]
+PASS  outpost: native client joined through http://turts.test/m/<token> and /w/<token>/  [{"welcomed": true, "slot": 0, "rejected_reason": null, "error": null}]
+PASS  outpost: advertisement through Caddy token path  [200]
+PASS  a match server runs before the update  [3]
+install: installing python3, curl and caddy from the distribution packages
+install: caddy 2.6.2
+install: copying the bundle to /opt/turts
+install: caddy 2.6.2 is older than 2.7: the Caddyfile has no stream_close_delay (a reload of Caddy then ends open games; install.sh restarts Caddy only when it updates, and the update ends all matches)
+install: stopping the launcher and its matches (if it runs)
+install: starting the launcher
+install: starting caddy
+install: done. Version: {"commit": "4c11bf5b1122", "engine_api": "0.2.23", "protocol": 12, "built_utc": "2026-11-29T14:43:30Z"}
+install: URL: http://turts.test/
+install: Open TCP 80 and 443 on the firewall (and no other port). Logs: journalctl -u turts-host -u caddy (or /var/log/turts in --no-systemd mode).
+
+PASS  second install.sh run (update) exit 0  [2.6 s]
+PASS  the client of the old match was disconnected by the update  [{'welcomed': True, 'disconnected_after_connect': True}]
+PASS  no match server of the old launcher is left  [0]
+PASS  the old token gives 404 after the update  [404]
+PASS  the old match address gives 404 through Caddy  [404]
+PASS  a new match starts after the update and a client joins
+ages
+install: caddy 2.6.2
+install: copying the bundle to /opt/turts
+install: caddy 2.6.2 is older than 2.7: the Caddyfile has no stream_close_delay (a reload of Caddy then ends open games; install.sh restarts Caddy only when it updates, and the update ends all matches)
+install: stopping the launcher and its matches (if it runs)
+install: starting the launcher
+install: starting caddy
+install: done. Version: {"commit": "4c11bf5b1122", "engine_api": "0.2.23", "protocol": 12, "built_utc": "2026-11-29T14:43:30Z"}
+install: URL: https://turts.localhost/
+install: Open TCP 80 and 443 on the firewall (and no other port). Logs: journalctl -u turts-host -u caddy (or /var/log/turts in --no-systemd mode).
+
+PASS  install.sh with TLS (Caddy internal certificate authority) exit 0
+PASS  HTTPS: /api/health through Caddy with the local CA  [200]
+PASS  the certificate comes from the local certificate authority of Caddy  [*  issuer: CN=Caddy Local Authority - ECC Intermediate]
+PASS  HTTP redirects to HTTPS  [308]
+PASS  HTTPS: POST /api/match gives a https and wss play address  [201]
+PASS  HTTPS: the advertisement of the match through the token path  [200]
+PASS  WSS: the WebSocket upgrade through TLS and the token path gets 101  [HTTP/1.1 101 Switching Protocols
+curl: (28) Operation timed out after 5001 milli]
+uninstall: your earlier Caddyfile is back
+uninstall: done. python3 and caddy stay installed (apt-get remove caddy removes caddy).
+
+PASS  uninstall.sh removes the files and stops the processes
+28 of 28 checks passed

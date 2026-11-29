@@ -9,7 +9,8 @@ BUILD_JOBS="${CARGO_BUILD_JOBS:-3}"
 EVIDENCE_ROOT="${MC_EVIDENCE_ROOT:-$ROOT/target/mc-evidence/t20-builder}"
 OUT_ROOT="${MC_BROWSER_OUT:-$EVIDENCE_ROOT/runs}"
 CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome || command -v chromium || true)}"
-if [[ -z "$CHROME_BIN" || ! -x "$CHROME_BIN" ]]; then echo "Chrome binary unavailable; set CHROME_BIN" >&2; exit 1; fi
+# TURTS_BUILD_ONLY=1 (scripts/host/package-host.sh, --prepare only): the build needs no Chrome and no Node.
+if [[ -z "${TURTS_BUILD_ONLY:-}" && ( -z "$CHROME_BIN" || ! -x "$CHROME_BIN" ) ]]; then echo "Chrome binary unavailable; set CHROME_BIN" >&2; exit 1; fi
 export CHROME_BIN
 PACKAGE="${1:-}"
 [[ -n "$PACKAGE" ]] || { echo "usage: scripts/mc-browser.sh <package-dir> [driver.js oracle.js viewport [--params row.json] [--windows N]] [--serve-only] [--prepare DIR | --prepared DIR]" >&2; exit 2; }
@@ -137,7 +138,7 @@ if [[ -n "$PREPARED" ]]; then
     if [[ "${ROW_NAME:-}" == "PER1" ]]; then cp -a "$PREPARED/native-reference" "$OUT/native-reference"; fi
 else
     cp -a "$ROOT/$PACKAGE" "$PACK/$PACKAGE_NAME"
-    if ! (cd "$ROOT/tests/browser" && node -e 'require.resolve("playwright-core")') >"$OUT/node-check.log" 2>&1; then
+    if [[ -z "${TURTS_BUILD_ONLY:-}" ]] && ! (cd "$ROOT/tests/browser" && node -e 'require.resolve("playwright-core")') >"$OUT/node-check.log" 2>&1; then
         (cd "$ROOT/tests/browser" && npm ci) >"$OUT/npm-ci.log" 2>&1 || { cat "$OUT/npm-ci.log" >&2; exit 1; }
     fi
 
