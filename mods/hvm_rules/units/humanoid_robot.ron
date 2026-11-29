@@ -1,5 +1,5 @@
-(id: "humanoid_robot", name: "Humanoid robot", vision: Some((radius: 24)), footprint: Circle(radius: 0.75),
- movement: Some((speed: 5.4)),
+(id: "humanoid_robot", name: "Humanoid robot", vision: Some((radius: 24)), footprint: Circle(radius: 1.0),
+ movement: Some((speed: 3.3)),
  inventory: None,
  gatherer: None,
  drop_off: None,

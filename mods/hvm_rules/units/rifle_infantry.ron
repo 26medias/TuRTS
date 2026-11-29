@@ -1,5 +1,5 @@
-(id: "rifle_infantry", name: "Rifle infantry", vision: Some((radius: 24)), footprint: Circle(radius: 0.65),
- movement: Some((speed: 5.7)),
+(id: "rifle_infantry", name: "Rifle infantry", vision: Some((radius: 24)), footprint: Circle(radius: 0.95),
+ movement: Some((speed: 3.4)),
  inventory: None,
  gatherer: None,
  drop_off: None,

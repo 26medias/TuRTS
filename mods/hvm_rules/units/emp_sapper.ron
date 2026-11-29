@@ -1,5 +1,5 @@
-(id: "emp_sapper", name: "EMP sapper", vision: Some((radius: 22)), footprint: Circle(radius: 0.69),
- movement: Some((speed: 5.4)),
+(id: "emp_sapper", name: "EMP sapper", vision: Some((radius: 22)), footprint: Circle(radius: 0.95),
+ movement: Some((speed: 3.2)),
  inventory: None,
  gatherer: None,
  drop_off: None,
