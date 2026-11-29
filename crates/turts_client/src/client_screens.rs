@@ -977,6 +977,71 @@ mod tests {
         );
     }
 
+    /// Red when `join::on_disconnected` sets `reconnect_required` after the result of the own slot
+    /// is known (the server exits at the end of a match: no connection error over the result).
+    /// The same disconnect with no result still shows the lost screen (the test above).
+    #[test]
+    fn disconnect_after_the_match_result_keeps_the_result_and_shows_no_error() {
+        use crate::{
+            content::ClientContent,
+            replica::{Replica, ReplicaContext},
+        };
+        use lightyear::prelude::Disconnected;
+        let mut app = app_with_phase(Phase::Joined { slot: 0 });
+        let mut replica = Replica::new(20);
+        replica.set_context(ReplicaContext::new(ClientContent::default(), 0));
+        replica.apply_snapshot(
+            &turts_net_protocol::Snapshot {
+                tick: 5,
+                records: turts_net_protocol::SnapshotRecords {
+                    match_state: Some(turts_net_protocol::MatchState {
+                        outcomes: vec![Some(turts_net_protocol::SlotOutcome {
+                            outcome: turts_net_protocol::Outcome::Victory,
+                            reason: turts_net_protocol::OutcomeReason::Surrendered,
+                            tick: 5,
+                        })],
+                        ..default()
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+            bevy::platform::time::Instant::now(),
+        );
+        app.insert_resource(crate::ingest::ReplicaState {
+            replica: Some(replica),
+            ..default()
+        });
+        let current = app.world_mut().spawn_empty().id();
+        let mut rejoin = RejoinController::default();
+        assert!(rejoin.start_attempt(current.to_bits()));
+        assert!(rejoin.on_connected(current.to_bits()));
+        rejoin.advance(0.0, true);
+        let mut join = crate::join::JoinState::default();
+        join.on_connected();
+        app.insert_resource(rejoin)
+            .insert_resource(join)
+            .add_observer(crate::join::on_disconnected);
+        app.world_mut()
+            .entity_mut(current)
+            .insert(Disconnected::default());
+        app.world_mut().flush();
+        app.update();
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<CommandSendStatus>()
+                .reconnect_required
+        );
+        let world = app.world_mut();
+        assert!(
+            !world
+                .query::<&Text>()
+                .iter(world)
+                .any(|text| text.0 == "Connection lost")
+        );
+    }
+
     #[test]
     fn stale_initial_and_prejoin_disconnects_do_not_claim_connection_loss() {
         use lightyear::prelude::Disconnected;

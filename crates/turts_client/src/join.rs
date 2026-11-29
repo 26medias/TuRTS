@@ -497,16 +497,28 @@ pub fn on_connected(
     }
 }
 
+/// True when the server told this client the result of its slot. The server ends its process at
+/// the end of a solo or hosted match (`--exit-at-match-end`), so a lost connection after the
+/// result is expected: the result screen stays and no connection error shows.
+pub fn own_result_known(state: Option<&ReplicaState>) -> bool {
+    state
+        .and_then(|state| state.replica.as_ref())
+        .is_some_and(|replica| replica.own_outcome().is_some())
+}
+
 pub fn on_disconnected(
     trigger: On<Add<Disconnected>>,
     mut join: ResMut<JoinState>,
     mut rejoin: ResMut<RejoinController>,
     phase: Res<Phase>,
     mut send_status: ResMut<CommandSendStatus>,
+    state: Option<Res<ReplicaState>>,
 ) {
     if rejoin.on_disconnected(trigger.entity.to_bits()) {
         join.on_disconnected();
-        if matches!(*phase, Phase::Joined { .. } | Phase::Lobby) {
+        if matches!(*phase, Phase::Joined { .. } | Phase::Lobby)
+            && !own_result_known(state.as_deref())
+        {
             send_status.reconnect_required = true;
         }
     }
