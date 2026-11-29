@@ -9556,16 +9556,33 @@ fn refresh_operating_rates(state: &mut AuditState) {
         else {
             continue;
         };
-        let producer =
-            construct_capability_rate(state, unit.owner_slot, &definition.producer_when_short);
-        let constructor = construct_capability_rate(
-            state,
-            unit.owner_slot,
-            definition
-                .constructor
-                .as_ref()
-                .map_or(&[], |capability| capability.when_short.as_slice()),
-        );
+        let producer_rules = definition.producer_when_short.as_slice();
+        let constructor_rules = definition
+            .constructor
+            .as_ref()
+            .map_or(&[][..], |capability| capability.when_short.as_slice());
+        // A rule on a resource that a utility carries (API 0.2.25, M6) is short for the network of
+        // the unit, not for the slot: the slot totals say nothing about it, so the rate stays as
+        // the audited state holds it (release v1 merge: the supply refresh of API 0.2.29 must not
+        // reset a power-limited producer to the full rate).
+        let on_network = |rules: &[turts_mod_api::WhenShort]| {
+            rules.iter().any(|rule| {
+                catalog
+                    .utilities
+                    .iter()
+                    .any(|utility| utility.carries.to_string() == rule.resource)
+            })
+        };
+        let producer = if on_network(producer_rules) {
+            Ok(row.producer)
+        } else {
+            construct_capability_rate(state, unit.owner_slot, producer_rules)
+        };
+        let constructor = if on_network(constructor_rules) {
+            Ok(row.constructor)
+        } else {
+            construct_capability_rate(state, unit.owner_slot, constructor_rules)
+        };
         if let (Ok(producer), Ok(constructor)) = (producer, constructor) {
             refreshed.push((index, producer, constructor));
         }

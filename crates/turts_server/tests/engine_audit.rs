@@ -252,6 +252,32 @@ fn a_spawn_order_and_the_start_orders_of_placed_villagers_validate() {
     run.audit().unwrap();
 }
 
+/// Release v1 merge (API 0.2.25 `auto_join` with the rate refresh of 0.2.29). In `showcase_economy`
+/// the Barracks is short of power (6 provided, 8 asked in one network) and works at 1/4. The audit
+/// must keep that rate through the clock of each tick, with an order in the log. Red when the
+/// refresh of the rates reads only the slot totals (the Barracks goes back to the full rate in the
+/// model and the log is discontinuous at tick 1).
+#[test]
+fn a_power_limited_producer_and_an_order_validate() {
+    let mut run = Run::new(&package("showcase_economy", &[]));
+    run.tick(3);
+    let hq = audit_state(run.app.world_mut())
+        .units
+        .iter()
+        .find(|unit| unit.owner_slot == 0 && unit.content_id == "showcase_economy:hq")
+        .unwrap()
+        .unit_id;
+    run.order(
+        "showcase_economy:order_produce",
+        vec![hq],
+        OrderTargetSim::Content(
+            turts_mod_api::ContentId::parse("showcase_economy:train_worker").unwrap(),
+        ),
+    );
+    run.tick(40);
+    run.audit().unwrap();
+}
+
 /// A rally on a resource node: the villager that leaves the castle gets the gather order of the
 /// node. Red when the audit refuses the node form of the rally order (the rally target is not a
 /// point), or when the follow order runs inside the operation that made the unit.
