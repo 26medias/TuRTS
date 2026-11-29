@@ -74,6 +74,7 @@ fn fog_world(with_enemy: bool) -> (bevy::app::App, PathBuf) {
         cell_size: 1.0,
         sharing: VisionSharing::OwnSlot,
         memory_limit: Some(65536),
+        start_locations: Vec::new(),
     });
     let placement = |slot: u8, at: [f32; 2]| Placement {
         unit: format!("{PACKAGE}:{small}"),

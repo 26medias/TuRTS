@@ -662,6 +662,7 @@ fn unknown_surface_has_no_material_work_or_foreign_anchor_but_own_contact_remain
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         });
     });
     crate::visibility::initialize_context(fixture.app.world_mut(), 77, &[0, 1]).unwrap();
@@ -946,6 +947,7 @@ fn source_death_fixture(rate: u64, work_density: u32) -> Fixture {
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         });
         catalog
             .terrain_materials
@@ -1132,6 +1134,7 @@ fn paired_unseen_ridge_worlds_plan_and_report_equally_until_physical_contact() {
                 cell_size: 2.0,
                 sharing: VisionSharing::OwnSlot,
                 memory_limit: None,
+                start_locations: Vec::new(),
             });
             map.placements[0].pos = WorldPos { x: 1.5, y: 4.5 };
             map.placements[1].pos = WorldPos { x: 1.5, y: 6.5 };

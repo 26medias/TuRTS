@@ -33,6 +33,8 @@ pub(crate) struct ObservationBasis {
     pub pending_content: BTreeMap<ContentId, u64>,
     pub supply: Vec<SupplyObservation>,
     pub area: ObservedArea,
+    /// Public map facts, the same for every viewer. They carry no unit and no live state.
+    pub start_locations: Vec<turts_mod_api::StartLocation>,
     pub knowledge: Option<Arc<turts_mod_api::KnowledgeSnapshot>>,
     pub catalog: Arc<ContentCatalog>,
 }
@@ -109,6 +111,25 @@ impl ObservationBasis {
             owner,
             turts_sim::rules_adapter::Teams::new(&self.teams),
         )
+    }
+    /// True when this viewer's own sight has covered the cell of `point`. A map without fog
+    /// has no knowledge snapshot: every cell is in sight there.
+    fn explored_at(&self, point: WorldPos) -> bool {
+        let Some(knowledge) = &self.knowledge else {
+            return true;
+        };
+        let grid = &knowledge.grid;
+        if !(point.x.is_finite() && point.y.is_finite()) || grid.cell_size <= 0.0 {
+            return false;
+        }
+        let column =
+            ((point.x.max(0.0) / grid.cell_size) as u32).min(grid.columns.saturating_sub(1));
+        let row = ((point.y.max(0.0) / grid.cell_size) as u32).min(grid.rows.saturating_sub(1));
+        let index = u64::from(row) * u64::from(grid.columns) + u64::from(column);
+        knowledge
+            .explored
+            .get((index / 8) as usize)
+            .is_some_and(|byte| (*byte >> (index % 8)) & 1 == 1)
     }
     fn quote(&self, actor: UnitId, production: &ContentId) -> Option<CostQuote> {
         let unit = self.own_unit(actor)?;
@@ -644,6 +665,29 @@ impl BotQueries for PermittedQueries<'_> {
                     }),
                     source.len(),
                     count,
+                )
+            }
+            Query::StartLocations(filter) => {
+                let mut rows = Vec::new();
+                for start in basis.start_locations.iter().skip(offset) {
+                    if examined >= max_scan || rows.len() >= max_rows {
+                        break;
+                    }
+                    examined += 1;
+                    end += 1;
+                    if basis.relation(start.slot, filter.relation) {
+                        rows.push(StartLocationObservation {
+                            slot: start.slot,
+                            position: start.pos,
+                            explored: basis.explored_at(start.pos),
+                        });
+                    }
+                }
+                let n = rows.len();
+                (
+                    QueryData::StartLocations(rows),
+                    basis.start_locations.len(),
+                    n,
                 )
             }
             Query::Placement(request) => {
@@ -1402,6 +1446,7 @@ mod tests {
             works: vec![],
             pending_content: BTreeMap::new(),
             supply: vec![],
+            start_locations: vec![],
             knowledge: None,
             area: ObservedArea {
                 min: WorldPos { x: 0.0, y: 0.0 },
@@ -1509,6 +1554,99 @@ mod tests {
         let lookup = q.query(Query::LookupUnit(7), None, 1).unwrap();
         assert_eq!(lookup.data, QueryData::Lookup(Advice::NotObserved));
         assert_eq!(lookup.coverage, Coverage::NotObserved);
+    }
+    /// Red when `explored_at` ignores the viewer's mask, when the relation filter is missing, or
+    /// when a row carries more than the slot, the point and the viewer's own exploration.
+    #[test]
+    fn start_locations_are_public_map_rows_with_the_viewers_own_exploration() {
+        use turts_mod_api::{
+            KnowledgeBasis, KnowledgeSnapshot, ObservationPhase, SlotRelation, StartLocation,
+            VisibilityGrid,
+        };
+        let starts = vec![
+            StartLocation {
+                slot: 0,
+                pos: WorldPos { x: 2.5, y: 2.5 },
+            },
+            StartLocation {
+                slot: 1,
+                pos: WorldPos { x: 18.5, y: 18.5 },
+            },
+        ];
+        let quota = BotQuota {
+            queries: 8,
+            candidates: 64,
+            rows: 64,
+            proposals: 0,
+        };
+        let ask = |basis: ObservationBasis, relation: SlotRelation| {
+            let mut lease = CandidateLease::new(basis, 0);
+            let mut q = lease.queries("scout", quota);
+            let page = q
+                .query(
+                    Query::StartLocations(StartLocationQuery { relation }),
+                    None,
+                    8,
+                )
+                .unwrap();
+            assert_eq!(page.coverage, Coverage::Complete);
+            assert_eq!(page.state, PageState::Complete);
+            let QueryData::StartLocations(rows) = page.data else {
+                panic!("wrong data kind")
+            };
+            rows
+        };
+        // A map without fog has no knowledge snapshot: every cell is in sight.
+        let mut open = basis();
+        open.start_locations = starts.clone();
+        let rows = ask(open, SlotRelation::Any);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.explored));
+        // A fog map: this viewer (slot 0) has explored only the cell of its own start.
+        let mut explored = vec![0u8; 50];
+        let own_cell = 2 * 20 + 2;
+        explored[own_cell / 8] |= 1 << (own_cell % 8);
+        let snapshot = |explored: Vec<u8>| {
+            Arc::new(KnowledgeSnapshot {
+                basis: KnowledgeBasis {
+                    match_id: 1,
+                    map: ContentId::parse("fixture:map").unwrap(),
+                    tick: 5,
+                    phase: ObservationPhase::Completed,
+                },
+                viewer: 0,
+                grid: VisibilityGrid {
+                    size: WorldPos { x: 20.0, y: 20.0 },
+                    cell_size: 1.0,
+                    columns: 20,
+                    rows: 20,
+                },
+                observed: vec![0; 50],
+                explored,
+                remembered_units: vec![],
+                remembered_nodes: vec![],
+                retention_truncated: false,
+            })
+        };
+        let mut fog = basis();
+        fog.start_locations = starts.clone();
+        fog.knowledge = Some(snapshot(explored.clone()));
+        let enemy = ask(fog.clone(), SlotRelation::Enemy);
+        assert_eq!(
+            enemy,
+            vec![StartLocationObservation {
+                slot: 1,
+                position: WorldPos { x: 18.5, y: 18.5 },
+                explored: false,
+            }]
+        );
+        let own = ask(fog.clone(), SlotRelation::Same);
+        assert_eq!((own.len(), own[0].slot, own[0].explored), (1, 0, true));
+        // The same viewer after its sight reached the enemy start cell.
+        let enemy_cell = 18 * 20 + 18;
+        explored[enemy_cell / 8] |= 1 << (enemy_cell % 8);
+        fog.knowledge = Some(snapshot(explored));
+        assert!(ask(fog, SlotRelation::Enemy)[0].explored);
     }
     #[test]
     fn a_supply_goal_accepts_one_indivisible_provider_crossing_the_target() {

@@ -133,6 +133,30 @@ The file `bots/opponent.ron` has four parts:
 `start_when: HumanPresent` makes the bot wait until a person joins. Use `MatchRunning` for a bot-against-bot match.
 Change the numbers in `production` and run a match to see the result.
 
+### The computer on a map with fog of war
+
+A computer player sees what a person in its slot sees. On a map with fog (`visibility` in the map file) it does not see
+the enemy base at the start. Do not give a unit a huge sight radius to fix this. Use the same method as the standard
+computer players of StarCraft and Age of Empires 2: the map lists its start locations, and the army walks to them.
+
+1. In the map file, write the start locations in `visibility` (one for each slot, inside the map, with a slot below the
+   slot count). A person reads the same fact from the map. It shows no live unit.
+
+       visibility: Some((cell_size: 2.0, sharing: OwnSlot,
+           start_locations: [(slot: 0, pos: (x: 18.0, y: 48.0)), (slot: 1, pos: (x: 110.0, y: 48.0))])),
+
+2. In the bot file, write `search_starts: true` in the squad rule of the army (the default is `false`):
+
+       (key: "main_army", role: "army", min_units: 12, anchor_role: "home", attack_order: "attack", move_order: "move",
+        defend_radius: 18.0, assemble_radius: 10.0, priority: 50, search_starts: true)
+
+The rule works so. When the squad has `min_units` units and sees no enemy and remembers no enemy, it uses `move_order`
+to walk to the nearest enemy start location that this slot has not explored. The distance is from the `anchor_role`
+unit. A location is explored when the sight of the slot has covered its cell once. Then the squad takes the next
+nearest one. When it sees an enemy it attacks, as before. Two locations at one distance are ranked by their
+coordinates, never by slot number. A map with no fog needs neither field: every unit is seen already.
+Both fields need `engine_api` `^0.2.18`.
+
 ## 7. Pack it
 
 Copy the package to a scratch folder first. The packer writes `DIR.tar` next to `DIR`.
@@ -228,7 +252,17 @@ servers at one time need two different port pairs in two `server.ron` files):
     done
 
 Each run gave `{"end":4626,"outcomes":["Victory","Defeat"]}`: the outpost bot gave the same match for these three
-seeds. Each `--stats` file also makes a private file `<stats path>.sessions.jsonl` next to it. Do not use `--economy-log`
+seeds.
+
+To test one bot against a side that does nothing, add a second profile with no goals, list it in `exports.bots`,
+and start it with `--bot 0,mygame:idle,1`. Its one controller finds no squad rule, so it proposes no order:
+
+    (id: "idle", name: "Idle side", decision_ms: 1000, start_when: MatchRunning,
+     controllers: [(key: "squads", factory: "engine:squads", config: Null,
+                    quota: (queries: 1, candidates: 8, rows: 8, proposals: 1))],
+     knowledge: ())
+
+On `mods/holdfast` (a map with fog) the Holdfast bot against this side ended at tick 9264 with Defeat for the idle side. Each `--stats` file also makes a private file `<stats path>.sessions.jsonl` next to it. Do not use `--economy-log`
 here: it is about 1 GB for 86 seconds of a match.
 
 ---
@@ -588,7 +622,9 @@ What it is for: the computer opponent. The package exports a profile. The host r
 
 Fields: `id`, `name`, `decision_ms`, `start_when` (`HumanPresent` or `MatchRunning`), `controllers`, `knowledge`.
 `knowledge` has `roles` (a name for a set of units, with optional `requires` capabilities), `orders`, `recipes`, `opening`,
-`recovery`, `production`, `squads`. Copy the four `controllers` rows from the template.
+`recovery`, `production`, `squads`. A squad rule has `key`, `role`, `min_units`, `anchor_role`, `attack_order`, `move_order`,
+`defend_radius`, `assemble_radius`, `priority`, optional `target_roles` and optional `search_starts` (see section 6, "The computer
+on a map with fog of war"). Copy the four `controllers` rows from the template.
 Lines from `mods/template/bots/opponent.ron`:
 
 ```ron

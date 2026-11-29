@@ -2986,6 +2986,7 @@ fn hidden_unit_of_another_slot_does_not_change_group_dispatch() {
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         };
         let sight = turts_sim::visibility::prepare(
             0,
@@ -3065,6 +3066,7 @@ fn hidden_unit_of_another_slot_does_not_change_singleton_dispatch() {
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         };
         let sight = turts_sim::visibility::prepare(
             0,
@@ -3144,6 +3146,7 @@ fn hidden_unit_of_another_slot_does_not_change_group_approach() {
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         };
         let sight = turts_sim::visibility::prepare(
             0,
@@ -3233,6 +3236,7 @@ fn singleton_fog_scale_probe() {
                 cell_size: 2.0,
                 sharing: VisionSharing::OwnSlot,
                 memory_limit: None,
+                start_locations: Vec::new(),
             },
             VisibilityGrid {
                 size: WorldPos { x: 64.0, y: 64.0 },
@@ -3287,6 +3291,7 @@ fn singleton_hidden_target_stops_without_overlap_after_contact() {
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         },
         VisibilityGrid {
             size: WorldPos { x: 64.0, y: 64.0 },
@@ -3391,6 +3396,7 @@ fn hidden_remote_body_does_not_change_blocked_recovery() {
                 cell_size: 2.0,
                 sharing: VisionSharing::OwnSlot,
                 memory_limit: None,
+                start_locations: Vec::new(),
             },
             VisibilityGrid {
                 size: WorldPos { x: 64.0, y: 64.0 },
@@ -3484,6 +3490,7 @@ fn hidden_remote_target_does_not_change_blocked_recovery() {
                 cell_size: 2.0,
                 sharing: VisionSharing::OwnSlot,
                 memory_limit: None,
+                start_locations: Vec::new(),
             },
             VisibilityGrid {
                 size: WorldPos { x: 64.0, y: 64.0 },
@@ -3556,6 +3563,7 @@ fn hidden_body_does_not_change_plain_blocked_recovery() {
                 cell_size: 2.0,
                 sharing: VisionSharing::OwnSlot,
                 memory_limit: None,
+                start_locations: Vec::new(),
             },
             VisibilityGrid {
                 size: WorldPos { x: 64.0, y: 64.0 },
@@ -3621,6 +3629,7 @@ fn arrival_yield_fog_fixture(enemy: Vec2, visible: bool, actor: Vec2) -> (Option
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         },
         VisibilityGrid {
             size: WorldPos { x: 64.0, y: 64.0 },
@@ -3684,6 +3693,7 @@ fn fog_app(positions: &[(f32, f32)], owners: &[u8]) -> bevy_app::App {
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         },
         VisibilityGrid {
             size: WorldPos { x: 64.0, y: 64.0 },

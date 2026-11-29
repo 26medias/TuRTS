@@ -115,6 +115,7 @@ impl Run {
             cell_size: 2.0,
             sharing,
             memory_limit: None,
+            start_locations: Vec::new(),
         });
         let mut app = turts_sim::headless_app(20);
         let staged = turts_sim::stage_package(

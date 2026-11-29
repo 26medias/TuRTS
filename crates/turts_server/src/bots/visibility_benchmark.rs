@@ -111,6 +111,7 @@ pub(super) fn authored_fixture(fog: bool, concentrated: bool) -> Fixture {
         cell_size: 2.,
         sharing: VisionSharing::OwnSlot,
         memory_limit: None,
+        start_locations: Vec::new(),
     });
     let mut map = MapDef {
         visibility,

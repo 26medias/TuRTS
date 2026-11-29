@@ -59,6 +59,7 @@ struct Scan {
     nodes: Vec<NodeObservation>,
     remembered_units: Vec<turts_mod_api::RememberedUnit>,
     remembered_nodes: Vec<turts_mod_api::RememberedNode>,
+    starts: Vec<StartLocationObservation>,
     retention_truncated: bool,
     complete: Option<QueryData>,
 }
@@ -84,6 +85,7 @@ impl StockController {
                     nodes: Vec::new(),
                     remembered_units: Vec::new(),
                     remembered_nodes: Vec::new(),
+                    starts: Vec::new(),
                     retention_truncated: false,
                     complete: None,
                 });
@@ -117,6 +119,7 @@ impl StockController {
                     scan.remembered_nodes.append(&mut memory.rows);
                     scan.retention_truncated |= memory.retention_truncated;
                 }
+                QueryData::StartLocations(mut rows) => scan.starts.append(&mut rows),
                 data => {
                     scan.complete = Some(data.clone());
                     return Some(data);
@@ -134,6 +137,9 @@ impl StockController {
                             rows: std::mem::take(&mut scan.remembered_nodes),
                             retention_truncated: scan.retention_truncated,
                         }),
+                        Query::StartLocations(_) => {
+                            QueryData::StartLocations(std::mem::take(&mut scan.starts))
+                        }
                         _ => QueryData::Units(std::mem::take(&mut scan.units)),
                     };
                     scan.complete = Some(data.clone());

@@ -452,6 +452,7 @@ fn squad_profile() -> BotDef {
         assemble_radius: 8.0,
         target_roles: vec![],
         priority: 50,
+        search_starts: false,
     }];
     p.controllers = vec![BotControllerDef {
         key: "policy".into(),
@@ -629,4 +630,158 @@ fn squad_scouts_complete_remembered_pages_as_points_and_never_reuses_stale_ids()
         run(&mut controller, &squad_profile(), &mut queries).is_empty(),
         "an incomplete memory prefix cannot choose a scout destination"
     );
+}
+
+fn start(slot: u8, x: f32, y: f32, explored: bool) -> StartLocationObservation {
+    StartLocationObservation {
+        slot,
+        position: WorldPos { x, y },
+        explored,
+    }
+}
+fn search_profile(search_starts: bool) -> BotDef {
+    let mut p = squad_profile();
+    p.knowledge.squads[0].search_starts = search_starts;
+    p
+}
+/// Pages for a squad that sees and remembers no enemy, then the start locations.
+fn search_pages(starts: Vec<StartLocationObservation>) -> Pages {
+    let mut pages = squad_pages(vec![]);
+    pages.0.extend([
+        page(
+            QueryData::RememberedUnits(RememberedRows {
+                rows: vec![],
+                retention_truncated: false,
+            }),
+            PageState::Complete,
+        ),
+        page(QueryData::StartLocations(starts), PageState::Complete),
+    ]);
+    pages
+}
+
+/// Red when `unexplored_start` is missing: the squad then stays home and no order is proposed.
+#[test]
+fn a_ready_squad_with_no_enemy_walks_to_the_nearest_unexplored_enemy_start() {
+    // The anchor is at (54, 24). The explored start at (60, 24) is the nearest of all.
+    let starts = vec![
+        start(1, 120., 24., false),
+        start(1, 60., 24., true),
+        start(1, 90., 24., false),
+    ];
+    for reverse in [false, true] {
+        let mut rows = starts.clone();
+        if reverse {
+            rows.reverse();
+        }
+        let mut controller = controller();
+        controller.policy = Policy::Squads;
+        let proposals = run(
+            &mut controller,
+            &search_profile(true),
+            &mut search_pages(rows),
+        );
+        assert_eq!(proposals.len(), 1, "reverse={reverse}");
+        assert_eq!(proposals[0].order.content, id("fixture:move"));
+        assert_eq!(
+            proposals[0].order.target,
+            BotTarget::Point(WorldPos { x: 90., y: 24. })
+        );
+    }
+}
+
+/// Red when the rule field is ignored: a profile without `search_starts` must not move.
+#[test]
+fn a_squad_rule_without_search_starts_does_not_read_start_locations() {
+    let mut controller = controller();
+    controller.policy = Policy::Squads;
+    let mut pages = squad_pages(vec![]);
+    pages.0.push_back(page(
+        QueryData::RememberedUnits(RememberedRows {
+            rows: vec![],
+            retention_truncated: false,
+        }),
+        PageState::Complete,
+    ));
+    // No start-location page is queued: a query for one would panic with "unexpected query".
+    assert!(run(&mut controller, &search_profile(false), &mut pages).is_empty());
+}
+
+/// When every enemy start is explored and nothing is seen, the squad does not walk again.
+#[test]
+fn a_squad_with_every_enemy_start_explored_proposes_nothing() {
+    let mut controller = controller();
+    controller.policy = Policy::Squads;
+    let rows = vec![start(1, 90., 24., true), start(1, 120., 24., true)];
+    assert!(
+        run(
+            &mut controller,
+            &search_profile(true),
+            &mut search_pages(rows)
+        )
+        .is_empty()
+    );
+}
+
+/// A seen enemy keeps the attack order of today. No start-location query is made.
+#[test]
+fn a_seen_enemy_is_attacked_before_any_start_is_searched() {
+    let mut enemy = unit(77, 70., 24.);
+    enemy.owner_slot = 1;
+    enemy.own = None;
+    let mut controller = controller();
+    controller.policy = Policy::Squads;
+    let proposals = run(
+        &mut controller,
+        &search_profile(true),
+        &mut squad_pages(vec![enemy]),
+    );
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].order.content, id("fixture:attack"));
+    assert_eq!(proposals[0].order.target, BotTarget::Unit(77));
+}
+
+/// Two starts at one distance: the coordinates decide, never the slot number.
+#[test]
+fn equidistant_unexplored_starts_are_ranked_by_coordinates_not_slot() {
+    for slots in [(1, 0), (0, 1)] {
+        let rows = vec![
+            start(slots.0, 54., 4., false),
+            start(slots.1, 54., 44., false),
+        ];
+        let mut controller = controller();
+        controller.policy = Policy::Squads;
+        let proposals = run(
+            &mut controller,
+            &search_profile(true),
+            &mut search_pages(rows),
+        );
+        assert_eq!(
+            proposals[0].order.target,
+            BotTarget::Point(WorldPos { x: 54., y: 4. })
+        );
+    }
+}
+
+/// A page that is not complete cannot pick a destination.
+#[test]
+fn an_incomplete_start_location_page_selects_nothing() {
+    let mut controller = controller();
+    controller.policy = Policy::Squads;
+    let mut pages = squad_pages(vec![]);
+    pages.0.extend([
+        page(
+            QueryData::RememberedUnits(RememberedRows {
+                rows: vec![],
+                retention_truncated: false,
+            }),
+            PageState::Complete,
+        ),
+        page(
+            QueryData::StartLocations(vec![start(1, 90., 24., false)]),
+            PageState::More(QueryCursor { basis: 1, token: 1 }),
+        ),
+        Err(QueryError::Budget),
+    ]);
+    assert!(run(&mut controller, &search_profile(true), &mut pages).is_empty());
 }

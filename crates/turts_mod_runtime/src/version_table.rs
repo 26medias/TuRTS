@@ -227,6 +227,18 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Manifest,
         &["exports", "utilities"],
     ),
+    raw(
+        "visibility.start_locations",
+        "0.2.18",
+        RawGroup::Maps,
+        &["visibility", "start_locations"],
+    ),
+    raw(
+        "knowledge.squads.search_starts",
+        "0.2.18",
+        RawGroup::Bots,
+        &["knowledge", "squads", "search_starts"],
+    ),
     variant_0_2_18("SupplyScope::Network"),
     variant_0_2_18("behaviour UtilityRoute"),
     variant_0_2_18("target: UtilityRoute"),
@@ -1270,6 +1282,37 @@ mod tests {
         }
     }
 
+    /// Red when a row is missing: the package that writes a start location or a squad search with an
+    /// older `engine_api` range would load, and an engine of an older API would refuse it with an
+    /// unknown-field error and no hint.
+    #[test]
+    fn start_location_and_squad_search_fields_require_api_0_2_18() {
+        use super::support::raw_for;
+        let rows = VERSION_TABLE
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.name,
+                    "visibility.start_locations" | "knowledge.squads.search_starts"
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            let single = std::slice::from_ref(row);
+            let (manifest, raw) = raw_for(row, "^0.2.17", true);
+            let error = check_version_table(&manifest, None, &raw, single).unwrap_err();
+            assert!(
+                error.to_string().contains("needs engine api 0.2.18"),
+                "{error}"
+            );
+            let (manifest, raw) = raw_for(row, "^0.2.18", true);
+            check_version_table(&manifest, None, &raw, single).unwrap();
+            let (manifest, raw) = raw_for(row, "^0.2.17", false);
+            check_version_table(&manifest, None, &raw, single).unwrap();
+        }
+    }
+
     #[test]
     fn operating_raw_fields_require_the_first_supported_engine() {
         use super::support::raw_for;
@@ -1404,6 +1447,7 @@ pub(crate) mod support {
             RawGroup::Combat => "combat",
             RawGroup::Match => "match",
             RawGroup::VisualEffects => "visual_effects",
+            RawGroup::Bots => "bots",
         }
     }
 

@@ -8,11 +8,11 @@
  ],
  knowledge: (
   roles: [
-   (key: "home", units: ["holdfast:base", "holdfast:keep"]),
+   (key: "home", units: ["holdfast:base"]),
    (key: "workers", units: ["holdfast:worker"], requires: [Gatherer]),
-   (key: "builders", units: ["holdfast:base", "holdfast:keep"], requires: [Constructor]),
+   (key: "builders", units: ["holdfast:base"], requires: [Constructor]),
    (key: "trainers", units: ["holdfast:barracks"], requires: [Producer]),
-   (key: "worker_trainers", units: ["holdfast:base", "holdfast:keep"], requires: [Producer]),
+   (key: "worker_trainers", units: ["holdfast:base"], requires: [Producer]),
    (key: "defenses", units: ["holdfast:tower"]),
    (key: "ranged", units: ["holdfast:soldier"]),
    (key: "melee", units: ["holdfast:swordsman"]),
@@ -56,6 +56,6 @@
    (key: "melee_c", role: "melee", count: 7, recipe: "melee", priority: 30),
    (key: "heavy_c", role: "heavy", count: 6, recipe: "heavy", priority: 25),
   ],
-  squads: [(key: "main_army", role: "army", min_units: 16, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 10.0, priority: 50)],
+  squads: [(key: "main_army", role: "army", min_units: 16, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 18.0, assemble_radius: 10.0, priority: 50, search_starts: true)],
  ),
 )

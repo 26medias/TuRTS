@@ -15,6 +15,7 @@ fn map() -> MapDef {
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         }),
         size: MapSize { x: 5.0, y: 7.0 },
         placements: vec![],
@@ -154,4 +155,70 @@ fn fog_map_identity_fits_each_bounded_transaction_frame() {
     assert_eq!(error.file.as_deref(), Some("maps/plain.ron"));
     map.visibility = None;
     assert!(validate_visibility(&origin(), "maps/plain.ron", &map).is_ok());
+}
+
+fn start(slot: u8, x: f32, y: f32) -> turts_mod_api::StartLocation {
+    turts_mod_api::StartLocation {
+        slot,
+        pos: turts_mod_api::WorldPos { x, y },
+    }
+}
+
+/// Red when `validate_start_locations` is missing: a point outside the map, a seat that does not
+/// exist, or two points for one slot would reach the bots.
+#[test]
+fn start_locations_must_be_inside_the_map_one_for_each_real_slot() {
+    let mut good = map();
+    good.visibility.as_mut().unwrap().start_locations =
+        vec![start(0, 1.0, 1.0), start(1, 5.0, 7.0)];
+    validate_visibility(&origin(), "maps/plain.ron", &good).unwrap();
+    let bad: [(Vec<turts_mod_api::StartLocation>, &str); 6] = [
+        (
+            vec![start(0, 5.1, 1.0)],
+            "visibility.start_locations[0].pos",
+        ),
+        (
+            vec![start(0, 1.0, -0.5)],
+            "visibility.start_locations[0].pos",
+        ),
+        (
+            vec![start(0, f32::NAN, 1.0)],
+            "visibility.start_locations[0].pos",
+        ),
+        (
+            vec![start(2, 1.0, 1.0)],
+            "visibility.start_locations[0].slot",
+        ),
+        (
+            vec![start(1, 1.0, 1.0), start(1, 2.0, 2.0)],
+            "visibility.start_locations[1].slot",
+        ),
+        (
+            (0..65).map(|_| start(0, 1.0, 1.0)).collect(),
+            "visibility.start_locations",
+        ),
+    ];
+    for (starts, field) in bad {
+        let mut map = map();
+        map.visibility.as_mut().unwrap().start_locations = starts;
+        let error = validate_visibility(&origin(), "maps/plain.ron", &map).unwrap_err();
+        assert_eq!(error.field_path, field);
+        assert_eq!(error.file.as_deref(), Some("maps/plain.ron"));
+    }
+}
+
+/// A map file that does not write the field still parses, with no start location.
+#[test]
+fn a_map_without_start_locations_still_parses_with_an_empty_list() {
+    let text = r#"(id: "m", size: (x: 8.0, y: 8.0), placements: [], nodes: [], slot_economy: [],
+        visibility: Some((cell_size: 2.0, sharing: OwnSlot)))"#;
+    let map: MapDef = ron::from_str(text).unwrap();
+    assert!(map.visibility.unwrap().start_locations.is_empty());
+    let with = r#"(id: "m", size: (x: 8.0, y: 8.0), placements: [], nodes: [], slot_economy: [],
+        visibility: Some((cell_size: 2.0, sharing: OwnSlot, start_locations: [(slot: 1, pos: (x: 3.0, y: 4.0))])))"#;
+    let map: MapDef = ron::from_str(with).unwrap();
+    assert_eq!(
+        map.visibility.unwrap().start_locations,
+        vec![start(1, 3.0, 4.0)]
+    );
 }

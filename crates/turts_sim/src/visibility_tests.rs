@@ -23,6 +23,7 @@ fn prepared(sharing: VisionSharing, limit: u32) -> VisibilityState {
             cell_size: 1.0,
             sharing,
             memory_limit: Some(limit),
+            start_locations: Vec::new(),
         },
         VisibilityGrid {
             size: p(64.0, 64.0),

@@ -43,6 +43,8 @@ pub(crate) enum RawGroup {
     Match,
     /// The files of `exports.visual_effects` (API 0.2.4).
     VisualEffects,
+    /// The files of `exports.bots` (API 0.2.18 rows).
+    Bots,
 }
 
 impl RawGroup {
@@ -74,6 +76,7 @@ impl RawGroup {
             Self::Combat => &exports.combat,
             Self::Match => &exports.match_files,
             Self::VisualEffects => &exports.visual_effects,
+            Self::Bots => &exports.bots,
         };
         list.iter().map(String::as_str).collect()
     }

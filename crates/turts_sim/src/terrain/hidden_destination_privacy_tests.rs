@@ -26,6 +26,7 @@ impl PairedWorld {
                 cell_size: 1.0,
                 sharing: VisionSharing::OwnSlot,
                 memory_limit: None,
+                start_locations: Vec::new(),
             });
             let terrain = map.terrain.as_mut().unwrap();
             terrain.columns = 64;

@@ -397,6 +397,7 @@ pub(super) fn map(opts: &Opts) -> MapDef {
             cell_size: 2.0,
             sharing: VisionSharing::OwnSlot,
             memory_limit: None,
+            start_locations: Vec::new(),
         }),
         environment: None,
         ground: None,

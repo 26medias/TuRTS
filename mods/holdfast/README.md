@@ -25,19 +25,12 @@ Ctrl and a digit set a group. J jumps to the last attack alert. F1 shows the gui
 - Both slots start equal: 200 credits, five Villagers and one Crossbowman, one Castle (`holdfast:base`, sight radius 26).
   The build area is 16; a building site needs its whole check area to be visible.
 - Damage has three types and four armour classes (`combat.ron`): pierce, blade and crush against light, medium, heavy and structure.
-- The computer profile (`bots/opponent.ron`) builds a Barracks, a Tower and a second Barracks, keeps five Villagers,
-  and sends its whole army when it has 16 units. After a failed wave it rebuilds and attacks again. The profile is the only
-  place that sets how hard the computer is. The slot data (`maps/field.ron`) is equal for both slots.
-- The computer cannot scout: the bot API has no scouting goal and no fixed attack target. A squad moves only to a
-  target that its slot sees or remembers (`crates/turts_bot/src/controllers/squads.rs`, lines 91 to 103). A computer with the
-  normal castle never sees a player who sits still. So there are two packages from one source:
-  - **Friend package** (`mods/holdfast` as it is): two equal Castles, sight 26 each. Use it for "Play with a friend".
-    The computer button of this package gives a computer that builds and defends but never attacks. Do not offer it.
-  - **Computer package**: the same files, but the computer's castle is the unit `holdfast:keep` (same look, same rules,
-    sight radius 100). Make it with the commands below. A package has exactly one map, so a second package is the only way.
-    A person who joins slot 1 of this package sees the whole map: use it for the computer match only.
-
-        S=$(mktemp -d); cp -a mods/holdfast "$S/holdfast"
-        sed -i 's/(unit: "holdfast:base", owner_slot: 1/(unit: "holdfast:keep", owner_slot: 1/' "$S/holdfast/maps/field.ron"
-        turts-pack "$S/holdfast"   # writes $S/holdfast.tar
+- Both players start with the same castle, `holdfast:base`, with the same sight radius 26 (the build area is 16;
+  a building site needs its whole check area to be visible). The computer has no map sight.
+- The computer finds the player the way the standard computer players of StarCraft and Age of Empires 2 do. The map
+  lists the start locations (`visibility.start_locations` in `maps/field.ron`), a fact that a person reads from the map.
+  A squad with `search_starts: true` that sees no enemy walks to the nearest start location that the computer has not
+  explored. Then it attacks what it sees.
+- The computer profile (`bots/opponent.ron`) builds a Barracks, a Tower and a second Barracks, keeps five Villagers, and sends its whole army when it has 16 units.
+  After a failed wave it rebuilds and attacks again.
 - Art sources and licences are in `assets/CREDITS.md`.
