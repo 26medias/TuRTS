@@ -83,6 +83,14 @@ pub enum AuditPhase {
     PostMovementOrders,
     /// A game operation of `SimSet::GameOps` (not an order).
     GameOps,
+    /// The placement of a held construction request (`construction::run_construction`, `SimSet::Construction`).
+    /// It runs before the commands and before the movement of its tick, so it does not use up the
+    /// movement of the tick as an `Other` operation does. A new site appears; nothing else is promised.
+    Construction,
+    /// A forfeit of the host (a human who did not come back): one write of the outcome table
+    /// before the commands and before the movement of its tick. Unlike `Outcome`, it does not
+    /// use up the movement of the tick. The audit checks the same shape of change.
+    Forfeit,
     /// A change of the match outcome that is not a command: a forfeit of the host (a human who
     /// did not come back) or the victory rule at the end of the tick. The audit checks that only
     /// the outcome table changed, and that no result was changed or removed.
@@ -149,6 +157,24 @@ pub(crate) fn capture_orders_operation<R>(
 /// checks its state change against its `Script*` events.
 pub(crate) fn capture_game_op<R>(world: &mut World, run: impl FnOnce(&mut World) -> R) -> R {
     capture_operation_phase(world, AuditPhase::GameOps, None, run)
+}
+
+/// One placement of a held construction request is one captured operation of the phase
+/// `Construction` (before the movement of the tick).
+pub(crate) fn capture_construction_operation<R>(
+    world: &mut World,
+    run: impl FnOnce(&mut World) -> R,
+) -> R {
+    capture_operation_phase(world, AuditPhase::Construction, None, run)
+}
+
+/// The forfeit of the host (`crate::outcome::forfeit`) is one captured operation of the phase
+/// `Forfeit` (before the movement of the tick).
+pub(crate) fn capture_forfeit_operation<R>(
+    world: &mut World,
+    run: impl FnOnce(&mut World) -> R,
+) -> R {
+    capture_operation_phase(world, AuditPhase::Forfeit, None, run)
 }
 
 /// One change of the match outcome (`crate::outcome`) is one captured operation of the phase

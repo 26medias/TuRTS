@@ -380,6 +380,35 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                             operation.phase,
                         )?;
                     }
+                    turts_sim::economy::transaction::AuditPhase::Construction => {
+                        // The placement of a held construction request: before the commands and
+                        // the movement of its tick, so it leaves the movement pending (like
+                        // the income). The change of the operation is a new site; the
+                        // operation rules of `paid` check its accounting.
+                        if is_command {
+                            return Err(format!(
+                                "command operation {} has Construction phase",
+                                operation.operation_id
+                            ));
+                        }
+                        validate_clock_continuity(
+                            &cursor,
+                            &operation.before,
+                            "construction operation",
+                        )?;
+                    }
+                    turts_sim::economy::transaction::AuditPhase::Forfeit => {
+                        // The forfeit of the host runs before the commands and the movement of its
+                        // tick: it leaves the movement pending (like the income).
+                        if is_command {
+                            return Err(format!(
+                                "command operation {} has Forfeit phase",
+                                operation.operation_id
+                            ));
+                        }
+                        validate_clock_continuity(&cursor, &operation.before, "forfeit operation")?;
+                        crate::outcome::validate_outcome_operation(operation)?;
+                    }
                     turts_sim::economy::transaction::AuditPhase::Outcome => {
                         if is_command {
                             return Err(format!(
@@ -604,6 +633,8 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         turts_sim::economy::transaction::AuditPhase::Other
                         | turts_sim::economy::transaction::AuditPhase::GameOps
                         | turts_sim::economy::transaction::AuditPhase::Outcome
+                        | turts_sim::economy::transaction::AuditPhase::Construction
+                        | turts_sim::economy::transaction::AuditPhase::Forfeit
                         | turts_sim::economy::transaction::AuditPhase::PostMovementOrders => {
                             unreachable!()
                         }
@@ -4245,6 +4276,61 @@ fn validate_automatic_order_operation(
         ));
     }
 
+    // Lost sight is not proof of death (`run_orders`, `visibility::validate_target`). A current order
+    // that names a unit which the slot may not see in the Start basis of the tick ends with no
+    // failure: its movement, its gather work and its acquired target go, and the next queued order
+    // starts. The Start basis is the one that `SimSet::Orders` reads.
+    // A dispatch of a pending group order (a deferred Replace) is an operation of its own: it
+    // replaces the current order, whatever that is, and `validate_pending_movement_dispatch` models it.
+    let pool_dispatch = is_movement_pool_member_dispatch_operation(operation);
+    if operation.phase == turts_sim::economy::transaction::AuditPhase::Orders
+        && !pool_dispatch
+        && let Some(order) = current.as_ref().filter(|order| {
+            matches!(
+                order.behaviour,
+                turts_mod_api::Behaviour::Attack | turts_mod_api::Behaviour::Move
+            ) && matches!(order.target, turts_sim::OrderTargetSim::Unit(_))
+        })
+        && let turts_sim::OrderTargetSim::Unit(target_id) = order.target
+        && crate::sight::target_hidden_at_start(
+            tick_start,
+            &operation.before,
+            actor.owner_slot,
+            target_id,
+        )?
+    {
+        orders_after.current = None;
+        orders_after.last_failure = None;
+        orders_after.acquired = None;
+        set_audit_move_target(&mut expected, unit_id, None)?;
+        expected
+            .movement_progress
+            .retain(|row| row.unit_id != unit_id);
+        expected
+            .plain_movement_progress
+            .retain(|row| row.unit_id != unit_id);
+        expected
+            .pending_movement_orders
+            .cancel_units(actor.owner_slot, &[unit_id]);
+        clear_audit_gather(&mut expected, unit_id);
+        start_next_audited_order(&mut expected, unit_id, &mut orders_after)?;
+        store_audited_unit_orders(&mut expected, unit_id, orders_after);
+        if !operation.events.is_empty() || expected != operation.after {
+            let differences = match (
+                serde_json::to_value(&expected),
+                serde_json::to_value(&operation.after),
+            ) {
+                (Ok(left), Ok(right)) => format!("{:?}", audit_differences(&left, &right, "")),
+                _ => String::from("the states cannot be encoded"),
+            };
+            return Err(format!(
+                "automatic Orders operation {} differs from the order end for a target that the slot does not see (differing paths {differences})",
+                operation.operation_id
+            ));
+        }
+        return Ok(());
+    }
+
     let settled_plain = operation
         .before
         .plain_movement_progress
@@ -4280,10 +4366,12 @@ fn validate_automatic_order_operation(
         }
     }
 
-    if let Some(order) = current.as_ref().filter(|order| {
-        order.behaviour == turts_mod_api::Behaviour::Attack
-            && matches!(order.target, turts_sim::OrderTargetSim::Unit(_))
-    }) {
+    if !pool_dispatch
+        && let Some(order) = current.as_ref().filter(|order| {
+            order.behaviour == turts_mod_api::Behaviour::Attack
+                && matches!(order.target, turts_sim::OrderTargetSim::Unit(_))
+        })
+    {
         let turts_sim::OrderTargetSim::Unit(target_id) = order.target else {
             unreachable!()
         };
@@ -10059,7 +10147,9 @@ fn validate_operation_phase(
 ) -> Result<(), String> {
     match phase {
         turts_sim::economy::transaction::AuditPhase::Command
-        | turts_sim::economy::transaction::AuditPhase::Orders => {
+        | turts_sim::economy::transaction::AuditPhase::Orders
+        | turts_sim::economy::transaction::AuditPhase::Construction
+        | turts_sim::economy::transaction::AuditPhase::Forfeit => {
             validate_clock_continuity(previous, current, "orders operation")
         }
         turts_sim::economy::transaction::AuditPhase::GameOps => {

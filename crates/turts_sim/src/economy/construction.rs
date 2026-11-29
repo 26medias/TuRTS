@@ -672,18 +672,20 @@ pub(crate) fn run_construction(world: &mut World) {
             {
                 break;
             }
-            if place(
-                world,
-                owner.0,
-                constructor,
-                order.recipe,
-                order.point,
-                order.facing,
-                true,
-                order.origin,
-            )
-            .is_err()
-            {
+            // A placement of this system runs before the movement of the tick: the audit needs to know.
+            let placed = transaction::capture_construction_operation(world, |world| {
+                place(
+                    world,
+                    owner.0,
+                    constructor,
+                    order.recipe,
+                    order.point,
+                    order.facing,
+                    true,
+                    order.origin,
+                )
+            });
+            if placed.is_err() {
                 break;
             }
         }
