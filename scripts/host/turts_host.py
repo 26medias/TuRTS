@@ -1094,7 +1094,8 @@ def parse_args(argv):
     parser.add_argument("--tick-hz", type=int, default=20)
     parser.add_argument("--disconnect-grace-secs", type=int, default=None,
                         help="a human who is away longer than this is Defeated in a match of two humans "
-                        "(server.ron disconnect_grace_secs; default: the default of turts_server)")
+                        "(server.ron disconnect_grace_secs; the host operator wins: when absent, the DisconnectedFor clause "
+                        "of the package is used, and without one the default of turts_server)")
     args = parser.parse_args(argv)
     try:
         args.games = [Game(*values) for values in args.game or []]

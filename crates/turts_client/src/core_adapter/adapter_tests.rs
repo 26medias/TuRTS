@@ -227,6 +227,7 @@ fn acme_order_app_with_widgets(include_widgets: bool) -> (App, Entity, Vec2) {
         config: Default::default(),
         match_start: None,
         reorder_grace_override: None,
+        ..Default::default()
     };
     let camera = content.camera.as_ref().map_or(
         CameraState {
@@ -342,6 +343,7 @@ fn fixture_app_with_plugins_and_persist(
         config: Default::default(),
         match_start: None,
         reorder_grace_override: None,
+        ..Default::default()
     };
     let camera = content.camera.as_ref().map_or(
         CameraState {
@@ -2892,6 +2894,7 @@ fn repair_adapter_uses_health_completion_relation_and_authored_class_filters() {
             config: Default::default(),
             match_start: None,
             reorder_grace_override: None,
+            ..Default::default()
         };
         let world = frame_world(
             &state,

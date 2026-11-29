@@ -2201,7 +2201,7 @@ impl Pack {
     fn value(&self, file: &str, path: &str, value: &Value) -> Result<(), ModError> {
         match value {
             Value::Supply(resource, _) => self.resource_of_kind(file, path, resource, &["Supply"]),
-            Value::MatchStats(StatField::Gathered(resource)) => {
+            Value::MatchStats(StatField::Gathered(resource) | StatField::Spent(resource)) => {
                 self.resource_of_kind(file, path, resource, &["Balance"])
             }
             Value::Format(pattern, values) => {

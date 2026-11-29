@@ -1079,9 +1079,7 @@ fn collect_alert_events(
                     rule_id != &rule.id || waiting_units.contains(unit)
                 });
             }
-            // API 0.2.4 (row H4): the state triggers. `SlotDisconnected` and `SlotReconnected`
-            // are stubs of `UI2-CONN`: they raise no alert until it builds them (the packer
-            // refuses a package that writes one).
+            // API 0.2.4 (row H4): the state triggers.
             AlertTrigger::ConstructionComplete => units.extend(alert_state::construction_complete(
                 current, previous, slot, rule, runtime,
             )),
@@ -1104,9 +1102,13 @@ fn collect_alert_events(
                 current, previous, slot, rule, runtime,
             )),
         }
+        // An alert of the whole slot has no unit (the unit of the event is 0).
         let slot_supply = matches!(
             &rule.trigger,
-            AlertTrigger::SupplyShort(_) | AlertTrigger::SupplyRestored(_)
+            AlertTrigger::SupplyShort(_)
+                | AlertTrigger::SupplyRestored(_)
+                | AlertTrigger::SlotDisconnected
+                | AlertTrigger::SlotReconnected
         );
         if !matches!(
             &rule.trigger,
@@ -1783,9 +1785,7 @@ mod alert_kind_tests {
     }
 }
 
-/// The contract of the alert trigger stubs of L0-CORE: a rule with a 0.2.4 trigger raises no alert
-/// while its owner task has not built the trigger (`SlotDisconnected`, `SlotReconnected`). The replica holds one own unit, so a stub that
-/// returns that unit raises an alert and the test is red. The owner task replaces its test.
+/// The connection triggers (API 0.2.4, row H4), with the fixtures of the alert tests.
 #[cfg(test)]
 mod stub_tests {
     use super::*;
@@ -1812,44 +1812,153 @@ mod stub_tests {
         }
     }
 
-    fn assert_raises_no_alert(trigger: AlertTrigger) {
-        let mut current = Replica::new(20);
-        current.units.insert(
-            1,
-            crate::replica::UnitReplica {
-                content_id: "test:unit".into(),
-                owner_slot: 0,
-                facing: None,
-                samples: VecDeque::from([(1, turts_net_protocol::Pos { x: 0.0, y: 0.0 })]),
+    /// A replica of slot 0 that holds `connections` in its match state at `tick`.
+    fn replica_with(connections: Vec<turts_net_protocol::SlotConnection>, tick: u32) -> Replica {
+        use crate::replica::ReplicaContext;
+        let mut replica = Replica::new(20);
+        replica.set_context(ReplicaContext::new(
+            crate::content::ClientContent::default(),
+            0,
+        ));
+        replica.apply_snapshot(
+            &turts_net_protocol::Snapshot {
+                tick,
+                records: turts_net_protocol::SnapshotRecords {
+                    match_state: Some(turts_net_protocol::MatchState {
+                        connections,
+                        outcomes: vec![],
+                    }),
+                    ..Default::default()
+                },
+                ..Default::default()
             },
+            bevy::platform::time::Instant::now(),
         );
-        let previous = current.clone();
-        let rules = [rule(trigger.clone())];
-        let events = collect_alert_events(
-            &current,
-            Some(&previous),
+        replica
+    }
+
+    fn row(slot: u8, connected: bool, forfeit: Option<u32>) -> turts_net_protocol::SlotConnection {
+        turts_net_protocol::SlotConnection {
+            slot: turts_net_protocol::SlotId(slot),
+            connected,
+            since_tick: 10,
+            forfeit_tick: forfeit,
+        }
+    }
+
+    fn alerts(
+        trigger: AlertTrigger,
+        kind: AlertKind,
+        current: &Replica,
+        previous: Option<&Replica>,
+    ) -> usize {
+        let mut rule = rule(trigger);
+        rule.kind = kind;
+        collect_alert_events(
+            current,
+            previous,
             0,
             &crate::content::ClientContent::default(),
-            &rules,
+            &[rule],
             10.0,
             &mut FeedbackRuntime::default(),
             None,
-        );
-        assert!(
-            events.is_empty(),
-            "the trigger {trigger:?} must raise no alert until its owner builds it"
-        );
+        )
+        .len()
     }
 
+    /// A match against the computer has no connection rows: neither trigger raises an alert, and
+    /// nothing is away. Red when a trigger raises an alert without a row.
     #[test]
-    fn connection_triggers_raise_no_alert_until_ui2_conn_builds_them() {
+    fn connection_triggers_raise_nothing_in_a_match_with_no_connection_rows() {
+        let before = replica_with(vec![], 5);
+        let after = replica_with(vec![], 6);
+        assert!(after.away_slots().is_empty());
         for trigger in [
             AlertTrigger::SlotDisconnected,
             AlertTrigger::SlotReconnected,
         ] {
-            assert_raises_no_alert(trigger);
+            assert_eq!(alerts(trigger, AlertKind::Event, &after, Some(&before)), 0);
         }
     }
+
+    /// The other human goes away: one `SlotDisconnected` alert. It does not repeat while the slot
+    /// stays away, and it does not fire for the own slot. The slot comes back: one
+    /// `SlotReconnected` alert. Red when either trigger is the stub (returns no unit).
+    #[test]
+    fn the_other_human_leaving_and_returning_raises_one_alert_each() {
+        let together = replica_with(vec![row(0, true, None), row(1, true, None)], 20);
+        let away = replica_with(vec![row(0, true, None), row(1, false, Some(1220))], 30);
+        let still_away = replica_with(vec![row(0, true, None), row(1, false, Some(1220))], 31);
+        let back = replica_with(vec![row(0, true, None), row(1, true, None)], 40);
+        let own_away = replica_with(vec![row(0, false, Some(1220)), row(1, true, None)], 30);
+        assert_eq!(away.away_slots(), vec![(1, Some(1220))]);
+        assert_eq!(
+            alerts(
+                AlertTrigger::SlotDisconnected,
+                AlertKind::Event,
+                &away,
+                Some(&together)
+            ),
+            1
+        );
+        assert_eq!(
+            alerts(
+                AlertTrigger::SlotDisconnected,
+                AlertKind::Event,
+                &still_away,
+                Some(&away)
+            ),
+            0,
+            "the start raises the event, the wait does not"
+        );
+        assert_eq!(
+            alerts(
+                AlertTrigger::SlotDisconnected,
+                AlertKind::Event,
+                &own_away,
+                Some(&together)
+            ),
+            0,
+            "an alert tells about the other human, not about the own slot"
+        );
+        assert_eq!(
+            alerts(
+                AlertTrigger::SlotReconnected,
+                AlertKind::Event,
+                &back,
+                Some(&still_away)
+            ),
+            1
+        );
+        assert_eq!(
+            alerts(
+                AlertTrigger::SlotReconnected,
+                AlertKind::Event,
+                &still_away,
+                Some(&away)
+            ),
+            0
+        );
+    }
+
+    /// A forfeited slot stays away: it has no forfeit tick, no time is left, and it never
+    /// `SlotReconnected`. The seconds left count down from the forfeit tick (20 ticks a second).
+    #[test]
+    fn the_time_left_counts_down_to_the_forfeit_tick() {
+        let away = replica_with(vec![row(0, true, None), row(1, false, Some(1220))], 20);
+        assert_eq!(
+            away.away_seconds_left(),
+            Some(60),
+            "1200 ticks at 20 a second"
+        );
+        let later = replica_with(vec![row(0, true, None), row(1, false, Some(1220))], 1201);
+        assert_eq!(later.away_seconds_left(), Some(1), "19 ticks left reads 1");
+        let forfeited = replica_with(vec![row(0, true, None), row(1, false, None)], 1300);
+        assert_eq!(forfeited.away_seconds_left(), None);
+        assert_eq!(forfeited.away_slots(), vec![(1, None)]);
+    }
+
     #[test]
     fn fx9_visible_damage_does_not_consume_the_offscreen_warning_cooldown() {
         let mut previous = Replica::new(20);

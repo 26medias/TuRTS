@@ -15,8 +15,8 @@ use turts_mod_api::PaymentPolicy;
 use turts_mod_api::{
     AlertTrigger, Behaviour, ButtonAction, ButtonIcon, Capability, DefeatClause, GroundRally,
     InterfaceDef, ItemField, Manifest, MatchDef, OrderRulesDef, Predicate, PrimaryField, Primitive,
-    ResourceKind, SlotRelation, SmartOrder, SmartTarget, Source, StartPolicy, TargetKind,
-    TextValue, UnitDef, Value, Widget,
+    ResourceKind, SlotRelation, SmartOrder, SmartTarget, Source, StartPolicy, StatField,
+    TargetKind, TextValue, UnitDef, Value, Widget,
 };
 
 use crate::content_mc_validation::ParsedMcContent;
@@ -466,6 +466,10 @@ impl InterfaceWalk<'_> {
             self.push(name, path);
         }
         match value {
+            Value::MatchStats(StatField::StructuresDestroyed) => {
+                self.push("StatField::StructuresDestroyed", path);
+            }
+            Value::MatchStats(StatField::Spent(_)) => self.push("StatField::Spent", path),
             Value::Item(field) => self.item_field(*field, path),
             Value::SelectionPrimary(field) => self.primary_field(*field, path),
             Value::Format(pattern, values) => {
@@ -488,6 +492,7 @@ impl InterfaceWalk<'_> {
             Source::SelectionTypes => Some("Source::SelectionTypes"),
             Source::Messages => Some("Source::Messages"),
             Source::Objectives => Some("Source::Objectives"),
+            Source::MatchSlots => Some("Source::MatchSlots"),
             _ => None,
         };
         if let Some(name) = name {
@@ -544,6 +549,7 @@ impl InterfaceWalk<'_> {
             Predicate::Placing => Some("Predicate::Placing"),
             Predicate::HintShown => Some("Predicate::HintShown"),
             Predicate::SoundOn => Some("Predicate::SoundOn"),
+            Predicate::SlotAway => Some("Predicate::SlotAway"),
             _ => None,
         };
         if let Some(name) = name {

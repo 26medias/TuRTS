@@ -246,6 +246,7 @@ pub fn alert_state() -> (ReplicaState, AcquiredPackages) {
         config: Default::default(),
         match_start: None,
         reorder_grace_override: None,
+        ..Default::default()
     };
     let presentation = PresentationContent {
         interface: Some(interface()),

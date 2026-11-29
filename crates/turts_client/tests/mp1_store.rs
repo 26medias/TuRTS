@@ -207,11 +207,13 @@ fn snapshot(tick: u32) -> Snapshot {
                 slot: SlotId(0),
                 connected: true,
                 since_tick: 1,
+                forfeit_tick: None,
             },
             SlotConnection {
                 slot: SlotId(1),
                 connected: true,
                 since_tick: 1,
+                forfeit_tick: None,
             },
         ],
         outcomes: vec![None, None],
@@ -948,6 +950,7 @@ fn a_record_that_names_a_gone_or_wrong_unit_is_refused() {
                     slot: SlotId(0),
                     connected: true,
                     since_tick: 1,
+                    forfeit_tick: None,
                 };
                 d.records.match_state = Some(MatchState {
                     connections: vec![row, row],

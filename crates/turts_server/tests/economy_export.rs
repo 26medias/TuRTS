@@ -82,6 +82,7 @@ fn fixture() -> WorldView {
     WorldView {
         terrain: None,
         notices: None,
+        connections: None,
         utilities: None,
         operating: None,
 

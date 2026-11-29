@@ -7,8 +7,9 @@
 //! file as it was after the last write. The object also holds `gameplay_entity_count`, the
 //! number of entities with a `UnitId` (T3 reads it, M1 verify). It also holds the match result:
 //! `match_state` (`"running"` or `"over"`), `match_end_tick` (null while the match runs) and
-//! `match_outcomes` (one record for each slot). A package with no victory rule has no result:
-//! the state stays `"running"` and the list is empty.
+//! `match_outcomes` (one record for each slot), and `match_statistics` (`null` while the match runs; at
+//! the end the `MatchResult` record: slots, outcomes, and the statistics of each slot). A package
+//! with no victory rule has no result: the state stays `"running"` and the list is empty.
 //! The explicit local hook also creates a private mode-0600 sibling JSONL session observer;
 //! it is not exposed by the HTTP statistics endpoint.
 //!
@@ -186,6 +187,9 @@ fn write_when_due(
     units: Query<(), With<UnitId>>,
     outcomes: Option<Res<MatchOutcomes>>,
     script: Option<Res<crate::script_host::ScriptStatus>>,
+    counters: Option<Res<turts_sim::MatchStatistics>>,
+    catalog: Option<Res<turts_sim::bootstrap::InstalledCatalog>>,
+    config: Option<Res<turts_sim::MatchConfig>>,
 ) {
     let exiting = exit.read().count() > 0;
     if !exiting && timer.last_write.elapsed() < timer.every {
@@ -200,6 +204,20 @@ fn write_when_due(
         units.iter().count(),
         outcomes.as_deref(),
     );
+    // The statistics of every slot: the same record that `MatchResult` sends, once the match is
+    // over (`null` while it runs: the numbers are public at the end only).
+    if let Some(object) = json.as_object_mut() {
+        let result = crate::match_result::build_with(
+            outcomes.as_deref(),
+            counters.as_deref(),
+            catalog.as_deref(),
+            config.as_deref(),
+        );
+        object.insert(
+            "match_statistics".into(),
+            result.map_or(serde_json::Value::Null, |result| serde_json::json!(result)),
+        );
+    }
     // A package with a script: the seed of the match and the state of the script, with the errors
     // (file, line and tick of each).
     if let (Some(script), Some(object)) = (script, json.as_object_mut()) {

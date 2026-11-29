@@ -30,11 +30,14 @@ server.ron is one RON record. The listener, package, URL and tick fields are req
   bot_limits    Optional decision limits and projection_rows host ceiling; engine defaults apply.
   start_policy  Optional override: Immediate, AllSeated, or AllSeatedReady with countdown_secs.
   disconnect_grace_secs
-                Optional, default 45. In a match of two or more human players, a human who has no
+                Optional. In a match of two or more human players, a human who has no
                 connection for longer than this many seconds is Defeated with the reason
                 \"Disconnected\", and the victory rule decides the match. A page reload inside the
                 time takes the slot back. A match with one human and bots has no such rule.
-                It must be above 0.
+                It must be above 0. The host operator wins: when this field is written, its value
+                is used and the DisconnectedFor clause of the package is ignored. When it is not
+                written, the clause of the package is used. When neither is written, the time is
+                45 seconds.
   match_seed    Optional unsigned 64-bit seed of the match. The \"random\" function of a package
                 script is the only user. Absent: a random seed from the operating system. The
                 \"match_seed\" field of the --stats file holds the seed of the run.
@@ -95,8 +98,8 @@ Options:
   --record PATH   Write the match record: a JSON line for the header, for each tick that had
                   an input (slot claims, forfeits, script operations, the commands of players
                   and bots) and for a check every second, at the end of the match and at the
-                  tick of --run-ticks. A check holds the SHA-256 of the full audited state,
-                  the end tick and the outcome of each slot. The file is small: a check is 150
+                  tick of --run-ticks. A check holds the SHA-256 of the full audited state
+                  and of the match statistics, the end tick and the outcome of each slot. The file is small: a check is 150
                   bytes (one for each second) and a tick with commands is 1 to 2 KB (277 KB for
                   a Holdfast match of 13 minutes). The record holds the commands of all players:
                   it is private test evidence, as the economy log.
@@ -172,9 +175,12 @@ pub struct HostConfig {
     #[serde(default)]
     pub terrain_provenance: Option<String>,
     /// How long a human may stay disconnected in a match of two or more humans before the slot is
-    /// Defeated with the reason Disconnected (seconds).
-    #[serde(default = "default_disconnect_grace_secs")]
-    pub disconnect_grace_secs: u32,
+    /// Defeated with the reason Disconnected (seconds). `None` when `server.ron` does not write the
+    /// field: then the `DisconnectedFor(secs: N)` clause of the package decides, and without it
+    /// `DEFAULT_DISCONNECT_GRACE_SECS`. A written value always wins (the host operator decides,
+    /// `disconnect::effective_grace_secs`).
+    #[serde(default)]
+    pub disconnect_grace_secs: Option<u32>,
     /// The seed of the match. The script's `random` and nothing else takes its numbers from it
     /// (design 6, S6). Absent: the server draws a seed from the operating system, and writes it to
     /// the `--stats` file as `match_seed`, so a run can be repeated.
@@ -190,13 +196,9 @@ pub struct HostConfig {
     pub script_units_max: Option<u32>,
 }
 
-/// The grace time of `server.ron` when it names none, in seconds. A page reload takes about
+/// The grace time when neither `server.ron` nor the package names one, in seconds. A page reload takes about
 /// 2.5 seconds (docs/reports/2026-11-14-fast-rejoin.md); a brief loss of the network needs more.
 pub const DEFAULT_DISCONNECT_GRACE_SECS: u32 = 45;
-
-fn default_disconnect_grace_secs() -> u32 {
-    DEFAULT_DISCONNECT_GRACE_SECS
-}
 
 /// One explicitly selected bot actor. The seed does not use connection or wall time.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
@@ -262,7 +264,7 @@ impl HostConfig {
         if config.tick_hz == 0 {
             return Err("server.ron: tick_hz must be above 0".to_string());
         }
-        if config.disconnect_grace_secs == 0 {
+        if config.disconnect_grace_secs == Some(0) {
             return Err("server.ron: disconnect_grace_secs must be above 0".to_string());
         }
         for (field, value) in [

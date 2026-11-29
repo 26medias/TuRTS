@@ -52,7 +52,7 @@ fn config(package: &Path) -> HostConfig {
         ws_listen: "127.0.0.1:0".to_string(),
         public_url: PUBLIC_URL.to_string(),
         tick_hz: 20,
-        disconnect_grace_secs: 45,
+        disconnect_grace_secs: Some(45),
         script_spawns_per_tick: None,
         script_units_max: None,
         static_dir: None,

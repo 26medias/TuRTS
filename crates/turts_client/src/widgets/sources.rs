@@ -29,6 +29,10 @@ pub(super) mod unit_hud;
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct ItemData {
     pub fields: Vec<(ItemField, serde_json::Value)>,
+    /// The slot that a row of `Source::MatchSlots` describes. `Value::MatchStats` inside the row
+    /// reads the statistic of this slot. `None` in every other row.
+    #[serde(skip)]
+    pub slot: Option<u8>,
 }
 
 impl ItemData {
@@ -177,6 +181,7 @@ pub fn read_source(source: &Source, context: SourceContext<'_>) -> SourceData {
         Source::SelectionTypes => hud::source_selection_types(context),
         Source::Messages => script_notices::source_messages(context),
         Source::Objectives => script_notices::source_objectives(context),
+        Source::MatchSlots => match_stats::source_match_slots(context),
     }
 }
 
@@ -240,7 +245,9 @@ pub fn read_value_for_item(
         Value::Connection => connection::value_connection(context),
         Value::Outcome => result::value_outcome(context),
         Value::OutcomeReason => result::value_outcome_reason(context),
-        Value::MatchStats(field) => match_stats::value_match_stats(field, context),
+        Value::MatchStats(field) => {
+            match_stats::value_match_stats(field, context, item.and_then(|item| item.slot))
+        }
         Value::MatchClock => result::value_match_clock(context),
         Value::Hint => hint::value_hint(context),
     }
@@ -1803,6 +1810,7 @@ mod tests {
                 (ItemField::Reason, serde_json::json!("")),
                 (ItemField::Cost, serde_json::json!("50")),
             ],
+            ..Default::default()
         };
         let format = |pattern: &str, fields: [ItemField; 2]| {
             read_value_for_item(
@@ -2198,6 +2206,7 @@ mod tests {
         );
         let row = ItemData {
             fields: vec![(ItemField::Name, serde_json::json!("Scout"))],
+            ..Default::default()
         };
         let formatted = read_value_for_item(
             &Value::Format(

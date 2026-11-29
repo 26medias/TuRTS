@@ -296,6 +296,9 @@ pub struct Replica {
     /// message is on the screen while `expires_tick` is above the tick of the replica; the HUD
     /// sources `Messages` and `Objectives` read this field.
     pub notices: Option<turts_net_protocol::SlotNotices>,
+    /// The result of the match with the statistics of every slot (protocol 13). It is `None` until
+    /// the end of the match: the server sends it once, after the final `Snapshot`.
+    pub match_result: Option<turts_net_protocol::MatchResult>,
     /// Bounded visual events from committed live deltas only. Never replayed by snapshots.
     pub visual_events: VecDeque<VisualEvent>,
     next_visual_event: u64,
@@ -364,6 +367,7 @@ impl Replica {
             terrain: None,
             utilities: None,
             notices: None,
+            match_result: None,
             visual_events: VecDeque::new(),
             next_visual_event: 0,
             units: HashMap::new(),
@@ -2127,6 +2131,38 @@ impl Replica {
     /// `Value::OutcomeReason`.
     pub fn outcome_reason(&self) -> Option<OutcomeReason> {
         self.own_outcome().map(|outcome| outcome.reason)
+    }
+
+    /// The slot of this client.
+    pub fn own_slot(&self) -> Option<u8> {
+        self.context.as_ref().map(|context| context.slot)
+    }
+
+    /// The connection rows of the slots other than this client's own that are away now, with the
+    /// tick at which the host forfeits each one (`None`: already forfeited). `Value::Connection`
+    /// and the alert triggers `SlotDisconnected` and `SlotReconnected` read it. A match against
+    /// the computer has no rows, so nothing is ever away.
+    pub fn away_slots(&self) -> Vec<(u8, Option<u32>)> {
+        let own = self.own_slot();
+        self.store
+            .match_state()
+            .connections
+            .iter()
+            .filter(|row| !row.connected && Some(row.slot.0) != own)
+            .map(|row| (row.slot.0, row.forfeit_tick))
+            .collect()
+    }
+
+    /// The seconds until the host forfeits the nearest away slot that still has a grace time, rounded
+    /// up so the last second reads 1. `None` when nobody is away, or the away slot is forfeited.
+    pub fn away_seconds_left(&self) -> Option<u32> {
+        let now = self.applied_tick();
+        let hz = u32::from(self.tick_hz.max(1));
+        self.away_slots()
+            .into_iter()
+            .filter_map(|(_, forfeit)| forfeit)
+            .map(|forfeit| forfeit.saturating_sub(now).div_ceil(hz))
+            .min()
     }
 
     /// `Value::MatchClock`: the ticks from the start tick of the match (`Welcome.start.start_tick`,

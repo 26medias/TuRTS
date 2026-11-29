@@ -89,10 +89,8 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // `ConstructionComplete`, `InsufficientFunds`, `GathererIdle`.
     // `alerts.kind`, `alerts.clear_after`, `{unit}` and `alerts.focus` are built
     // (`turts_client::feedback`).
-    // UI2-CONN: the triggers `SlotDisconnected`, `SlotReconnected` (H4), `Value::Connection`.
-    line("AlertTrigger::SlotDisconnected", "UI2-CONN"),
-    line("AlertTrigger::SlotReconnected", "UI2-CONN"),
-    line("Value::Connection", "UI2-CONN"),
+    // UI2-CONN is built (lane stats): the triggers `SlotDisconnected`, `SlotReconnected` (H4) and
+    // `Value::Connection` read `MatchState.connections` (`turts_client::feedback::alert_connection`).
     // UI-PLACE: `world.progress_bar` (H11) and the cursor context `place` (H2). Built (lane hud):
     // `world.placement`, `world.build_area_ring`, `world.gap_ring`, `Predicate::Placing`.
     // `world.progress_bar` is built (`turts_client::visuals::bars`).
@@ -111,8 +109,8 @@ pub(crate) const UNBUILT_FEATURES: &[UnbuiltLine] = &[
     // `OutcomeIs`, `OutcomeReasonIs`, `{slot}` (H17, T4), `leave_match` (H23).
     // `leave_match` is built (the client asks "Surrender?" and sends the `Surrender` order).
     use_line("placeholder {slot}", "UI-RESULT"),
-    // UI2-RESULT: `Value::MatchStats` (H7).
-    line("Value::MatchStats", "UI2-RESULT"),
+    // UI2-RESULT is built (lane stats): `Value::MatchStats` (H7) reads `MatchResult`
+    // (`turts_client::widgets::sources::match_stats`).
     // UI2-HUD: the item fields `BuildTimeNow`, `SupplyChange`, `CausesShortage`, the primary
     // fields `Activity`, `Cargo`, `Armour` (H8, H9), `PrimaryHasValue` (H10), `world.cargo_bar`,
     // `world.health_bar.scale_to_footprint` (H12), `world.rally` (H11), the cursor contexts
