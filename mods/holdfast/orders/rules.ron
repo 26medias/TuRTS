@@ -1,0 +1,7 @@
+(queue_depth: 16, smart: [
+ (target: Ground, needs: Producer, order: "holdfast:order_rally"),
+ (target: Ground, needs: Movement, order: "holdfast:order_move"),
+ (target: ForeignUnitWeaponTarget, needs: Weapon, order: "holdfast:order_attack"),
+ (target: ResourceNodeAccepted, needs: Gatherer, order: "holdfast:order_gather"),
+ (target: Node, needs: Movement, order: "holdfast:order_move"),
+ (target: Content, needs: Producer, order: "holdfast:order_produce")])

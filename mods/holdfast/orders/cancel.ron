@@ -1,0 +1,1 @@
+(id: "order_cancel", name: "Cancel", behaviour: CancelProduction, target: Job, fire: None, engage: None, icon: "icon_order_cancel", hotkey: "key_cancel", cursor: None, card: Some((row: 0, column: 1)), units: ["holdfast:base", "holdfast:keep", "holdfast:barracks"], description: "Cancel training.")

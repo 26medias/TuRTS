@@ -1,0 +1,3 @@
+(id: "warrior", name: "Warrior", vision: Some((radius: 9.0)), footprint: Circle(radius: 0.65), movement: Some((speed: 4.5)),
+ inventory: None, gatherer: None, drop_off: None, producer: None,
+ health: Some((max: 180)), weapon: Some((range: 1.2, range_mode: TargetSurface, cooldown_ms: 900, damage: 22, damage_type: Some("holdfast:crush"), ammo: None, targets: (slots: Enemy))), removal: Some((by_command: true, contents: Destroy)), armour: Some((class: "holdfast:medium", flat: 0)), acquire: Some((range: 12.0, leash: 16.0)))

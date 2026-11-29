@@ -1,0 +1,1 @@
+(id: "order_stop", name: "Stop", behaviour: Stop, target: None, fire: None, engage: None, icon: "icon_order_stop", hotkey: "key_stop", cursor: None, card: Some((row: 0, column: 1)), units: ["holdfast:worker", "holdfast:soldier", "holdfast:swordsman", "holdfast:warrior"], description: "Stop and hold the current position.")

@@ -1,0 +1,1 @@
+(id: "train_soldier", name: "Crossbowman", output_unit: "holdfast:soldier", duration_ms: 10000, costs: [(resource: "holdfast:credits", amount: 55, source: SlotBalance)], payment: ChargeOnQueue, cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)))

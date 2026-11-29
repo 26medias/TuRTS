@@ -1,0 +1,4 @@
+(id: "worker", name: "Villager", vision: Some((radius: 8.0)), footprint: Circle(radius: 0.55), movement: Some((speed: 3.6)),
+ inventory: Some((capacity: 10, accepts: ["holdfast:wood"])),
+ gatherer: Some((items: ["holdfast:wood"], gather_per_second: 1, unload_per_second: 20, interaction_range: 0.8)),
+ drop_off: None, producer: None, health: Some((max: 45)), removal: Some((by_command: true, contents: Destroy)), armour: Some((class: "holdfast:light", flat: 0)))

@@ -1,0 +1,31 @@
+# Holdfast
+
+A short castle skirmish for the browser. Build up, hold the first attack, then destroy the enemy castle.
+The computer opponent builds, gathers, trains a mixed army, and attacks in waves. A match lasts about 8 to 15 minutes.
+
+## The game
+
+- Drag a box around your Villagers and right-click a tree stand. Each log gives one credit.
+  The near stands run dry after about ten minutes. Take the stands in the middle of the map.
+- Select the castle. Train Villagers, then build a Barracks and a Tower.
+- Train Crossbowmen, Swordsmen and Warriors at the Barracks.
+  Crossbowmen beat Warriors. Swordsmen beat Crossbowmen. Warriors beat Swordsmen and break buildings.
+- Fog of war is on. You see only what your units and buildings see.
+- Lose your castle and you lose the match. Destroy the enemy castle to win.
+
+Keys: left-click selects, drag a box for a group, right-click moves, gathers or attacks.
+Arrow keys or the screen edge pan. The wheel zooms. Space centres on the selection.
+Ctrl and a digit set a group. J jumps to the last attack alert. F1 shows the guide. F10 opens the menu.
+
+## Design notes (package data only)
+
+- Package id `holdfast`. It is a copy of the Skirmish package with new content. The Skirmish package is unchanged.
+- Map `maps/field.ron`: 128 by 96, fog of war (`visibility`), three tree stands for each player and five neutral stands.
+- The player starts with 200 credits, five Villagers and one Crossbowman. The computer starts with 150 credits and four Villagers.
+- Damage has three types and four armour classes (`combat.ron`): pierce, blade and crush against light, medium, heavy and structure.
+- The computer's castle is the unit `holdfast:keep`. It looks and acts like the castle, but its sight radius is 100.
+  The bot API has no scouting goal, so a computer with normal sight would never find a player who sits still.
+  The player's castle sees 26 (the build area is 16; a building site needs its whole check area to be visible).
+- The computer profile (`bots/opponent.ron`) builds two Barracks, keeps five Villagers, and sends its army when it has 12 units.
+  A second squad sends three Warriors as a raid. After a failed wave it rebuilds and attacks again.
+- Art sources and licences are in `assets/CREDITS.md`.
