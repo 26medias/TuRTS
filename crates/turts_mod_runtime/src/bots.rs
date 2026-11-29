@@ -130,9 +130,15 @@ fn validate_bot(
             &binding.key,
             &mut seen,
         )?;
-        let role = roles
-            .get(binding.actor_role.as_str())
-            .ok_or_else(|| fail(&format!("{path}.actor_role"), "unknown role"))?;
+        let role = roles.get(binding.actor_role.as_str()).ok_or_else(|| {
+            unknown_role(
+                origin,
+                file,
+                &format!("{path}.actor_role"),
+                &binding.actor_role,
+                &roles,
+            )
+        })?;
         let id = reference(origin, file, &format!("{path}.order"), &binding.order)?;
         let order = catalog
             .orders
@@ -173,9 +179,15 @@ fn validate_bot(
             &binding.key,
             &mut seen,
         )?;
-        let role = roles
-            .get(binding.actor_role.as_str())
-            .ok_or_else(|| fail(&format!("{path}.actor_role"), "unknown role"))?;
+        let role = roles.get(binding.actor_role.as_str()).ok_or_else(|| {
+            unknown_role(
+                origin,
+                file,
+                &format!("{path}.actor_role"),
+                &binding.actor_role,
+                &roles,
+            )
+        })?;
         let order = orders
             .get(binding.order.as_str())
             .ok_or_else(|| fail(&format!("{path}.order"), "unknown order binding"))?;
@@ -225,7 +237,7 @@ fn validate_bot(
     let check_output = |path: &str, role: &str, recipe: &str| -> Result<(), ModError> {
         let role = roles
             .get(role)
-            .ok_or_else(|| fail(&format!("{path}.role"), "unknown role"))?;
+            .ok_or_else(|| unknown_role(origin, file, &format!("{path}.role"), role, &roles))?;
         let recipe = recipes
             .get(recipe)
             .ok_or_else(|| fail(&format!("{path}.recipe"), "unknown recipe binding"))?;
@@ -261,9 +273,9 @@ fn validate_bot(
                     resource,
                     order,
                 } => {
-                    let r = roles
-                        .get(role.as_str())
-                        .ok_or_else(|| fail(&format!("{path}.role"), "unknown role"))?;
+                    let r = roles.get(role.as_str()).ok_or_else(|| {
+                        unknown_role(origin, file, &format!("{path}.role"), role, &roles)
+                    })?;
                     let resource = reference(origin, file, &format!("{path}.resource"), resource)?;
                     if !catalog.resources.contains_key(&resource) {
                         return Err(fail(&format!("{path}.resource"), "unknown resource"));
@@ -341,7 +353,13 @@ fn validate_bot(
             .chain(&squad.target_roles)
         {
             if !roles.contains_key(role.as_str()) {
-                return Err(fail(&format!("{path}.role"), "unknown role"));
+                return Err(unknown_role(
+                    origin,
+                    file,
+                    &format!("{path}.role"),
+                    role,
+                    &roles,
+                ));
             }
         }
         if squad.min_units == 0
@@ -371,6 +389,63 @@ fn validate_bot(
                     "squad order has incompatible role or behaviour",
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+/// The error for a role name that `knowledge.roles` does not declare. It names the role and
+/// lists the declared keys.
+fn unknown_role<V>(
+    origin: &PackageId,
+    file: &str,
+    path: &str,
+    name: &str,
+    roles: &BTreeMap<&str, V>,
+) -> ModError {
+    let declared: Vec<String> = roles.keys().map(|key| key.to_string()).collect();
+    if declared.is_empty() {
+        error(
+            origin,
+            file,
+            path,
+            format!("unknown role `{name}`; knowledge.roles declares no role"),
+        )
+    } else {
+        error(
+            origin,
+            file,
+            path,
+            format!("unknown role `{name}`; declare it in knowledge.roles"),
+        )
+        .with_allowed(declared)
+    }
+}
+
+/// Refuse a controller whose factory is not in `known`. The host registry decides what is
+/// known; `turts_pack` passes its names, so this crate needs no host crate. Without this check
+/// the profile is refused only when the host starts.
+pub fn check_factories(
+    origin: &PackageId,
+    sources: &[(String, BotDef)],
+    known: &[String],
+) -> Result<(), ModError> {
+    for (file, bot) in sources {
+        for (index, controller) in bot.controllers.iter().enumerate() {
+            if known.contains(&controller.factory) {
+                continue;
+            }
+            let hint =
+                crate::parse::nearest_name(&controller.factory, known.iter().map(String::as_str))
+                    .map(|name| format!("; did you mean `{name}`?"))
+                    .unwrap_or_default();
+            return Err(error(
+                origin,
+                file,
+                &format!("controllers[{index}].factory"),
+                format!("unknown controller factory `{}`{hint}", controller.factory),
+            )
+            .with_allowed(known.to_vec()));
         }
     }
     Ok(())

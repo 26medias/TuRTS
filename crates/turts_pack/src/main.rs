@@ -54,8 +54,31 @@ client check it:
     older edition is not checked; the engine still reads F10 first at run time. Escape opens the
     menu through `cancel`, as before.
 
+  - The HUD colour rule: every colour of a HUD widget and of `tooltip_style` is # and 3, 4, 6 or
+    8 hex digits (#RGB, #RGBA, #RRGGBB, #RRGGBBAA). These are the forms that the client reads. The
+    client shows any other text as white or black and says nothing. Write #RRGGBB, or #RRGGBBAA with alpha.
+  - The Format rule: a `Format` text of the HUD counts its values from 0. A placeholder such as
+    {1} with no value 1 is refused, and so is a value that no placeholder shows.
+  - The bot rule: the `factory` of each controller of a bot profile must be a controller that the
+    host has. The error lists the known names. The host would refuse the profile only when it starts.
+
 On the first problem, turts-pack prints the package, the file, and the field to stderr,
-writes no archive, and exits with 2. On success it exits with 0.";
+writes no archive, and exits with 2. On success it exits with 0.
+
+A warning does not stop the pack: turts-pack prints it on stderr, writes the archive, and exits with
+0. The warnings:
+  - `<package>: <file> is not listed in exports and is not part of the game`: a `.ron` file in the
+    package folder that no `exports` list names. The game ignores it. `manifest.ron` and files that
+    are not `.ron` files (README, images, sounds, fonts, models) get no warning.
+  - A unit can receive an order that no HUD widget shows: there is no `Button` with
+    `Order(\"id\")`, no `List` or `Grid` with the `CommandCard` source, and no `TerrainTools` or
+    `UtilityRoutes` list that names the order. The rule gives no warning for an order that a smart
+    or rally rule names (a mouse click gives it), and none for the `Produce`, `Construct`,
+    `CancelProduction`, `CancelConstruction`, `UtilityRoute` and `Surrender` orders (other lists serve them).
+  - A unit has production recipes, buildings or technologies and no `List` or `Grid` with the
+    `BuildMenu` source shows them.
+  The two HUD warnings read the first interface file of a game with no dependencies. A widget that
+  is placed counts as shown, even when its `visible` list never holds.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -93,6 +116,7 @@ fn run(dir: &Path) -> Result<(String, Vec<String>), ModError> {
     let archive = PackageArchive::parse(&bytes)?;
     let mut warnings = layout_warnings(&archive)?;
     warnings.extend(turts_mod_runtime::models::validate_models(&archive)?);
+    warnings.extend(turts_mod_runtime::authoring::authoring_warnings(&archive)?);
     let file = archive_path(dir)?;
     fs::write(&file, &bytes).map_err(|error| {
         ModError::new(

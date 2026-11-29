@@ -1392,7 +1392,7 @@ fn v3_v4_effects() {
             "V4 an effect reference resolves",
             effects.into(),
             r#"(fire: Some("val1:flsh"))"#.into(),
-            "val1/visuals/tank.ron: effects.fire: unknown effect `val1:flsh`; did you mean `val1:flash`? (allowed: val1:flash)",
+            "val1/visuals/tank.ron: effects.fire: unknown effect `val1:flsh`; effects come from the files listed in exports.visual_effects; did you mean `val1:flash`? (allowed: val1:flash)",
         ),
         (
             "V4 damaged.below is a ratio",

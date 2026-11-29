@@ -68,6 +68,10 @@ impl ControllerRegistry {
     pub fn contains(&self, id: &ContentId) -> bool {
         self.factories.contains_key(id)
     }
+    /// The ids of the registered factories, in order. The packer lists them in its messages.
+    pub fn ids(&self) -> impl Iterator<Item = &ContentId> {
+        self.factories.keys()
+    }
     /// Validate the entire profile before creating any controller or claiming a host slot.
     pub fn activate(
         &self,

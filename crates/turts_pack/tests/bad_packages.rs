@@ -356,7 +356,11 @@ fn a11_library_without_a_map_is_packed() {
         &library_edits("engine_api: \"^0.2.2\"", "dependencies: {}", "maps: []"),
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
+    // The library leaves out its map, so `maps/arena.ron` is a file that no export names.
+    assert_eq!(
+        String::from_utf8(output.stderr.clone()).unwrap(),
+        "zeta: maps/arena.ron is not listed in exports and is not part of the game\n"
+    );
     assert!(work.join("zeta.tar").exists());
 }
 
@@ -371,7 +375,11 @@ fn a11_library_with_dependencies_is_packed() {
         ),
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
+    // The library leaves out its map, so `maps/arena.ron` is a file that no export names.
+    assert_eq!(
+        String::from_utf8(output.stderr.clone()).unwrap(),
+        "zeta: maps/arena.ron is not listed in exports and is not part of the game\n"
+    );
     assert!(work.join("zeta.tar").exists());
 }
 

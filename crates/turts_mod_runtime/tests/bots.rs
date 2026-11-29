@@ -113,6 +113,31 @@ fn invalid_references_capabilities_and_authored_keys_have_paths() {
     }
 }
 #[test]
+fn unknown_role_names_the_role_and_lists_the_declared_keys() {
+    // Red when the message is only `unknown role`: the modder cannot see which role.
+    let mut f = files("skirmish");
+    edit(
+        &mut f,
+        "bots/opponent.ron",
+        "role: \"workers\", count: 6",
+        "role: \"missing\", count: 6",
+    );
+    let error = read(&f).content().unwrap_err();
+    assert_eq!(error.field_path, "knowledge.opening[1].role");
+    assert_eq!(
+        error.message,
+        "unknown role `missing`; declare it in knowledge.roles"
+    );
+    assert!(
+        error
+            .allowed
+            .as_ref()
+            .unwrap()
+            .contains(&"workers".to_string()),
+        "{error}"
+    );
+}
+#[test]
 fn written_empty_bot_exports_still_require_api15() {
     let mut f = files("skirmish");
     edit(&mut f, "manifest.ron", "^0.2.15", "^0.2.14");

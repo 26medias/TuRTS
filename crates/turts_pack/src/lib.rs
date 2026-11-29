@@ -103,7 +103,19 @@ pub fn load_package_with_terrain_seed(
     Ok(())
 }
 
-/// Check the package on the server path and client visual path.
+/// Refuse a bot profile whose controller factory the host does not register. The server
+/// builds its registry from the stock factories (`turts_server/src/bots/mod.rs`); the same
+/// registry gives the known names here, so the packer and the host cannot disagree.
+fn check_bot_factories(archive: &PackageArchive) -> Result<(), ModError> {
+    let mut registry = turts_bot::ControllerRegistry::new();
+    turts_bot::controllers::register_stock(&mut registry)
+        .expect("the stock factories register once into an empty registry");
+    let known: Vec<String> = registry.ids().map(ToString::to_string).collect();
+    turts_mod_runtime::bots::check_factories(&archive.id(), &archive.bots()?, &known)
+}
+
+/// Check the package on the server path and client visual path, then the authoring checks:
+/// the HUD colours and `Format` texts, and the bot controller factories.
 pub fn check_package(archive: &PackageArchive) -> Result<(), ModError> {
     match archive.manifest.kind {
         PackageKind::Game => {
@@ -116,14 +128,14 @@ pub fn check_package(archive: &PackageArchive) -> Result<(), ModError> {
                 Some(turts_sim::terrain::PrivateTerrainSeed::new(0)),
             )?;
             visuals_by_content(std::slice::from_ref(archive))?;
-            Ok(())
         }
         PackageKind::Library => {
             archive.content()?;
             visuals_by_content(std::slice::from_ref(archive))?;
-            Ok(())
         }
     }
+    turts_mod_runtime::authoring::check_hud(archive)?;
+    check_bot_factories(archive)
 }
 
 /// Pack and validate a package before returning archive bytes.

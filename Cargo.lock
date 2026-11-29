@@ -8775,6 +8775,7 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+ "turts_bot",
  "turts_interaction",
  "turts_mod_api",
  "turts_mod_runtime",

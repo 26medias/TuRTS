@@ -216,7 +216,16 @@ impl Pack {
         let hint = nearest_name(given, allowed.iter().map(String::as_str))
             .map(|name| format!("; did you mean `{name}`?"))
             .unwrap_or_default();
-        let found = self.fail(file, path, format!("unknown {kind} `{given}`{hint}"));
+        let source = if kind == "effect" {
+            "; effects come from the files listed in exports.visual_effects"
+        } else {
+            ""
+        };
+        let found = self.fail(
+            file,
+            path,
+            format!("unknown {kind} `{given}`{source}{hint}"),
+        );
         if allowed.is_empty() {
             found
         } else {

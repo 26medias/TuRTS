@@ -86,6 +86,11 @@ impl PackageArchive {
         self.files.get(path).map(Vec::as_slice)
     }
 
+    /// The path of every file in the archive, in path order.
+    pub fn file_paths(&self) -> impl Iterator<Item = &str> {
+        self.files.keys().map(String::as_str)
+    }
+
     /// The exported unit definitions as `(archive path, definition)`.
     pub fn units(&self) -> Result<Vec<(String, UnitDef)>, ModError> {
         self.parse_exports("exports.units", &self.manifest.exports.units)

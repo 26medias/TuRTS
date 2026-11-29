@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod asset_headers;
+pub mod authoring;
 pub mod content;
 pub mod content_m3;
 pub mod content_mc_validation;
