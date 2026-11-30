@@ -26,6 +26,7 @@ pub mod transaction;
 pub(crate) mod upkeep;
 pub mod views;
 pub mod views_m3;
+pub(crate) mod world_mark;
 
 use crate::ids::NodeId;
 use crate::world::Position;

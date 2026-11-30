@@ -196,6 +196,12 @@ impl Surface for TerrainState {
     }
 }
 impl TerrainState {
+    /// The count of the edits that the terrain took. The only write of a column (`apply_prevalidated`)
+    /// adds one, so the audit reuses its columns while this number stays the same.
+    pub(crate) fn table_revision(&self) -> u64 {
+        self.table_revision
+    }
+
     /// The key of the movement tie stream (V5).
     pub(crate) fn tie_key(&self) -> u64 {
         self.tie_key

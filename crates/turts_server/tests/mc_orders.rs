@@ -378,7 +378,11 @@ fn captured_catalog_keeps_authored_fire_and_engage_policy() {
     let mut app = headless_app(20);
     load_package(app.world_mut(), &archive).expect("load muster in simulation");
     let audit = turts_sim::audit_state(app.world_mut());
-    let definitions = &audit.catalog.expect("catalog snapshot").order_definitions;
+    let definitions = &audit
+        .catalog
+        .clone()
+        .expect("catalog snapshot")
+        .order_definitions;
     let move_order = definitions
         .iter()
         .find(|definition| definition.id.to_string() == "muster:order_move")
@@ -483,6 +487,7 @@ fn queued_attack_activates_against_its_captured_policy() {
     let audit = turts_sim::audit_state(app.world_mut());
     let rush = audit
         .catalog
+        .clone()
         .unwrap()
         .order_definitions
         .iter()

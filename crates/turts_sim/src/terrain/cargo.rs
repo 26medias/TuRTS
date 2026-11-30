@@ -2,7 +2,11 @@
 use crate::{
     Owner, Position, RejectReason, UnitType,
     bootstrap::InstalledCatalog,
-    economy::{ledger::EconomyLedger, transaction},
+    economy::{
+        faults::{self, Fault},
+        ledger::EconomyLedger,
+        transaction,
+    },
     orders::{OrderTargetSim, UnitOrders},
     unit_index::unit_entity,
 };
@@ -179,6 +183,9 @@ fn one(world: &mut World, actor: u32, receiver: u32, cargo: TerrainCargoDef) {
             .carries
             .insert(actor, next_carry);
         return;
+    }
+    if faults::on(world, Fault::CargoOverUnload) {
+        budget += 1;
     }
     let mut transferred = false;
     for (item, available) in stock {

@@ -5160,8 +5160,9 @@ fn run_replay_spawn_window_subcase() {
     let audit_output = audit_state_at(log, output_tick)
         .economy
         .units
-        .into_iter()
+        .iter()
         .find(|unit| unit.unit_id == output_id)
+        .cloned()
         .expect("audited output unit exists at its committed tick");
     let spawn_deltas: Vec<_> = records
         .iter()

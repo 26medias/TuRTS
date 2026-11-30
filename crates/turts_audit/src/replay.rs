@@ -2,7 +2,7 @@ use crate::ContentText;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{BufRead, BufReader};
 
-use turts_sim::{AuditState, CommandAudit, EconomyEvent, OperationAudit};
+use turts_sim::{AuditState, CommandAudit, EconomyEvent, OperationAudit, terrain::TerrainColumns};
 
 use crate::{ActorLogIdentity, ActorLogRecord, ActorPhase, EconomyLogRecord};
 
@@ -92,6 +92,225 @@ fn catalog_elided(state: &AuditState, initial: &AuditState) -> bool {
     state.catalog.is_none() && state.resources.catalog && initial.catalog.is_some()
 }
 
+fn record_states(record: &EconomyLogRecord) -> Vec<&AuditState> {
+    match record {
+        EconomyLogRecord::Initial(_)
+        | EconomyLogRecord::Actor(_)
+        | EconomyLogRecord::Claim { .. } => Vec::new(),
+        EconomyLogRecord::CommandBoundary(command) => vec![&command.before, &command.after],
+        EconomyLogRecord::Operation(operation) => vec![&operation.before, &operation.after],
+        EconomyLogRecord::Tick { before, state, .. } => vec![before, state],
+        EconomyLogRecord::Admission { before, after, .. } => vec![before, after],
+    }
+}
+
+/// The last states of the log, the most recent first. The sink of the host and a reader of the log each keep
+/// one and move it by the same rule, so a place in it names the same state on both sides: a state of the
+/// text that says `same_as_state: n` is the state that sits at place `n` (`Wire::share`). The sink finds a
+/// state by its body (the very `Arc`: the engine hands out one state to the operation that ends and to the
+/// operation that starts, and to a command and its operation), so it writes the rows of a state once (a
+/// state is about 30 KB of text; 95 of 100 `before` states of a late match are the `after` of the operation
+/// before). A state that is in the ring goes to the front; a new state goes in at the front.
+#[derive(Default)]
+pub struct StateRing {
+    states: VecDeque<AuditState>,
+}
+
+/// The places that the ring holds. A state that is older than this many distinct states is written whole.
+const RING_STATES: usize = 64;
+
+impl StateRing {
+    /// A ring that holds the `Initial` state of a log (it is written whole, and later states can be it).
+    pub fn new(initial: &AuditState) -> Self {
+        let mut ring = Self::default();
+        let _ = ring.push(initial.clone().without_wire());
+        ring
+    }
+
+    /// Put a state in at the front. The state that falls out at the back is given back: the last handle of a
+    /// state of 30 KB frees its rows, and the host thread has no time for that (see `LogElider::elide`).
+    fn push(&mut self, state: AuditState) -> Option<AuditState> {
+        self.states.push_front(state);
+        if self.states.len() > RING_STATES {
+            self.states.pop_back()
+        } else {
+            None
+        }
+    }
+
+    /// The writer: when `state` is in the ring, say so in its `Wire` and move it to the front (`true`); else
+    /// put it in at the front (`false`).
+    fn share(&mut self, state: &mut AuditState, evicted: &mut Vec<AuditState>) -> bool {
+        let Some(place) = self.states.iter().position(|held| held.ptr_eq(state)) else {
+            evicted.extend(self.push(state.clone().without_wire()));
+            return false;
+        };
+        state.wire_mut().share = Some(place as u32);
+        if let Some(held) = self.states.remove(place) {
+            self.states.push_front(held);
+        }
+        true
+    }
+
+    /// `share` for the tests of the ring (the ring is private to the sink and the reader).
+    #[doc(hidden)]
+    pub fn share_for_test(&mut self, state: &mut AuditState) -> bool {
+        self.share(state, &mut Vec::new())
+    }
+
+    /// The reader: the state at `place`, moved to the front.
+    fn recall(&mut self, place: u32) -> Option<AuditState> {
+        let held = self.states.remove(usize::try_from(place).ok()?)?;
+        self.states.push_front(held.clone());
+        Some(held)
+    }
+}
+
+/// What the reader of a log does to a record before the rules see it: it puts back what the sink left out
+/// (the catalog, the columns of the terrain, a state that the record shares with an earlier one). It walks the
+/// states in the order of the log, as the sink did.
+pub(crate) struct Restorer {
+    ring: StateRing,
+    /// The columns of the last state with terrain that was not a shared state (`restore_terrain_state`).
+    terrain: Option<TerrainColumns>,
+}
+
+impl Restorer {
+    pub(crate) fn new(initial: &AuditState) -> Self {
+        Self {
+            ring: StateRing::new(initial),
+            terrain: initial
+                .raw_terrain
+                .as_ref()
+                .map(|raw| raw.columns_state.clone()),
+        }
+    }
+
+    /// A record that has all its states: the ring and the reference move on.
+    pub(crate) fn observe(&mut self, record: &EconomyLogRecord) {
+        for state in record_states(record) {
+            if let Some(raw) = &state.raw_terrain
+                && !raw.columns_state.is_empty()
+            {
+                self.terrain = Some(raw.columns_state.clone());
+            }
+            let _ = self.ring.push(state.clone().without_wire());
+        }
+    }
+
+    pub(crate) fn restore(
+        &mut self,
+        record: &mut EconomyLogRecord,
+        initial: &AuditState,
+    ) -> Result<(), String> {
+        for state in record_states_mut(record) {
+            if let Some(place) = state.wire().share {
+                *state = self.ring.recall(place).ok_or_else(|| {
+                    format!(
+                        "a state of the log is the state {place} places back, which is not there"
+                    )
+                })?;
+                continue;
+            }
+            if catalog_elided(state, initial) {
+                state.catalog.clone_from(&initial.catalog);
+            }
+            restore_terrain_state(state, &mut self.terrain);
+            let _ = self.ring.push(state.clone().without_wire());
+        }
+        Ok(())
+    }
+}
+
+/// Put the columns back into a state that has none. The columns of a state that left them out are the columns
+/// of the state before it (the last state of the log that was not shared), with the `column_changes` put in. A
+/// change that has no place in the table leaves the columns empty: the terrain rules refuse such a state.
+/// `reference` is the columns of the last such state; this moves it on.
+fn restore_terrain_state(state: &mut AuditState, reference: &mut Option<TerrainColumns>) {
+    let Some(raw) = state.raw_terrain.as_mut() else {
+        return;
+    };
+    if raw.columns_state.is_empty()
+        && let Some(base) = reference.as_ref()
+    {
+        let mut columns = base.clone();
+        let width = u64::from(raw.columns);
+        let placed = std::mem::take(&mut raw.column_changes)
+            .into_iter()
+            .all(|change| {
+                let index = u64::from(change.cell.y) * width + u64::from(change.cell.x);
+                change.cell.x < raw.columns
+                    && usize::try_from(index).is_ok_and(|index| columns.set(index, change))
+            });
+        if placed {
+            raw.columns_state = columns;
+        }
+    }
+    if !raw.columns_state.is_empty() {
+        *reference = Some(raw.columns_state.clone());
+    }
+}
+
+/// What the sink of the host does with the columns of the terrain (see `TerrainColumns`). It holds the columns
+/// of the state that it saw last (not a shared one). A state whose columns are that very table leaves them out;
+/// a state with other columns leaves them out and lists the columns that differ (when they are few: else it keeps
+/// all of them). It says so in the `Wire` of the state and changes no body. The reader (`restore_terrain_state`)
+/// walks the states in the same order and puts the columns back.
+#[derive(Default)]
+pub struct TerrainElider {
+    reference: Option<TerrainColumns>,
+}
+
+impl TerrainElider {
+    /// The sink starts from the columns of the `Initial` record, which is written whole.
+    pub fn new(initial: &AuditState) -> Self {
+        Self {
+            reference: initial
+                .raw_terrain
+                .as_ref()
+                .map(|raw| raw.columns_state.clone()),
+        }
+    }
+
+    pub fn elide(&mut self, record: &mut EconomyLogRecord) {
+        for state in record_states_mut(record) {
+            self.elide_state(state);
+        }
+    }
+
+    fn elide_state(&mut self, state: &mut AuditState) {
+        let Some(columns) = state
+            .raw_terrain
+            .as_ref()
+            .map(|raw| raw.columns_state.clone())
+            .filter(|columns| !columns.is_empty())
+        else {
+            return;
+        };
+        let Some(base) = self.reference.as_mut() else {
+            self.reference = Some(columns);
+            return;
+        };
+        if columns.ptr_eq(base) {
+            state.wire_mut().terrain_changes = Some(std::sync::Arc::new(Vec::new()));
+        } else if columns.len() == base.len() {
+            let changes: Vec<_> = base
+                .iter()
+                .zip(columns.iter())
+                .filter(|(old, new)| !std::sync::Arc::ptr_eq(old, new) && old != new)
+                .map(|(_, new)| (**new).clone())
+                .collect();
+            // Many changes (a whole new map) cost more as a list than as the table.
+            if changes.len() * 4 <= columns.len() {
+                state.wire_mut().terrain_changes = Some(std::sync::Arc::new(changes));
+            }
+            *base = columns;
+        } else {
+            *base = columns;
+        }
+    }
+}
+
 fn record_states_mut(record: &mut EconomyLogRecord) -> Vec<&mut AuditState> {
     match record {
         EconomyLogRecord::Initial(_)
@@ -104,9 +323,45 @@ fn record_states_mut(record: &mut EconomyLogRecord) -> Vec<&mut AuditState> {
     }
 }
 
-/// What the sink of the host does before it writes a record: a state whose catalog is the very `Arc`
-/// of the first record leaves the catalog out (`catalog_elided`). A state with another catalog keeps
-/// its own, so the rule `operation changed the immutable catalog snapshot` still sees a change.
+/// What the sink of the host does with each state of a record before the text is made: the state that an
+/// earlier record had is written as its place in the ring, and any other state leaves out the catalog (when it is
+/// the very `Arc` of the first record) and the columns of the terrain that did not change. It changes no state
+/// (a body that two records hold is never copied): it says what to leave out in the `Wire` of the handle.
+pub struct LogElider {
+    catalog: Catalog,
+    terrain: TerrainElider,
+    ring: StateRing,
+}
+
+impl LogElider {
+    pub fn new(initial: &AuditState) -> Self {
+        Self {
+            catalog: initial.catalog.clone(),
+            terrain: TerrainElider::new(initial),
+            ring: StateRing::new(initial),
+        }
+    }
+
+    /// Returns the states that fell out of the ring: the sink hands them to a thread that has time to free them.
+    #[must_use]
+    pub fn elide(&mut self, record: &mut EconomyLogRecord) -> Vec<AuditState> {
+        let mut evicted = Vec::new();
+        for state in record_states_mut(record) {
+            if self.ring.share(state, &mut evicted) {
+                continue;
+            }
+            if let (Some(initial), Some(catalog)) = (&self.catalog, &state.catalog)
+                && std::sync::Arc::ptr_eq(catalog, initial)
+            {
+                state.wire_mut().catalog_elided = true;
+            }
+            self.terrain.elide_state(state);
+        }
+        evicted
+    }
+}
+
+/// `LogElider` for the catalog alone (the first record's catalog, by `Arc`).
 pub fn elide_catalog(record: &mut EconomyLogRecord, initial: &Catalog) {
     let Some(initial) = initial else {
         return;
@@ -117,33 +372,24 @@ pub fn elide_catalog(record: &mut EconomyLogRecord, initial: &Catalog) {
             .as_ref()
             .is_some_and(|catalog| std::sync::Arc::ptr_eq(catalog, initial))
         {
-            state.catalog = None;
+            state.wire_mut().catalog_elided = true;
         }
     }
 }
 
-fn has_elided_catalog(record: &EconomyLogRecord, initial: &AuditState) -> bool {
-    let states: Vec<&AuditState> = match record {
-        EconomyLogRecord::Initial(_)
-        | EconomyLogRecord::Actor(_)
-        | EconomyLogRecord::Claim { .. } => Vec::new(),
-        EconomyLogRecord::CommandBoundary(command) => vec![&command.before, &command.after],
-        EconomyLogRecord::Operation(operation) => vec![&operation.before, &operation.after],
-        EconomyLogRecord::Tick { before, state, .. } => vec![before, state],
-        EconomyLogRecord::Admission { before, after, .. } => vec![before, after],
-    };
-    states
-        .into_iter()
-        .any(|state| catalog_elided(state, initial))
+/// Does a record have anything that the sink left out?
+fn needs_restore(record: &EconomyLogRecord, initial: &AuditState) -> bool {
+    record_states(record).into_iter().any(|state| {
+        state.wire().share.is_some() || catalog_elided(state, initial) || terrain_elided(state)
+    })
 }
 
-/// Put the catalog of `initial` into each state of `record` that has none (see `catalog_elided`).
-fn restore_catalog(record: &mut EconomyLogRecord, initial: &AuditState) {
-    for state in record_states_mut(record) {
-        if catalog_elided(state, initial) {
-            state.catalog.clone_from(&initial.catalog);
-        }
-    }
+/// A state of the log that has terrain and no columns: the sink left them out (`TerrainElider`).
+fn terrain_elided(state: &AuditState) -> bool {
+    state
+        .raw_terrain
+        .as_ref()
+        .is_some_and(|raw| raw.columns_state.is_empty())
 }
 
 pub fn read_jsonl<R: BufRead>(input: R) -> Result<Vec<EconomyLogRecord>, String> {
@@ -157,21 +403,26 @@ pub fn read_jsonl<R: BufRead>(input: R) -> Result<Vec<EconomyLogRecord>, String>
             .map_err(|error| format!("decode JSONL line {}: {error}", index + 1))?;
         records.push(record);
     }
-    restore_catalogs(&mut records);
+    restore_catalogs(&mut records)?;
     validate_records(&records)?;
     Ok(records)
 }
 
-/// Put the catalog of the `Initial` record back into every state that the sink left it out of (`elide_catalog`),
-/// so that a reader of a log sees whole states (the replay of a match compares them with the live ones).
-pub fn restore_catalogs(records: &mut [EconomyLogRecord]) {
+/// Put back into every state what the sink left out (`LogElider`: the catalog of the `Initial` record, the
+/// columns of the terrain, a state that an earlier record had), so that a reader of a log sees whole states (the
+/// replay of a match compares them with the live ones).
+pub fn restore_catalogs(records: &mut [EconomyLogRecord]) -> Result<(), String> {
     let Some(EconomyLogRecord::Initial(initial)) = records.first() else {
-        return;
+        return Ok(());
     };
     let initial = initial.clone();
-    for record in records.iter_mut().skip(1) {
-        restore_catalog(record, &initial);
+    let mut restorer = Restorer::new(&initial);
+    for (index, record) in records.iter_mut().enumerate().skip(1) {
+        restorer
+            .restore(record, &initial)
+            .map_err(|error| format!("record {}: {error}", index + 1))?;
     }
+    Ok(())
 }
 
 #[allow(dead_code)]
@@ -257,21 +508,26 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
     if records
         .iter()
         .skip(1)
-        .any(|record| has_elided_catalog(record, initial))
+        .any(|record| needs_restore(record, initial))
     {
         let mut restored = records.to_vec();
-        for record in restored.iter_mut().skip(1) {
-            restore_catalog(record, initial);
-        }
-        return validate_records(&restored);
+        restore_catalogs(&mut restored)?;
+        return validate_restored(&restored);
     }
+    validate_restored(records)
+}
+
+/// `validate_records` for a log that has all its states (nothing left out by the sink).
+fn validate_restored(records: &[EconomyLogRecord]) -> Result<(), String> {
+    let Some(EconomyLogRecord::Initial(initial)) = records.first() else {
+        return Err("first economy log record must be Initial".into());
+    };
     if let Some(finalized) = crate::sight::finalized_at_start(records, initial)? {
         return validate_records(&finalized);
     }
-    // The terrain rules read ahead in the whole log (the reset spans of the orders). The stream
-    // validator has no look-ahead and refuses a terrain log (`StreamValidator::new`).
-    crate::terrain::validate_records(records)?;
-    let mut validator = StreamValidator::start(initial.clone(), true)?;
+    // The file audit has read ahead for the sight inputs (`finalized_at_start` above): it starts here, not
+    // with `new`, which refuses a first record with sight that is not final.
+    let mut validator = StreamValidator::start(initial.clone())?;
     for record in records.iter().skip(1) {
         validator.push(record)?;
     }
@@ -286,7 +542,11 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
 /// record after the rules have used it, so a match of any length needs a bounded memory.
 pub struct StreamValidator {
     initial: AuditState,
-    terrain_checked: bool,
+    /// The terrain rules, when the first record has terrain (`terrain::TerrainStream`); else the flat check.
+    terrain: Option<crate::terrain::TerrainStream>,
+    /// What the sink left out of the records (`Restorer`): the catalog, the columns of the terrain, a state that an
+    /// earlier record had.
+    restorer: Restorer,
     cursor: AuditState,
     tick_start: AuditState,
     commands: BTreeMap<u64, CommandAudit>,
@@ -299,6 +559,8 @@ pub struct StreamValidator {
     legacy_pending_move_to: BTreeSet<u32>,
     plain_arrival_ordinal: u64,
     last_operation: Option<u64>,
+    /// The `after` of the last operation, whose state rules have run (`before_checked`).
+    validated: Option<AuditState>,
     last_tick: u32,
     tick_events: Vec<EconomyEvent>,
     // Movement runs once after command admission and before the automatic systems.
@@ -309,12 +571,10 @@ pub struct StreamValidator {
 
 impl StreamValidator {
     /// Start the validation of a live stream. `initial` is the first record. The stream
-    /// validator refuses what it cannot check without a look-ahead: a terrain log, and a start
-    /// whose sight inputs the room has not finalized yet (use the file audit for those).
+    /// validator refuses what it cannot check without a look-ahead: a start whose sight inputs the
+    /// room has not finalized yet (use the file audit for those). A log with terrain is checked
+    /// record by record (`terrain::TerrainStream`).
     pub fn new(initial: AuditState) -> Result<Self, String> {
-        if initial.raw_terrain.is_some() {
-            return Err("the streaming audit does not support a terrain log".into());
-        }
         if initial
             .raw_sight
             .as_ref()
@@ -324,15 +584,21 @@ impl StreamValidator {
                 "the streaming audit needs finalized sight inputs in the first record".into(),
             );
         }
-        Self::start(initial, false)
+        Self::start(initial)
     }
 
-    fn start(initial: AuditState, terrain_checked: bool) -> Result<Self, String> {
+    fn start(initial: AuditState) -> Result<Self, String> {
         crate::sight::validate_initial(&initial)?;
         crate::paid::validate_published_state(&initial)?;
         validate_operating_state(&initial)?;
+        let terrain = initial
+            .raw_terrain
+            .is_some()
+            .then(|| crate::terrain::TerrainStream::new(&initial))
+            .transpose()?;
         Ok(Self {
-            terrain_checked,
+            terrain,
+            restorer: Restorer::new(&initial),
             cursor: initial.clone(),
             tick_start: initial.clone(),
             commands: BTreeMap::new(),
@@ -345,6 +611,7 @@ impl StreamValidator {
             legacy_pending_move_to: BTreeSet::new(),
             plain_arrival_ordinal: 0,
             last_operation: None,
+            validated: None,
             last_tick: initial.economy.tick,
             tick_events: initial.pending_events.clone(),
             movement_pending: true,
@@ -357,15 +624,17 @@ impl StreamValidator {
     /// Check one record against the state that the earlier records left. A record that leaves the
     /// catalog out gets it from the first record: this copies the record (use `push_owned`).
     pub fn push(&mut self, record: &EconomyLogRecord) -> Result<(), String> {
-        if has_elided_catalog(record, &self.initial) {
+        if needs_restore(record, &self.initial) {
             return self.push_owned(record.clone());
         }
+        // A record with whole states still moves the ring and the reference of the next elided state.
+        self.restorer.observe(record);
         self.push_checked(record)
     }
 
     /// `push` for a record that the caller does not need again: no copy.
     pub fn push_owned(&mut self, mut record: EconomyLogRecord) -> Result<(), String> {
-        restore_catalog(&mut record, &self.initial);
+        self.restorer.restore(&mut record, &self.initial)?;
         self.push_checked(&record)
     }
 
@@ -374,8 +643,9 @@ impl StreamValidator {
             return Err("economy log contains more than one Initial record".into());
         }
         crate::sight::validate_record(record, &self.initial)?;
-        if !self.terrain_checked {
-            crate::terrain::validate_flat_record(record)?;
+        match &mut self.terrain {
+            Some(terrain) => terrain.push(record)?,
+            None => crate::terrain::validate_flat_record(record)?,
         }
         self.actors.push(record)?;
         self.combat.observe(record, &self.cursor)?;
@@ -430,6 +700,7 @@ impl StreamValidator {
             legacy_pending_move_to,
             plain_arrival_ordinal,
             last_operation,
+            validated,
             last_tick,
             tick_events,
             movement_pending,
@@ -543,11 +814,22 @@ impl StreamValidator {
                     ));
                 }
                 *last_operation = Some(operation.operation_id);
-                crate::paid::validate_state(&operation.before)?;
+                // The state rules read one state and nothing else, so a state that was checked once (as the
+                // `after` of the operation before, which the engine hands on as the `before` of the next
+                // one: the very same state) is not checked again.
+                let before_checked = validated
+                    .as_ref()
+                    .is_some_and(|state| state.ptr_eq(&operation.before));
+                if !before_checked {
+                    crate::paid::validate_state(&operation.before)?;
+                }
                 crate::paid::validate_state(&operation.after)?;
                 crate::paid::validate_operation(operation)?;
-                validate_operating_state(&operation.before)?;
+                if !before_checked {
+                    validate_operating_state(&operation.before)?;
+                }
                 validate_operating_state(&operation.after)?;
+                *validated = Some(operation.after.clone());
                 validate_income_operation(operation)?;
                 validate_upkeep_operation(operation)?;
 
@@ -700,12 +982,7 @@ impl StreamValidator {
                         let income = income || upkeep;
                         let before_movement_hold = is_income_hold_operation(operation);
                         let unchanged_before_movement = operation.before == operation.after
-                            && validate_clock_continuity(
-                                cursor,
-                                &operation.before,
-                                "unchanged operation",
-                            )
-                            .is_ok();
+                            && clock_continuous(cursor, &operation.before).unwrap_or(false);
                         if income || before_movement_hold || unchanged_before_movement {
                             validate_clock_continuity(
                                 cursor,
@@ -785,12 +1062,7 @@ impl StreamValidator {
                             if command.operation_end_id.is_some()
                                 || command.before != operation.before
                                 || command.after != operation.after
-                                || validate_clock_continuity(
-                                    cursor,
-                                    &operation.before,
-                                    "command operation",
-                                )
-                                .is_err()
+                                || !clock_continuous(cursor, &operation.before).unwrap_or(false)
                             {
                                 return Err(format!(
                                     "command/operation state mismatch for id {}",
@@ -7502,17 +7774,18 @@ fn start_next_audited_order(
                 return Ok(());
             }
             (turts_mod_api::Behaviour::Move, turts_sim::OrderTargetSim::Unit(target_id)) => {
-                if let Some(target) = state
+                if let Some(target_pos) = state
                     .raw_units
                     .iter()
                     .find(|unit| unit.unit_id == *target_id)
+                    .map(|target| target.pos)
                 {
                     state
                         .movement_progress
                         .retain(|progress| progress.unit_id != unit_id);
                     let point = clamped_audit_point(
                         state,
-                        bevy::math::Vec2::new(target.pos.x, target.pos.y),
+                        bevy::math::Vec2::new(target_pos.x, target_pos.y),
                         audit_unit_radius(state, unit_id),
                     );
                     set_audit_move_target(state, unit_id, Some(point))?;
@@ -7717,6 +7990,8 @@ fn set_audited_gather_cycle(
     node: turts_sim::NodeId,
     must_deliver: bool,
 ) -> Result<(), String> {
+    // One borrow of the body (a state is a handle: `DerefMut` borrows all of it), so that two rows can be held.
+    let state = &mut **state;
     let raw = state
         .raw_orders
         .iter_mut()
@@ -7812,7 +8087,8 @@ fn reset_audited_weapon_target(state: &mut AuditState, unit_id: u32) {
         weapon.last_target = None;
         weapon.ordered_target_fired = None;
     }
-    state.economy.m3.raw_weapons.clone_from(&state.raw_weapons);
+    let body = &mut **state;
+    body.economy.m3.raw_weapons.clone_from(&body.raw_weapons);
 }
 
 fn clear_audit_gather(state: &mut AuditState, unit_id: u32) {
@@ -8025,22 +8301,19 @@ fn validate_set_enabled_state(
     {
         row.enabled = enabled;
     }
-    expected.economy.m3.disabled.clone_from(&expected.disabled);
-    expected
-        .economy
-        .m3
-        .raw_extractors
-        .clone_from(&expected.raw_extractors);
-    expected
-        .economy
-        .m3
-        .raw_inserters
-        .clone_from(&expected.raw_inserters);
-    expected
-        .economy
-        .m3
-        .raw_weapons
-        .clone_from(&expected.raw_weapons);
+    {
+        let body = &mut *expected;
+        body.economy.m3.disabled.clone_from(&body.disabled);
+        body.economy
+            .m3
+            .raw_extractors
+            .clone_from(&body.raw_extractors);
+        body.economy
+            .m3
+            .raw_inserters
+            .clone_from(&body.raw_inserters);
+        body.economy.m3.raw_weapons.clone_from(&body.raw_weapons);
+    }
     let expected_event = if changed {
         let ordinal = before
             .next_event_ordinal
@@ -9998,25 +10271,50 @@ fn clamped_audit_point(
     turts_mod_api::WorldPos { x, y }
 }
 
+/// Whether `current` is the model state `previous` (the usual case: no copy of the state) or that state one
+/// tick on. `Err` only for a clock that overflows. The probes of the rules (`unchanged_before_movement`,
+/// the command phase) ask this and throw the message away, so the message is made by
+/// `validate_clock_continuity` only, and only when the check fails.
+fn clock_continuous(previous: &AuditState, current: &AuditState) -> Result<bool, String> {
+    // The terrain is checked by its own rules and copied from the next state (`reconcile_verified`): only a
+    // map with terrain needs the copy of the state.
+    let reconciled = (previous.raw_terrain.is_some() || current.raw_terrain.is_some()).then(|| {
+        let mut previous = previous.clone();
+        crate::terrain::reconcile_verified(&mut previous, current);
+        previous
+    });
+    let previous = reconciled.as_ref().unwrap_or(previous);
+    if previous == current {
+        return Ok(true);
+    }
+    let Some(next_tick) = previous.economy.tick.checked_add(1) else {
+        return Err("clock overflow".into());
+    };
+    let mut advanced = previous.clone();
+    advanced.economy.tick = next_tick;
+    advance_operating_snapshot(&mut advanced);
+    Ok(&advanced == current)
+}
+
 fn validate_clock_continuity(
     previous: &AuditState,
     current: &AuditState,
     label: &str,
 ) -> Result<(), String> {
+    match clock_continuous(previous, current) {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(error) => return Err(format!("{label} {error}")),
+    }
     let mut previous = previous.clone();
     crate::terrain::reconcile_verified(&mut previous, current);
-    if previous == *current {
-        return Ok(());
-    }
     let Some(next_tick) = previous.economy.tick.checked_add(1) else {
         return Err(format!("{label} clock overflow"));
     };
     let mut advanced = previous.clone();
     advanced.economy.tick = next_tick;
     advance_operating_snapshot(&mut advanced);
-    if &advanced == current {
-        Ok(())
-    } else {
+    {
         let differences = match (
             serde_json::to_value(&advanced),
             serde_json::to_value(current),
@@ -10080,10 +10378,13 @@ fn remove_operating_contribution(state: &mut AuditState, unit: u32) -> Result<()
 fn advance_operating_snapshot(state: &mut AuditState) {
     // M6 and API 0.2.25: the effective utility rows of the new tick, derived independently.
     crate::utilities::advance(state);
-    if let Some(operating) = &mut state.raw_operating {
-        operating.effects.clone_from(&operating.live_supply);
-        if let Some(view) = &mut state.economy.operating {
-            view.supply.clone_from(&operating.effects);
+    {
+        let body = &mut **state;
+        if let Some(operating) = &mut body.raw_operating {
+            operating.effects.clone_from(&operating.live_supply);
+            if let Some(view) = &mut body.economy.operating {
+                view.supply.clone_from(&operating.effects);
+            }
         }
     }
     refresh_operating_rates(state);
@@ -11032,21 +11333,24 @@ fn validate_movement_transition(previous: &AuditState, current: &AuditState) -> 
     expected
         .movement_pools
         .retain(|pool| active_pools.contains(&pool.pool_id));
-    for expected_unit in &mut expected.units {
-        let raw = expected
-            .raw_units
-            .iter()
-            .find(|unit| unit.unit_id == expected_unit.unit_id)
-            .ok_or_else(|| format!("movement removed unit {}", expected_unit.unit_id))?;
-        expected_unit.pos = raw.pos;
-    }
-    for expected_unit in &mut expected.economy.units {
-        let raw = expected
-            .raw_units
-            .iter()
-            .find(|unit| unit.unit_id == expected_unit.unit_id)
-            .ok_or_else(|| format!("movement removed world unit {}", expected_unit.unit_id))?;
-        expected_unit.pos = bevy::math::Vec2::new(raw.pos.x, raw.pos.y);
+    {
+        let body = &mut *expected;
+        for expected_unit in &mut body.units {
+            let raw = body
+                .raw_units
+                .iter()
+                .find(|unit| unit.unit_id == expected_unit.unit_id)
+                .ok_or_else(|| format!("movement removed unit {}", expected_unit.unit_id))?;
+            expected_unit.pos = raw.pos;
+        }
+        for expected_unit in &mut body.economy.units {
+            let raw = body
+                .raw_units
+                .iter()
+                .find(|unit| unit.unit_id == expected_unit.unit_id)
+                .ok_or_else(|| format!("movement removed world unit {}", expected_unit.unit_id))?;
+            expected_unit.pos = bevy::math::Vec2::new(raw.pos.x, raw.pos.y);
+        }
     }
     crate::terrain::reconcile_verified(&mut expected, current);
     if expected != *current {
@@ -19878,7 +20182,7 @@ mod tests {
         app.world_mut()
             .insert_resource(turts_sim::bootstrap::InstalledCatalog(catalog));
         let audit = turts_sim::audit_state(app.world_mut());
-        let captured = audit.catalog.unwrap().order_definitions.clone();
+        let captured = audit.catalog.clone().unwrap().order_definitions.clone();
         assert_eq!(captured.len(), 1);
         assert_eq!(captured[0].id, order_id);
         assert_eq!(captured[0].behaviour, turts_mod_api::Behaviour::Move);
@@ -21172,21 +21476,30 @@ mod tests {
         let EconomyLogRecord::Tick { before, state, .. } = &written[1] else {
             panic!("tick")
         };
-        assert!(before.catalog.is_none(), "the very Arc is left out");
+        // The sink says what to leave out in the handle and changes no body.
         assert!(
-            state.catalog.is_some(),
+            before.wire().catalog_elided && before.catalog.is_some(),
+            "the very Arc is left out"
+        );
+        assert!(
+            !state.wire().catalog_elided,
             "an equal catalog of another Arc stays"
         );
         let EconomyLogRecord::Tick { before, state, .. } = &written[2] else {
             panic!("tick")
         };
-        assert!(before.catalog.is_some(), "a different catalog stays");
-        assert!(state.catalog.is_none());
+        assert!(!before.wire().catalog_elided, "a different catalog stays");
+        assert!(state.wire().catalog_elided);
+        let text = serde_json::to_string(&written[1]).unwrap();
+        assert!(
+            text.contains("\"catalog\":null"),
+            "the text of an elided catalog is null"
+        );
         let mut read: Vec<EconomyLogRecord> = written
             .iter()
             .map(|record| serde_json::from_str(&serde_json::to_string(record).unwrap()).unwrap())
             .collect();
-        crate::replay::restore_catalogs(&mut read);
+        crate::replay::restore_catalogs(&mut read).unwrap();
         assert_eq!(read, whole, "the reader gives back the whole states");
         let EconomyLogRecord::Tick { before, .. } = &read[2] else {
             panic!("tick")

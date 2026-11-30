@@ -653,20 +653,203 @@ fn operating_view(world: &World) -> Option<OperatingView> {
     })
 }
 
+/// One audited state of the world. A clone is a count, not a copy of about 30 KB of rows (the host and the
+/// validator clone states for each record: a command and its operation share two, the model of the
+/// validator takes each `after`); a write copies the state when another handle holds it (`Arc::make_mut`
+/// in `DerefMut`). Read and write its fields as the fields of `AuditBody`. Two handles of one body are the
+/// same state (`ptr_eq`), which the sink of the host uses to write a state once (`Wire`).
+#[derive(Clone)]
+pub struct AuditState {
+    body: std::sync::Arc<AuditBody>,
+    wire: Wire,
+}
+
+/// What the sink of the host says about one state in the text of the log. It is a property of the handle,
+/// not of the state: it is not in the equality, and it changes no body (a body that two records hold is
+/// never copied to leave a field out). It is empty for every state that the audit reads.
+#[derive(Clone, Debug, Default)]
+pub struct Wire {
+    /// The state is the one that sits this many places back in the list of the last states of the log
+    /// (`turts_audit::StateRing`): the text holds no rows.
+    pub share: Option<u32>,
+    /// The catalog is left out: the first record has it (`turts_audit::elide_catalog`).
+    pub catalog_elided: bool,
+    /// The columns of the terrain are left out, and these are the columns that differ from the state before
+    /// (`turts_audit::TerrainElider`).
+    pub terrain_changes: Option<std::sync::Arc<Vec<crate::terrain::TerrainColumnAudit>>>,
+}
+
+thread_local! {
+    /// The `Wire` of the state that this thread writes now (`AuditState::serialize`).
+    static WIRE: std::cell::RefCell<Option<Wire>> = const { std::cell::RefCell::new(None) };
+}
+
 impl AuditState {
+    pub fn new(body: AuditBody) -> Self {
+        Self {
+            body: std::sync::Arc::new(body),
+            wire: Wire::default(),
+        }
+    }
+
+    /// The same state (not only equal values): a walk of the rows is not needed.
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.body, &other.body)
+    }
+
+    /// What the sink says about this handle. Set by the sink, read when the state is written.
+    pub fn wire(&self) -> &Wire {
+        &self.wire
+    }
+
+    pub fn wire_mut(&mut self) -> &mut Wire {
+        &mut self.wire
+    }
+
+    /// This handle with an empty `Wire` (what a reader holds after it has put the rows back).
+    pub fn without_wire(mut self) -> Self {
+        self.wire = Wire::default();
+        self
+    }
+
     /// The catalog for a write (a test that changes one definition). It copies the shared snapshot.
     pub fn catalog_mut(&mut self) -> Option<&mut CatalogAudit> {
         self.catalog.as_mut().map(std::sync::Arc::make_mut)
     }
 }
 
+impl std::ops::Deref for AuditState {
+    type Target = AuditBody;
+    fn deref(&self) -> &AuditBody {
+        &self.body
+    }
+}
+
+impl std::ops::DerefMut for AuditState {
+    fn deref_mut(&mut self) -> &mut AuditBody {
+        std::sync::Arc::make_mut(&mut self.body)
+    }
+}
+
+impl PartialEq for AuditState {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other) || *self.body == *other.body
+    }
+}
+
+impl std::fmt::Debug for AuditState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.body.fmt(formatter)
+    }
+}
+
+/// A state that the text of the log leaves out: the body with no row (the reader needs a whole body to parse), and
+/// the place of the state that it is. About 1 KB against about 30 KB of a state of a late match.
+#[derive(Serialize)]
+struct SharedMarker<'a> {
+    same_as_state: u32,
+    #[serde(flatten)]
+    empty: &'a AuditBody,
+}
+
+fn empty_body() -> &'static AuditBody {
+    static EMPTY: std::sync::OnceLock<AuditBody> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(|| {
+        serde_json::from_value(serde_json::json!({
+            "tick_hz": null, "bounds": null, "resources": AuditResourcePresence::default(),
+            "raw_units": [], "raw_inventories": [], "raw_orders": [], "raw_queues": [],
+            "compiled_durations": [], "next_event_ordinal": null, "pending_events": [],
+            "ledger_claims": [], "unit_types": [], "units": [], "nodes": [],
+            "economy": {"tick": 0, "units": [], "nodes": [], "economy": {
+                "balances": [], "inventories": [], "orders": [], "queues": []}},
+            "allocators": {"next_unit": 1, "next_node": 1, "next_job": 1}, "claims": []
+        }))
+        .expect("the empty state is a state")
+    })
+}
+
+impl Serialize for AuditState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(place) = self.wire.share {
+            return SharedMarker {
+                same_as_state: place,
+                empty: empty_body(),
+            }
+            .serialize(serializer);
+        }
+        WIRE.with(|wire| *wire.borrow_mut() = Some(self.wire.clone()));
+        let result = self.body.serialize(serializer);
+        WIRE.with(|wire| *wire.borrow_mut() = None);
+        result
+    }
+}
+
+impl<'de> Deserialize<'de> for AuditState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let body = AuditBody::deserialize(deserializer)?;
+        let share = body.same_as_state;
+        Ok(Self {
+            body: std::sync::Arc::new(body),
+            wire: Wire {
+                share,
+                ..Wire::default()
+            },
+        })
+    }
+}
+
+/// `serde` writer of the catalog of a state: nothing when the sink left it out.
+fn serialize_catalog<S: serde::Serializer>(
+    value: &Option<std::sync::Arc<CatalogAudit>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if WIRE.with(|wire| {
+        wire.borrow()
+            .as_ref()
+            .is_some_and(|wire| wire.catalog_elided)
+    }) {
+        return serializer.serialize_none();
+    }
+    optional_catalog::serialize(value, serializer)
+}
+
+/// `serde` writer of the terrain of a state: with the columns left out and the changed columns listed when
+/// the sink says so.
+fn serialize_terrain<S: serde::Serializer>(
+    value: &Option<crate::terrain::TerrainAudit>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let changes = WIRE.with(|wire| {
+        wire.borrow()
+            .as_ref()
+            .and_then(|wire| wire.terrain_changes.clone())
+    });
+    match (value, changes) {
+        (Some(terrain), Some(changes)) => {
+            let mut terrain = terrain.clone();
+            terrain.columns_state = crate::terrain::TerrainColumns::default();
+            terrain.column_changes = changes.to_vec();
+            terrain.serialize(serializer)
+        }
+        _ => value.serialize(serializer),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AuditState {
+pub struct AuditBody {
+    /// Only in the text of a log, and only in a state that the sink left out (`Wire::share`); it is `None` in
+    /// every state that the audit reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_as_state: Option<u32>,
     /// The constant inputs of restricted sight. Absent means AllVisible; a log from before
     /// this field has no restricted dispatch rule, so it replays as AllVisible too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_sight: Option<crate::visibility::SightAudit>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_terrain"
+    )]
     pub raw_terrain: Option<crate::terrain::TerrainAudit>,
     /// Immutable authored cap needed to validate ordinary construction admission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -733,7 +916,11 @@ pub struct AuditState {
     pub pending_events: Vec<super::events::EconomyEvent>,
     /// The catalog of the match. It does not change, so every state shares one `Arc` (the sink of
     /// the host writes it in the first record only; `Initial`: a later record has `None` here).
-    #[serde(default, with = "optional_catalog")]
+    #[serde(
+        default,
+        serialize_with = "serialize_catalog",
+        deserialize_with = "optional_catalog::deserialize"
+    )]
     pub catalog: Option<std::sync::Arc<CatalogAudit>>,
     pub ledger_claims: Vec<ReservationClaimView>,
     pub unit_types: Vec<UnitTypeView>,
@@ -912,6 +1099,17 @@ pub fn world_view(world: &mut World) -> WorldView {
 
 /// `world_view` with the M3 view of the world already built (`views_m3::live_m3_view`).
 pub fn world_view_with_m3(world: &mut World, m3: super::views_m3::M3AuditState) -> WorldView {
+    world_view_rows(world, m3, true)
+}
+
+/// `world_view_with_m3`; `unit_orders` false leaves the rows of the unit orders out (the audit state keeps its own
+/// rows of the orders, `raw_orders` and `unit_orders`, and always cleared these: the pass over every unit, with
+/// the rally point of each, was about a tenth of the time of the host).
+fn world_view_rows(
+    world: &mut World,
+    m3: super::views_m3::M3AuditState,
+    with_unit_orders: bool,
+) -> WorldView {
     let economy = world
         .get_resource::<EconomyLedger>()
         .cloned()
@@ -933,6 +1131,7 @@ pub fn world_view_with_m3(world: &mut World, m3: super::views_m3::M3AuditState) 
     let plain_move_identities = world.get_resource::<crate::orders::PlainMoveOrderIdentities>();
     let mut unit_orders: Vec<_> = world
         .iter_entities()
+        .filter(|_| with_unit_orders)
         .filter_map(|entity| {
             let unit_id = entity.get::<UnitId>()?.0;
             let owner_slot = entity.get::<Owner>()?.0.0;
@@ -1360,6 +1559,69 @@ pub(crate) fn raw_queue_view((producer, jobs): (u32, Vec<ProductionJob>)) -> Raw
     }
 }
 
+/// The change tick of a resource, as a key for `cached_rows`.
+fn change_tick_of<R: bevy_ecs::prelude::Resource>(world: &World) -> Option<u64> {
+    world
+        .get_resource_ref::<R>()
+        .map(|resource| u64::from(resource.last_changed().get()))
+}
+
+/// The slot of `StaticRows` that one kind of rows lives in.
+type RowsSlot<T> = fn(&mut super::transaction::StaticRows) -> &mut Option<(u64, Vec<T>)>;
+
+/// Rows that follow one resource: the rows of the last build while the resource has the same change tick, else
+/// `build`. Without a trail (no audit capture) or without the resource the rows are built each time.
+fn cached_rows<T: Clone>(
+    world: &mut World,
+    key: Option<u64>,
+    slot: RowsSlot<T>,
+    build: impl FnOnce(&World) -> Vec<T>,
+) -> Vec<T> {
+    let Some(key) = key else {
+        return build(world);
+    };
+    if let Some(mut trail) = world.get_resource_mut::<super::transaction::AuditTrail>()
+        && let Some((cached, rows)) = slot(&mut trail.rows)
+        && *cached == key
+    {
+        return rows.clone();
+    }
+    let rows = build(world);
+    if let Some(mut trail) = world.get_resource_mut::<super::transaction::AuditTrail>() {
+        *slot(&mut trail.rows) = Some((key, rows.clone()));
+    }
+    rows
+}
+
+/// The terrain of an audit state. The columns are almost all of a state of a map with terrain (695 KB
+/// of 697 KB for 4,096 columns), and they change only when the terrain takes an edit (the one write of
+/// a column adds one to `table_revision`). The trail keeps the columns of the last state: while the count
+/// is the same, a state shares them (one `Arc`) and the sink of the host writes them once. At the start
+/// and at the end of each tick the cache is compared with the live columns first (`columns_match`,
+/// no allocation), so a write that skipped the count shows in the records of that tick.
+fn terrain_audit(world: &mut World) -> Option<crate::terrain::TerrainAudit> {
+    let revision = world
+        .get_resource::<crate::terrain::TerrainState>()?
+        .table_revision();
+    let Some(mut trail) = world.get_resource_mut::<super::transaction::AuditTrail>() else {
+        return crate::terrain::privileged_audit_with(world, None);
+    };
+    let verify = trail.take_verify_terrain();
+    let cached = trail.cached_terrain(revision);
+    let cached = cached.filter(|columns| {
+        !verify
+            || world
+                .get_resource::<crate::terrain::TerrainState>()
+                .is_some_and(|terrain| crate::terrain::columns_match(terrain, columns))
+    });
+    let fresh = cached.is_none();
+    let audit = crate::terrain::privileged_audit_with(world, cached)?;
+    if fresh && let Some(mut trail) = world.get_resource_mut::<super::transaction::AuditTrail>() {
+        trail.cache_terrain(revision, audit.columns_state.clone());
+    }
+    Some(audit)
+}
+
 pub fn audit_state(world: &mut World) -> AuditState {
     let mut q = world.query::<(&UnitId, &UnitType, &Owner, &Position)>();
     let types = world.get_resource::<crate::UnitTypes>();
@@ -1379,25 +1641,45 @@ pub fn audit_state(world: &mut World) -> AuditState {
         .collect();
     units.sort_by_key(|unit| unit.unit_id);
     let nodes = node_views(world);
-    let unit_types = world
-        .get_resource::<crate::UnitTypes>()
-        .map_or_else(Vec::new, |types| {
-            types
-                .entries()
-                .iter()
-                .enumerate()
-                .map(|(type_id, entry)| UnitTypeView {
-                    type_id: type_id as u32,
-                    content_id: entry.content_id.clone(),
-                    movement_speed: entry.movement.as_ref().map(|movement| movement.speed),
-                    radius: entry.radius,
+    let types_tick = change_tick_of::<crate::UnitTypes>(world);
+    let unit_types = cached_rows(
+        world,
+        types_tick,
+        |rows| &mut rows.unit_types,
+        |world| {
+            world
+                .get_resource::<crate::UnitTypes>()
+                .map_or_else(Vec::new, |types| {
+                    types
+                        .entries()
+                        .iter()
+                        .enumerate()
+                        .map(|(type_id, entry)| UnitTypeView {
+                            type_id: type_id as u32,
+                            content_id: entry.content_id.clone(),
+                            movement_speed: entry.movement.as_ref().map(|movement| movement.speed),
+                            radius: entry.radius,
+                        })
+                        .collect()
                 })
-                .collect()
-        });
+        },
+    );
+    let catalog_tick = change_tick_of::<crate::bootstrap::InstalledCatalog>(world);
+    let sight_types = cached_rows(
+        world,
+        types_tick
+            .zip(catalog_tick)
+            .map(|(left, right)| (left << 32) | right),
+        |rows| &mut rows.sight_types,
+        crate::visibility::audit_types,
+    );
     // One M3 pass: the audit rows are the state, the view of the world is the same rows of the live units.
     let m3 = super::views_m3::m3_audit_state(world);
-    let mut economy = world_view_with_m3(world, super::views_m3::live_m3_view(world, m3.clone()));
-    economy.unit_orders.clear();
+    let economy = world_view_rows(
+        world,
+        super::views_m3::live_m3_view(world, m3.clone()),
+        false,
+    );
     let allocators = *world
         .get_resource::<IdAllocators>()
         .unwrap_or(&IdAllocators {
@@ -1448,6 +1730,7 @@ pub fn audit_state(world: &mut World) -> AuditState {
                 })
                 .collect()
         });
+    let raw_terrain = terrain_audit(world);
     let catalog_present = world.contains_resource::<crate::bootstrap::InstalledCatalog>();
     // The catalog does not change in a match: one snapshot, shared by every state (a rebuild in each
     // state cost about 87 KB of strings twice in each operation). The key is the change tick of the
@@ -1866,16 +2149,24 @@ pub fn audit_state(world: &mut World) -> AuditState {
                 })
                 .collect()
         });
-    let compiled_durations = world
-        .get_resource::<crate::bootstrap::ProductionDurations>()
-        .map_or_else(Vec::new, |d| {
-            d.0.iter()
-                .map(|(recipe, ticks)| DurationAudit {
-                    recipe: recipe.clone(),
-                    ticks: *ticks,
+    let durations_tick = change_tick_of::<crate::bootstrap::ProductionDurations>(world);
+    let compiled_durations = cached_rows(
+        world,
+        durations_tick,
+        |rows| &mut rows.durations,
+        |world| {
+            world
+                .get_resource::<crate::bootstrap::ProductionDurations>()
+                .map_or_else(Vec::new, |d| {
+                    d.0.iter()
+                        .map(|(recipe, ticks)| DurationAudit {
+                            recipe: recipe.clone(),
+                            ticks: *ticks,
+                        })
+                        .collect()
                 })
-                .collect()
-        });
+        },
+    );
     let resources = AuditResourcePresence {
         bounds: world.contains_resource::<MapBounds>(),
         catalog: catalog_present,
@@ -1892,9 +2183,10 @@ pub fn audit_state(world: &mut World) -> AuditState {
         pending_events: world.contains_resource::<super::events::PendingEconomyEvents>(),
         event_ordinal: world.contains_resource::<super::events::NextEventOrdinal>(),
     };
-    AuditState {
-        raw_sight: crate::visibility::audit(world),
-        raw_terrain: crate::terrain::privileged_audit(world),
+    AuditState::new(AuditBody {
+        same_as_state: None,
+        raw_sight: crate::visibility::audit_with_types(world, sight_types),
+        raw_terrain,
         construction_limit: world
             .get_resource::<super::construction::ConstructionLimit>()
             .map(|limit| limit.0),
@@ -1971,7 +2263,7 @@ pub fn audit_state(world: &mut World) -> AuditState {
         economy,
         allocators,
         claims,
-    }
+    })
 }
 
 /// Return an owned balance snapshot. The shared World borrow cannot expose writable ledger state.

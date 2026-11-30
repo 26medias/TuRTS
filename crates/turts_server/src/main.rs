@@ -283,7 +283,13 @@ fn run() -> Result<(), String> {
     }
     let mut audit_handle = None::<economylog::AuditHandle>;
     if cli.economy_log.is_some() || cli.audit {
-        app.world_mut().resource_mut::<AuditTrail>().enable();
+        {
+            let mut trail = app.world_mut().resource_mut::<AuditTrail>();
+            trail.enable();
+            // The plumbing of the host (the sink, the bot actors) is written in every tick and is no state of
+            // the match: a write of it must not make the audit build a new state.
+            trail.ignore_resources_named("turts_server::");
+        }
         let initial = audit_state(app.world_mut());
         let trail = app.world().resource::<AuditTrail>();
         let sink = economylog::EconomyLogSink::create_with(

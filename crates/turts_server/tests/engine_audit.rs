@@ -425,7 +425,7 @@ fn a_surrender_and_the_end_of_the_match_validate() {
     run.tick(2);
     run.audit().unwrap();
     let state = audit_state(run.app.world_mut());
-    let outcomes = state.economy.match_outcomes.unwrap();
+    let outcomes = state.economy.match_outcomes.clone().unwrap();
     assert_eq!(
         outcomes.slots[0].unwrap().reason,
         OutcomeReason::Surrendered
@@ -483,6 +483,7 @@ fn run_disconnect_forfeit(archive: &PackageArchive) {
     let outcomes = audit_state(run.app.world_mut())
         .economy
         .match_outcomes
+        .clone()
         .unwrap();
     assert_eq!(
         outcomes.slots[1].unwrap().reason,
@@ -777,6 +778,7 @@ fn a_script_that_ends_the_match_while_a_group_moves_validates() {
         audit_state(run.app.world_mut())
             .economy
             .match_outcomes
+            .clone()
             .unwrap()
             .end_tick
             .is_some()
