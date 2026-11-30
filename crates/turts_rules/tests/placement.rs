@@ -588,10 +588,12 @@ fn gap_blocker_names_the_lowest_static_building_in_the_gap() {
         kind,
     };
     let near = ObstacleKind::Static { gap: 1.0 };
+    // The site has radius 1 and gap 2, so a building of radius 1 and gap 1 holds it at a distance below 4.
     let obstacles = [
-        obstacle(9, 4.5, near),
-        obstacle(3, -4.5, near),
-        obstacle(1, 4.0, ObstacleKind::Mobile),
+        obstacle(9, 3.5, near),
+        obstacle(3, -3.5, near),
+        obstacle(1, 3.0, ObstacleKind::Mobile),
+        obstacle(0, 4.5, near),
         obstacle(2, 30.0, near),
     ];
     assert_eq!(gap_blocker(&site, &obstacles), Some(3));
