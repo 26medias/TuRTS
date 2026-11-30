@@ -29,7 +29,9 @@ mod API, the same API that every modder gets.
 - **Moddable without engine code.** RON data files, a packer (`turts-pack`) that names the file and the field of each
   problem, and server scripts in [Rune](https://rune-rs.github.io/).
 - **A real RTS feature set.** Gathering, production queues, construction, supply, research, a damage system with
-  armour classes, fog of war, computer opponents, editable terrain, belts and underground utilities.
+  armour classes, fog of war, computer opponents, editable terrain and underground utilities.
+- **Factory logistics in an RTS.** Drills, belts, arms (inserters) and machines that the player lays out, as in
+  Factorio: a production chain that the enemy can raid.
 
 ## Screenshots
 
@@ -98,6 +100,10 @@ MASER trooper, surveyor, engineer truck, laser air defence, fuel refinery, react
 drone, constructor, hacker, lithium extractor, research node. Drones that fly, research, and the Hacker come in the
 next stage of the game.
 
+In that stage the Machines also get a **lithium chain**: Haulers bring e-waste to a Scrap depot, arms and belts that the
+player lays carry it to a Lithium recycler, and arms move the lithium cells to the Assembler. Sentient tanks, drones and
+the Hacker need cells. The Humans keep a classic economy and win by cutting the chain.
+
 ## Progress
 
 The aim is **release 1**: one browser game at a public URL, moddable, and ready for a later Steam release
@@ -112,6 +118,7 @@ The full specification is the larger target: [RTS-Engine-Project-Specifications.
 | ✅ | Server scripts (Rune 0.14.2) with budgets and fault rules | Built |
 | ✅ | Economy: gathering, production, construction, supply, repair | Built |
 | ✅ | Combat: damage types, armour, bonuses, stun, research effects | Built |
+| ✅ | Industry: drills, belts, arms (inserters), machines; belts and arms that the player lays | Built (API 0.2.28); model-less demos `mods/forge` and `mods/showcase_industry` |
 | ✅ | Fog of war, minimap, HUD, control groups, alerts, sound | Built |
 | ✅ | Computer opponents (public bot profiles) | Built |
 | ✅ | 3D models: animation clips, sockets, turrets, build sites, wrecks | Built |
@@ -122,6 +129,7 @@ The full specification is the larger target: [RTS-Engine-Project-Specifications.
 | 🚧 | Gatherer movement at the drop-off | In work |
 | 🚧 | Ground look: blended ground layers and decoration | In work |
 | 🚧 | Relief on the release map: plateaus, ramps, ridges | Prototype; the server cost is too high |
+| ⬜ | Machine lithium chain: haulers bring e-waste to a depot; arms and belts carry it to a recycler, and lithium cells to the Assembler for tanks, drones and the Hacker | Designed ([section 8](docs/superpowers/specs/2026-11-29-humans-against-machines-design.md)); next stage |
 | ⬜ | Drones, research and the rest of the roster | Next stage |
 | ⬜ | Final sound effects | Not started |
 | ⬜ | Public address (domain, TLS, public machine) | Not deployed |
