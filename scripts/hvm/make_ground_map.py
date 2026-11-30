@@ -195,12 +195,12 @@ def build(text, variant="both"):
     entries = [
         ("rocks_small", [model("decor_rock_small")], 800, 11, (0.7, 1.5), 1.3, whole_area, exclusions, 0.0, False),
         ("rocks_medium", [model("decor_rock_medium")], 260, 12, (0.8, 1.4), 4.0, whole_area, exclusions, 0.0, False),
-        ("boulders", [model("decor_rock_large")], 34, 13, (0.8, 1.5), 14.0, whole_area, ", ".join([inner] + exclude_paths + apron_exclude), 0.0, True),
+        ("boulders", [model("decor_rock_large")], 34, 13, (0.8, 1.5), 14.0, whole_area, ", ".join([inner] + exclude_paths + apron_exclude), 0.0, False),
         ("scrap", [model("decor_scrap_pile", 1.0), model("decor_scrap_plate", 2.0)], 110, 14, (0.7, 1.2), 5.0, whole_area, exclusions, 0.0, False),
         ("shrubs", [model("decor_shrub_dead")], 260, 15, (0.7, 1.4), 3.0, whole_area, exclusions, 0.0, False),
         ("craters", [model("decor_crater")], 30, 16, (0.6, 1.7), 11.0, whole_area, exclusions, 0.0, False),
         ("landmarks", [model("decor_ruin_wall", 1.0), model("decor_wreck_hull", 1.0)], 12, 17, (0.9, 1.35), 26.0,
-         rect(centre, (width + 2 * mx - 6.0, depth + 2 * my - 6.0), 6.0), ", ".join([rect(centre, (width - 6.0, depth - 6.0), 6.0)] + exclude_paths), 0.0, True),
+         rect(centre, (width + 2 * mx - 6.0, depth + 2 * my - 6.0), 6.0), ", ".join([rect(centre, (width - 6.0, depth - 6.0), 6.0)] + exclude_paths), 0.0, False),
     ]
     if variant != "layers":
         out.append("    decoration: [")

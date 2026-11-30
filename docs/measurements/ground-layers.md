@@ -18,15 +18,24 @@ Each run waits 45 s for the models to load, dismisses the start overlay with one
 the frame time in milliseconds, at the start view and with the whole map in view (the median is 16.7 or 33.3 ms in every run: the frame rate is bound by the display of the test setup, which steps in multiples of 16.7 ms).
 The runs of one package alternate with the runs of the others. The screenshots of the same runs are in `/home/julien/Data/work-dir/TuRTS/release-v1-shots/ground1/` (the lane keeps the driver scripts in its scratch folder).
 
+The last runs, with the final client and the final map (the computer was less busy than for the first runs):
+
+| Package | Start view, mean ms (each run) | Whole map, mean ms (each run) | Wasm memory, MB |
+| --- | --- | --- | --- |
+| before | 19.0 (19.2, 18.7) | 20.7 (20.5, 20.8) | 472 to 473 |
+| after | 19.7 (18.0, 21.3) | 22.2 (20.5, 24.0) | 478 to 479 |
+
+The first runs, with the first client and a first map (break_tiling off in the `layers` row; the computer was busier):
+
 | Package | Start view, mean ms (each run) | Whole map, mean ms (each run) | Wasm memory, MB |
 | --- | --- | --- | --- |
 | before | 26.4 (25.4, 27.8, 26.0) | 24.8 (30.1, 20.5, 23.9) | 472 to 474 |
-| layers (break_tiling off) | 28.5 (one run) | 20.4 (one run) | 475 |
+| layers | 28.5 (one run) | 20.4 (one run) | 475 |
 | decor | 23.4 (26.9, 19.9) | 23.2 (24.2, 22.2) | 478 to 479 |
 | after | 27.1 (27.1, 27.6, 26.5) | 24.0 (25.6, 24.7, 21.6) | 477 to 478 |
 
-The difference between runs of one package (about 5 ms) is larger than the difference between the packages. In this test setup the new ground and the 1,506 objects cost no measurable frame time at 1280 by 720
-on this GPU, and about 5 MB of wasm memory (the layer array, 5 images of 1024 by 1024 with mip levels, is on the GPU; the mask of 384 by 352 texels is 0.5 MB). NOT MEASURED: the draw calls, the GPU time of a frame,
+The difference between runs of one package (2 to 5 ms) is as large as the difference between the packages (0.7 ms at the start view and 1.6 ms with the whole map in view in the last runs). In this test setup the new ground and the 1,506 objects
+cost at most a few milliseconds and no measurable change of the median (16.7 ms) at 1280 by 720 on this GPU, and about 6 MB of wasm memory (the layer array, 5 images of 1024 by 1024 with mip levels, is on the GPU; the mask of 384 by 352 texels is 0.5 MB). NOT MEASURED: the draw calls, the GPU time of a frame,
 a weaker GPU or an integrated one, the WebGL fallback, other browsers (Firefox, Safari), 1,920 by 1,080, the Low and Medium qualities.
 
 ## What made the frame time double: `break_tiling`

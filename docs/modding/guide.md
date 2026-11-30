@@ -1077,8 +1077,10 @@ decoration: [
   Use a big `Rect` in `area` and a smaller `Rect` in `exclude` to get a ring around the edge of the map (the landmarks of `mods/hvm`).
 - `keep_out` (metres, default 0): the distance to the start places (`visibility.start_locations`; a map with no `visibility` has none), to the resource nodes and to the placed units of the map. A unit or a building that a player makes later is not known at the start,
   so a decoration object can stand under it: keep the objects small or away from the play area.
-- `shadow` (default false): the objects cast a shadow. An object with no shadow costs less.
-- *What a decoration object is not:* it is not simulated, is not on the wire, blocks nothing (no collision, no placement rule, no line of sight), cannot be selected or clicked, and has no unit id. It darkens under the fog of war as the ground does.
+- `shadow` (default false): the objects cast a shadow. An object with no shadow costs less. Known limit: the shadow pass does not read the fog of war, so a shadow can show an object on ground that nobody has explored
+  (the object itself is not drawn there). `mods/hvm` sets no shadow for this reason.
+- *What a decoration object is not:* it is not simulated, is not on the wire, blocks nothing (no collision, no placement rule, no line of sight), cannot be selected or clicked, and has no unit id. Under the fog of war it darkens as the ground does, and it is not
+  drawn at all on ground that nobody has explored. The painted layers also fade to the base ground there, so that tracks and patches do not show where the map leads through the fog.
   The objects use the ground material, so one model draws in one batch. On Low the client draws every second object. A map with a terrain (`terrain`) cannot have decoration, because the objects do not follow the surface (the packer refuses it).
 - The packer refuses an unknown model asset, a model with clips, `count` out of range, a `weight` or a `scale` that is not positive, `scale_range` that is not ordered, a negative distance, and an id that is empty or used twice.
 
