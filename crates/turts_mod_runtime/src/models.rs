@@ -839,13 +839,31 @@ fn validate_attachments(
             ("attack", &attachment.attack),
             ("death", &attachment.death),
         ] {
+            let Some(node) = node else { continue };
             check_name(
                 package,
                 file,
                 &format!("model.attachments.{action}"),
-                node,
+                &Some(node.name().to_owned()),
                 &body_nodes,
             )?;
+            if let turts_mod_api::AttachmentNode::Placed(placed) = node
+                && [placed.offset.0, placed.offset.1, placed.offset.2]
+                    .into_iter()
+                    .chain([
+                        placed.rotation_deg.0,
+                        placed.rotation_deg.1,
+                        placed.rotation_deg.2,
+                    ])
+                    .any(|v| !v.is_finite())
+            {
+                return Err(error(
+                    package,
+                    file,
+                    &format!("model.attachments.{action}"),
+                    "offset and rotation_deg must be finite",
+                ));
+            }
         }
         let numbers = [
             attachment.offset.0,

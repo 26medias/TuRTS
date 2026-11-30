@@ -1820,8 +1820,9 @@ its rifle at the hip while it walks and at the shoulder while it shoots: the fil
 attachments: [(asset: "hvm:weapon_rifle_glb", bone: "socket_R", idle: Some("socket_R_carry"), move: Some("socket_R_carry"), offset: (0.02, 0.0, -0.04), scale: 0.5)]
 ```
 
-puts the rifle in the carry socket while the unit idles or moves, and in `socket_R` while it shoots or dies. The offset, the rotation and the scale are the same for
-every node, so artists should make the sockets with one rule: the barrel along +X. A node of the attached model with the name `muzzle` is the place where the shot
+puts the rifle in the carry socket while the unit idles or moves, and in `socket_R` while it shoots or dies. The offset, the rotation and the scale of the attachment are
+the same for every node, so artists should make the sockets with one rule: the barrel along +X. When the axes of two sockets are not the same (a carry socket and an aim socket
+are made at two poses of the clip), give a node its own offset and rotation: `idle: Some((node: "socket_R_carry", offset: (0.01, 0.04, 0.0), rotation_deg: (0.0, 0.0, 10.0)))`. A node of the attached model with the name `muzzle` is the place where the shot
 starts (the shot effect, the flash and the sound of the fire effect of this unit start there).
 
 **A turret that turns (API 0.2.32).** A model that has `turret_node: Some("turret")` keeps its node tree. The node `turret` (and every node under it: the barrel,

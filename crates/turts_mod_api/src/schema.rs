@@ -1329,19 +1329,49 @@ pub struct ModelAttachment {
     /// Absent: `bone`. A figure holds a weapon in a carry node while it walks and in an aim node
     /// while it shoots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub idle: Option<String>,
+    pub idle: Option<AttachmentNode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub r#move: Option<String>,
+    pub r#move: Option<AttachmentNode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attack: Option<String>,
+    pub attack: Option<AttachmentNode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub death: Option<String>,
+    pub death: Option<AttachmentNode>,
     #[serde(default)]
     pub offset: (f32, f32, f32),
     #[serde(default)]
     pub rotation_deg: (f32, f32, f32),
     #[serde(default = "attachment_scale")]
     pub scale: f32,
+}
+
+/// API 0.2.32: the node that carries an attachment for one action. A name uses the `offset` and the
+/// `rotation_deg` of the attachment. A name with an offset and a rotation of its own is for a node whose
+/// axes are not those of the first node (a carry socket and an aim socket are made at two poses).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AttachmentNode {
+    Name(String),
+    Placed(PlacedNode),
+}
+
+impl AttachmentNode {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Name(name) => name,
+            Self::Placed(placed) => &placed.node,
+        }
+    }
+}
+
+/// API 0.2.32: a node of an attachment with its own offset and rotation (same units as the attachment).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlacedNode {
+    pub node: String,
+    #[serde(default)]
+    pub offset: (f32, f32, f32),
+    #[serde(default)]
+    pub rotation_deg: (f32, f32, f32),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

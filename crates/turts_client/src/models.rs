@@ -261,10 +261,25 @@ pub(crate) fn hull_direction(moving: Vec2, target: Option<Vec2>, has_turret: boo
     }
 }
 
-/// The node of an attachment for each action: idle, move, attack, death (API 0.2.32). An action without a
-/// node of its own uses `bone`.
-pub(crate) fn attachment_nodes(attachment: &turts_mod_api::ModelAttachment) -> [String; 4] {
-    let pick = |node: &Option<String>| node.clone().unwrap_or_else(|| attachment.bone.clone());
+/// The node of an attachment for each action, with the transform of the model in that node: idle, move,
+/// attack, death (API 0.2.32). An action without a node of its own uses `bone` and the transform of the
+/// attachment. A node with an offset and a rotation of its own replaces them, with the scale of the attachment.
+pub(crate) fn attachment_nodes(
+    attachment: &turts_mod_api::ModelAttachment,
+) -> [(String, Transform); 4] {
+    let base = attachment_transform(attachment);
+    let pick = |node: &Option<turts_mod_api::AttachmentNode>| match node {
+        None => (attachment.bone.clone(), base),
+        Some(turts_mod_api::AttachmentNode::Name(name)) => (name.clone(), base),
+        Some(turts_mod_api::AttachmentNode::Placed(placed)) => (
+            placed.node.clone(),
+            attachment_transform(&turts_mod_api::ModelAttachment {
+                offset: placed.offset,
+                rotation_deg: placed.rotation_deg,
+                ..attachment.clone()
+            }),
+        ),
+    };
     [
         pick(&attachment.idle),
         pick(&attachment.r#move),
@@ -918,7 +933,6 @@ pub(crate) fn sync_models(
                         .and_then(|gltf| named_node_transform(gltf, "muzzle"));
                     attachments.push(crate::animation::RigAttachment {
                         nodes: attachment_nodes(attachment),
-                        transform: attachment_transform(attachment),
                         parts: converted,
                         muzzle,
                     });
@@ -1281,13 +1295,33 @@ mod tests {
             r#"(asset: "t:w", bone: "socket_R", idle: Some("socket_R_carry"), move: Some("socket_R_carry"))"#,
         )
         .unwrap();
+        let names = |nodes: [(String, Transform); 4]| nodes.map(|(name, _)| name);
         assert_eq!(
-            attachment_nodes(&attachment),
+            names(attachment_nodes(&attachment)),
             ["socket_R_carry", "socket_R_carry", "socket_R", "socket_R"].map(String::from)
         );
         let plain: turts_mod_api::ModelAttachment =
             ron::from_str(r#"(asset: "t:w", bone: "R_Hand")"#).unwrap();
-        assert_eq!(attachment_nodes(&plain), ["R_Hand"; 4].map(String::from));
+        assert_eq!(
+            names(attachment_nodes(&plain)),
+            ["R_Hand"; 4].map(String::from)
+        );
+        // A node with its own offset takes it; the others keep the offset of the attachment.
+        let placed: turts_mod_api::ModelAttachment = ron::from_str(
+            r#"(asset: "t:w", bone: "socket_R", offset: (1.0, 0.0, 0.0), idle: Some((node: "socket_R_carry", offset: (0.0, 2.0, 0.0))))"#,
+        )
+        .unwrap();
+        let nodes = attachment_nodes(&placed);
+        assert_eq!(
+            nodes[0].1.translation,
+            Vec3::new(0.0, 2.0, 0.0),
+            "idle: its own offset"
+        );
+        assert_eq!(
+            nodes[2].1.translation,
+            Vec3::new(1.0, 0.0, 0.0),
+            "attack: the offset of the attachment"
+        );
     }
 
     /// API 0.2.32. Red when the model of a site or a wreck is placed with the wrong order: the lift is in

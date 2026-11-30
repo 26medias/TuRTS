@@ -742,6 +742,18 @@ fn the_attachment_node_of_each_action_must_exist() {
         r#"scale: 1.0, {clips}), attachments: [(asset: "skirmish:gun", bone: "joint", idle: Some("joint"), move: Some("joint"), attack: Some("joint"), death: Some("joint"))]"#
     );
     with_visual(files_with_gun(&doc, &blob), &good).expect("a node for each action packs");
+    let placed = format!(
+        r#"scale: 1.0, {clips}), attachments: [(asset: "skirmish:gun", bone: "joint", idle: Some((node: "joint", offset: (0.0, 0.1, 0.0), rotation_deg: (90.0, 0.0, 0.0))))]"#
+    );
+    with_visual(files_with_gun(&doc, &blob), &placed).expect("a node with its own offset packs");
+    let missing = format!(
+        r#"scale: 1.0, {clips}), attachments: [(asset: "skirmish:gun", bone: "joint", attack: Some((node: "socket_X", offset: (0.0, 0.1, 0.0))))]"#
+    );
+    let error = with_visual(files_with_gun(&doc, &blob), &missing).unwrap_err();
+    assert!(
+        error.contains("model.attachments.attack") && error.contains("socket_X"),
+        "{error}"
+    );
     for action in ["idle", "move", "attack", "death"] {
         let edit = format!(
             r#"scale: 1.0, {clips}), attachments: [(asset: "skirmish:gun", bone: "joint", {action}: Some("socket_X"))]"#

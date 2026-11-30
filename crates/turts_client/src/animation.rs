@@ -124,11 +124,11 @@ pub type GpuChildren = Vec<(Entity, AssetId<Mesh>, bevy::asset::UntypedAssetId)>
 /// A static model fixed to a bone of a rig (`ModelDef.attachments`, API 0.2.30). `transform` is the
 /// attachment in the space of the bone; each part has its own transform in the attached model.
 pub(crate) struct RigAttachment {
-    /// The node that carries the model for each action: idle, move, attack, death (API 0.2.32).
-    pub nodes: [String; 4],
+    /// The node that carries the model for each action, with the transform of the model in that node:
+    /// idle, move, attack, death (API 0.2.32).
+    pub nodes: [(String, Transform); 4],
     /// The node `muzzle` of the attached model, in its own space: the shot starts there.
     pub muzzle: Option<Transform>,
-    pub transform: Transform,
     pub parts: Vec<(
         Handle<Mesh>,
         Handle<crate::fx::flash::ModelMaterial>,
@@ -157,6 +157,8 @@ pub struct AttachmentSlot {
     pub root: Entity,
     /// The node entity for each action, in the order of `RigAction`.
     pub nodes: [Entity; 4],
+    /// The transform of `root` in the node of each action.
+    pub transforms: [Transform; 4],
     pub current: RigAction,
 }
 
@@ -361,15 +363,20 @@ pub(crate) fn spawn_rig(
     let mut muzzle_marked = false;
     for attachment in attachments {
         // The node of the idle action first: an action whose node is missing uses it.
-        let Some(idle) = find_node(&attachment.nodes[RigAction::Idle.index()]) else {
+        let Some(idle) = find_node(&attachment.nodes[RigAction::Idle.index()].0) else {
             continue;
         };
         let carriers = attachment
             .nodes
             .clone()
-            .map(|name| find_node(&name).unwrap_or(idle));
+            .map(|(name, _)| find_node(&name).unwrap_or(idle));
+        let transforms = attachment.nodes.clone().map(|(_, transform)| transform);
         let holder = commands
-            .spawn((attachment.transform, Visibility::default(), ChildOf(idle)))
+            .spawn((
+                transforms[RigAction::Idle.index()],
+                Visibility::default(),
+                ChildOf(idle),
+            ))
             .id();
         for (mesh, material, part) in &attachment.parts {
             let mut child = commands.spawn((
@@ -393,6 +400,7 @@ pub(crate) fn spawn_rig(
         slots.push(AttachmentSlot {
             root: holder,
             nodes: carriers,
+            transforms,
             current: RigAction::Idle,
         });
     }
@@ -516,9 +524,10 @@ pub fn animate_units(
             for slot in slots.iter_mut() {
                 if slot.current != action {
                     slot.current = action;
-                    commands
-                        .entity(slot.root)
-                        .insert(ChildOf(slot.nodes[action.index()]));
+                    commands.entity(slot.root).insert((
+                        ChildOf(slot.nodes[action.index()]),
+                        slot.transforms[action.index()],
+                    ));
                 }
             }
         }
@@ -792,6 +801,7 @@ mod tests {
             root: weapon,
             // idle, move, attack, death
             nodes: [carry, carry, aim, aim],
+            transforms: [Transform::default(); 4],
             current: RigAction::Idle,
         }];
         let parent = |app: &App| app.world().get::<ChildOf>(weapon).unwrap().parent();
