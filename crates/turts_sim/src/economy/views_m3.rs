@@ -107,6 +107,9 @@ pub struct RawWeaponAudit {
 pub struct RawHealthAudit {
     pub unit: u32,
     pub current: u64,
+    /// The maximum health of the unit now (research of its owner included). 0: not known.
+    #[serde(default)]
+    pub max: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CatalogEffectAudit {
@@ -534,6 +537,7 @@ pub fn m3_audit_state(world: &World) -> M3AuditState {
             .map(|(unit, hp)| RawHealthAudit {
                 unit: *unit,
                 current: *hp,
+                max: crate::economy::stats::max_health_of(world, *unit, *hp),
             })
             .collect();
     }
@@ -642,7 +646,8 @@ mod tests {
             m3_audit_state(app.world()).raw_healths,
             vec![RawHealthAudit {
                 unit: 99,
-                current: 0
+                current: 0,
+                max: 0,
             }]
         );
         assert!(m3_world_view(app.world()).raw_healths.is_empty());

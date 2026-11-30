@@ -835,6 +835,7 @@ pub(crate) mod timeline_tests {
         replica.healths.push(HealthRecord {
             unit: UnitId(2),
             current: 100,
+            max: 100,
         });
         for (id, x) in [(1, 0.), (2, 6.)] {
             replica.units.insert(

@@ -1317,7 +1317,9 @@ bodies overlap at rest.
 **What the player sees.** `PrimaryField::Speed`, `Sight` and `BuildRadius` (new) and `MaxHealth`, `Range` (changed) give the effective value for an own unit.
 The predicate `PrimaryUpgraded(field)` holds when the value is not the base value: show a marker beside it. The build menu rows give the cost and the time that the
 server will use, and `ItemField::Upgraded` is the word `Upgraded` on a row that research changed (empty otherwise). The client cannot see the research of another slot: a
-foreign unit shows the base values, and its health bar uses its current health when that is above the base maximum.
+foreign unit shows the base values, with one exception. The health bar of every unit that the client sees is health / the maximum health that the server sends
+with the health of the unit (wire protocol 16, `HealthRecord.max`; research of the owner included). So the bar of an enemy unit with a `MaxHealth` technology is
+right, and the client learns the maximum only of a unit that it sees (a unit in the fog has no health record). `PrimaryField::MaxHealth` of a foreign unit still shows the base value.
 
 **The computer player** needs no change: it sees the fog that the new radius gives, and it checks a placement with the build radius that the server uses. A
 technology is a recipe of the kind `Research` as before.
@@ -1893,7 +1895,7 @@ A clip entry is a name, or `(clip: "walk", stride: Some(2.4), fire_at: Some(0.3)
 unit moved, so the feet do not slide. Measure it from the file: the speed of a foot during its contact with the ground, in model units per second, times
 the length of the clip, times `scale`. `range` (API 0.2.30) plays only the part of the clip from the first second to the second, and loops inside it;
 `fire_at` is then a fraction of the part, and a `hold` clip with the same name as the attack clip uses the same part. Use it for a clip that is
-longer than the action needs (a 9 second shoot clip). `mods/hvm` has the numbers for five figures.
+longer than the action needs (a 9 second shoot clip). `mods/hvm` has the numbers for the six walking figures (rifle infantry, MASER trooper, EMP sapper, surveyor, humanoid robot, robot dog) and for the hacker and the wild boar.
 
 `attachments` (API 0.2.30) fixes a static model to a bone of an animated model, for example a weapon in a hand:
 

@@ -3424,6 +3424,7 @@ fn validate_construct_operation(
                 .push(turts_sim::economy::views_m3::RawHealthAudit {
                     unit: next_unit,
                     current,
+                    max,
                 });
             expected
                 .economy
@@ -3432,6 +3433,7 @@ fn validate_construct_operation(
                 .push(turts_sim::economy::views_m3::RawHealthAudit {
                     unit: next_unit,
                     current,
+                    max,
                 });
         }
         if let Some(operating) = &mut expected.economy.operating

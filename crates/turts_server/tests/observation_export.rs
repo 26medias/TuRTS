@@ -67,6 +67,7 @@ fn view(hidden: bool) -> WorldView {
         .map(|u| RawHealthAudit {
             unit: u.unit_id,
             current: 90,
+            max: 90,
         })
         .collect();
     v.m3.raw_weapons.push(RawWeaponAudit {
@@ -139,6 +140,63 @@ fn restricted_snapshot_hides_geometry_and_every_target_reference() {
     );
 }
 
+/// Protocol 16: an observer learns the maximum health of an enemy unit that it sees (research of the
+/// enemy included), and nothing of a unit that it does not see. Red when `max` is not copied from the
+/// sim row to the wire record (the max is 0), or when the hidden unit gets a record (a leak of hidden research).
+#[test]
+fn an_enemy_maximum_health_reaches_an_observer_that_sees_the_unit_and_no_other() {
+    let set = |v: &mut WorldView, unit: u32, max: u64| {
+        v.m3.raw_healths
+            .iter_mut()
+            .find(|row| row.unit == unit)
+            .unwrap()
+            .max = max;
+    };
+    let mut seen = view(true);
+    set(&mut seen, 2, 150); // the enemy has researched +50 % of 100
+    set(&mut seen, 99, 300); // the hidden enemy has more
+    let (s, _) = export::snapshot_for_with_permissions(&seen, SlotId(0), &Restricted);
+    let enemy = s.healths.iter().find(|row| row.unit.0 == 2).unwrap();
+    assert_eq!((enemy.current, enemy.max), (90, 150));
+    assert!(s.healths.iter().all(|row| row.unit.0 != 99));
+    // The hidden research cannot change one byte of the snapshot.
+    set(&mut seen, 99, 1);
+    let (other, _) = export::snapshot_for_with_permissions(&seen, SlotId(0), &Restricted);
+    assert_eq!(bytes(&s), bytes(&other));
+    // A delta: the change of the maximum of the unit in sight goes out, the hidden one does not.
+    let before = view(true);
+    let (_, history) = export::snapshot_for_with_permissions(&before, SlotId(0), &Restricted);
+    let mut after = seen.clone();
+    after.tick = 11;
+    let batch = CommittedTick {
+        tick: 11,
+        healths: vec![
+            RawHealthAudit {
+                unit: 2,
+                current: 90,
+                max: 150,
+            },
+            RawHealthAudit {
+                unit: 99,
+                current: 90,
+                max: 300,
+            },
+        ],
+        ..Default::default()
+    };
+    let (delta, _) =
+        export::delta_for_with_permissions(&batch, &after, SlotId(0), &Restricted, &history)
+            .unwrap();
+    assert_eq!(
+        delta.healths,
+        vec![turts_net_protocol::HealthRecord {
+            unit: turts_net_protocol::UnitId(2),
+            current: 90,
+            max: 150
+        }]
+    );
+}
+
 #[test]
 fn own_units_remain_visible_even_when_the_policy_rejects_their_identifier() {
     let mut v = view(true);
@@ -165,6 +223,7 @@ fn restricted_delta_does_not_publish_hidden_changes_death_or_effect_metadata() {
         healths: vec![RawHealthAudit {
             unit: 99,
             current: 0,
+            max: 0,
         }],
         effects: vec![
             EffectRow::Destroyed { unit: 99 },

@@ -2941,15 +2941,17 @@ fn valid_health(context: &ReplicaContext, units: &impl UnitTable, record: &Healt
                 .map(|health| (definition, health))
         })
         .is_some_and(|(definition, health)| {
-            // API 0.2.31: research can raise the maximum health of a unit type.
-            let max = context.ceiling.apply_u64(
+            // API 0.2.31: research can raise the maximum health of a unit type. The ceiling is
+            // the most that any research can give. Protocol 16: the record has the maximum now;
+            // it must not be above the ceiling, and the current health must not be above it.
+            let ceiling = context.ceiling.apply_u64(
                 turts_mod_api::StatKind::MaxHealth,
                 &definition.id.to_string(),
                 None,
                 None,
                 health.max,
             );
-            record.current <= max
+            record.max <= ceiling && record.current <= record.max
         })
 }
 

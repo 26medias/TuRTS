@@ -275,7 +275,6 @@ struct DenseUnit {
     air: bool,
     repairer: Option<turts_mod_api::RepairerDef>,
     armour_class: Option<String>,
-    max_health: Option<u64>,
     terrain_tools: Vec<String>,
     stores_cargo: bool,
 }
@@ -761,7 +760,6 @@ fn content_index(state: &ReplicaState, acquired: Option<&AcquiredPackages>) -> C
                     air: unit.movement.as_ref().is_some_and(|m| m.is_air()),
                     repairer: unit.repairer.clone(),
                     armour_class: unit.armour.as_ref().map(|armour| armour.class.clone()),
-                    max_health: unit.health.as_ref().map(|health| health.max),
                     terrain_tools: unit.terrain_tools.iter().map(ToString::to_string).collect(),
                     stores_cargo: unit.inventory.is_some()
                         && unit.drop_off.as_ref().is_some_and(|dropoff| {
@@ -912,9 +910,9 @@ fn frame_world(
             if health.current == 0 || replica.is_site(health.unit.0) {
                 return None;
             }
-            let unit = replica.units.get(&health.unit.0)?;
-            let maximum = index.units.get(&unit.content_id)?.max_health?;
-            (health.current < maximum).then_some(health.unit.0)
+            // Protocol 16: the maximum that the server sent (own research included).
+            (health.current < health.max && replica.units.contains_key(&health.unit.0))
+                .then_some(health.unit.0)
         })
         .collect();
     Some(FrameWorld {

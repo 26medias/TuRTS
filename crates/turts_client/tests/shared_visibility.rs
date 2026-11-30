@@ -51,6 +51,7 @@ fn setup() -> (Replica, StateTransactionStamp, StateTransactionPayload) {
         healths: vec![HealthRecord {
             unit: UnitId(1),
             current: 100,
+            max: 100,
         }],
         units: vec![UnitSnapshot {
             unit_id: UnitId(1),
@@ -169,6 +170,7 @@ fn invalid_late_record_rejects_coverage_memory_and_live_changes_together() {
         state.healths.push(HealthRecord {
             unit: UnitId(999),
             current: 1,
+            max: 1,
         });
     }
     assert!(!replica.activate_transaction(&stamp, &payload, Instant::now()));
@@ -257,6 +259,7 @@ fn observed_killing_hit_remains_available_for_alerts_in_atomic_views() {
             state.healths = vec![HealthRecord {
                 unit: UnitId(1),
                 current: 100,
+                max: 100,
             }];
             if !restricted {
                 *knowledge = None;
@@ -277,6 +280,7 @@ fn observed_killing_hit_remains_available_for_alerts_in_atomic_views() {
             state.healths = vec![HealthRecord {
                 unit: UnitId(1),
                 current: 0,
+                max: 0,
             }];
             state
                 .records

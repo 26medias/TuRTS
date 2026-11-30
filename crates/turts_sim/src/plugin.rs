@@ -384,8 +384,26 @@ fn publish_completed_tick(world: &mut World) {
         })
         .collect();
     for unit in killed_units {
+        // The unit is gone: its last known maximum goes with the record of its death.
+        let max = healths
+            .iter()
+            .find(|row| row.unit == unit)
+            .or_else(|| {
+                world
+                    .resource::<CompletedWorld>()
+                    .0
+                    .m3
+                    .raw_healths
+                    .iter()
+                    .find(|row| row.unit == unit)
+            })
+            .map_or(0, |row| row.max);
         healths.retain(|row| row.unit != unit);
-        healths.push(crate::economy::views_m3::RawHealthAudit { unit, current: 0 });
+        healths.push(crate::economy::views_m3::RawHealthAudit {
+            unit,
+            current: 0,
+            max,
+        });
     }
     healths.sort_by_key(|row| row.unit);
     let mut spawned = std::mem::take(&mut world.resource_mut::<SpawnedThisTick>().0);

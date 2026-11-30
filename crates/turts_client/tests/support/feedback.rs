@@ -180,6 +180,7 @@ pub fn alert_state() -> (ReplicaState, AcquiredPackages) {
     replica.healths = vec![HealthRecord {
         unit: UnitId(1),
         current: 50,
+        max: 50,
     }];
     replica.health_trace.insert(
         1,
@@ -313,6 +314,7 @@ pub fn force_all_alert_sources(state: &mut ReplicaState) {
     replica.healths = vec![HealthRecord {
         unit: UnitId(1),
         current: 40,
+        max: 40,
     }];
     replica
         .health_trace

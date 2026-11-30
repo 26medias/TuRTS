@@ -2823,6 +2823,7 @@ fn repair_hud_uses_owner_actions_and_clears_stale_names() {
             .map(|(id, current)| HealthRecord {
                 unit: UnitId(id),
                 current,
+                max: current,
             })
             .collect(),
         ..Default::default()

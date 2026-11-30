@@ -2159,10 +2159,12 @@ mod tests {
             HealthRecord {
                 unit: UnitId(7),
                 current: 17,
+                max: 17,
             },
             HealthRecord {
                 unit: UnitId(8),
                 current: 13,
+                max: 13,
             },
         ];
         let mut content = ClientContent::default();

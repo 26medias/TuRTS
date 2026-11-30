@@ -404,6 +404,11 @@ pub struct WeaponRecord {
 pub struct HealthRecord {
     pub unit: UnitId,
     pub current: u64,
+    /// Protocol 16: the maximum health of this unit now, with the effect of research of its owner
+    /// (API 0.2.31). The record of a unit exists only for an observer that sees the unit, so an
+    /// observer learns the maximum of a unit only when it sees the unit. The health bar is
+    /// `current / max` for the units of every slot.
+    pub max: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchRecord {

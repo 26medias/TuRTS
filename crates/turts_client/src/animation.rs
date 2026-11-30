@@ -1183,6 +1183,50 @@ mod tests {
                 .is_some()
         );
     }
+    /// Cycles of the move clip = distance / stride, so a unit with twice the speed plays twice the
+    /// cycles in the same time (a MoveSpeed technology does not make the feet slide). Red when the
+    /// loops follow the frame time and not the distance.
+    #[test]
+    fn a_faster_unit_plays_more_cycles_of_the_same_clip() {
+        let loops_at = |speed: f32| {
+            let (mut app, root, _) = fixture();
+            for frame in 1..=120 {
+                step(
+                    &mut app,
+                    frame as f32 * speed / 60.,
+                    1. / 60.,
+                    Activity::Moving,
+                );
+            }
+            app.world()
+                .get::<UnitAnimation>(root)
+                .unwrap()
+                .distance_loops
+        };
+        let (slow, fast) = (loops_at(1.), loops_at(2.));
+        assert!(
+            (slow - 4.).abs() < 0.001,
+            "1 unit a second, stride 0.5, 2 s: {slow}"
+        );
+        assert!((fast - 2. * slow).abs() < 0.001, "twice the speed: {fast}");
+    }
+    /// A move clip with no `stride` is not driven by the distance: `distance_loops` stays 0 and the
+    /// clip runs on the frame time as before. Red when an absent `stride` is read as a default.
+    #[test]
+    fn a_move_clip_without_stride_ignores_the_distance() {
+        let (mut app, root, _) = fixture();
+        app.world_mut()
+            .entity_mut(root)
+            .get_mut::<UnitAnimation>()
+            .unwrap()
+            .mapping
+            .r#move = Some(AnimationClipDef::Name("Walk".into()));
+        for frame in 1..=120 {
+            step(&mut app, frame as f32 * 0.05, 1. / 60., Activity::Moving);
+        }
+        let rig = app.world().get::<UnitAnimation>(root).unwrap();
+        assert_eq!(rig.distance_loops, 0.);
+    }
     #[test]
     fn an3_shot_release_is_within_a_tenth_second_then_aims_between_shots() {
         let (mut app, root, player) = fixture();

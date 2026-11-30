@@ -1,4 +1,6 @@
-use super::health::{health_bar_visible, health_fraction, update_health_fill_transform};
+use super::health::{
+    health_bar_max, health_bar_visible, health_fraction, update_health_fill_transform,
+};
 use super::markers::marker_is_live_for_orders;
 use super::materials::{RingOverlayExtension, configure_ring_overlay_depth};
 use super::world_tooltip::tooltip_text;
@@ -558,6 +560,28 @@ fn health_modes_fill_fraction_and_transform_guard_match_contract() {
     assert!(health_bar_visible(HealthMode::Always, false, 50, 50));
     assert_eq!(health_fraction(20, 40), Some(0.5));
     assert_eq!(health_fraction(0, 0), None);
+}
+
+/// Protocol 16: the bar of an enemy unit with +50 % maximum health is health / the maximum that the server
+/// sent. Red when the bar divides by the base maximum of the type (120 of base 100 reads as full) or ignores
+/// the sent maximum.
+#[test]
+fn the_health_bar_fraction_is_health_over_the_sent_maximum() {
+    let record = |current, max| turts_net_protocol::HealthRecord {
+        unit: turts_net_protocol::UnitId(7),
+        current,
+        max,
+    };
+    let enemy = record(120, 150);
+    let max = health_bar_max(100, &enemy);
+    assert_eq!(max, 150);
+    assert_eq!(health_fraction(enemy.current, max), Some(0.8));
+    // A smaller maximum (a technology with a cut): 40 of 60 is not 40 of 100.
+    let cut = record(40, 60);
+    let cut_max = health_bar_max(100, &cut);
+    assert!((health_fraction(cut.current, cut_max).unwrap() - 40. / 60.).abs() < 1e-6);
+    // No value in the record (the last record of a dying unit): the maximum of the type.
+    assert_eq!(health_bar_max(100, &record(0, 0)), 100);
 }
 
 #[test]

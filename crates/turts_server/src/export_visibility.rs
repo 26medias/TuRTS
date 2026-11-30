@@ -726,6 +726,7 @@ mod tests {
             state.healths.push(wire::HealthRecord {
                 unit: wire::UnitId(2),
                 current: 10,
+                max: 10,
             });
         }
         PermittedBaseline {
@@ -805,7 +806,8 @@ mod tests {
             state.healths,
             vec![wire::HealthRecord {
                 unit: wire::UnitId(2),
-                current: 10
+                current: 10,
+                max: 10,
             }]
         );
         assert_eq!(knowledge.revealed_units, vec![2]);
@@ -866,10 +868,12 @@ mod tests {
                 RawHealthAudit {
                     unit: 2,
                     current: 0,
+                    max: 0,
                 },
                 RawHealthAudit {
                     unit: 3,
                     current: 0,
+                    max: 0,
                 },
             ],
             ..Default::default()
@@ -894,7 +898,8 @@ mod tests {
                 state.healths,
                 vec![wire::HealthRecord {
                     unit: wire::UnitId(2),
-                    current: 0
+                    current: 0,
+                    max: 0,
                 }],
                 "the known target retains its final health; a never-live transient does not create a health row",
             );

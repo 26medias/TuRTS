@@ -76,6 +76,26 @@ pub(crate) fn unit_u64(world: &World, id: u32, stat: StatKind, base: u64) -> u64
     })
 }
 
+/// The maximum health of unit `id` now: the maximum of its type with the table of its owner. A unit
+/// with no health capability in the catalog gets `current`.
+pub(crate) fn max_health_of(world: &World, id: u32, current: u64) -> u64 {
+    let Some((slot, name)) = identity(world, id) else {
+        return current;
+    };
+    let base = ContentId::parse(&name).ok().and_then(|content| {
+        world
+            .get_resource::<InstalledCatalog>()?
+            .0
+            .units
+            .get(&content)?
+            .health
+            .map(|health| health.max)
+    });
+    base.map_or(current, |base| {
+        slot_u64(world, slot, StatKind::MaxHealth, &name, None, None, base)
+    })
+}
+
 /// A unit of `slot` that is created now gets the maximum health and the carry capacity of its type
 /// as the slot's table gives them (see the module text).
 pub(crate) fn adjust_rows(

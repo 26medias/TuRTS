@@ -574,6 +574,7 @@ fn replica_merges_new_records_through_one_helper() {
     initial.healths = vec![HealthRecord {
         unit: UnitId(6),
         current: 100,
+        max: 100,
     }];
     initial.research = vec![ResearchRecord {
         armour_order: Vec::new(),
@@ -679,6 +680,7 @@ fn removed_unit_clears_all_records() {
     initial.healths.push(HealthRecord {
         unit: UnitId(2),
         current: 100,
+        max: 100,
     });
     initial.economy.inventories = vec![
         inv(3, InventoryPort::Main, "forge:ore", 1),
@@ -707,6 +709,7 @@ fn removed_unit_clears_all_records() {
     removal.healths = vec![HealthRecord {
         unit: UnitId(2),
         current: 0,
+        max: 0,
     }];
     assert_eq!(replica.apply_delta(&removal, now), DeltaOutcome::Applied);
     assert!(!replica.units.contains_key(&2));
@@ -731,6 +734,7 @@ fn health_trace_includes_killing_hit() {
     initial.healths = vec![HealthRecord {
         unit: UnitId(9),
         current: 100,
+        max: 100,
     }];
     let mut replica = replica(0);
     assert_eq!(
@@ -741,6 +745,7 @@ fn health_trace_includes_killing_hit() {
     hit.healths = vec![HealthRecord {
         unit: UnitId(9),
         current: 80,
+        max: 80,
     }];
     assert_eq!(replica.apply_delta(&hit, now), DeltaOutcome::Applied);
     let mut killing = delta(6, 5);
@@ -751,6 +756,7 @@ fn health_trace_includes_killing_hit() {
     killing.healths = vec![HealthRecord {
         unit: UnitId(9),
         current: 0,
+        max: 0,
     }];
     killing.removed = vec![UnitId(9)];
     assert_eq!(replica.apply_delta(&killing, now), DeltaOutcome::Applied);
@@ -783,10 +789,12 @@ fn health_trace_keeps_the_newest_64_entries_for_each_unit() {
         HealthRecord {
             unit: UnitId(9),
             current: 100,
+            max: 100,
         },
         HealthRecord {
             unit: UnitId(10),
             current: 100,
+            max: 100,
         },
     ];
     let mut replica = replica(0);
@@ -801,11 +809,13 @@ fn health_trace_keeps_the_newest_64_entries_for_each_unit() {
         hit.healths = vec![HealthRecord {
             unit: UnitId(9),
             current: 1 + u64::from(index % 90),
+            max: 1 + u64::from(index % 90),
         }];
         if index == 100 || index == 200 {
             hit.healths.push(HealthRecord {
                 unit: UnitId(10),
                 current: 90 - u64::from(index / 100),
+                max: 90 - u64::from(index / 100),
             });
         }
         assert_eq!(replica.apply_delta(&hit, now), DeltaOutcome::Applied);
@@ -833,6 +843,7 @@ fn health_trace_keeps_the_newest_64_entries_for_each_unit() {
     killing.healths = vec![HealthRecord {
         unit: UnitId(9),
         current: 0,
+        max: 0,
     }];
     killing.removed = vec![UnitId(9)];
     assert_eq!(replica.apply_delta(&killing, now), DeltaOutcome::Applied);
@@ -888,6 +899,7 @@ fn late_join_replica_matches_server_view() {
     view.healths = vec![HealthRecord {
         unit: UnitId(5),
         current: 0,
+        max: 0,
     }];
     view.research = vec![ResearchRecord {
         armour_order: Vec::new(),
@@ -928,6 +940,7 @@ fn invalid_candidates_do_not_change_records_or_health_history() {
     initial.healths = vec![HealthRecord {
         unit: UnitId(1),
         current: 100,
+        max: 100,
     }];
     let mut replica = replica(0);
     assert_eq!(
@@ -940,6 +953,7 @@ fn invalid_candidates_do_not_change_records_or_health_history() {
     invalid.healths = vec![HealthRecord {
         unit: UnitId(1),
         current: 50,
+        max: 50,
     }];
     invalid.belts = vec![
         BeltPieceRecord {
@@ -967,6 +981,7 @@ fn stale_replayed_delta_does_not_duplicate_health_trace() {
     initial.healths = vec![HealthRecord {
         unit: UnitId(1),
         current: 100,
+        max: 100,
     }];
     let mut replica = replica(0);
     assert_eq!(
@@ -977,6 +992,7 @@ fn stale_replayed_delta_does_not_duplicate_health_trace() {
     update.healths = vec![HealthRecord {
         unit: UnitId(1),
         current: 90,
+        max: 90,
     }];
     assert_eq!(replica.apply_delta(&update, now), DeltaOutcome::Applied);
     assert_eq!(replica.apply_delta(&update, now), DeltaOutcome::Discarded);
@@ -997,6 +1013,7 @@ fn owner_capability_and_content_validation_fail_closed_while_health_is_public() 
     initial.healths = vec![HealthRecord {
         unit: UnitId(3),
         current: 100,
+        max: 100,
     }];
     let mut base = replica(0);
     assert_eq!(
@@ -1044,6 +1061,7 @@ fn equal_health_and_resync_snapshots_do_not_duplicate_or_lose_trace() {
     initial.healths = vec![HealthRecord {
         unit: UnitId(9),
         current: 100,
+        max: 100,
     }];
     let mut replica = replica(0);
     assert_eq!(
@@ -1055,6 +1073,7 @@ fn equal_health_and_resync_snapshots_do_not_duplicate_or_lose_trace() {
     equal.healths = vec![HealthRecord {
         unit: UnitId(9),
         current: 100,
+        max: 100,
     }];
     assert_eq!(replica.apply_delta(&equal, now), DeltaOutcome::Applied);
     assert_eq!(replica.health_trace[&9].len(), 1);
@@ -1063,6 +1082,7 @@ fn equal_health_and_resync_snapshots_do_not_duplicate_or_lose_trace() {
     missing.healths = vec![HealthRecord {
         unit: UnitId(9),
         current: 80,
+        max: 80,
     }];
     assert_eq!(
         replica.apply_delta(&missing, now),
@@ -1072,6 +1092,7 @@ fn equal_health_and_resync_snapshots_do_not_duplicate_or_lose_trace() {
     resync.healths = vec![HealthRecord {
         unit: UnitId(9),
         current: 90,
+        max: 90,
     }];
     assert_eq!(
         replica.apply_snapshot(&resync, now),
@@ -1103,6 +1124,7 @@ fn debug_state_reports_actual_records_and_typed_health_trace() {
     view.healths = vec![HealthRecord {
         unit: UnitId(4),
         current: 70,
+        max: 70,
     }];
     let mut replica = replica(0);
     assert_eq!(
