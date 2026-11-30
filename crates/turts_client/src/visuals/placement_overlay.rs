@@ -182,13 +182,16 @@ pub(super) fn sync_overlay(
         overlay.computed_at = now;
         overlay.maps_made += 1;
         overlay.last_map_ms = started.elapsed().as_secs_f32() * 1000.0;
-        bevy::log::debug!(
-            "placement overlay: map {} made in {:.2} ms ({} x {} cells)",
-            overlay.maps_made,
-            overlay.last_map_ms,
-            size.width,
-            size.height
-        );
+        // One line in sixteen: the measure of the cost of a map (the browser console shows it).
+        if overlay.maps_made % 16 == 1 {
+            bevy::log::info!(
+                "placement overlay: map {} made in {:.2} ms ({} x {} cells)",
+                overlay.maps_made,
+                overlay.last_map_ms,
+                size.width,
+                size.height
+            );
+        }
     }
     for mut visibility in &mut quads {
         if *visibility != Visibility::Visible {

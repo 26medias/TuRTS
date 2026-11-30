@@ -1,7 +1,7 @@
 //! Construction placement uses the same geometry rules as the authoritative server.
 
 use super::{Core, Effect, InputEvent, Vec2, Viewport, WorldView};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use turts_mod_api::{Behaviour, Button, Facing, TargetKind};
 use turts_net_protocol::{OrderEnvelope, OrderTarget, Pos, QueueMode, UnitId};
 use turts_rules::placement::{self, BuildSource, Circle, Obstacle, ObstacleKind, Point, QueueFill};
@@ -258,8 +258,9 @@ fn ghost(
 }
 
 /// The sight rule of the placement (design 6.1, "One pure function, with visibility"): the cells
-/// round the site that the rule needs must be observed. The result for a pair of corner cells is
-/// kept, because a map of the legal ground asks the same pair for many points.
+/// round the site that the rule needs must be observed. A map of the legal ground asks the rule for
+/// every cell of the map, so it builds a table of sums over the observed cells: the answer for a
+/// rectangle of cells then costs four reads, and it is the same answer as the walk over the cells.
 struct Sight<'a> {
     /// The knowledge and its grid. `None` for a package with no fog of war. A knowledge with a grid
     /// that cannot be built has `None` for the grid: no point is observed.
@@ -267,7 +268,8 @@ struct Sight<'a> {
         &'a turts_mod_api::KnowledgeSnapshot,
         Option<turts_rules::visibility::Grid>,
     )>,
-    cache: HashMap<(u32, u32), bool>,
+    /// The unobserved cells above and left of each corner: `(columns + 1) * (rows + 1)` sums.
+    table: Option<Vec<u32>>,
 }
 
 impl<'a> Sight<'a> {
@@ -284,13 +286,37 @@ impl<'a> Sight<'a> {
                     ),
                 )
             }),
-            cache: HashMap::new(),
+            table: None,
         }
+    }
+
+    /// The same, with the table of sums for many questions.
+    fn with_table(mut self) -> Self {
+        if let Some((knowledge, Some(grid))) = self.known {
+            let (columns, rows) = (grid.columns as usize, grid.rows as usize);
+            let stride = columns + 1;
+            let mut table = vec![0u32; stride * (rows + 1)];
+            for row in 0..rows {
+                for column in 0..columns {
+                    let cell = row * columns + column;
+                    let observed = knowledge
+                        .observed
+                        .get(cell / 8)
+                        .is_some_and(|byte| byte & (1 << (cell % 8)) != 0);
+                    table[(row + 1) * stride + column + 1] = u32::from(!observed)
+                        + table[row * stride + column + 1]
+                        + table[(row + 1) * stride + column]
+                        - table[row * stride + column];
+                }
+            }
+            self.table = Some(table);
+        }
+        self
     }
 
     /// True when the player sees all that the rule needs to judge a site at `point`. With no
     /// knowledge at all (a package without fog of war) every point is known.
-    fn known(&mut self, facts: &Facts, recipe: &Recipe, point: Vec2, bounds: Vec2) -> bool {
+    fn known(&self, facts: &Facts, recipe: &Recipe, point: Vec2, bounds: Vec2) -> bool {
         let Some((knowledge, grid)) = self.known else {
             return true;
         };
@@ -325,24 +351,36 @@ impl<'a> Sight<'a> {
         let (Some(first), Some(last)) = (corner(region.min), corner(region.max)) else {
             return false;
         };
-        *self.cache.entry((first, last)).or_insert_with(|| {
-            grid.rectangle(
-                turts_rules::visibility::Point {
-                    x: region.min.x,
-                    y: region.min.y,
-                },
-                turts_rules::visibility::Point {
-                    x: region.max.x,
-                    y: region.max.y,
-                },
-                |cell| {
-                    knowledge
-                        .observed
-                        .get(cell as usize / 8)
-                        .is_some_and(|byte| byte & (1 << (cell % 8)) != 0)
-                },
-            )
-        })
+        if let Some(table) = &self.table {
+            let columns = grid.columns;
+            let stride = columns as usize + 1;
+            let (left, top) = ((first % columns) as usize, (first / columns) as usize);
+            let (right, bottom) = ((last % columns) as usize, (last / columns) as usize);
+            if left > right || top > bottom {
+                return false;
+            }
+            let at = |row: usize, column: usize| table[row * stride + column];
+            let unobserved = at(bottom + 1, right + 1) + at(top, left)
+                - at(top, right + 1)
+                - at(bottom + 1, left);
+            return unobserved == 0;
+        }
+        grid.rectangle(
+            turts_rules::visibility::Point {
+                x: region.min.x,
+                y: region.min.y,
+            },
+            turts_rules::visibility::Point {
+                x: region.max.x,
+                y: region.max.y,
+            },
+            |cell| {
+                knowledge
+                    .observed
+                    .get(cell as usize / 8)
+                    .is_some_and(|byte| byte & (1 << (cell % 8)) != 0)
+            },
+        )
     }
 }
 
@@ -356,21 +394,18 @@ struct Refusal {
 /// runs), or `None` when the site is legal. The one source of the ghost colour, of the text at the
 /// pointer and of the map of the legal ground.
 fn site_refusal(
-    facts: &Facts,
+    sources: &[BuildSource],
+    nodes: &[Circle],
     site: &placement::Site,
-    own_slot: u8,
     bounds: Vec2,
     obstacles: &[Obstacle],
 ) -> Option<Refusal> {
     let view = placement::View {
         map_width: bounds.x,
         map_height: bounds.y,
-        build_sources: facts
-            .build_sources
-            .get(&own_slot)
-            .map_or(&[], Vec::as_slice),
+        build_sources: sources,
         obstacles,
-        nodes: &facts.nodes,
+        nodes,
     };
     match placement::check(site, &view, |_| true) {
         placement::Verdict::Valid => None,
@@ -420,7 +455,16 @@ fn ghost_at(core: &Core, point: Vec2, world: &dyn WorldView) -> Option<Ghost> {
             areas: areas(facts, recipe, world),
         });
     }
-    let refusal = site_refusal(facts, &site, world.own_slot().0, bounds, &facts.obstacles);
+    let refusal = site_refusal(
+        facts
+            .build_sources
+            .get(&world.own_slot().0)
+            .map_or(&[], Vec::as_slice),
+        &facts.nodes,
+        &site,
+        bounds,
+        &facts.obstacles,
+    );
     let blocker = refusal
         .as_ref()
         .and_then(|refusal| refusal.blocker)
@@ -780,34 +824,102 @@ pub fn ground_map(
         .filter(|obstacle| matches!(obstacle.kind, ObstacleKind::Static { .. }))
         .copied()
         .collect();
-    let mut sight = Sight::new(facts);
-    let mut classes = Vec::with_capacity(columns as usize * rows as usize);
-    for row in 0..rows {
-        for column in 0..columns {
-            let point = Vec2::new(
-                ((column as f32 + 0.5) * cell).min(map.x),
-                ((row as f32 + 0.5) * cell).min(map.y),
+    let sources = facts
+        .build_sources
+        .get(&own_slot)
+        .map_or(&[][..], Vec::as_slice);
+    let sight = Sight::new(facts).with_table();
+    let mut classes = vec![ground::FREE; columns as usize * rows as usize];
+    // The map is cut into tiles. A tile asks the rule with the obstacles, the fields and the build areas
+    // that can reach it, and with no others: a farther one cannot change a verdict, because each check is a
+    // distance below a limit. That keeps the cost near the number of cells, not cells times buildings.
+    const TILE: u32 = 16;
+    let reach = |centre: Point, circle: f32, limit: f32, tile: [f32; 4]| {
+        let dx = (tile[0] - centre.x).max(0.0).max(centre.x - tile[2]);
+        let dy = (tile[1] - centre.y).max(0.0).max(centre.y - tile[3]);
+        dx * dx + dy * dy <= (circle + limit + 0.01).powi(2)
+    };
+    for tile_row in 0..rows.div_ceil(TILE) {
+        for tile_column in 0..columns.div_ceil(TILE) {
+            let (first_column, first_row) = (tile_column * TILE, tile_row * TILE);
+            let (last_column, last_row) = (
+                (first_column + TILE).min(columns),
+                (first_row + TILE).min(rows),
             );
-            let class = if !sight.known(facts, recipe, point, map) {
-                ground::UNSEEN
-            } else {
-                let site = placement::Site {
-                    footprint: Circle {
-                        centre: Point {
-                            x: point.x,
-                            y: point.y,
-                        },
-                        radius: recipe.radius,
-                    },
-                    gap: recipe.gap,
-                    node_clearance: recipe.node_clearance,
-                    in_build_area: recipe.in_build_area,
-                    queue: None,
-                };
-                site_refusal(facts, &site, own_slot, map, &statics)
-                    .map_or(ground::FREE, |refusal| ground::class(refusal.key))
-            };
-            classes.push(class);
+            let tile = [
+                first_column as f32 * cell,
+                first_row as f32 * cell,
+                (last_column as f32 * cell).min(map.x),
+                (last_row as f32 * cell).min(map.y),
+            ];
+            let near_obstacles: Vec<Obstacle> = statics
+                .iter()
+                .filter(|obstacle| {
+                    let ObstacleKind::Static { gap } = obstacle.kind else {
+                        return false;
+                    };
+                    reach(
+                        obstacle.footprint.centre,
+                        obstacle.footprint.radius + recipe.radius,
+                        recipe.gap.max(gap).max(0.0),
+                        tile,
+                    )
+                })
+                .copied()
+                .collect();
+            let near_nodes: Vec<Circle> = facts
+                .nodes
+                .iter()
+                .filter(|node| {
+                    reach(
+                        node.centre,
+                        node.radius + recipe.radius,
+                        recipe.node_clearance.max(0.0),
+                        tile,
+                    )
+                })
+                .copied()
+                .collect();
+            let near_sources: Vec<BuildSource> = sources
+                .iter()
+                .filter(|source| {
+                    reach(
+                        source.footprint.centre,
+                        source.footprint.radius,
+                        source.build_area.max(0.0),
+                        tile,
+                    )
+                })
+                .copied()
+                .collect();
+            for row in first_row..last_row {
+                for column in first_column..last_column {
+                    let point = Vec2::new(
+                        ((column as f32 + 0.5) * cell).min(map.x),
+                        ((row as f32 + 0.5) * cell).min(map.y),
+                    );
+                    let class = if !sight.known(facts, recipe, point, map) {
+                        ground::UNSEEN
+                    } else {
+                        let site = placement::Site {
+                            footprint: Circle {
+                                centre: Point {
+                                    x: point.x,
+                                    y: point.y,
+                                },
+                                radius: recipe.radius,
+                            },
+                            gap: recipe.gap,
+                            node_clearance: recipe.node_clearance,
+                            in_build_area: recipe.in_build_area,
+                            queue: None,
+                        };
+                        site_refusal(&near_sources, &near_nodes, &site, map, &near_obstacles)
+                            .map_or(ground::FREE, |refusal| ground::class(refusal.key))
+                    };
+                    classes[(row * columns + column) as usize] = class;
+                }
+            }
         }
     }
     Some(GroundMap {
