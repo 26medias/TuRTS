@@ -273,3 +273,173 @@ fn the_ghost_carries_the_gap_and_the_build_area_rings() {
     assert_eq!(ghost.gap, 1.0);
     assert_eq!(ghost.areas, vec![(vec2(0.0, 0.0), 21.0)]);
 }
+
+/// The map of the legal ground and the ghost run one rule. For every cell of the map that lies on the
+/// screen, the class of the cell is the cause that the ghost gives at the centre of the cell, and a
+/// cell is clear only where the ghost is valid. The map has each class. Red when the map leaves out
+/// a check of the rule (for example the gap) or reads the sight in another way than the ghost does.
+#[test]
+fn the_map_of_the_legal_ground_agrees_with_the_ghost_in_every_cell() {
+    use std::sync::Arc;
+    use turts_interaction::placement::{ground, ground_map};
+    use turts_mod_api::{
+        ContentId, KnowledgeBasis, KnowledgeSnapshot, ObservationPhase, VisibilityGrid, WorldPos,
+    };
+    let mut world = world();
+    world.placement.nodes.push(Circle {
+        centre: Point { x: 9.0, y: 5.0 },
+        radius: 1.0,
+    });
+    // A second building, with ground under it (a cell inside it is blocked).
+    world.placement.obstacles.push(Obstacle {
+        id: 2,
+        footprint: Circle {
+            centre: Point { x: 12.0, y: 12.0 },
+            radius: 2.0,
+        },
+        kind: ObstacleKind::Static { gap: 1.0 },
+    });
+    // The sight: the cells with a column of 8 or more (x from 32) are not observed.
+    let mut observed = vec![0u8; 32];
+    for cell in 0..256usize {
+        if cell % 16 < 8 {
+            observed[cell / 8] |= 1 << (cell % 8);
+        }
+    }
+    world.placement.knowledge = Some(Arc::new(KnowledgeSnapshot {
+        basis: KnowledgeBasis {
+            match_id: 1,
+            map: ContentId::parse("fixture:field").unwrap(),
+            tick: 1,
+            phase: ObservationPhase::Completed,
+        },
+        viewer: 0,
+        grid: VisibilityGrid {
+            size: WorldPos { x: 64., y: 64. },
+            cell_size: 4.,
+            columns: 16,
+            rows: 16,
+        },
+        observed,
+        explored: vec![255; 32],
+        remembered_units: vec![],
+        remembered_nodes: vec![],
+        retention_truncated: false,
+    }));
+    world.placement.public_maxima = turts_rules::visibility_advice::PublicPlacementMaxima {
+        unit_radius: 1.,
+        static_gap: 1.,
+        node_radius: 1.,
+    };
+    let map = ground_map(
+        &world.placement,
+        "forge:tower_recipe",
+        0,
+        vec2(64.0, 64.0),
+        4096,
+    )
+    .expect("a map for a known recipe");
+    assert_eq!((map.columns, map.rows), (64, 64));
+    let mut seen = std::collections::BTreeSet::new();
+    for class in &map.classes {
+        seen.insert(*class);
+    }
+    for class in [
+        ground::FREE,
+        ground::UNSEEN,
+        ground::OUT_OF_AREA,
+        ground::BLOCKED,
+        ground::NEAR_BUILDING,
+        ground::NEAR_RESOURCE,
+        ground::OTHER,
+    ] {
+        assert!(
+            seen.contains(&class),
+            "the map has no cell of class {class}: {seen:?}"
+        );
+    }
+    let mut core = Core::default();
+    enter(&mut core, &world);
+    let mut compared = 0;
+    for row in 0..22u32 {
+        for column in 0..22u32 {
+            let point = vec2(
+                (column as f32 + 0.5) * map.cell,
+                (row as f32 + 0.5) * map.cell,
+            );
+            let px = core.project_world_to_screen(point, &VIEW);
+            let effects = core.step(
+                &[InputEvent::PointerMove {
+                    px,
+                    over_widget: false,
+                }],
+                &world,
+                &VIEW,
+                30,
+            );
+            let Some(ghost) = effects.iter().find_map(|effect| match effect {
+                Effect::Placement(output) => output.ghost.as_ref(),
+                _ => None,
+            }) else {
+                continue;
+            };
+            if (ghost.point - point).length() > 0.05 {
+                continue;
+            }
+            let class = map.classes[(row * map.columns + column) as usize];
+            assert_eq!(
+                ghost.valid,
+                class == ground::FREE,
+                "the cell ({column},{row}) at {point:?}: ghost {:?}, class {class}",
+                ghost.reason
+            );
+            if let Some(reason) = &ghost.reason {
+                assert_eq!(ground::class(reason), class, "{point:?}: {reason}");
+            }
+            compared += 1;
+        }
+    }
+    assert!(compared > 60, "only {compared} cells were on the screen");
+}
+
+/// The ghost names the building that is in the way: the id of the lowest building in the gap, and the
+/// content of the building that it overlaps. The text at the pointer reads it. Red when the cause
+/// carries no name.
+#[test]
+fn the_ghost_names_the_building_that_blocks_or_holds_it() {
+    let mut world = world();
+    world
+        .placement
+        .obstacle_content
+        .insert(1, "forge:barracks".into());
+    let mut core = Core::default();
+    enter(&mut core, &world);
+    let ghost_at = |core: &mut Core, point: glam::Vec2| {
+        let px = core.project_world_to_screen(point, &VIEW);
+        let effects = core.step(
+            &[InputEvent::PointerMove {
+                px,
+                over_widget: false,
+            }],
+            &world,
+            &VIEW,
+            30,
+        );
+        effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Placement(output) => output.ghost.clone(),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let blocked = ghost_at(&mut core, vec2(1.1, 1.1));
+    assert_eq!(blocked.reason.as_deref(), Some("site_blocked"));
+    assert_eq!(blocked.blocker.as_deref(), Some("forge:barracks"));
+    let near = ghost_at(&mut core, vec2(2.2, 1.5));
+    assert_eq!(near.reason.as_deref(), Some("site_near_building"));
+    assert_eq!(near.blocker.as_deref(), Some("forge:barracks"));
+    let free = ghost_at(&mut core, vec2(8.0, 8.0));
+    assert!(free.valid);
+    assert_eq!(free.blocker, None);
+}

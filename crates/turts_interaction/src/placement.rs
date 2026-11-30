@@ -1,10 +1,10 @@
 //! Construction placement uses the same geometry rules as the authoritative server.
 
 use super::{Core, Effect, InputEvent, Vec2, Viewport, WorldView};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use turts_mod_api::{Behaviour, Button, Facing, TargetKind};
 use turts_net_protocol::{OrderEnvelope, OrderTarget, Pos, QueueMode, UnitId};
-use turts_rules::placement::{self, BuildSource, Circle, Obstacle, Point, QueueFill};
+use turts_rules::placement::{self, BuildSource, Circle, Obstacle, ObstacleKind, Point, QueueFill};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
@@ -15,6 +15,13 @@ pub struct State {
     pressed: Option<(Button, Vec2)>,
     /// API 0.2.28 (G7): the side that the next belt piece or arm faces. `None` is `PosX`.
     facing: Option<Facing>,
+}
+
+impl State {
+    /// The recipe that the player is placing, while the placement mode takes input.
+    pub fn armed_content(&self) -> Option<&str> {
+        self.taking_input.then_some(self.content.as_str())
+    }
 }
 
 /// The side after `facing` when the player presses the `rotate` action.
@@ -116,6 +123,9 @@ pub struct Ghost {
     pub radius: f32,
     pub valid: bool,
     pub reason: Option<String>,
+    /// The content id of the building that causes `site_blocked` or `site_near_building`: the name
+    /// for the text at the pointer. `None` when the cause names no building, or when it is hidden.
+    pub blocker: Option<String>,
     /// `placement.gap` of the recipe: the ghost keeps this distance from other buildings.
     pub gap: f32,
     /// The rings of the build area of the own units that give one: the centre and the outer radius
@@ -154,6 +164,8 @@ pub struct Facts {
     pub obstacles: Vec<Obstacle>,
     pub nodes: Vec<Circle>,
     pub queues: BTreeMap<u32, QueueFill>,
+    /// The content id of the unit or the held construction order behind each static obstacle.
+    pub obstacle_content: BTreeMap<u32, String>,
     /// Shared immutable basis. Stale rows never become placement obstacles.
     pub knowledge: Option<std::sync::Arc<turts_mod_api::KnowledgeSnapshot>>,
     pub public_maxima: turts_rules::visibility_advice::PublicPlacementMaxima,
@@ -245,6 +257,134 @@ fn ghost(
     Some(shown)
 }
 
+/// The sight rule of the placement (design 6.1, "One pure function, with visibility"): the cells
+/// round the site that the rule needs must be observed. The result for a pair of corner cells is
+/// kept, because a map of the legal ground asks the same pair for many points.
+struct Sight<'a> {
+    /// The knowledge and its grid. `None` for a package with no fog of war. A knowledge with a grid
+    /// that cannot be built has `None` for the grid: no point is observed.
+    known: Option<(
+        &'a turts_mod_api::KnowledgeSnapshot,
+        Option<turts_rules::visibility::Grid>,
+    )>,
+    cache: HashMap<(u32, u32), bool>,
+}
+
+impl<'a> Sight<'a> {
+    fn new(facts: &'a Facts) -> Self {
+        Self {
+            known: facts.knowledge.as_deref().map(|knowledge| {
+                let shape = knowledge.grid;
+                (
+                    knowledge,
+                    turts_rules::visibility::Grid::checked(
+                        shape.size.x,
+                        shape.size.y,
+                        shape.cell_size,
+                    ),
+                )
+            }),
+            cache: HashMap::new(),
+        }
+    }
+
+    /// True when the player sees all that the rule needs to judge a site at `point`. With no
+    /// knowledge at all (a package without fog of war) every point is known.
+    fn known(&mut self, facts: &Facts, recipe: &Recipe, point: Vec2, bounds: Vec2) -> bool {
+        let Some((knowledge, grid)) = self.known else {
+            return true;
+        };
+        let Some(grid) = grid else {
+            return false;
+        };
+        let Some(region) = turts_rules::visibility_advice::required_region(
+            Point {
+                x: point.x,
+                y: point.y,
+            },
+            recipe.radius,
+            recipe.gap,
+            recipe.node_clearance,
+            facts.public_maxima,
+            Point {
+                x: bounds.x,
+                y: bounds.y,
+            },
+        ) else {
+            return false;
+        };
+        if region.min.x > region.max.x || region.min.y > region.max.y {
+            return false;
+        }
+        let corner = |point: Point| {
+            grid.cell(turts_rules::visibility::Point {
+                x: point.x,
+                y: point.y,
+            })
+        };
+        let (Some(first), Some(last)) = (corner(region.min), corner(region.max)) else {
+            return false;
+        };
+        *self.cache.entry((first, last)).or_insert_with(|| {
+            grid.rectangle(
+                turts_rules::visibility::Point {
+                    x: region.min.x,
+                    y: region.min.y,
+                },
+                turts_rules::visibility::Point {
+                    x: region.max.x,
+                    y: region.max.y,
+                },
+                |cell| {
+                    knowledge
+                        .observed
+                        .get(cell as usize / 8)
+                        .is_some_and(|byte| byte & (1 << (cell % 8)) != 0)
+                },
+            )
+        })
+    }
+}
+
+/// The cause that the shared rule gives for a refused site, and the obstacle that it names.
+struct Refusal {
+    key: &'static str,
+    blocker: Option<u32>,
+}
+
+/// The refusal of `turts_rules::placement::check` for `site` (the same function as the server
+/// runs), or `None` when the site is legal. The one source of the ghost colour, of the text at the
+/// pointer and of the map of the legal ground.
+fn site_refusal(
+    facts: &Facts,
+    site: &placement::Site,
+    own_slot: u8,
+    bounds: Vec2,
+    obstacles: &[Obstacle],
+) -> Option<Refusal> {
+    let view = placement::View {
+        map_width: bounds.x,
+        map_height: bounds.y,
+        build_sources: facts
+            .build_sources
+            .get(&own_slot)
+            .map_or(&[], Vec::as_slice),
+        obstacles,
+        nodes: &facts.nodes,
+    };
+    match placement::check(site, &view, |_| true) {
+        placement::Verdict::Valid => None,
+        placement::Verdict::Refused { reason, blocker } => Some(Refusal {
+            key: reason.key(),
+            blocker: match reason {
+                placement::Reason::SiteBlocked => blocker,
+                placement::Reason::SiteNearBuilding => placement::gap_blocker(site, obstacles),
+                _ => None,
+            },
+        }),
+    }
+}
+
 /// The verdict of the shared placement rule for a building at `point`.
 fn ghost_at(core: &Core, point: Vec2, world: &dyn WorldView) -> Option<Ghost> {
     let facts = world.placement_facts();
@@ -265,54 +405,30 @@ fn ghost_at(core: &Core, point: Vec2, world: &dyn WorldView) -> Option<Ghost> {
         in_build_area: recipe.in_build_area,
         queue: facts.queues.get(&core.placement.constructor).copied(),
     };
-    if let Some(knowledge) = facts.knowledge.as_deref() {
-        let region = turts_rules::visibility_advice::required_region(
-            site.footprint.centre,
-            recipe.radius,
-            recipe.gap,
-            recipe.node_clearance,
-            facts.public_maxima,
-            Point {
-                x: bounds.x,
-                y: bounds.y,
-            },
-        );
-        if region.is_none_or(|region| !observed_region(knowledge, region)) {
-            return Some(Ghost {
-                facing: None,
-                line: Vec::new(),
-                content: core.placement.content.clone(),
-                point,
-                height,
-                radius: recipe.radius,
-                valid: false,
-                reason: Some("placement_unknown".into()),
-                gap: recipe.gap,
-                areas: areas(facts, recipe, world),
-            });
-        }
+    if !Sight::new(facts).known(facts, recipe, point, bounds) {
+        return Some(Ghost {
+            facing: None,
+            line: Vec::new(),
+            content: core.placement.content.clone(),
+            point,
+            height,
+            radius: recipe.radius,
+            valid: false,
+            reason: Some("placement_unknown".into()),
+            blocker: None,
+            gap: recipe.gap,
+            areas: areas(facts, recipe, world),
+        });
     }
-    let verdict = placement::check(
-        &site,
-        &placement::View {
-            map_width: bounds.x,
-            map_height: bounds.y,
-            build_sources: facts
-                .build_sources
-                .get(&world.own_slot().0)
-                .map_or(&[], Vec::as_slice),
-            obstacles: &facts.obstacles,
-            nodes: &facts.nodes,
-        },
-        |_| true,
-    );
+    let refusal = site_refusal(facts, &site, world.own_slot().0, bounds, &facts.obstacles);
+    let blocker = refusal
+        .as_ref()
+        .and_then(|refusal| refusal.blocker)
+        .and_then(|id| facts.obstacle_content.get(&id).cloned());
     let reason = foundation
         .err()
         .map(str::to_owned)
-        .or_else(|| match verdict {
-            placement::Verdict::Valid => None,
-            placement::Verdict::Refused { reason, .. } => Some(reason.key().into()),
-        })
+        .or_else(|| refusal.map(|refusal| refusal.key.to_owned()))
         .or_else(|| match recipe.lay {
             // A drill needs a node within its reach (the server checks the item too).
             Lay::Drill { reach } => (!facts.nodes.iter().any(|node| {
@@ -331,6 +447,7 @@ fn ghost_at(core: &Core, point: Vec2, world: &dyn WorldView) -> Option<Ghost> {
         radius: recipe.radius,
         valid: reason.is_none(),
         reason,
+        blocker,
         gap: recipe.gap,
         areas: areas(facts, recipe, world),
     })
@@ -593,30 +710,142 @@ pub fn update(
     effects.push(Effect::Placement(Output { ghost: shown }));
 }
 
-fn observed_region(
-    knowledge: &turts_mod_api::KnowledgeSnapshot,
-    region: turts_rules::visibility_advice::AdviceRegion,
-) -> bool {
-    let shape = knowledge.grid;
-    let Some(grid) =
-        turts_rules::visibility::Grid::checked(shape.size.x, shape.size.y, shape.cell_size)
-    else {
-        return false;
+/// The class of one cell of the map of the legal ground. 0 is legal ground. The others are the causes
+/// of the shared rule, in the order of its checks (design 6.1).
+pub mod ground {
+    pub const FREE: u8 = 0;
+    /// `placement_unknown`: the player does not see the ground round the spot (fog of war).
+    pub const UNSEEN: u8 = 1;
+    /// `site_out_of_area`: no build area of the player reaches the spot.
+    pub const OUT_OF_AREA: u8 = 2;
+    /// `site_blocked`: a building or a site stands on the spot.
+    pub const BLOCKED: u8 = 3;
+    /// `site_near_building`: the spot is inside the gap of a building.
+    pub const NEAR_BUILDING: u8 = 4;
+    /// `site_near_resource`: the spot is too close to a resource field.
+    pub const NEAR_RESOURCE: u8 = 5;
+    /// The map edge or any other cause.
+    pub const OTHER: u8 = 6;
+
+    /// The class of the refusal key that the shared rule gives.
+    pub fn class(key: &str) -> u8 {
+        match key {
+            "placement_unknown" => UNSEEN,
+            "site_out_of_area" => OUT_OF_AREA,
+            "site_blocked" => BLOCKED,
+            "site_near_building" => NEAR_BUILDING,
+            "site_near_resource" => NEAR_RESOURCE,
+            _ => OTHER,
+        }
+    }
+}
+
+/// Where the centre of a building can stand: one class for each cell of a square grid over the
+/// map. It runs the rule of the ghost (`ghost_at`) for the centre of each cell, so the map and the
+/// ghost cannot disagree. A mobile unit never counts: it moves away. A refusal of the terrain
+/// (a slope) is not in the map: the ghost shows it. StarCraft II, Age of Empires II and
+/// Command & Conquer paint the ground that refuses a building (red cells, a build-area ring).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroundMap {
+    pub cell: f32,
+    pub columns: u32,
+    pub rows: u32,
+    /// `columns * rows` classes, row by row from the origin of the map.
+    pub classes: Vec<u8>,
+}
+
+/// The map of the legal ground for `content`, with at most `max_cells` cells. `None` when the
+/// recipe or the map size is not known.
+pub fn ground_map(
+    facts: &Facts,
+    content: &str,
+    own_slot: u8,
+    map: Vec2,
+    max_cells: u32,
+) -> Option<GroundMap> {
+    let recipe = facts.recipes.get(content)?;
+    if !(map.x.is_finite() && map.y.is_finite() && map.x > 0.0 && map.y > 0.0) {
+        return None;
+    }
+    // Half a metre steps, never finer than the budget allows.
+    let cell = ((map.x * map.y / max_cells.max(1) as f32).sqrt() * 2.0)
+        .ceil()
+        .max(1.0)
+        / 2.0;
+    let columns = (map.x / cell).ceil() as u32;
+    let rows = (map.y / cell).ceil() as u32;
+    let statics: Vec<Obstacle> = facts
+        .obstacles
+        .iter()
+        .filter(|obstacle| matches!(obstacle.kind, ObstacleKind::Static { .. }))
+        .copied()
+        .collect();
+    let mut sight = Sight::new(facts);
+    let mut classes = Vec::with_capacity(columns as usize * rows as usize);
+    for row in 0..rows {
+        for column in 0..columns {
+            let point = Vec2::new(
+                ((column as f32 + 0.5) * cell).min(map.x),
+                ((row as f32 + 0.5) * cell).min(map.y),
+            );
+            let class = if !sight.known(facts, recipe, point, map) {
+                ground::UNSEEN
+            } else {
+                let site = placement::Site {
+                    footprint: Circle {
+                        centre: Point {
+                            x: point.x,
+                            y: point.y,
+                        },
+                        radius: recipe.radius,
+                    },
+                    gap: recipe.gap,
+                    node_clearance: recipe.node_clearance,
+                    in_build_area: recipe.in_build_area,
+                    queue: None,
+                };
+                site_refusal(facts, &site, own_slot, map, &statics)
+                    .map_or(ground::FREE, |refusal| ground::class(refusal.key))
+            };
+            classes.push(class);
+        }
+    }
+    Some(GroundMap {
+        cell,
+        columns,
+        rows,
+        classes,
+    })
+}
+
+/// A number that changes when the map of the legal ground for `content` would change: the
+/// buildings, the build areas, the resource fields, the observed cells and the recipe.
+pub fn ground_signature(facts: &Facts, content: &str, own_slot: u8) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    content.hash(&mut hasher);
+    own_slot.hash(&mut hasher);
+    let circle = |circle: &Circle, hasher: &mut std::collections::hash_map::DefaultHasher| {
+        circle.centre.x.to_bits().hash(hasher);
+        circle.centre.y.to_bits().hash(hasher);
+        circle.radius.to_bits().hash(hasher);
     };
-    grid.rectangle(
-        turts_rules::visibility::Point {
-            x: region.min.x,
-            y: region.min.y,
-        },
-        turts_rules::visibility::Point {
-            x: region.max.x,
-            y: region.max.y,
-        },
-        |cell| {
-            knowledge
-                .observed
-                .get(cell as usize / 8)
-                .is_some_and(|byte| byte & (1 << (cell % 8)) != 0)
-        },
-    )
+    for obstacle in &facts.obstacles {
+        if let ObstacleKind::Static { gap } = obstacle.kind {
+            obstacle.id.hash(&mut hasher);
+            circle(&obstacle.footprint, &mut hasher);
+            gap.to_bits().hash(&mut hasher);
+        }
+    }
+    for source in facts.build_sources.get(&own_slot).into_iter().flatten() {
+        circle(&source.footprint, &mut hasher);
+        source.build_area.to_bits().hash(&mut hasher);
+    }
+    for node in &facts.nodes {
+        circle(node, &mut hasher);
+    }
+    if let Some(knowledge) = facts.knowledge.as_deref() {
+        knowledge.observed.hash(&mut hasher);
+    }
+    hasher.finish()
 }
