@@ -135,6 +135,7 @@ impl WorldMark {
                 // number in an `UnsafeCell`: a read is sound when no write runs at the same time. The only
                 // caller (`transaction::current_state`) holds `&mut World` and lends it as `&World` for this
                 // call, so no system and no other thread writes a tick during the read.
+                #[allow(unsafe_code)]
                 let newer = ticks
                     .iter()
                     .any(|tick| unsafe { *tick.get() }.is_newer_than(self.since, this_run));

@@ -1,4 +1,6 @@
 //! Authoritative headless world: fixed ticks, flat map, unit spawning, movement, command validation.
+// The one `unsafe` read of this crate is in `economy/world_mark.rs`, with its own allow and SAFETY note.
+#![deny(unsafe_code)]
 
 pub(crate) mod boot_m3;
 pub mod bootstrap;
