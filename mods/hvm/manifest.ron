@@ -20,8 +20,9 @@
         combat: ["combat.ron"],
         bots: ["bots/humans.ron", "bots/machines.ron"],
         match: ["match.ron"],
+        scripts: ["scripts/main.rn"],
     ),
     context: Shared,
-    capabilities: [],
+    capabilities: ["scripts.server"],
     license: "LicenseRef-TBD",
 )

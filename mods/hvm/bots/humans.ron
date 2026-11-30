@@ -76,7 +76,7 @@
    // more EMP sappers when the slot has seen Machine tanks and robots
    (key: "vs_machines", seen_roles: ["m_tanks", "m_robots"], per: 3, target: "sapper_b", add: 1, max_add: 6),
   ],
-  squads: [(key: "main_army", role: "army", min_units: 12, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 36.0, assemble_radius: 20.0, priority: 50, search_starts: true,
-   patience_secs: 420, patience_min_units: 6, retreat: Some((enemy_radius: 24.0, strength_percent: 60, regroup_secs: 40)))],
+  squads: [(key: "main_army", role: "army", min_units: 14, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 36.0, assemble_radius: 20.0, priority: 50, search_starts: true,
+   patience_secs: 540, patience_min_units: 6, retreat: Some((enemy_radius: 24.0, strength_percent: 60, regroup_secs: 40)))],
  ),
 )

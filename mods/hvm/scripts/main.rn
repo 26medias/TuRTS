@@ -1,0 +1,44 @@
+// Emergency reserve (game design, 2026-11-30).
+// Rule: a side that has no gatherer left (no Supply truck and no Hauler) and less Metals than one gatherer
+// costs gets Metals up to that cost. So the loss of every truck in a raid is not the end of the match: the
+// player can train one truck and start again. Checked every 5 seconds. A message tells the player.
+// Command & Conquer does the same job with the free harvester of a refinery.
+
+fn reserve() { 55 }
+
+fn gatherers(game, slot) {
+    let a = game.units(#{ owner: slot, type: "hvm:supply_truck" }, 0).unwrap_or([]);
+    let b = game.units(#{ owner: slot, type: "hvm:hauler" }, 0).unwrap_or([]);
+    a.len() + b.len()
+}
+
+pub fn init(game) {
+    game.set_timer("reserve", 100, true);
+    #{ told: [0, 0] }
+}
+
+pub fn on_events(state, game, events) {
+    for e in events {
+        match e.kind {
+            "timer" if e.id == "reserve" => {
+                for row in game.slots().unwrap_or([]) {
+                    let slot = row.slot;
+                    if gatherers(game, slot) == 0 {
+                        let have = game.balance(slot, "hvm:metals").unwrap_or(0);
+                        if have < reserve() {
+                            game.add_balance(slot, "hvm:metals", reserve() - have);
+                            if state.told[slot] == 0 {
+                                game.message([slot], "Emergency reserve: you have Metals for one gatherer. Train it at your command centre.", 20);
+                                state.told[slot] = 1;
+                            }
+                        }
+                    } else {
+                        state.told[slot] = 0;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    state
+}

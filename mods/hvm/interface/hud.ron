@@ -63,8 +63,11 @@
         (id: "hint_line", at: Some((anchor: Bottom, offset: (0.0, -194.0), pivot: None)), size: (w: Px(760.0), h: Px(30.0)), layer: 10, visible: [HintShown, Not(MatchOver)], widget: Box(fill: Some(Colour("#14110d")), border: Some("#6b5a3a"), children: [
             (id: "hint_text", at: Some((anchor: Top, offset: (0.0, 6.0), pivot: None)), size: (w: Px(740.0), h: Px(20.0)), widget: Text(text: Bind(Hint), font: None, size: 15, colour: "#f2d27a", align: Centre, wrap: false)),
         ])),
-        (id: "guide_panel", at: Some((anchor: TopRight, offset: (-12.0, 44.0), pivot: None)), size: (w: Px(380.0), h: Px(416.0)), layer: 90, visible: [GuideOpen], widget: Box(fill: Some(Colour("#14110d")), border: None, children: [
-        (id: "guide_text", at: Some((anchor: TopLeft, offset: (14.0, 10.0), pivot: None)), size: (w: Px(352.0), h: Px(380.0)),  widget: Text(text: Bind(Guide), font: None, size: 15, colour: "#ffffff", align: Left, wrap: true)),
+        (id: "script_messages", at: Some((anchor: TopRight, offset: (-16.0, 240.0), pivot: None)), size: (w: Px(560.0), h: Px(66.0)),
+            widget: List(source: Messages, direction: Vertical, gap: 2, max_items: 3, item: (id: "script_message_line", size: (w: Fill, h: Px(20.0)),
+                widget: Text(text: Item(Body), font: None, size: 14, colour: "#f2d27a", align: Right, wrap: false)))),
+        (id: "guide_panel", at: Some((anchor: TopRight, offset: (-12.0, 44.0), pivot: None)), size: (w: Px(380.0), h: Px(190.0)), layer: 90, visible: [GuideOpen], widget: Box(fill: Some(Colour("#14110d")), border: None, children: [
+        (id: "guide_text", at: Some((anchor: TopLeft, offset: (14.0, 10.0), pivot: None)), size: (w: Px(352.0), h: Px(130.0)),  widget: Text(text: Bind(Guide), font: None, size: 15, colour: "#ffffff", align: Left, wrap: true)),
         (id: "guide_close", at: Some((anchor: BottomRight, offset: (-12.0, -10.0), pivot: None)), size: (w: Px(150.0), h: Px(30.0)), widget: Button(icon: None, label: Some(Literal("Close (F1)")), action: Input("toggle_guide"), hotkey_label: false))
         ])),
         (id: "bottom_band", at: Some((anchor: Bottom, offset: (0.0, 0.0), pivot: None)), size: (w: Frac(1.0), h: Px(184.0)), layer: -3, widget: Box(fill: Some(Image(id: "skin_panel", nine_slice: Some((28, 28, 28, 28)))), border: None, children: [])),
@@ -123,7 +126,7 @@
         (id: "machines_energy_short", trigger: SupplyShort("hvm:energy"), kind: State, clear_after: Some(3.0), sound: None, text: "Not enough energy: build a Power plant. Beam turrets stop.", minimap_ping: false, cooldown: 8.0, priority: 8, coalesce_radius: 0.0),
         // --- Both
         (id: "no_metals", trigger: InsufficientFunds("hvm:metals"), kind: State, clear_after: Some(3.0), sound: None, text: "Not enough metals. Send trucks or haulers to the ore.", minimap_ping: false, cooldown: 4.0, priority: 7, coalesce_radius: 0.0),
-        (id: "idle_gatherer", trigger: GathererIdle(30.0), select_on_click: true, sound: None, text: "{unit} is idle. Click to select it.", minimap_ping: true, cooldown: 30.0, priority: 6, coalesce_radius: 400.0),
+        (id: "idle_gatherer", trigger: GathererIdle(60.0), select_on_click: true, sound: None, text: "{unit} is idle. Click to select it.", minimap_ping: true, cooldown: 30.0, priority: 6, coalesce_radius: 400.0),
         (id: "building_done", trigger: ConstructionComplete, sound: Some("build_complete"), text: "A building is finished.", minimap_ping: true, cooldown: 2.0, priority: 3, coalesce_radius: 0.0),
     ],
     reasons: {"prerequisites_missing": "Needs", "node_depleted": "That ore field is empty.", "target_invalid": "You cannot do that to this target.", "site_outside_map": "That spot is outside the map.", "placement_unknown": "You cannot see all of that spot yet. Send a unit to look.", "site_out_of_area": "Too far from your Compute core or Pylons.", "site_blocked": "Something is in the way.", "site_near_building": "Too close to another building.", "site_near_resource": "Too close to an ore field.", "insufficient_balance": "Not enough metals.", "queue_full": "The queue is full.", "construction_queue_full": "Your command centre already builds the most it can.", "not_applicable": "That unit cannot do this.", "blocked": "The unit cannot reach that place.", "out_of_range": "That target is out of range."},
@@ -133,7 +136,6 @@
     guide: [
         (id: "goal", title: "GOAL", body: "Destroy the enemy command centre."),
         (id: "start", title: "START", body: "Select your trucks or haulers. Right-click an ore field. Then select the command centre and build."),
-        (id: "keys", title: "KEYS", body: "Left-click selects. Right-click orders."),
     ],
     hints: [
         (id: "gather", kind: Step, text: "Select your trucks or haulers and right-click an ore field.", starts: MatchStarted, done: OrderAccepted(order: "hvm:order_gather", target: Any)),
