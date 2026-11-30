@@ -560,7 +560,7 @@ share (the engine hands the state that an operation ends in to the operation tha
 and the validator thread takes the records in order (with `--economy-log` it also writes those bytes). The memory is bounded (64 records wait for a coder). The catalog of the package is in the first record only
 (`turts_audit::read_jsonl` puts it back in the other records; an older log that has it in each record validates as before). `turts_server` uses the jemalloc allocator
 (`tikv-jemallocator`), because the host and the coders allocate and free on different threads. The full match of `mods/hvm` (32,161 ticks, 979,706 records) took 1,087 s before this and 140.7 s now
-(`docs/measurements/audit-speed.md`); with the shared states of lane audit6 the match of `mods/hvm` (humans against machines, 26,087 ticks, 891,434 records) took 136.8 s on the machine of the lane before and 53 to 67 s after on the same machine with a load of 10.
+(`docs/measurements/audit-speed.md`); with the shared states of lane audit6 the match of `mods/hvm` (humans against machines, 26,087 ticks, 891,434 records) took 136.8 s on the machine of the lane before and 53.3 s after (the exclusive lock held, other jobs running; 67 s with a load of 10 and no lock).
 
 **Repair in the audit.** A `Behaviour::Repair` order and an automatic repair (`repairer.auto_range`) are checked: the audit refuses or accepts a repair order for the unit, the target and
 the filters by itself, follows each approach (the unit walks to the stand-off point of the reach and stops in reach), and checks that the repair works only in reach (`crates/turts_audit/src/repair_rules.rs`;

@@ -39,19 +39,22 @@ Allocation: `heaptrack`, 300 ticks: 8.4 million calls. With the glibc allocator 
 ## Lane audit6, 2026-11-30: shared states, terrain, and where the host thread goes now
 
 Recorded, not judged. Same machine and package as above (the hvm copy with `start_when: MatchRunning`, seeds `--bot 0,hvm:humans,1037 --bot 1,hvm:machines,1044`, `--slot-option 0,faction,humans --slot-option 1,faction,machines`).
-**The machine was not idle.** The exclusive lock `/tmp/turts-quiet-performance.lock` was taken once (the base run, load average 16.5 when it was taken); the other lanes then held the shared lock without a gap, and
-three more tries (a blocking wait of 20 minutes, two loops of non-blocking tries of 9 and 9.5 minutes) did not get it. The runs below without the lock had a load average of about 10 (26 hardware threads).
+**The machine was not idle.** The exclusive lock `/tmp/turts-quiet-performance.lock` was taken for the base run (load average 16.5 when it was taken) and for the final run (load average 14.7: other jobs that do not use the lock were running);
+the other lanes held the shared lock without a gap in between, so the final run needed a loop of non-blocking tries (a blocking wait of 20 minutes and two loops of 9 and 9.5 minutes did not get it; the fourth loop did, after 4.5 minutes).
+The runs below without the lock had a load average of about 10 (26 hardware threads).
 
 Full match (891,434 records, 26,087 ticks, `AUDIT OK` in every run, the same numbers as before the change):
 
 | build | lock | wall | user CPU |
 | --- | --- | --- | --- |
 | `6b96b82d` (before) | exclusive | 136.8 s | 601 s |
+| **this lane, final (commit `af68d065`)** | **exclusive** | **53.3 s** | **197 s** |
 | `6b96b82d` (before) | none, load 10 | 170.9 s | 680 s |
 | this lane, final (two runs of the same code; the second is the build of the commit, the first one is the build before a `cargo fmt` and two clippy rewrites) | none, load 10 | 53.4 s | 202 s |
 | this lane, final | none, load 10 | 67.3 s | 226 s |
 
-Same load, before and after: 2.5 times (170.9 s and 67.3 s, one after the other). Two runs of the same code differ by 14 s with the load of the machine. **The target of the lane (under 60 s) is met in one run of the two that were made, not in the other; an idle run was NOT RUN.**
+With the exclusive lock, before and after: 136.8 s and 53.3 s (2.6 times). Same load, no lock: 2.5 times (170.9 s and 67.3 s, one after the other). Three runs of the same code: 53.4, 53.3 and 67.3 s, by the load of the machine.
+**The target of the lane (under 60 s) is met with the lock (53.3 s) and in one of the two runs without it. The machine was not idle (load 14.7 at the start of the run with the lock): an idle run was NOT RUN.**
 
 Steps (6,000 ticks of the same match, `--audit`, process CPU seconds and wall seconds, the shared machine; `perf`, 499 Hz):
 

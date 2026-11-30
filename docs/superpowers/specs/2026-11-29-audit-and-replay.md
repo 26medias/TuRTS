@@ -311,7 +311,7 @@ The three parts of 11.4:
 
 ### 12.2 Speed (item 2 of the lane)
 
-Measured (6,000 ticks of the hvm match, 26 hardware threads, the machine shared with other jobs): 109.8 CPU seconds of the process and 24.8 s of wall time before; 35.0 CPU seconds and 11.8 s after (the host thread 26.0 s before, 9.3 s at the end). The full match: 170.9 s before and 67.3 s after at the same load (2.5 times); 136.8 s before with the exclusive lock; an idle run of the final build was NOT RUN (the lock could not be taken). The host thread was 100 percent busy, 80 percent of it `audit_state`.
+Measured (6,000 ticks of the hvm match, 26 hardware threads, the machine shared with other jobs): 109.8 CPU seconds of the process and 24.8 s of wall time before; 35.0 CPU seconds and 11.8 s after (the host thread 26.0 s before, 9.3 s at the end). The full match with the exclusive lock (load 16 and 15 from jobs outside the lock): 136.8 s before, 53.3 s after (2.6 times); without the lock at a load of 10: 170.9 s before, 67.3 s after. An idle run was NOT RUN. The host thread was 100 percent busy, 80 percent of it `audit_state`.
 What was built (each step proved with the match of `mods/hvm`: 6,000 ticks `AUDIT OK: 173572 records` before and after; full match 891,434 records, 26,087 ticks, as before):
 
 1. **A state is a handle** (`AuditState` is an `Arc` of `AuditBody`; `Deref`, and `DerefMut` copies a shared body). A clone is a count. About 25 places in the tests of other lanes (`turts_pack/tests`, `turts_server/tests`) needed a `.clone()`, `.as_ref()` or one `&mut *state` where they moved a field out of a state or held two fields at once.
