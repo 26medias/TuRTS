@@ -69,6 +69,32 @@
   function show(text) { $('message').textContent = text; $('message').hidden = !text; }
   function lock(disabled) { buttons.forEach(b => b.disabled = disabled); }
 
+  // picks:start (the rule of the two selectors; tests/host/landing_picks.js runs this block alone)
+  // The start of the picks of one option. Both sides start on the default, except when the option has
+  // exactly two choices (or is distinct): then the computer starts on the other choice, so the first
+  // match is not a mirror. Shipped RTS games do the same: the computer takes a side other than yours.
+  function startPicks(option, picks) {
+    const other = option.choices.find(c => c.key !== option.default);
+    picks.you[option.key] = option.default;
+    picks.computer[option.key] = other && (option.distinct || option.choices.length === 2)
+      ? other.key : option.default;
+  }
+
+  // One change of a selector. A distinct option has no mirror: the other side takes the choice that
+  // this side left. With exactly two choices the computer follows the player until a person has
+  // touched the selector of the computer (touched[key]); after that it stays where the person put it.
+  function choose(option, picks, touched, who, value) {
+    const other = who === 'you' ? 'computer' : 'you';
+    const before = picks[who][option.key];
+    picks[who][option.key] = value;
+    if (who === 'computer') touched[option.key] = true;
+    if (option.distinct && picks[other][option.key] === value) picks[other][option.key] = before;
+    if (who === 'you' && option.choices.length === 2 && !touched[option.key]) {
+      picks.computer[option.key] = option.choices.find(c => c.key !== value).key;
+    }
+  }
+  // picks:end
+
   // One card for each game of the host. The texts come from /api/games and go in as text, never as HTML.
   function addCard(game) {
     const card = document.createElement('section');
@@ -82,6 +108,7 @@
     // The lobby options of the game (API 0.2.27): the side of each player in a match against the computer.
     // A match with a friend has no choice here: each friend picks in the lobby.
     const picks = {you: {}, computer: {}};
+    const touched = {};
     const options = game.options || [];
     for (const option of options) {
       const row = document.createElement('div');
@@ -89,9 +116,7 @@
       const name = document.createElement('span');
       name.textContent = option.label + ' (against the computer):';
       row.append(name);
-      picks.you[option.key] = option.default;
-      picks.computer[option.key] = option.distinct
-        ? (option.choices.find(c => c.key !== option.default) || option.choices[0]).key : option.default;
+      startPicks(option, picks);
       for (const [who, text] of [['you', 'You'], ['computer', 'Computer']]) {
         const label = document.createElement('label');
         label.append(text + ' ');
@@ -107,15 +132,11 @@
         }
         select.value = picks[who][option.key];
         select.onchange = () => {
-          const other = who === 'you' ? 'computer' : 'you';
-          const before = picks[who][option.key];
-          picks[who][option.key] = select.value;
-          // A game with no mirror (distinct): the other side takes the choice that this side left.
-          if (option.distinct && picks[other][option.key] === select.value) {
-            picks[other][option.key] = before;
-            const mate = card.querySelector('select[data-option="' + option.key + '"][data-who="' + other + '"]');
-            if (mate) mate.value = before;
-          }
+          choose(option, picks, touched, who, select.value);
+          // Show what the rule did to the other selector.
+          card.querySelectorAll('select[data-option="' + option.key + '"]').forEach(mate => {
+            mate.value = picks[mate.dataset.who][option.key];
+          });
         };
         label.append(select);
         row.append(label);

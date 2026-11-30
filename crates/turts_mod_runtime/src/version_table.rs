@@ -1431,6 +1431,13 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Visuals,
         &["wreck", "model"],
     ),
+    // API 0.2.33: the guide panel can start closed.
+    raw(
+        "guide_open_at_start",
+        "0.2.33",
+        RawGroup::Interface,
+        &["guide_open_at_start"],
+    ),
 ];
 
 impl Detect {

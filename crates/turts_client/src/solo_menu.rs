@@ -119,6 +119,9 @@ pub struct SoloMenu {
     /// For each game, for each slot (0 is the player, 1 is the computer), the index of the picked
     /// choice of each lobby option. It starts with the defaults of the package.
     pub picks: Vec<Vec<Vec<u8>>>,
+    /// For each game, for each lobby option: true when a person has set the choice of the computer.
+    /// Until then, an option with two choices makes the computer follow the player (`apply_pick`).
+    touched: Vec<Vec<bool>>,
     starting: Option<Mutex<Receiver<Result<SoloServer, String>>>>,
 }
 
@@ -130,23 +133,84 @@ impl SoloMenu {
         }
         let picks = games
             .iter()
-            .map(|game| {
-                let definition = turts_mod_api::MatchDef {
-                    options: game.options.clone(),
-                    ..Default::default()
-                };
-                turts_mod_api::SlotOptions::defaults(&definition, 2)
-                    .rows()
-                    .to_vec()
-            })
+            .map(|game| start_picks(&game.options))
+            .collect();
+        let touched = games
+            .iter()
+            .map(|game| vec![false; game.options.len()])
             .collect();
         Self {
             games_dir,
             games,
             state: MenuState::Choose,
             picks,
+            touched,
             starting: None,
         }
+    }
+}
+
+/// The picks of a new menu: for each slot (0 is the player, 1 is the computer), the choice of each
+/// option. The package defaults give a mirror match. An option with exactly two choices puts the
+/// computer on the other choice than the player, so the first match is not a mirror (the default
+/// of a shipped RTS skirmish is a side other than yours). With more choices the defaults stay.
+fn start_picks(options: &[turts_mod_api::LobbyOptionDef]) -> Vec<Vec<u8>> {
+    let definition = turts_mod_api::MatchDef {
+        options: options.to_vec(),
+        ..Default::default()
+    };
+    let mut rows = turts_mod_api::SlotOptions::defaults(&definition, 2)
+        .rows()
+        .to_vec();
+    for (index, option) in options.iter().enumerate() {
+        if option.choices.len() == 2
+            && let Some(player) = rows[0].get(index).copied()
+        {
+            rows[1][index] = 1 - player.min(1);
+        }
+    }
+    rows
+}
+
+/// One press on a choice button: `slot` takes the choice `choice` of the option `option`.
+/// A `distinct` option has no mirror: the other side takes the choice that this side left. With two
+/// choices, a change of the player moves the computer to the other choice until a person has pressed a
+/// choice of the computer (`touched`); after that the computer keeps its choice.
+fn apply_pick(
+    picks: &mut [Vec<u8>],
+    touched: &mut [bool],
+    options: &[turts_mod_api::LobbyOptionDef],
+    slot: u8,
+    option: usize,
+    choice: u8,
+) {
+    let Some(entry) = options.get(option) else {
+        return;
+    };
+    let (Some(old), Some(was_touched)) = (
+        picks
+            .get(usize::from(slot))
+            .and_then(|row| row.get(option))
+            .copied(),
+        touched.get_mut(option),
+    ) else {
+        return;
+    };
+    if slot == 1 {
+        *was_touched = true;
+    }
+    if old == choice {
+        return;
+    }
+    if entry.distinct
+        && let Some(other) = picks.get_mut(usize::from(1 - slot.min(1)))
+        && other.get(option) == Some(&choice)
+    {
+        other[option] = old;
+    }
+    picks[usize::from(slot)][option] = choice;
+    if slot == 0 && entry.choices.len() == 2 && !*was_touched {
+        picks[1][option] = 1 - choice.min(1);
     }
 }
 
@@ -462,32 +526,22 @@ fn on_menu_button(
             if matches!(menu.state, MenuState::Starting(_)) {
                 return;
             }
-            let distinct = menu
-                .games
-                .get(game)
-                .and_then(|entry| entry.options.get(usize::from(option)))
-                .is_some_and(|entry| entry.distinct);
-            let Some(slots) = menu.picks.get_mut(game) else {
+            let menu = &mut *menu;
+            let (Some(entry), Some(slots), Some(touched)) = (
+                menu.games.get(game),
+                menu.picks.get_mut(game),
+                menu.touched.get_mut(game),
+            ) else {
                 return;
             };
-            let Some(old) = slots
-                .get(usize::from(slot))
-                .and_then(|row| row.get(usize::from(option)))
-                .copied()
-            else {
-                return;
-            };
-            if old == choice {
-                return;
-            }
-            // A `distinct` option has no mirror: the other side takes the choice that this side left.
-            if distinct
-                && let Some(other) = slots.get_mut(usize::from(1 - slot.min(1)))
-                && other.get(usize::from(option)) == Some(&choice)
-            {
-                other[usize::from(option)] = old;
-            }
-            slots[usize::from(slot)][usize::from(option)] = choice;
+            apply_pick(
+                slots,
+                touched,
+                &entry.options,
+                slot,
+                usize::from(option),
+                choice,
+            );
         }
         MenuAction::Play(index) => {
             if matches!(menu.state, MenuState::Starting(_)) {
@@ -984,5 +1038,86 @@ mod tests {
         app.world_mut().trigger(Activate { entity: quit });
         app.update();
         assert_eq!(app.should_exit(), Some(AppExit::Success));
+    }
+
+    fn option(choices: &[&str], distinct: bool) -> turts_mod_api::LobbyOptionDef {
+        turts_mod_api::LobbyOptionDef {
+            key: "faction".into(),
+            label: "Faction".into(),
+            choices: choices
+                .iter()
+                .map(|key| turts_mod_api::OptionChoiceDef {
+                    key: (*key).into(),
+                    label: (*key).into(),
+                })
+                .collect(),
+            default: choices[0].into(),
+            distinct,
+        }
+    }
+
+    /// Red when the default match of a package with two factions is a mirror.
+    #[test]
+    fn two_choices_start_the_computer_on_the_other_choice() {
+        assert_eq!(
+            start_picks(&[option(&["a", "b"], false)]),
+            vec![vec![0], vec![1]]
+        );
+        // More than two choices: today's start (a mirror when the option is not distinct).
+        assert_eq!(
+            start_picks(&[option(&["a", "b", "c"], false)]),
+            vec![vec![0], vec![0]]
+        );
+        assert_eq!(
+            start_picks(&[option(&["a", "b", "c"], true)]),
+            vec![vec![0], vec![1]]
+        );
+    }
+
+    /// Red when the computer stays on its choice after the player changes, or follows after a person set it.
+    #[test]
+    fn the_computer_follows_the_player_until_a_person_sets_it() {
+        let options = [option(&["a", "b"], false)];
+        let mut picks = start_picks(&options);
+        let mut touched = [false];
+        apply_pick(&mut picks, &mut touched, &options, 0, 0, 1);
+        assert_eq!(picks, vec![vec![1], vec![0]], "the computer follows");
+        apply_pick(&mut picks, &mut touched, &options, 1, 0, 1);
+        assert_eq!(picks, vec![vec![1], vec![1]], "a person sets the computer");
+        apply_pick(&mut picks, &mut touched, &options, 0, 0, 0);
+        assert_eq!(
+            picks,
+            vec![vec![0], vec![1]],
+            "after a touch the computer stays"
+        );
+    }
+
+    /// Red when a package with three choices makes the computer follow.
+    #[test]
+    fn with_three_choices_the_computer_does_not_follow() {
+        let options = [option(&["a", "b", "c"], false)];
+        let mut picks = start_picks(&options);
+        let mut touched = [false];
+        apply_pick(&mut picks, &mut touched, &options, 0, 0, 2);
+        assert_eq!(picks, vec![vec![2], vec![0]]);
+    }
+
+    /// Red when a distinct option allows a mirror after a press.
+    #[test]
+    fn a_distinct_option_swaps_on_a_clash() {
+        let options = [option(&["a", "b", "c"], true)];
+        let mut picks = start_picks(&options);
+        let mut touched = [false];
+        apply_pick(&mut picks, &mut touched, &options, 0, 0, 1);
+        assert_eq!(picks, vec![vec![1], vec![0]]);
+    }
+
+    /// The menu of a real package with two factions: the start picks reach the server request.
+    #[test]
+    fn the_menu_of_a_two_faction_package_starts_with_no_mirror() {
+        let dir = games_folder("factions", &["showcase_factions"]);
+        let menu = SoloMenu::new(dir.clone());
+        assert_eq!(menu.picks, vec![vec![vec![0], vec![1]]]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

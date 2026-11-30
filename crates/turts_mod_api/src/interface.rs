@@ -53,6 +53,10 @@ pub struct InterfaceDef {
     /// `None`: `DEFAULT_ALERT_ROW_SECS`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alert_row_secs: Option<f32>,
+    /// API 0.2.33: `Some(false)`: the guide panel is closed at the join (the player opens it with the
+    /// key of `toggle_guide`). `None` (the default): the guide opens at the first join, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide_open_at_start: Option<bool>,
 }
 
 /// The seconds of a notice line when `InterfaceDef.notice_secs` is `None`. Shipped RTS games show
@@ -117,6 +121,11 @@ pub struct UiSoundsDef {
     pub button_click: Option<String>,
 }
 impl InterfaceDef {
+    /// True when the guide panel opens at the first join (API 0.2.33: `guide_open_at_start`, default true).
+    pub fn guide_opens_at_start(&self) -> bool {
+        self.guide_open_at_start.unwrap_or(true)
+    }
+
     /// True when the interface places a widget (at any depth) that is a button with the action
     /// `Input(name)`. It is a static answer: it does not look at `visible`. The engine does not use
     /// it to decide whether to draw its sound switch; it draws that switch in each frame in which no

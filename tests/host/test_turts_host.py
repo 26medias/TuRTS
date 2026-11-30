@@ -575,6 +575,17 @@ class LobbyOptions(HttpCase):
         text = (ROOT / "scripts/host/landing.html").read_text()
         for needle in ("game.options", "select.dataset.option", "body.options = options", "'computer'"):
             self.assertIn(needle, text)
+        # Red if a change of a selector does not go through the rule that landing_picks.js checks.
+        self.assertIn("choose(option, picks, touched, who, select.value)", text)
+        self.assertIn("startPicks(option, picks)", text)
+
+    def test_the_computer_starts_on_the_other_choice_and_follows_until_touched(self):
+        # Red if, with two choices, the default match is a mirror, or the computer does not follow the
+        # player, or it follows after a person set it, or a game with more choices changes (tests/host/landing_picks.js).
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is needed to run the rule of the landing page")
+        done = subprocess.run([node, str(ROOT / "tests/host/landing_picks.js")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 class MatchEnd(HttpCase):

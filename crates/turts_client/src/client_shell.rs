@@ -157,6 +157,7 @@ impl Plugin for ClientShellPlugin {
             .add_observer(on_binding_keyboard_activation)
             .add_observer(on_binding_button_activated);
         app.add_observer(on_settings_toggle_activated)
+            .add_observer(on_settings_close_activated)
             .add_observer(crate::volume_settings::on_sound_switch_activated);
         app.add_systems(
             Update,

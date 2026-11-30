@@ -13,6 +13,12 @@ pub(super) enum SettingsToggle {
     HealthBars,
 }
 
+/// A way out of the settings menu with the mouse: the Close button, and the backdrop (the dark
+/// area around the panel). A press on the backdrop closes the menu, as Esc does. Shipped RTS games
+/// close an options screen with a button, and a press outside a pop-up panel dismisses it.
+#[derive(Component, Clone, Copy)]
+pub(super) struct SettingsClose;
+
 #[derive(Component, Clone, Copy)]
 struct SettingsToggleText;
 
@@ -107,6 +113,33 @@ pub(super) struct SettingsMenuSources<'w> {
     replica: Option<Res<'w, ReplicaState>>,
 }
 
+/// Close the menu: the overlay goes, and a rebind that was in progress is dropped.
+fn close_settings_menu(commands: &mut Commands, overlay: Entity, editor: &mut BindingEditorState) {
+    commands.entity(overlay).despawn();
+    editor.capturing = None;
+    editor.capture_after_message = None;
+    editor.conflict = None;
+    editor.status = None;
+}
+
+/// The Close button and the backdrop of the open menu send `Activate`; both close it (as Esc does).
+pub(super) fn on_settings_close_activated(
+    trigger: On<Activate>,
+    closers: Query<(), With<SettingsClose>>,
+    overlays: Query<Entity, With<SettingsMenuOverlay>>,
+    mut editor: ResMut<BindingEditorState>,
+    mut cursors: Query<&mut bevy::window::CursorOptions, With<PrimaryWindow>>,
+    mut commands: Commands,
+) {
+    if closers.get(trigger.entity).is_err() {
+        return;
+    }
+    release_pointer_lock(&mut cursors);
+    for overlay in &overlays {
+        close_settings_menu(&mut commands, overlay, &mut editor);
+    }
+}
+
 pub(super) fn toggle_settings_menu(
     sources: SettingsMenuSources,
     mut editor: ResMut<BindingEditorState>,
@@ -136,11 +169,7 @@ pub(super) fn toggle_settings_menu(
     release_pointer_lock(&mut cursors);
 
     if let Some(overlay) = overlays.iter().next() {
-        commands.entity(overlay).despawn();
-        editor.capturing = None;
-        editor.capture_after_message = None;
-        editor.conflict = None;
-        editor.status = None;
+        close_settings_menu(&mut commands, overlay, &mut editor);
         return;
     }
 
@@ -209,6 +238,26 @@ pub(super) fn toggle_settings_menu(
             BorderColor::all(Color::srgb(0.34, 0.43, 0.52)),
         ))
         .id();
+    // The backdrop: a transparent button under the panel that covers the whole screen. A press on
+    // the dark area around the panel closes the menu. It is a sibling of the frame, so a press on
+    // the panel never reaches it.
+    let backdrop = commands
+        .spawn((
+            UiButton,
+            SettingsClose,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+        ))
+        .id();
+    commands.entity(overlay).add_child(backdrop);
     commands.entity(overlay).add_child(frame);
     commands.entity(frame).with_children(|frame| {
         frame.spawn((
@@ -271,6 +320,32 @@ pub(super) fn toggle_settings_menu(
                     ));
                 });
         }
+    });
+    // The Close button stands under the list, outside the scroll area: it stays in view.
+    commands.entity(frame).with_children(|frame| {
+        frame
+            .spawn((
+                UiButton,
+                SettingsClose,
+                Node {
+                    width: Val::Percent(100.0),
+                    min_height: Val::Px(34.0),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.18, 0.22, 0.28)),
+            ))
+            .with_child((
+                Text::new("Close"),
+                TextFont {
+                    font_size: FontSize::Px(16.0),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
     });
     commands.entity(panel).with_children(|panel| {
         // The way out of a running match (the engine action `leave_match`): it opens the question

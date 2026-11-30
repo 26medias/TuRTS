@@ -374,8 +374,10 @@ fn seat_line(
 
 /// The label of a slot on the result screen: "You" for the own slot, "Computer" for a computer
 /// seat, then the faction choices of the seat in brackets ("You (Machines)"). The server sends "Player N"
-/// (a seat label, not an identity); the client replaces it only where it knows the seat (the lobby
-/// state that it already holds) and keeps the server label for another human. Industry: the score
+/// or "Computer", with the choices in brackets when the match has options ("Computer (Machines)");
+/// the client puts its own word in place of the part before the brackets and keeps the brackets. A
+/// server label with no brackets gets the choices of the seat, where the client knows the seat (the
+/// lobby state that it already holds). It keeps the server label for another human. Industry: the score
 /// screens of shipped RTS games name the player and the faction, and "You" or "Computer" for a skirmish.
 pub(crate) fn result_slot_label(
     server_label: &str,
@@ -383,11 +385,17 @@ pub(crate) fn result_slot_label(
     own: bool,
     options: &[turts_mod_api::LobbyOptionDef],
 ) -> String {
+    let (base, brackets) = server_label
+        .find(" (")
+        .map_or((server_label, ""), |at| server_label.split_at(at));
     let who = match seat.map(|seat| &seat.occupant) {
         _ if own => "You".to_owned(),
         Some(SeatOccupant::Bot { .. }) => "Computer".to_owned(),
-        _ => server_label.to_owned(),
+        _ => base.to_owned(),
     };
+    if !brackets.is_empty() {
+        return format!("{who}{brackets}");
+    }
     let picks = seat
         .map(|seat| {
             options
@@ -1152,6 +1160,37 @@ mod result_label_tests {
         assert_eq!(
             result_slot_label("Player 2", Some(&bot), false, &options),
             "Computer (Machines)"
+        );
+    }
+
+    /// Red when the client has no seat (a match against the computer starts with no lobby) and the
+    /// result shows "Player 2": the server label carries the name and the choice, the client keeps them.
+    #[test]
+    fn a_server_label_with_its_choice_is_kept_where_the_seat_is_unknown() {
+        assert_eq!(
+            result_slot_label("Computer (Machines)", None, false, &[]),
+            "Computer (Machines)"
+        );
+        assert_eq!(
+            result_slot_label("Player 1 (Humans)", None, true, &[]),
+            "You (Humans)"
+        );
+        assert_eq!(
+            result_slot_label("Player 2 (Machines)", None, false, &[]),
+            "Player 2 (Machines)"
+        );
+        // The relabel runs each frame on its own result: a second pass changes nothing, with a seat too.
+        let other = seat(
+            1,
+            SeatOccupant::Human {
+                label: "Player 2".into(),
+            },
+            1,
+        );
+        let once = result_slot_label("Player 2 (Machines)", Some(&other), false, &options());
+        assert_eq!(
+            result_slot_label(&once, Some(&other), false, &options()),
+            "Player 2 (Machines)"
         );
     }
 

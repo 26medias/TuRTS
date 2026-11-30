@@ -1121,9 +1121,9 @@ fn a_package_with_no_new_feature_is_accepted_at_both_requirements() {
 /// The current release preserves the historical releases used by feature-floor fixtures.
 #[test]
 fn the_engine_api_retains_historical_releases_and_adds_0_2_32() {
-    assert_eq!(ENGINE_API_VERSION, "0.2.32");
-    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.32"));
-    assert_eq!(RELEASED_ENGINE_APIS.len(), 34);
+    assert_eq!(ENGINE_API_VERSION, "0.2.33");
+    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.33"));
+    assert_eq!(RELEASED_ENGINE_APIS.len(), 35);
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
     assert_eq!(RELEASED_ENGINE_APIS[18], "0.2.17");
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
@@ -1603,4 +1603,34 @@ fn the_turret_spin_node_and_prop_model_fields_need_api_0_2_32() {
         load(&archive("^0.2.32", &case))
             .unwrap_or_else(|error| panic!("{feature} at ^0.2.32: {error}"));
     }
+}
+
+// ---- API 0.2.33: the guide panel that can start closed ----
+
+/// `guide_open_at_start` needs API 0.2.33: a package that says `^0.2.32` is refused with the field, the
+/// version and the file, and the package packs at `^0.2.33`. Red when the row of the version table is
+/// missing (the package then packs at `^0.2.32`).
+#[test]
+fn the_guide_open_at_start_field_needs_api_0_2_33() {
+    const EDITS: &[Edit] = &[(
+        HUD,
+        GUIDE,
+        "    guide: [],\n    guide_open_at_start: Some(false),",
+    )];
+    let case = Case {
+        feature: "guide_open_at_start",
+        owner: "",
+        file: HUD,
+        path: "guide_open_at_start",
+        edits: EDITS,
+        adds: &[],
+    };
+    let error = refusal(&archive("^0.2.32", &case), "guide_open_at_start").to_string();
+    assert_eq!(
+        error,
+        format!(
+            "cedar/manifest.ron: engine_api: `guide_open_at_start` needs engine api 0.2.33; `^0.2.32` admits 0.2.32 (written in {HUD}: guide_open_at_start)"
+        )
+    );
+    load(&archive("^0.2.33", &case)).unwrap_or_else(|error| panic!("at ^0.2.33: {error}"));
 }

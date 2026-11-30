@@ -190,6 +190,8 @@ fn write_when_due(
     counters: Option<Res<turts_sim::MatchStatistics>>,
     catalog: Option<Res<turts_sim::bootstrap::InstalledCatalog>>,
     config: Option<Res<turts_sim::MatchConfig>>,
+    names: Option<Res<crate::match_result::ResultNames>>,
+    options: Option<Res<turts_sim::MatchOptions>>,
 ) {
     let exiting = exit.read().count() > 0;
     if !exiting && timer.last_write.elapsed() < timer.every {
@@ -212,6 +214,8 @@ fn write_when_due(
             counters.as_deref(),
             catalog.as_deref(),
             config.as_deref(),
+            names.as_deref(),
+            options.as_deref(),
         );
         object.insert(
             "match_statistics".into(),
