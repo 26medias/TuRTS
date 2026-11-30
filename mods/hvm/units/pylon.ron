@@ -5,7 +5,7 @@
  drop_off: None,
  producer: None,
  build_area: Some(18),
- placement: Some((gap: 5.0, node_clearance: 3.0, in_build_area: true, site_health: (numerator: 1, denominator: 4))),
+ placement: Some((gap: 0.0, node_clearance: 3.0, in_build_area: true, site_health: (numerator: 1, denominator: 4))),
  health: Some((max: 200)),
  armour: Some((class: "hvm:structure", flat: 0, tags: ["hvm:grid"])),
  removal: Some((by_command: true, contents: Destroy)),

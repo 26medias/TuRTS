@@ -13,7 +13,7 @@
         resources: ["resources/metals.ron", "resources/metal_ore.ron", "resources/food.ron", "resources/compute.ron", "resources/energy.ron"],
         nodes: ["nodes/metal_ore_node.ron", "nodes/deposit_marker.ron"],
         production: ["production/build_assembler.ron", "production/build_barracks.ron", "production/build_beam_turret.ron", "production/build_farm.ron", "production/build_gun_turret.ron", "production/build_power_plant.ron", "production/build_pylon.ron", "production/build_vehicle_workshop.ron", "production/train_battle_tank.ron", "production/train_emp_sapper.ron", "production/train_hauler.ron", "production/train_humanoid_robot.ron", "production/train_rifle_infantry.ron", "production/train_robot_dog.ron", "production/train_sentient_tank.ron", "production/train_supply_truck.ron"],
-        orders: ["orders/rally.ron", "orders/rally_node.ron", "orders/move.ron", "orders/stop.ron", "orders/attack.ron", "orders/gather.ron", "orders/produce.ron", "orders/construct.ron", "orders/cancel.ron", "orders/surrender.ron", "orders/rules.ron"],
+        orders: ["orders/rally.ron", "orders/rally_node.ron", "orders/move.ron", "orders/stop.ron", "orders/attack.ron", "orders/gather.ron", "orders/produce.ron", "orders/construct.ron", "orders/cancel.ron", "orders/cancel_site.ron", "orders/surrender.ron", "orders/rules.ron"],
         interface: ["interface/hud.ron"],
         input: ["input/bindings.ron"],
         assets: ["assets/assets.ron"],
