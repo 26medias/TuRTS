@@ -119,6 +119,7 @@ impl AuditHandle {
     /// Wait for the validator thread and return its verdict. The thread ends when the sink is
     /// dropped (the channel closes) and after the checks of the end of the log. `None` after the
     /// first call.
+    #[allow(dead_code)] // Standalone logger tests include this module without the server process.
     pub(crate) fn verdict(&self) -> Option<Result<AuditSummary, String>> {
         let thread = self.0.thread.lock().ok()?.take()?;
         Some(
@@ -185,10 +186,13 @@ fn spawn_audit_thread() -> (AuditHandle, std::sync::mpsc::SyncSender<Vec<u8>>) {
     let thread = std::thread::Builder::new()
         .name("economy-audit".into())
         .spawn(move || {
-            let result = run_audit(receiver);
+            let result = run_audit(&receiver);
+            // The failure is known before the channel closes: a writer that finds the channel
+            // closed can tell the end of a failed audit from a broken pipe.
             if let Err(message) = &result {
                 *thread_shared.failure.lock().expect("the failure lock") = Some(message.clone());
             }
+            drop(receiver);
             result
         })
         .expect("the audit thread starts");
@@ -196,7 +200,7 @@ fn spawn_audit_thread() -> (AuditHandle, std::sync::mpsc::SyncSender<Vec<u8>>) {
     (AuditHandle(shared), sender)
 }
 
-fn run_audit(receiver: std::sync::mpsc::Receiver<Vec<u8>>) -> Result<AuditSummary, String> {
+fn run_audit(receiver: &std::sync::mpsc::Receiver<Vec<u8>>) -> Result<AuditSummary, String> {
     let mut validator = None::<turts_audit::StreamValidator>;
     let mut summary = AuditSummary {
         records: 0,
@@ -400,6 +404,11 @@ impl EconomyLogSink {
     }
 
     fn fail(&mut self, message: String) {
+        // A write that fails because the validator thread stopped is not a second failure: the
+        // verdict of the thread is the reason, and the host exits at the end of this tick.
+        if self.audit_failure().is_some() {
+            return;
+        }
         eprintln!("turts_server: economy log evidence failed: {message}");
         self.error = Some(message);
     }

@@ -62,7 +62,7 @@ pub(crate) struct CombatRules {
     streaks: BTreeMap<(u32, u32), u32>,
 }
 
-fn catalog_unit<'a>(state: &'a AuditState, unit: u32) -> Option<&'a CatalogUnitAudit> {
+fn catalog_unit(state: &AuditState, unit: u32) -> Option<&CatalogUnitAudit> {
     let raw = state.raw_units.iter().find(|row| row.unit_id == unit)?;
     let content = &state
         .unit_types
@@ -195,7 +195,7 @@ impl CombatRules {
                     && rule
                         .sources
                         .iter()
-                        .any(|source| source.to_string() == *content)
+                        .any(|source| source.as_str() == *content)
                     && source_at.distance(at) <= rule.range
             });
             if powered {
@@ -492,9 +492,9 @@ fn expected_hit(
     let class = victim.armour.as_ref();
     let mut bonus = 0_u64;
     for row in &shooter.weapon_bonus {
-        if class.is_some_and(|armour| {
-            armour.class == row.against || armour.tags.iter().any(|tag| *tag == row.against)
-        }) {
+        if class
+            .is_some_and(|armour| armour.class == row.against || armour.tags.contains(&row.against))
+        {
             bonus = bonus.checked_add(row.add).ok_or("damage bonus overflows")?;
         }
     }

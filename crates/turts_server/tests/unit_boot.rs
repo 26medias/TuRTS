@@ -209,6 +209,7 @@ fn synthetic_cli(count: u32) -> config::Cli {
         tick_log: None,
         stats: None,
         economy_log: None,
+        audit: false,
         command_script: None,
         order_log: None,
         send_trace: None,

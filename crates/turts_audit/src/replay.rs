@@ -491,7 +491,7 @@ impl StreamValidator {
                                 operation.operation_id
                             ));
                         }
-                        validate_clock_continuity(&cursor, &operation.before, "command operation")?;
+                        validate_clock_continuity(cursor, &operation.before, "command operation")?;
                     }
                     turts_sim::economy::transaction::AuditPhase::GameOps => {
                         // A game operation runs in `SimSet::GameOps`, before the movement of
@@ -502,12 +502,12 @@ impl StreamValidator {
                                 operation.operation_id
                             ));
                         }
-                        validate_clock_continuity(&cursor, &operation.before, "game operation")?;
+                        validate_clock_continuity(cursor, &operation.before, "game operation")?;
                         crate::script::validate_game_op(operation)?;
                     }
                     turts_sim::economy::transaction::AuditPhase::Orders => {
                         validate_operation_phase(
-                            &cursor,
+                            cursor,
                             &operation.before,
                             *movement_pending,
                             operation.phase,
@@ -525,7 +525,7 @@ impl StreamValidator {
                             ));
                         }
                         validate_clock_continuity(
-                            &cursor,
+                            cursor,
                             &operation.before,
                             "construction operation",
                         )?;
@@ -539,7 +539,7 @@ impl StreamValidator {
                                 operation.operation_id
                             ));
                         }
-                        validate_clock_continuity(&cursor, &operation.before, "forfeit operation")?;
+                        validate_clock_continuity(cursor, &operation.before, "forfeit operation")?;
                         crate::outcome::validate_outcome_operation(operation)?;
                     }
                     turts_sim::economy::transaction::AuditPhase::Outcome => {
@@ -550,7 +550,7 @@ impl StreamValidator {
                             ));
                         }
                         validate_operation_phase(
-                            &cursor,
+                            cursor,
                             &operation.before,
                             *movement_pending,
                             operation.phase,
@@ -587,20 +587,20 @@ impl StreamValidator {
                         let before_movement_hold = is_income_hold_operation(operation);
                         let unchanged_before_movement = operation.before == operation.after
                             && validate_clock_continuity(
-                                &cursor,
+                                cursor,
                                 &operation.before,
                                 "unchanged operation",
                             )
                             .is_ok();
                         if income || before_movement_hold || unchanged_before_movement {
                             validate_clock_continuity(
-                                &cursor,
+                                cursor,
                                 &operation.before,
                                 "income operation",
                             )?;
                         } else {
                             validate_operation_phase(
-                                &cursor,
+                                cursor,
                                 &operation.before,
                                 *movement_pending,
                                 operation.phase,
@@ -622,7 +622,7 @@ impl StreamValidator {
                             ));
                         }
                         validate_operation_phase(
-                            &cursor,
+                            cursor,
                             &operation.before,
                             *movement_pending,
                             operation.phase,
@@ -672,7 +672,7 @@ impl StreamValidator {
                                 || command.before != operation.before
                                 || command.after != operation.after
                                 || validate_clock_continuity(
-                                    &cursor,
+                                    cursor,
                                     &operation.before,
                                     "command operation",
                                 )
@@ -690,7 +690,7 @@ impl StreamValidator {
                                 validate_legacy_move_to_command(
                                     command,
                                     operation,
-                                    &plain_candidates,
+                                    plain_candidates,
                                 )?;
                             }
                             if let turts_sim::CommandKind::Gather { unit_id, .. } =
@@ -734,7 +734,7 @@ impl StreamValidator {
                                     command: command.clone(),
                                     prior_plain_candidates: accepted_plain_candidate_context(
                                         command,
-                                        &plain_candidates,
+                                        plain_candidates,
                                     ),
                                     end_id,
                                     last_unit_id: None,
@@ -750,7 +750,7 @@ impl StreamValidator {
                                     command: command.clone(),
                                     prior_plain_candidates: accepted_plain_candidate_context(
                                         command,
-                                        &plain_candidates,
+                                        plain_candidates,
                                     ),
                                     end_id,
                                     last_unit_id: None,
@@ -788,7 +788,7 @@ impl StreamValidator {
                 {
                     let candidate = plain_candidate_from_command(
                         command,
-                        &plain_move_identities,
+                        plain_move_identities,
                         plain_arrival_ordinal,
                     );
                     update_plain_move_identities(command, plain_move_identities);
@@ -982,7 +982,7 @@ impl StreamValidator {
                                             );
                                             independent_plain_winners_before_request(
                                                 &operation.before,
-                                                &plain_candidates,
+                                                plain_candidates,
                                                 start_slot,
                                                 request,
                                             )
@@ -995,10 +995,10 @@ impl StreamValidator {
                                 operation,
                                 plain_move_identities.get(&unit_id),
                                 plain_candidates.get(&unit_id),
-                                &plain_candidates,
+                                plain_candidates,
                                 legacy_pending_move_to.contains(&unit_id),
                                 pending_dispatch_members,
-                                &tick_start,
+                                tick_start,
                             )?;
                             if legacy_pending_move_to.contains(&unit_id)
                                 && is_movement_pool_member_dispatch_operation(operation)
@@ -1092,7 +1092,7 @@ impl StreamValidator {
                         "wire-only rejection for player {player_id}, slot {slot}, tick {tick} changed audited state"
                     ));
                 }
-                validate_clock_continuity(&cursor, before, "wire admission")?;
+                validate_clock_continuity(cursor, before, "wire admission")?;
                 if before.economy.tick != *tick {
                     return Err(format!(
                         "wire admission tick {tick} differs from its snapshot"
@@ -1141,7 +1141,7 @@ impl StreamValidator {
                         "tick {tick} did not drain and reset pending events"
                     ));
                 }
-                validate_tick_state(&cursor, state, *tick, *movement_pending)?;
+                validate_tick_state(cursor, state, *tick, *movement_pending)?;
                 reconcile_plain_move_identities(state, plain_move_identities);
                 plain_candidates.clear();
                 *cursor = state.clone();

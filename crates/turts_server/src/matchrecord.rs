@@ -900,4 +900,36 @@ mod tests {
             "the hash of the record holds the status"
         );
     }
+
+    /// Item 5a: the survey state is sim state that the audit log does not carry. After the surveyors of
+    /// `showcase_industry` have stood still, the text that the record hashes holds it. Red when
+    /// `hashed_extras` leaves the survey out (the text stays empty).
+    #[test]
+    fn the_survey_state_is_in_the_hash_of_the_record() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/showcase_industry");
+        let archive = PackageArchive::parse(&pack_dir(&root).unwrap()).unwrap();
+        let mut app = turts_sim::headless_app(20);
+        turts_pack::load_package_with_terrain_seed(
+            app.world_mut(),
+            &archive,
+            Some(turts_sim::terrain::PrivateTerrainSeed::new(7)),
+        )
+        .unwrap();
+        turts_sim::visibility::initialize_context(
+            app.world_mut(),
+            9001,
+            &(0..turts_mod_api::SLOT_COUNT).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        turts_sim::initialize_completed_world(app.world_mut());
+        assert!(!turts_sim::hashed_extras(app.world()).contains("survey="));
+        for _ in 0..80 {
+            app.update();
+        }
+        assert!(
+            turts_sim::hashed_extras(app.world()).contains("survey="),
+            "the surveyors scanned for 80 ticks"
+        );
+    }
 }
