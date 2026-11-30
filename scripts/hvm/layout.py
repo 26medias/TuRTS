@@ -78,49 +78,50 @@ def parade(table, placement):
     return text
 
 def proof(table, placement):
-    """The map for the proofs of API 0.2.32 (scripts/hvm/variants): areas in rows, each with its own camera start.
+    """The map for the proofs of API 0.2.32 (scripts/hvm/variants): areas in rows, each with its own camera start (variant.py: make_variant).
 
     The match starts when the server starts, before the page is ready, so a walker must be in view at any time: each lane has a unit every
-    15 m, from x = 4, and every unit walks east; the camera of a walk shot stands at x = 380. A duel has a high health (variant.py).
-      A  y 20      the armed figures and the robot dog stand still (idle)        camera (50, 26)
-      B  y 50..90  one lane for each of rifle, maser, sapper, humanoid, dog       camera (380, y)
-      C  y 120..150 duels: figure against figure (the shoot clip)                 camera (380, y)
-      D  y 180     tanks drive east past a pylon 14 m to the south of the lane    camera (380, 188)
-      E  y 235     a gun turret, and humanoid robots that walk past it            camera (380, 238)
-      F  y 270     the two drones, still                                          camera (380, 274)
-      G  y 300..340 a battle tank and a sentient tank walk to each other and fight (a wreck); a barracks, and a sentient tank that walks to it (a wreck) camera (380, 300) and (380, 340)
+    15 m, from x = 4, and every unit walks east; the camera of a walk shot stands at x = 380. A unit that is in a fight plays its attack clip,
+    not its walk clip, so the lanes of the two sides are 48 m apart (no weapon reaches). A duel has a high health (variant.py).
+      A  y 20       the armed figures stand still, 4 m apart; humans at x 20..28, machines at x 70..74, so that no weapon reaches (idle)   camera (24, 22) and (72, 22)
+      B  y 50..62   lanes of rifle, maser and sapper (humans)                                 camera (380, 56)
+         y 110..116 lanes of humanoid robot and robot dog (machines)                          camera (380, 113)
+      C  y 140..172 duels: figure against figure (the shoot clip), 16 m apart                 camera (380, 140), (380, 156), (380, 172)
+      D  y 210      tanks drive east past a pylon 14 m to the south of the lane                camera (380, 214)
+      E  y 262      a gun turret, and humanoid robots that walk past it 8 m to the south       camera (380, 266)
+      F  y 300      the two drones, still                                                      camera (380, 302)
+      G  y 330..370 a battle tank and a sentient tank walk to each other and fight (a wreck); a barracks, and a sentient tank that walks to it (a wreck)
     """
     out = []
-    nodes = []
     # A: idle
-    for i, (mid, slot) in enumerate([("rifle_infantry", 0), ("maser_trooper", 0), ("emp_sapper", 0), ("humanoid_robot", 1), ("robot_dog", 1)]):
-        out.append(_place(mid, slot, 20 + 10 * i, 20))
+    for mid, slot, x in [("rifle_infantry", 0, 20), ("maser_trooper", 0, 24), ("emp_sapper", 0, 28), ("humanoid_robot", 1, 70), ("robot_dog", 1, 74)]:
+        out.append(_place(mid, slot, x, 20))
     # B: lanes, a unit every 15 m. Humans are slot 0, machines slot 1.
-    for y, mid, slot in [(50, "rifle_infantry", 0), (60, "maser_trooper", 0), (70, "emp_sapper", 0), (80, "humanoid_robot", 1), (90, "robot_dog", 1)]:
+    for y, mid, slot in [(50, "rifle_infantry", 0), (56, "maser_trooper", 0), (62, "emp_sapper", 0), (110, "humanoid_robot", 1), (116, "robot_dog", 1)]:
         for k in range(26):
             out.append(_place(mid, slot, 4 + 15 * k, y, order=(750, y)))
     # C: duels (they stand 7 m apart and shoot each other)
-    for y, human, machine in [(120, "rifle_infantry", "humanoid_robot"), (135, "maser_trooper", "robot_dog"), (150, "emp_sapper", "hacker")]:
+    for y, human, machine in [(140, "rifle_infantry", "humanoid_robot"), (156, "maser_trooper", "robot_dog"), (172, "emp_sapper", "hacker")]:
         out.append(_place(human, 0, 376, y))
         out.append(_place(machine, 1, 384 if machine != "robot_dog" else 380, y))
     # D: tanks drive east past a pylon (slot 1) that stands 14 m to the south of the lane.
-    out.append(_place("pylon", 1, 380, 194))
+    out.append(_place("pylon", 1, 380, 224))
     for k in range(25):
-        out.append(_place("battle_tank", 0, 4 + 15 * k, 180, order=(750, 180)))
-    # E: a gun turret (slot 0) and humanoid robots (slot 1) that walk east, 12 m to the south of it.
-    out.append(_place("gun_turret", 0, 380, 232))
+        out.append(_place("battle_tank", 0, 4 + 15 * k, 210, order=(750, 210)))
+    # E: a gun turret (slot 0) and humanoid robots (slot 1) that walk east, 8 m to the south of it.
+    out.append(_place("gun_turret", 0, 380, 262))
     for k in range(26):
-        out.append(_place("humanoid_robot", 1, 4 + 15 * k, 244, order=(750, 244)))
+        out.append(_place("humanoid_robot", 1, 4 + 15 * k, 270, order=(750, 270)))
     # F: drones
-    out.append(_place("scan_drone", 1, 372, 270))
-    out.append(_place("attack_drone", 1, 388, 270))
+    out.append(_place("scan_drone", 1, 372, 300))
+    out.append(_place("attack_drone", 1, 388, 300))
     # G: a battle tank (slot 0) and a sentient tank (slot 1) walk to each other from 300 m apart; a barracks (slot 0) and a sentient tank
     # that walks 280 m to it.
-    out.append(_place("battle_tank", 0, 230, 300, order=(380, 300)))
-    out.append(_place("sentient_tank", 1, 530, 300, order=(385, 300)))
-    out.append(_place("barracks", 0, 380, 340))
-    out.append(_place("sentient_tank", 1, 100, 340, order=(358, 340)))
-    text = _head("proof", (760, 360))
+    out.append(_place("battle_tank", 0, 230, 330, order=(380, 330)))
+    out.append(_place("sentient_tank", 1, 530, 330, order=(385, 330)))
+    out.append(_place("barracks", 0, 380, 370))
+    out.append(_place("sentient_tank", 1, 100, 370, order=(358, 370)))
+    text = _head("proof", (760, 400))
     text += "    placements: [\n        " + ",\n        ".join(out) + ",\n    ],\n"
     text += "    nodes: [],\n    slot_economy: [],\n)\n"
     return text

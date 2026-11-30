@@ -174,6 +174,7 @@ pub struct ModelSources<'w> {
     presented: Res<'w, Presented>,
     time: Res<'w, Time>,
     settings: Res<'w, GraphicsSettings>,
+    events: Res<'w, crate::animation::VisualEvents>,
 }
 fn flatten(
     handle: &Handle<GltfNode>,
@@ -251,6 +252,17 @@ pub(crate) fn attachment_transform(attachment: &turts_mod_api::ModelAttachment) 
         scale: Vec3::splat(attachment.scale),
     }
 }
+/// The unit that each shooter fired at in the events of this frame (the last shot of a unit wins).
+pub(crate) fn shot_targets(events: &[crate::replica::VisualEvent]) -> HashMap<u32, u32> {
+    events
+        .iter()
+        .filter_map(|event| match event.effect {
+            turts_net_protocol::Effect::Fired { unit, target, .. } => Some((unit.0, target.0)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The direction that a unit turns its body to: toward its target while it has one, else the way it
 /// moves. A model with a turret keeps its hull to the way it moves, and the turret turns toward the
 /// target (API 0.2.32; a tank drives forward and shoots to its side).
@@ -751,6 +763,9 @@ pub(crate) fn sync_models(
         shown_units.entry(unit.unit_id).or_insert(unit);
     }
     let mut weapon_targets = HashMap::new();
+    // The weapon records of the own units name their targets; the shot events show the target of any unit, so an
+    // enemy unit also turns to what it shoots (API 0.2.32).
+    let shot_at = shot_targets(&sources.events.raw);
     let mut shown_nodes = HashMap::new();
     if let Some(replica) = sources.replica.replica.as_ref() {
         for weapon in &replica.weapons {
@@ -1127,7 +1142,9 @@ pub(crate) fn sync_models(
                     .get(&id)
                     .copied()
                     .flatten()
-                    .and_then(|target| shown_units.get(&target.0))
+                    .map(|target| target.0)
+                    .or_else(|| shot_at.get(&id).copied())
+                    .and_then(|target| shown_units.get(&target))
                     .map(|target| Vec2::new(target.pos.x, target.pos.y) - pos);
                 direction = hull_direction(direction, target, model.turret_node.is_some());
                 *yaw = turn_toward(*yaw, direction, sources.time.delta_secs());
@@ -1275,6 +1292,38 @@ mod tests {
             point.x.abs() < 1e-5 && (point.y - (0.1 - 0.5)).abs() < 1e-5 && point.z.abs() < 1e-5
         );
     }
+    /// API 0.2.32. Red when the shot events are not read: an enemy unit has no weapon record, so only its `Fired`
+    /// events say at which unit it shoots (and the body of the unit must turn to it).
+    #[test]
+    fn a_shot_event_names_the_target_of_any_shooter() {
+        let event = |sequence, unit, target| crate::replica::VisualEvent {
+            sequence,
+            tick: 1,
+            effect: turts_net_protocol::Effect::Fired {
+                unit: turts_net_protocol::UnitId(unit),
+                target: turts_net_protocol::UnitId(target),
+                weapon: 0,
+                reduced: false,
+            },
+        };
+        let events = [
+            event(1, 5, 7),
+            event(2, 5, 8),
+            event(3, 6, 7),
+            crate::replica::VisualEvent {
+                sequence: 4,
+                tick: 1,
+                effect: turts_net_protocol::Effect::Destroyed {
+                    unit: turts_net_protocol::UnitId(7),
+                },
+            },
+        ];
+        let targets = shot_targets(&events);
+        assert_eq!(targets.get(&5), Some(&8), "the last shot of unit 5");
+        assert_eq!(targets.get(&6), Some(&7));
+        assert_eq!(targets.len(), 2, "a destroyed event is no shot");
+    }
+
     /// API 0.2.32. Red when a model with a turret turns its whole hull toward the target: a tank that drives
     /// east and shoots north must keep its hull east. A model with no turret keeps the old rule.
     #[test]
