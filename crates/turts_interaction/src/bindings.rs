@@ -145,6 +145,20 @@ impl Core {
             })).flatten()
         })
     }
+    /// True when the effective bindings of `action` hold this key with the modifiers that are held.
+    pub(super) fn action_bound_to_key(
+        &self,
+        action: &str,
+        code: &str,
+        world: &dyn WorldView,
+    ) -> bool {
+        let physical = modifiers_before_key(code, &self.physical_mods, &self.keys);
+        input_map::effective_actions_with_runtime(world.input_map(), world.runtime_binding_overrides())
+            .get(action)
+            .is_some_and(|bindings| {
+                bindings.iter().any(|binding| matches!(binding, turts_mod_api::Binding::Key { code: key, mods } if key == code && modifiers_equal(mods, &physical)))
+            })
+    }
     pub(super) fn action_for_pointer(
         &self,
         button: Button,

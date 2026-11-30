@@ -71,6 +71,8 @@ pub struct CombatPresentation {
     pub model_remove_at: HashMap<u32, f64>,
     death_poses: HashMap<u32, DeathPose>,
     pub flashes: HashMap<u32, f64>,
+    /// The time before which a unit does not flash again (see `start_flash`).
+    flash_ready: HashMap<u32, f64>,
     pub emissions: Vec<Emission>,
     pub destroyed: HashSet<u32>,
     pub released_deaths: HashSet<u32>,
@@ -102,7 +104,22 @@ pub fn flight_seconds(distance: f32, speed: f32) -> f64 {
         0.
     }
 }
+/// The seconds that a hit tint shows.
+pub const FLASH_SECS: f64 = 0.1;
+/// The seconds from the start of a tint to the earliest start of the next tint of the same unit.
+/// Under sustained fire a unit shows a brief tint about twice in a second and is readable between
+/// the tints (the QA defect: a unit under fire stayed white for seconds).
+pub const FLASH_COOLDOWN_SECS: f64 = 0.45;
 impl CombatPresentation {
+    /// Start the hit tint of a unit. A unit that shows a tint, or that showed one less than
+    /// `FLASH_COOLDOWN_SECS` ago, keeps its state: many hits never make a continuous tint.
+    pub(crate) fn start_flash(&mut self, id: u32, now: f64) {
+        if self.flashes.contains_key(&id) || self.flash_ready.get(&id).is_some_and(|at| *at > now) {
+            return;
+        }
+        self.flashes.insert(id, now + FLASH_SECS);
+        self.flash_ready.insert(id, now + FLASH_COOLDOWN_SECS);
+    }
     pub(crate) fn authorized_death_pose(&self, id: u32) -> Option<AuthorizedDeathPose> {
         self.death_poses
             .get(&id)
@@ -188,6 +205,7 @@ pub fn update_combat(
         fx.model_remove_at
             .retain(|id, _| known(id) || witnessed_deaths.contains(id));
         fx.flashes.retain(|id, _| known(id));
+        fx.flash_ready.retain(|id, _| known(id));
         fx.loops.retain(|(id, _), _| replica.units.contains_key(id));
         fx.work_phase.retain(|id, _| replica.units.contains_key(id));
     }
@@ -538,7 +556,7 @@ pub fn update_combat(
                 });
             fx.emit_authorized(impact.hit.as_ref(), position, position);
             if replica.units.contains_key(&impact.target) {
-                fx.flashes.insert(impact.target, now + 0.1);
+                fx.start_flash(impact.target, now);
             }
             if let Some(health) = impact.health
                 && replica.units.contains_key(&impact.target)
@@ -564,7 +582,7 @@ pub fn update_combat(
         let held = next_hit.and_then(|until| old.map(|value| HeldHealth { value, until }));
         let value = held.map_or(health.current, |held| held.value);
         if held.is_none() && old.is_some_and(|old| value < old) {
-            fx.flashes.insert(id, now + 0.1);
+            fx.start_flash(id, now);
         }
         fx.displayed_health.insert(id, value);
     }
@@ -732,6 +750,7 @@ pub fn update_combat(
         }
     }
     fx.flashes.retain(|_, until| *until > now);
+    fx.flash_ready.retain(|_, ready| *ready > now);
     let retained: HashSet<_> = replica
         .units
         .keys()
@@ -757,6 +776,51 @@ mod tests {
         assert!((flight_seconds(100., 1.) - 0.3).abs() < 1e-6);
         assert_eq!(flight_seconds(3., 0.), 0.);
         assert_eq!(flight_seconds(f32::NAN, 1.), 0.);
+    }
+
+    /// Red when each hit starts a new tint at once (the old `flashes.insert(id, now + 0.1)`): under a
+    /// hit in each frame the unit then shows the tint in every frame, for seconds (the QA defect: a unit
+    /// under fire was solid white). Green: a short tint, then a pause in which the model is readable.
+    #[test]
+    fn sustained_fire_gives_a_short_tint_and_a_readable_pause() {
+        let mut fx = CombatPresentation::default();
+        let (mut active_frames, mut longest_run, mut run) = (0, 0.0_f64, 0.0_f64);
+        let step = 0.02;
+        let frames = 250; // 5 seconds of a hit in each frame
+        for frame in 0..frames {
+            let now = f64::from(frame) * step;
+            fx.flashes.retain(|_, until| *until > now);
+            fx.flash_ready.retain(|_, ready| *ready > now);
+            fx.start_flash(7, now);
+            if fx.flashes.contains_key(&7) {
+                active_frames += 1;
+                run += step;
+                longest_run = longest_run.max(run);
+            } else {
+                run = 0.0;
+            }
+        }
+        assert!(active_frames > 0, "a hit shows a tint");
+        assert!(
+            longest_run <= FLASH_SECS + 2.0 * step,
+            "a tint lasts about {FLASH_SECS} s, not {longest_run} s"
+        );
+        assert!(
+            f64::from(active_frames) / f64::from(frames) < 0.3,
+            "under sustained fire the unit is tinted less than 30 percent of the time, not {active_frames} of {frames} frames"
+        );
+    }
+
+    #[test]
+    fn a_unit_that_was_not_hit_for_a_while_flashes_again() {
+        let mut fx = CombatPresentation::default();
+        fx.start_flash(3, 0.0);
+        assert!(fx.flashes.contains_key(&3));
+        fx.flashes.clear();
+        fx.start_flash(3, FLASH_COOLDOWN_SECS * 0.5);
+        assert!(fx.flashes.is_empty(), "inside the pause");
+        fx.start_flash(3, FLASH_COOLDOWN_SECS + 0.01);
+        assert!(fx.flashes.contains_key(&3));
     }
 }
 

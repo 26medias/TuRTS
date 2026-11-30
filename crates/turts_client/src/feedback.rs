@@ -154,6 +154,7 @@ pub fn reason_text(reason: CommandRejectReason, overrides: &BTreeMap<String, Str
 pub fn notice_fallback(key: &str) -> &'static str {
     match key {
         "no_applicable_order" => "Cannot do that",
+        "target_invalid" => "That is not a valid target",
         "placement_unknown" => "You cannot see that spot well enough to build there",
         "site_outside_map" => "Outside the map",
         "site_out_of_area" => "Too far from your base",
@@ -253,6 +254,16 @@ pub fn fresh_entries(entries: &[serde_json::Value], now: f64, secs: f64) -> Vec<
         .collect()
 }
 
+/// The words of a refusal with the order that the server refused: "Attack - That unit cannot do
+/// this." The wire has one reason for each unit (`UnitRefusal`, D65) and the notice names it; the order
+/// tells the player what the unit was asked to do. With no known order the reason stands alone.
+pub fn with_order(order_name: Option<&str>, reason_text: &str) -> String {
+    match order_name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => format!("{name} - {reason_text}"),
+        None => reason_text.to_owned(),
+    }
+}
+
 pub fn format_notice(unit_name: &str, reason_text: &str, count: usize) -> String {
     if count <= 1 {
         format!("{unit_name}: {reason_text}")
@@ -272,9 +283,9 @@ fn update_feedback(
     results: Option<Res<CommandResults>>,
     mut runtime: ResMut<FeedbackRuntime>,
     mut frame: ResMut<FrameFeedback>,
-    mut notices: ResMut<NoticesFeed>,
-    mut alert_feed: ResMut<AlertsFeed>,
+    (mut notices, mut alert_feed): (ResMut<NoticesFeed>, ResMut<AlertsFeed>),
     mut pings: ResMut<AlertPingsFeed>,
+    sent_orders: Option<Res<crate::commands::OrderMarkerFeed>>,
     mut audio_feed: ResMut<AudioFeed>,
     settings: Option<Res<VolumeSettings>>,
     selection: Option<Res<SelectionFeed>>,
@@ -326,9 +337,19 @@ fn update_feedback(
         if let Some(results) = results.as_deref() {
             for result in results.0.iter().skip(runtime.result_cursor) {
                 if let CommandResult::Order {
-                    refused, envelope, ..
+                    seq,
+                    refused,
+                    envelope,
+                    ..
                 } = result
                 {
+                    // The order that the server refused, by the sequence number of the command.
+                    let order_name = sent_orders
+                        .as_deref()
+                        .and_then(|feed| feed.sent.iter().find(|sent| sent.seq == *seq))
+                        .and_then(|sent| turts_mod_api::ContentId::parse(&sent.order.order).ok())
+                        .and_then(|id| acquired.0.content.catalog.orders.get(&id))
+                        .map(|order| order.name.as_str());
                     if let Some(interface) = acquired.0.presentation.interface.as_ref()
                         && (!refused.is_empty() || envelope.is_some())
                         && let Some(sound) = refused
@@ -384,11 +405,14 @@ fn update_feedback(
                         }
                     }
                     for (_, reason, name, count) in grouped {
-                        let text = reason_text(reason, overrides);
+                        let text = with_order(order_name, &reason_text(reason, overrides));
                         push_notice(format_notice(&name, &text, count), &mut frame);
                     }
                     if let Some(reason) = envelope {
-                        push_notice(reason_text(*reason, overrides), &mut frame);
+                        push_notice(
+                            with_order(order_name, &reason_text(*reason, overrides)),
+                            &mut frame,
+                        );
                     }
                 } else if matches!(result, CommandResult::Rejected { .. }) {
                     if let CommandResult::Rejected { reason, .. } = result {
@@ -2046,5 +2070,26 @@ mod stub_tests {
             .len(),
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod order_notice_tests {
+    use super::{format_notice, with_order};
+
+    /// Red when a refusal does not name the order that the server refused.
+    #[test]
+    fn a_refusal_names_the_order_and_keeps_the_reason_of_the_server() {
+        let text = with_order(Some("Attack"), "That unit cannot do this.");
+        assert_eq!(text, "Attack - That unit cannot do this.");
+        assert_eq!(
+            format_notice("Battle tank", &text, 2),
+            "Battle tank (x2): Attack - That unit cannot do this."
+        );
+        assert_eq!(
+            with_order(None, "That target is gone."),
+            "That target is gone."
+        );
+        assert_eq!(with_order(Some("  "), "Blocked"), "Blocked");
     }
 }

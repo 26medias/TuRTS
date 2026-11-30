@@ -59,6 +59,36 @@ impl Core {
             _ => None,
         }
     }
+    /// The target of an armed order at a map point (a click on the minimap). The same kinds as
+    /// `explicit_target`, with no screen ray: a unit or a node stands at the point when the point
+    /// is inside its footprint.
+    pub(super) fn explicit_target_at_world_point(
+        &self,
+        order: &OrderDef,
+        point: Vec2,
+        world: &dyn WorldView,
+    ) -> Option<OrderTarget> {
+        let unit = || super::smart::nearest_unit_at(point, world).map(|unit| unit.id);
+        let at = || Pos {
+            x: point.x,
+            y: point.y,
+        };
+        match order.target {
+            TargetKind::None => Some(OrderTarget::None),
+            TargetKind::Point => Some(OrderTarget::Point(at())),
+            TargetKind::Unit => unit().map(OrderTarget::Unit),
+            TargetKind::PointOrUnit if order.behaviour == Behaviour::Move => {
+                Some(OrderTarget::Point(at()))
+            }
+            TargetKind::PointOrUnit => {
+                Some(unit().map_or(OrderTarget::Point(at()), OrderTarget::Unit))
+            }
+            TargetKind::Node => {
+                super::smart::nearest_node_at(point, world).map(|node| OrderTarget::Node(node.id))
+            }
+            _ => None,
+        }
+    }
     pub(super) fn compose_explicit(
         &mut self,
         order: &OrderDef,

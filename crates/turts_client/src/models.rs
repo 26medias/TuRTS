@@ -125,6 +125,11 @@ pub struct ModelState {
         Handle<crate::fx::flash::ModelMaterial>,
     >,
     images: HashMap<(AssetId<Image>, Quality), Handle<Image>>,
+    /// The translucent ghost copies of the model materials (`ghost_material`).
+    ghosts: HashMap<
+        (AssetId<crate::fx::flash::ModelMaterial>, [u32; 4]),
+        Handle<crate::fx::flash::ModelMaterial>,
+    >,
     facing: HashMap<u32, (Vec2, f32)>,
     /// Test driver may delay readiness. It never changes authoritative state.
     pub ready_delay_ms: u64,
@@ -405,11 +410,15 @@ pub struct PropModelWant {
     pub scale: f32,
     pub lift: f32,
     pub sink: f32,
+    /// A translucent tint: the model is a ghost (the placement preview of a building). `None` draws the
+    /// model with its own materials.
+    pub tint: Option<Color>,
 }
 #[derive(Component)]
 pub struct PropModelEntity {
     key: u64,
     asset: String,
+    tint: Option<Color>,
 }
 
 /// The transform of a prop model: scale, turn about the vertical axis, then the lift (metres after the
@@ -438,7 +447,7 @@ pub(crate) fn sync_prop_models(
     let mut existing: HashMap<u64, Entity> = HashMap::new();
     for (entity, prop, mut transform) in &mut shown {
         match wants.0.iter().find(|want| want.key == prop.key) {
-            Some(want) if want.asset == prop.asset => {
+            Some(want) if want.asset == prop.asset && want.tint == prop.tint => {
                 let next = prop_model_transform(want);
                 if *transform != next {
                     *transform = next;
@@ -462,6 +471,7 @@ pub(crate) fn sync_prop_models(
                 PropModelEntity {
                     key: want.key,
                     asset: want.asset.clone(),
+                    tint: want.tint,
                 },
             ))
             .id();
@@ -476,15 +486,57 @@ pub(crate) fn sync_prop_models(
                 None,
                 quality,
             );
-            commands.spawn((
+            let mut child = commands.spawn((
                 Mesh3d(part.mesh.clone()),
-                MeshMaterial3d(material),
                 bevy::mesh::MeshTag::new(0),
                 part.transform,
                 ChildOf(root),
             ));
+            if let Some(tint) = want.tint {
+                // A ghost casts no shadow and is blended over the ground.
+                child.insert((
+                    MeshMaterial3d(ghost_material(
+                        &mut state,
+                        &mut model_materials,
+                        &material,
+                        tint,
+                    )),
+                    bevy::light::NotShadowCaster,
+                ));
+            } else {
+                child.insert(MeshMaterial3d(material));
+            }
         }
     }
+}
+
+/// The translucent copy of a model material, in the colour of a verdict: the texture is kept and
+/// multiplied by the tint, the alpha is blended, and a little glow keeps the colour readable in shade.
+/// One copy for each (material, tint): the ghost moves with the pointer and builds nothing new.
+pub(crate) fn ghost_material(
+    state: &mut ModelState,
+    assets: &mut Assets<crate::fx::flash::ModelMaterial>,
+    source: &Handle<crate::fx::flash::ModelMaterial>,
+    tint: Color,
+) -> Handle<crate::fx::flash::ModelMaterial> {
+    let colour = tint.to_srgba();
+    let key = (
+        source.id(),
+        [colour.red, colour.green, colour.blue, colour.alpha].map(f32::to_bits),
+    );
+    if let Some(handle) = state.ghosts.get(&key) {
+        return handle.clone();
+    }
+    let Some(mut material) = assets.get(source).cloned() else {
+        return source.clone();
+    };
+    material.base.base_color = tint;
+    material.base.alpha_mode = AlphaMode::Blend;
+    material.base.emissive = LinearRgba::from(tint) * 0.2;
+    material.base.unlit = false;
+    let handle = assets.add(material);
+    state.ghosts.insert(key, handle.clone());
+    handle
 }
 
 /// Rate-limited visual yaw (+Z forward), independent of server movement and combat.
@@ -1385,6 +1437,7 @@ mod tests {
             scale: 4.0,
             lift: 1.5,
             sink: 0.5,
+            tint: None,
         };
         let transform = prop_model_transform(&want);
         assert_eq!(transform.translation, Vec3::new(10.0, 6.0, 20.0));

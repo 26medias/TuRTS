@@ -53,6 +53,71 @@ impl Style {
     }
 }
 
+/// The key of the ghost model in `PropModelWants` (the keys of sites are unit ids, the keys of wrecks
+/// have the bit 40).
+const GHOST_MODEL_KEY: u64 = u64::MAX - 7;
+/// The alpha of the ghost model: the ground and the buildings show through.
+const GHOST_ALPHA: f32 = 0.55;
+
+/// The model of the finished building of a recipe: its asset and its placement, or `None` when
+/// the package gives the building no model.
+pub(super) fn ghost_model<'a>(
+    ghost: &Ghost,
+    catalog: &turts_mod_api::ContentCatalog,
+    models: &'a std::collections::BTreeMap<String, turts_mod_api::ModelDef>,
+) -> Option<&'a turts_mod_api::ModelDef> {
+    let recipe = turts_mod_api::ContentId::parse(&ghost.content).ok()?;
+    let unit = catalog.production.get(&recipe)?.output_unit.to_string();
+    models.get(&unit)
+}
+
+/// The model of the building at the ghost point, translucent, green when the place is legal and red
+/// when it is not. Every shipped RTS shows the building itself at the pointer (StarCraft II, Age of
+/// Empires II, Warcraft III). The ring stays; the model never decides anything: the verdict is the rule of
+/// `turts_rules`. A package that gives the building no model keeps the ring alone.
+pub(super) fn sync_ghost_model(
+    runtime: Option<Res<crate::core_adapter::CoreRuntime>>,
+    acquired: Option<Res<crate::join::AcquiredPackages>>,
+    model_state: Option<Res<crate::models::ModelState>>,
+    assets: Res<VisualAssets>,
+    wants: Option<ResMut<crate::models::PropModelWants>>,
+) {
+    let (Some(mut wants), Some(acquired), Some(model_state)) = (wants, acquired, model_state)
+    else {
+        return;
+    };
+    let Some(ghost) = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.placement_ghost.as_ref())
+    else {
+        return;
+    };
+    let Some(model) = ghost_model(
+        ghost,
+        &acquired.0.content.catalog,
+        &acquired.0.presentation.model_visuals,
+    )
+    .filter(|model| model_state.has_template(&model.asset)) else {
+        return;
+    };
+    let style = &assets.placement_style;
+    let verdict = if ghost.valid {
+        style.valid
+    } else {
+        style.invalid
+    };
+    wants.0.push(crate::models::PropModelWant {
+        key: GHOST_MODEL_KEY,
+        asset: model.asset.clone(),
+        at: Vec3::new(ghost.point.x, ghost.height, ghost.point.y),
+        yaw_deg: model.yaw_deg,
+        scale: model.scale,
+        lift: model.lift,
+        sink: 0.0,
+        tint: Some(verdict.with_alpha(GHOST_ALPHA)),
+    });
+}
+
 /// A flat ring on the ground. A gizmo line has one width for the whole group, so a wider line is
 /// drawn as up to four rings side by side (`width` in pixels, about one ring for each pixel).
 fn ring(
@@ -169,6 +234,67 @@ pub(super) fn draw(gizmos: &mut Gizmos<OrderMarkerGizmoConfigGroup>, ghost: &Gho
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ghost(content: &str, valid: bool) -> Ghost {
+        Ghost {
+            facing: None,
+            line: Vec::new(),
+            content: content.into(),
+            point: Vec2::new(10.0, 20.0),
+            height: 0.0,
+            radius: 3.0,
+            valid,
+            reason: None,
+            gap: 0.0,
+            areas: Vec::new(),
+        }
+    }
+
+    /// Red when the ghost has no model of the building (a ring and nothing else, the QA picture), or when
+    /// it takes the model of another unit.
+    #[test]
+    fn the_ghost_takes_the_model_of_the_building_that_the_recipe_makes() {
+        use turts_mod_api::{ContentId, PaymentPolicy, ResolvedProduction};
+        let mut content = crate::content::ClientContent::default();
+        let recipe = ContentId::parse("t:build_barracks").unwrap();
+        content.catalog.production.insert(
+            recipe.clone(),
+            ResolvedProduction {
+                requires: vec![],
+                id: recipe,
+                name: "Barracks".into(),
+                output_unit: ContentId::parse("t:barracks").unwrap(),
+                duration_ms: 1000,
+                costs: vec![],
+                payment: PaymentPolicy::ChargeOnQueue,
+                cancel_refunds: ron::from_str(
+                    "(queued:(numerator:1,denominator:1),running:(numerator:1,denominator:2),output_blocked:(numerator:1,denominator:2))",
+                )
+                .unwrap(),
+            },
+        );
+        let mut models = std::collections::BTreeMap::new();
+        for (unit, asset) in [("t:barracks", "t:barracks_glb"), ("t:tank", "t:tank_glb")] {
+            let model: turts_mod_api::ModelDef =
+                ron::from_str(&format!(r#"(asset: "{asset}", scale: 6.0)"#)).unwrap();
+            models.insert(unit.to_owned(), model);
+        }
+        let found = ghost_model(&ghost("t:build_barracks", true), &content.catalog, &models)
+            .expect("the model of the barracks");
+        assert_eq!(found.asset, "t:barracks_glb");
+        assert!(ghost_model(&ghost("t:build_unknown", true), &content.catalog, &models).is_none());
+    }
+
+    /// The tint of a ghost differs for a legal and for a refused spot, and keeps the model readable
+    /// (a blend, not a fill).
+    #[test]
+    fn the_ghost_tint_follows_the_verdict_and_is_translucent() {
+        let style = Style::default();
+        let good = style.valid.with_alpha(GHOST_ALPHA).to_srgba();
+        let bad = style.invalid.with_alpha(GHOST_ALPHA).to_srgba();
+        assert!(good.green > good.red && bad.red > bad.green);
+        assert!(good.alpha < 1.0 && good.alpha > 0.2);
+    }
 
     /// The style reads the colours of the interface; with no `world.placement` it keeps the green
     /// and the red of a game that writes none. Red when the style ignores the interface.

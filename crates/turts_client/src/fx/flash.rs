@@ -48,6 +48,10 @@ pub fn register(app: &mut App) {
     bevy::shader::load_shader_library!(app, "flash.wesl");
     app.add_plugins(MaterialPlugin::<ModelMaterial>::default());
 }
+/// The colour that a hit tint moves toward, and how far (the fraction of the way). The shader of
+/// the models (`flash.wesl`, `FLASH_STRENGTH`) uses the same strength.
+const FLASH_TINT: Color = Color::srgb(1.0, 0.85, 0.65);
+const FLASH_MIX: f32 = 0.22;
 #[derive(Resource, Default)]
 pub struct FlashMaterials {
     white: HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>,
@@ -146,8 +150,10 @@ pub fn flash_models(
                 let Some(mut source) = materials.get(&original).cloned() else {
                     continue;
                 };
-                source.base_color = Color::WHITE;
-                source.emissive = LinearRgba::rgb(3., 3., 3.);
+                // A partial tint: the colour moves a little toward warm white and the surface
+                // glows a little, so the shape stays readable (never a white fill).
+                source.base_color = source.base_color.mix(&FLASH_TINT, FLASH_MIX);
+                source.emissive += LinearRgba::rgb(FLASH_MIX, FLASH_MIX * 0.7, FLASH_MIX * 0.45);
                 let handle = materials.add(source);
                 cache.white.insert(original.id(), handle.clone());
                 handle
@@ -166,6 +172,39 @@ pub fn flash_models(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Red when the shader or the fallback fills a model with white again: the strength must stay
+    /// a partial tint (at most 0.35), and both paths must read the same number.
+    #[test]
+    fn the_tint_strength_is_partial_and_the_shader_and_the_fallback_agree() {
+        let shader = include_str!("flash.wesl");
+        let line = shader
+            .lines()
+            .find(|line| line.contains("const FLASH_STRENGTH"))
+            .expect("the shader names its strength");
+        let strength: f32 = line
+            .split('=')
+            .nth(1)
+            .and_then(|rest| rest.trim().trim_end_matches(';').trim().parse().ok())
+            .expect("a number");
+        assert!(strength > 0.0 && strength <= 0.35, "strength {strength}");
+        assert_eq!(strength, FLASH_MIX);
+        assert!(
+            !shader.contains("vec4<f32>(3.0, 3.0, 3.0, 0.0)"),
+            "no white emissive fill"
+        );
+    }
+
+    /// Red when the cached tint material of a shape is a white fill.
+    #[test]
+    fn the_shape_tint_keeps_the_colour_of_the_material() {
+        let base = Color::srgb(0.1, 0.2, 0.9);
+        let tinted = base.mix(&FLASH_TINT, FLASH_MIX).to_srgba();
+        let source = base.to_srgba();
+        assert!(tinted.blue > 0.7 && tinted.blue < 1.0, "{tinted:?}");
+        assert!(tinted.red < 0.4, "still blue, not white: {tinted:?}");
+        assert!(tinted.red > source.red);
+    }
 
     #[test]
     fn model_hit_flags_change_without_changing_materials_and_settings_clear_them() {

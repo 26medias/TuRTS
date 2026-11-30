@@ -249,6 +249,7 @@ pub(super) fn sync_props(
                         scale: model.scale,
                         lift: model.lift,
                         sink: site_model_sink(height, progress),
+                        tint: None,
                     });
                 }
             } else if let Some(stage) = &look.stage {
@@ -333,6 +334,7 @@ pub(super) fn sync_props(
                     scale: model.scale,
                     lift: model.lift,
                     sink: 0.0,
+                    tint: None,
                 });
             }
             continue;

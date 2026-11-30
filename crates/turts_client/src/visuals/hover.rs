@@ -31,6 +31,17 @@ fn physical_hit_order(a: &(u32, f32, Vec2), b: &(u32, f32, Vec2)) -> std::cmp::O
         .then_with(|| a.2.y.total_cmp(&b.2.y))
 }
 
+/// The order of the bodies under the pointer: a mobile unit before a building (the same rule as the
+/// click in `turts_interaction::smart::nearest_unit`, so the ring shows what a click selects), then the
+/// nearest body.
+pub(super) fn pick_order(
+    a: &(u32, f32, Vec2, bool),
+    b: &(u32, f32, Vec2, bool),
+) -> std::cmp::Ordering {
+    b.3.cmp(&a.3)
+        .then_with(|| physical_hit_order(&(a.0, a.1, a.2), &(b.0, b.1, b.2)))
+}
+
 /// The unit under the pointer. It updates the hover state of `visuals`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_hover(
@@ -69,6 +80,10 @@ pub(super) fn resolve_hover(
                                 .0
                         });
                     let position = Vec2::new(unit.pos.x, unit.pos.y);
+                    let mobile = ContentId::parse(&unit.content_id)
+                        .ok()
+                        .and_then(|id| content.catalog.units.get(&id))
+                        .is_some_and(|def| def.movement.is_some());
                     body_hit(
                         ray,
                         position,
@@ -76,10 +91,10 @@ pub(super) fn resolve_hover(
                         model_state.and_then(|m| m.yaw(unit.unit_id)).unwrap_or(yaw),
                         crate::terrain::render::live_height(replica.terrain.as_ref(), unit.unit_id),
                     )
-                    .map(|distance| (unit.unit_id, distance, position))
+                    .map(|distance| (unit.unit_id, distance, position, mobile))
                 })
-                .min_by(physical_hit_order);
-            if let Some((id, _, _)) = body {
+                .min_by(pick_order);
+            if let Some((id, ..)) = body {
                 return Some(id);
             }
             presented

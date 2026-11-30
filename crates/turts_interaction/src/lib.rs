@@ -662,11 +662,20 @@ impl Core {
             }
             return;
         }
-        if *over_widget || down_button != *button {
+        if down_button != *button {
             return;
         }
         let dragged = dragged || start.distance(*px) > 4.0;
         let pointer_action = self.action_for_pointer(down_button, world);
+        // A box that starts on the world and ends over a widget (the HUD bar, a panel) still
+        // selects: StarCraft II and Age of Empires II finish the box where the pointer is, also
+        // over the console. Any other gesture that ends over a widget is dropped as before.
+        let box_over_widget = dragged
+            && self.pending_order.is_none()
+            && matches!(pointer_action.as_deref(), Some("select" | "box_select"));
+        if *over_widget && !box_over_widget {
+            return;
+        }
         if matches!(pointer_action.as_deref(), Some("select" | "box_select")) {
             self.complete_selection_gesture(start, *px, dragged, down_ms, world, view, effects);
         } else if let Some(action) = pointer_action {
@@ -973,7 +982,14 @@ impl Core {
                 effects.push(Effect::Cursor {
                     context: "default".into(),
                 });
-            } else {
+            } else if source
+                .code
+                .is_some_and(|code| self.action_bound_to_key("menu", code, world))
+            {
+                // Nothing to cancel: the key opens the menu only when the package (or the
+                // engine default) binds `menu` to this same key. A key that is bound to
+                // `cancel` alone does nothing. Industry: in StarCraft II Escape first cancels a
+                // targeting mode, and opens the game menu only when none is open.
                 self.begin_ui_capture(true);
                 effects.push(Effect::ShellAction {
                     action: "menu".into(),
@@ -1053,6 +1069,23 @@ impl Core {
             return;
         }
         terrain::cancel(self, effects);
+        // An order that no selected unit can give is not armed: the player reads why, instead of
+        // clicking a target that sends nothing.
+        if !self.selected.is_empty()
+            && !self.selected.iter().any(|id| {
+                world.units().iter().any(|unit| {
+                    unit.id == *id
+                        && unit.owner_slot == world.own_slot()
+                        && (order.units.is_empty() || order.units.contains(&unit.content_id))
+                })
+            })
+        {
+            effects.push(Effect::Notice {
+                text_key: "no_applicable_order".into(),
+                units: self.selected.clone(),
+            });
+            return;
+        }
         if order.target == TargetKind::None {
             self.pending_order = None;
             self.compose_explicit(order, OrderTarget::None, world, effects);

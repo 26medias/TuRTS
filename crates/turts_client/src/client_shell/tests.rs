@@ -389,8 +389,8 @@ fn the_existing_menu_exposes_binding_capture_and_reset_controls() {
         "each action can restore its package default"
     );
     assert!(
-        visible.contains(&"Key move"),
-        "mod actions use readable labels"
+        visible.contains(&"Move"),
+        "mod actions use readable labels (the id with no `key_` prefix)"
     );
     assert!(
         visible.contains(&"Pan camera up"),
@@ -2764,9 +2764,16 @@ fn binding_feedback_stays_above_the_scrolling_rows_with_a_fixed_height() {
     let siblings = world.get::<Children>(panel).unwrap().to_vec();
     let block_index = siblings.iter().position(|entity| *entity == block);
     let scroll_index = siblings.iter().position(|entity| *entity == scroll);
+    // The page (QA defect: a blank band of 52 px between the title and the first row): the rows
+    // follow the title at once, and the feedback block stands under them, in view.
     assert!(
-        block_index.is_some() && block_index < scroll_index,
-        "the feedback block sits above the scrolling rows in the same panel"
+        block_index.is_some() && block_index > scroll_index,
+        "the feedback block sits under the scrolling rows in the same panel"
+    );
+    assert_eq!(
+        scroll_index,
+        Some(1),
+        "the scrolling rows follow the title with nothing between"
     );
     let node = world.get::<Node>(block).unwrap();
     assert_eq!(node.height, Val::Px(BINDING_FEEDBACK_HEIGHT));

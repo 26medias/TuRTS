@@ -40,6 +40,17 @@ pub(crate) fn handle_input(
     let point = minimap_to_map(Vec2::from(local), map_size);
     match button {
         Button::Left => {
+            // An armed order takes the click: the order goes to this map point, as a shipped RTS
+            // does (StarCraft II: an armed attack-move and a click on the minimap).
+            if let Some(order_id) = core.pending_order.take() {
+                let target = world
+                    .orders()
+                    .iter()
+                    .find(|order| order.id == order_id)
+                    .and_then(|order| core.explicit_target_at_world_point(order, point, world));
+                core.finish_armed_order(order_id, target, world, effects);
+                return;
+            }
             if core
                 .camera_controller
                 .centre_world(&mut core.camera, point, world)
