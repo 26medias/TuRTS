@@ -178,6 +178,78 @@ pub(in crate::widgets) fn fields_on<'a>(
         .collect()
 }
 
+/// API 0.2.31: the effective whole-number stat of an own unit (research of the own slot). A unit of
+/// another slot, and a slot with no `StatModifier`, give the base value.
+pub(in crate::widgets) fn effective_u64(
+    context: SourceContext<'_>,
+    unit: &crate::replica::UnitReplica,
+    stat: turts_mod_api::StatKind,
+    base: u64,
+) -> u64 {
+    if unit.owner_slot != context.owner_slot {
+        return base;
+    }
+    context
+        .replica
+        .own_stats(&context.content.catalog)
+        .map_or(base, |(_, table)| {
+            table.apply_u64(stat, &unit.content_id, None, None, base)
+        })
+}
+
+/// API 0.2.31: the effective length stat of an own unit, rounded to thousandths for display.
+pub(in crate::widgets) fn effective_f32(
+    context: SourceContext<'_>,
+    unit: &crate::replica::UnitReplica,
+    stat: turts_mod_api::StatKind,
+    base: f32,
+) -> f64 {
+    let value = if unit.owner_slot == context.owner_slot {
+        context
+            .replica
+            .own_stats(&context.content.catalog)
+            .map_or(base, |(_, table)| {
+                table.apply_f32(stat, &unit.content_id, base)
+            })
+    } else {
+        base
+    };
+    (f64::from(value) * 1000.0).round() / 1000.0
+}
+
+/// `Predicate::PrimaryUpgraded` (API 0.2.31): the value of `field` for the own selected unit is not
+/// the base value of its type, because of research.
+pub(in crate::widgets) fn predicate_primary_upgraded(
+    field: PrimaryField,
+    context: &SourceContext<'_>,
+) -> bool {
+    use turts_mod_api::StatKind;
+    let stat = match field {
+        PrimaryField::MaxHealth => StatKind::MaxHealth,
+        PrimaryField::Range => StatKind::WeaponRange,
+        PrimaryField::Speed => StatKind::MoveSpeed,
+        PrimaryField::Sight => StatKind::SightRadius,
+        PrimaryField::BuildRadius => StatKind::BuildRadius,
+        _ => return false,
+    };
+    let Some(unit) = context
+        .selection
+        .first()
+        .and_then(|id| context.replica.units.get(id))
+        .filter(|unit| unit.owner_slot == context.owner_slot)
+    else {
+        return false;
+    };
+    context
+        .replica
+        .own_stats(&context.content.catalog)
+        .is_some_and(|(_, table)| {
+            !table
+                .adjust(stat, &unit.content_id, None, None)
+                .is_identity()
+        })
+}
+
 pub(in crate::widgets) fn primary_cargo(_context: SourceContext<'_>) -> serde_json::Value {
     serde_json::Value::Null
 }

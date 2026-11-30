@@ -23,12 +23,21 @@ pub(crate) fn integrate_movement(world: &mut World) {
         .filter(|(_, entry)| entry.is_air())
         .map(|(index, _)| index as u32)
         .collect();
+    // API 0.2.31: the stat table of a slot (research) changes the speed of its units. The table is
+    // built once when a technology completes; a slot with none gives the base speed untouched.
+    let stats = world
+        .get_resource::<crate::economy::research::ResearchState>()
+        .filter(|research| !research.stats.is_empty());
     let mut units: Vec<_> = world
         .iter_entities()
         .filter_map(|entity| {
             let unit_type = entity.get::<UnitType>()?;
             let position = entity.get::<Position>()?;
             let entry = types.get(unit_type.0)?;
+            let owner_slot = entity
+                .get::<crate::world::Owner>()
+                .map_or(0, |owner| owner.0.0);
+            let table = stats.and_then(|research| research.stats.get(&owner_slot));
             Some((
                 entity
                     .get::<crate::world::UnitId>()
@@ -38,13 +47,22 @@ pub(crate) fn integrate_movement(world: &mut World) {
                     unit_id: entity
                         .get::<crate::world::UnitId>()
                         .map_or(u32::MAX, |id| id.0),
-                    owner_slot: entity
-                        .get::<crate::world::Owner>()
-                        .map_or(0, |owner| owner.0.0),
+                    owner_slot,
                     unit_type: unit_type.0.0,
                     position: position.0,
                     radius: entry.radius,
-                    speed: entry.movement.as_ref().map(|movement| movement.speed),
+                    speed: entry.movement.as_ref().map(|movement| {
+                        // A research change never takes a speed above the bound of the registry.
+                        table.map_or(movement.speed, |table| {
+                            table
+                                .apply_f32(
+                                    turts_mod_api::StatKind::MoveSpeed,
+                                    &entry.content_id,
+                                    movement.speed,
+                                )
+                                .min(crate::registry::MAX_SPEED)
+                        })
+                    }),
                     target: entity.get::<MoveTarget>().map(|target| target.0),
                     progress: entity.get::<MoveProgress>().cloned(),
                     plain_progress: entity.get::<PlainMoveProgress>().cloned(),

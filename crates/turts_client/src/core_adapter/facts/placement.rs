@@ -54,6 +54,8 @@ pub(in crate::core_adapter) fn build(
             },
         );
     }
+    // API 0.2.31: research changes the build radius that an own unit type gives.
+    let own_stats = replica.own_stats(&content.catalog);
     for (id, unit) in &replica.units {
         let Some(definition) = ContentId::parse(&unit.content_id)
             .ok()
@@ -75,6 +77,16 @@ pub(in crate::core_adapter) fn build(
         let site = replica.is_site(*id);
         if !site {
             if let Some(area) = definition.build_area {
+                let area = own_stats
+                    .as_ref()
+                    .filter(|(slot, _)| *slot == unit.owner_slot)
+                    .map_or(area, |(_, table)| {
+                        table.apply_f32(
+                            turts_mod_api::StatKind::BuildRadius,
+                            &unit.content_id,
+                            area,
+                        )
+                    });
                 facts
                     .build_sources
                     .entry(unit.owner_slot)

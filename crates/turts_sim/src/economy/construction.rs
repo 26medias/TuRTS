@@ -156,6 +156,14 @@ pub fn check_placement(
             && entity.get::<Owner>() == Some(&Owner(slot))
             && let Some(area) = def.and_then(|unit| unit.build_area)
         {
+            // API 0.2.31: research changes the build radius that a unit type gives (`BuildRadius`).
+            let area = super::stats::slot_f32(
+                world,
+                slot.0,
+                turts_mod_api::StatKind::BuildRadius,
+                &entry.content_id,
+                area,
+            );
             sources.push(BuildSource {
                 footprint,
                 build_area: area,
@@ -414,6 +422,12 @@ fn place(
         .0
         .get(&recipe_id)
         .ok_or(RejectReason::UnknownRecipe)?;
+    // API 0.2.31: research changes the time and the cost of a building of this constructor.
+    let constructor_content = definition(world, constructor).map(|unit| unit.id.to_string());
+    let total = match &constructor_content {
+        Some(content) => super::stats::recipe_ticks(world, slot.0, content, &recipe, total),
+        None => total,
+    };
     let total = total
         .checked_mul(super::power::rate_q(world))
         .ok_or(RejectReason::ArithmeticOverflow)?;
@@ -425,8 +439,11 @@ fn place(
     } else {
         Vec::new()
     };
-    let lines = recipe
-        .costs
+    let recipe_costs = match &constructor_content {
+        Some(content) => super::stats::recipe_costs(world, slot.0, content, &recipe),
+        None => recipe.costs.clone(),
+    };
+    let lines = recipe_costs
         .iter()
         .map(|cost| ReservationLine {
             endpoint: match cost.source {
@@ -454,9 +471,17 @@ fn place(
         let ratio =
             turts_rules::Ratio::new(u64::from(ratio.numerator), u64::from(ratio.denominator))
                 .ok_or(RejectReason::ArithmeticOverflow)?;
-        capability_rows.health = Some(turts_rules::heal::site_health_target(
-            health.max, ratio, 0, total,
-        ));
+        // API 0.2.31: a site ramps up to the maximum health that research gives to this slot.
+        let max = super::stats::slot_u64(
+            world,
+            slot.0,
+            turts_mod_api::StatKind::MaxHealth,
+            &output.id.to_string(),
+            None,
+            None,
+            health.max,
+        );
+        capability_rows.health = Some(turts_rules::heal::site_health_target(max, ratio, 0, total));
     }
     // A site that pays at placement takes its whole cost in this transaction, which writes no cost
     // event: the match statistics count it here, after the commit (`match_stats::note_spent`).
@@ -786,6 +811,23 @@ pub(crate) fn advance_site(world: &mut World, id: u32) {
     } else {
         None
     };
+    // API 0.2.31: the site ramps up to the maximum health that research gives to its owner.
+    let health_max = output.health.map(|health| {
+        super::stats::slot_u64(
+            world,
+            site.owner_slot,
+            turts_mod_api::StatKind::MaxHealth,
+            &output.id.to_string(),
+            None,
+            None,
+            health.max,
+        )
+    });
+    // A building that completes gets the carry capacity that research gives to its owner.
+    let rows = rows.map(|mut rows| {
+        super::stats::adjust_rows(world, site.owner_slot, &output, &mut rows);
+        rows
+    });
     let belt_join = match (completed, &output.conveyor, site.facing) {
         (true, Some(_), Some(facing)) => {
             super::conveyor::plan_join(world, id, &output, site.owner_slot, point, facing)
@@ -844,16 +886,16 @@ pub(crate) fn advance_site(world: &mut World, id: u32) {
                 u64::from(placement.site_health.denominator),
             )
             .ok_or(RejectReason::IntegrityViolation)?;
-            let gain = turts_rules::heal::site_health_difference(
-                health.max, ratio, site.done, done, site.total,
-            );
+            let max = health_max.unwrap_or(health.max);
+            let gain =
+                turts_rules::heal::site_health_difference(max, ratio, site.done, done, site.total);
             let current = tx.health(id)?;
             tx.stage_health(
                 id,
                 current
                     .checked_add(gain)
                     .ok_or(RejectReason::ArithmeticOverflow)?
-                    .min(health.max),
+                    .min(max),
             );
         }
         if let Some(rows) = rows {

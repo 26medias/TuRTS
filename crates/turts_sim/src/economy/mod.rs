@@ -19,6 +19,7 @@ pub mod production;
 pub mod repair;
 pub(crate) mod requires;
 pub mod research;
+pub mod stats;
 pub mod status;
 pub mod transaction;
 pub(crate) mod upkeep;

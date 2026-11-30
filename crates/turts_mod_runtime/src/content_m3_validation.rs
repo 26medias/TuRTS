@@ -40,6 +40,148 @@ fn validate_requires(manifest: &Manifest, catalog: &ContentCatalog) -> Result<()
     Ok(())
 }
 
+/// API 0.2.31: the rules of one `StatModifier`. The unit type must have the capability that the stat
+/// belongs to, `recipe` and `resource` are allowed only for the stats that take them and must name a
+/// recipe of the unit and a resource of that recipe or unit, and the operation must change something.
+fn check_stat_modifier(
+    origin: &PackageId,
+    file: &str,
+    index: usize,
+    catalog: &ContentCatalog,
+    effect: &ResolvedEffect,
+) -> Result<(), ModError> {
+    use turts_mod_api::{StatKind, StatOp};
+    let ResolvedEffect::StatModifier {
+        stat,
+        unit,
+        recipe,
+        resource,
+        op,
+    } = effect
+    else {
+        return Ok(());
+    };
+    let fail = |field: &str, message: &str| {
+        error(origin, file, &format!("effects[{index}].{field}"), message)
+    };
+    let Some(definition) = catalog.units.get(unit) else {
+        return Err(fail("unit", "the unit type does not exist"));
+    };
+    let (has, need) = match stat {
+        StatKind::MoveSpeed => (definition.movement.is_some(), "movement"),
+        StatKind::SightRadius => (definition.vision.is_some(), "vision"),
+        StatKind::MaxHealth => (definition.health.is_some(), "health"),
+        StatKind::WeaponRange | StatKind::WeaponCooldown => (definition.weapon.is_some(), "weapon"),
+        StatKind::ProductionTime | StatKind::RecipeCost => (
+            definition.producer.is_some() || definition.constructor.is_some(),
+            "producer or constructor",
+        ),
+        StatKind::SupplyProvided => (!definition.provides.is_empty(), "provides"),
+        StatKind::BuildRadius => (definition.build_area.is_some(), "build_area"),
+        StatKind::GatherRate => (definition.gatherer.is_some(), "gatherer"),
+        StatKind::CarryAmount => (definition.inventory.is_some(), "inventory"),
+        StatKind::RepairRate => (definition.repairer.is_some(), "repairer"),
+    };
+    if !has {
+        return Err(fail(
+            "unit",
+            &format!("the stat {stat:?} needs a unit type with `{need}`"),
+        ));
+    }
+    match *op {
+        StatOp::Add(0) | StatOp::Percent(0) => {
+            return Err(fail("op", "an operation of 0 changes nothing"));
+        }
+        StatOp::Percent(percent) if !(-100..=1000).contains(&percent) => {
+            return Err(fail("op", "Percent must be from -100 to 1000"));
+        }
+        StatOp::Add(add) if add.unsigned_abs() > 1_000_000_000_000 => {
+            return Err(fail(
+                "op",
+                "Add must be from -1000000000000 to 1000000000000",
+            ));
+        }
+        _ => {}
+    }
+    if let Some(recipe) = recipe {
+        if !stat.takes_recipe() {
+            return Err(fail(
+                "recipe",
+                "only ProductionTime and RecipeCost take a recipe",
+            ));
+        }
+        let listed = definition
+            .producer
+            .as_ref()
+            .is_some_and(|producer| producer.recipes.contains(recipe))
+            || definition
+                .constructor
+                .as_ref()
+                .is_some_and(|constructor| constructor.buildings.contains(recipe));
+        if !listed {
+            return Err(fail(
+                "recipe",
+                "the recipe is not a recipe of this producer or constructor",
+            ));
+        }
+        if *stat == StatKind::RecipeCost
+            && catalog.production.get(recipe).is_some_and(|production| {
+                production.payment == turts_mod_api::PaymentPolicy::ChargeOverTime
+            })
+        {
+            return Err(fail(
+                "recipe",
+                "RecipeCost cannot change a recipe that pays over time (its cost is read in each tick)",
+            ));
+        }
+    }
+    if let Some(resource) = resource {
+        if !stat.takes_resource() {
+            return Err(fail(
+                "resource",
+                "only SupplyProvided and RecipeCost take a resource",
+            ));
+        }
+        let known = match stat {
+            StatKind::SupplyProvided => definition
+                .provides
+                .iter()
+                .any(|row| ContentId::parse(&row.resource).is_ok_and(|id| id == *resource)),
+            _ => {
+                let costs = |id: &ContentId| {
+                    catalog.production.get(id).is_some_and(|production| {
+                        production
+                            .costs
+                            .iter()
+                            .any(|cost| cost.resource == *resource)
+                    })
+                };
+                match recipe {
+                    Some(recipe) => costs(recipe),
+                    None => definition
+                        .producer
+                        .iter()
+                        .flat_map(|producer| producer.recipes.iter())
+                        .chain(
+                            definition
+                                .constructor
+                                .iter()
+                                .flat_map(|constructor| constructor.buildings.iter()),
+                        )
+                        .any(costs),
+                }
+            }
+        };
+        if !known {
+            return Err(fail(
+                "resource",
+                "the unit (or the recipe) has no cost or supply row of this resource",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Portable rules for API 0.2.1. Keep this separate from reference resolution so the
 /// frozen public catalog validator continues to serve API 0.2 callers.
 pub(crate) fn validate_m3(manifest: &Manifest, catalog: &ContentCatalog) -> Result<(), ModError> {
@@ -504,6 +646,10 @@ pub(crate) fn validate_m3(manifest: &Manifest, catalog: &ContentCatalog) -> Resu
             .map(String::as_str)
             .unwrap_or("content");
         for (index, effect) in tech.effects.iter().enumerate() {
+            if let ResolvedEffect::StatModifier { .. } = effect {
+                check_stat_modifier(&origin, file, index, catalog, effect)?;
+                continue;
+            }
             let ResolvedEffect::WeaponModifier { unit, .. } = effect else {
                 if let ResolvedEffect::ArmourModifier { unit, .. } = effect
                     && !catalog

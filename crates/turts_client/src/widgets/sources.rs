@@ -214,9 +214,7 @@ pub fn read_value_for_item(
         Value::Alerts => source_items_value(Source::Alerts, context),
         Value::Bindings => source_items_value(Source::Bindings, context),
         Value::Guide => serde_json::Value::String(
-            context
-                .guide
-                .iter()
+            visible_guide_pages(&context)
                 .flat_map(|page| [page.title.as_str(), page.body.as_str()])
                 .filter(|text| !text.is_empty())
                 .collect::<Vec<_>>()
@@ -291,11 +289,58 @@ fn primary_value(field: PrimaryField, context: SourceContext<'_>) -> serde_json:
         PrimaryField::Health => {
             health.map_or(serde_json::Value::Null, |value| serde_json::json!(value))
         }
-        PrimaryField::MaxHealth => definition
-            .and_then(|def| def.health.as_ref())
-            .map_or(serde_json::Value::Null, |health| {
-                serde_json::json!(health.max)
-            }),
+        // API 0.2.31: the maximum health that research gives to the own slot. A unit of another
+        // slot shows the base maximum (the client cannot see the research of another slot).
+        PrimaryField::MaxHealth => definition.and_then(|def| def.health.as_ref()).map_or(
+            serde_json::Value::Null,
+            |health| {
+                serde_json::json!(unit_hud::effective_u64(
+                    context,
+                    unit,
+                    turts_mod_api::StatKind::MaxHealth,
+                    health.max
+                ))
+            },
+        ),
+        PrimaryField::Speed | PrimaryField::Sight | PrimaryField::BuildRadius
+            if unit.owner_slot != context.owner_slot =>
+        {
+            serde_json::Value::Null
+        }
+        PrimaryField::Speed => definition.and_then(|def| def.movement.as_ref()).map_or(
+            serde_json::Value::Null,
+            |movement| {
+                serde_json::json!(unit_hud::effective_f32(
+                    context,
+                    unit,
+                    turts_mod_api::StatKind::MoveSpeed,
+                    movement.speed
+                ))
+            },
+        ),
+        PrimaryField::Sight => definition.and_then(|def| def.vision.as_ref()).map_or(
+            serde_json::Value::Null,
+            |vision| {
+                serde_json::json!(unit_hud::effective_f32(
+                    context,
+                    unit,
+                    turts_mod_api::StatKind::SightRadius,
+                    vision.radius
+                ))
+            },
+        ),
+        PrimaryField::BuildRadius => {
+            definition
+                .and_then(|def| def.build_area)
+                .map_or(serde_json::Value::Null, |area| {
+                    serde_json::json!(unit_hud::effective_f32(
+                        context,
+                        unit,
+                        turts_mod_api::StatKind::BuildRadius,
+                        area
+                    ))
+                })
+        }
         PrimaryField::Inventory if unit.owner_slot == context.owner_slot => {
             inventory_value(context, *id, definition)
         }
@@ -308,11 +353,17 @@ fn primary_value(field: PrimaryField, context: SourceContext<'_>) -> serde_json:
             .and_then(|weapon| weapon.damage.as_ref().ok())
             .map_or(serde_json::Value::Null, |damage| serde_json::json!(damage)),
         PrimaryField::Damage => serde_json::Value::Null,
-        PrimaryField::Range => definition
-            .and_then(|def| def.weapon.as_ref())
-            .map_or(serde_json::Value::Null, |weapon| {
-                serde_json::json!(weapon.range)
-            }),
+        PrimaryField::Range => definition.and_then(|def| def.weapon.as_ref()).map_or(
+            serde_json::Value::Null,
+            |weapon| {
+                serde_json::json!(unit_hud::effective_f32(
+                    context,
+                    unit,
+                    turts_mod_api::StatKind::WeaponRange,
+                    weapon.range
+                ))
+            },
+        ),
         PrimaryField::Ammo if unit.owner_slot == context.owner_slot => definition
             .and_then(|def| def.weapon.as_ref())
             .and_then(|weapon| weapon.ammo.as_ref())
@@ -506,9 +557,13 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
         .map(|(_, order)| current_hotkey(context, &order.hotkey))
         .unwrap_or_default();
     let mut rows = Vec::new();
+    // API 0.2.31: research changes the cost and the time of a recipe of this producer.
+    let own_stats = context.replica.own_stats(&context.content.catalog);
     if let Some(constructor) = &unit.constructor {
         for recipe_id in &constructor.buildings {
             if let Some(recipe) = context.content.catalog.production.get(recipe_id) {
+                let (costs, duration_ms) =
+                    effective_recipe(own_stats.as_ref(), &primary.content_id, recipe);
                 let mut row = ItemData::default();
                 row.set(ItemField::Name, recipe.name.clone());
                 row.set(
@@ -525,7 +580,7 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                 let full = context.replica.construction_queue(producer_id).len()
                     >= usize::from(constructor.queue_capacity);
                 let affordable = recipe.payment == turts_mod_api::PaymentPolicy::ChargeOverTime
-                    || costs_affordable(context, producer_id, &recipe.costs);
+                    || costs_affordable(context, producer_id, &costs);
                 let needs = missing_requirement(context, recipe);
                 row.set(ItemField::Enabled, !full && affordable && needs.is_none());
                 row.set(
@@ -548,8 +603,12 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                         String::new()
                     },
                 );
-                row.set(ItemField::Cost, cost_label(&recipe.costs, context.content));
-                row.set(ItemField::Time, recipe.duration_ms as f64 / 1000.0);
+                row.set(ItemField::Cost, cost_label(&costs, context.content));
+                row.set(ItemField::Time, duration_ms as f64 / 1000.0);
+                row.set(
+                    ItemField::Upgraded,
+                    upgraded_text(recipe, &costs, duration_ms),
+                );
                 rows.push(row);
             }
         }
@@ -557,6 +616,8 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
     if let Some(producer) = &unit.producer {
         for recipe_id in &producer.recipes {
             if let Some(recipe) = context.content.catalog.production.get(recipe_id) {
+                let (costs, duration_ms) =
+                    effective_recipe(own_stats.as_ref(), &primary.content_id, recipe);
                 let queue = context
                     .replica
                     .economy
@@ -566,7 +627,7 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                 let queue_len = queue.map_or(0, |queue| queue.jobs.len());
                 let queue_enabled = queue.is_none_or(|queue| queue.enabled);
                 let affordable = recipe.payment == turts_mod_api::PaymentPolicy::ChargeOverTime
-                    || costs_affordable(context, context.selection[0], &recipe.costs);
+                    || costs_affordable(context, context.selection[0], &costs);
                 let can_queue = queue_enabled && queue_len < usize::from(producer.queue_capacity);
                 let mut row = ItemData::default();
                 row.set(ItemField::Name, recipe.name.clone());
@@ -599,14 +660,18 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                     } else if let Some(name) = &needs {
                         requires_reason(context, name)
                     } else if !affordable {
-                        affordability_reason(context, producer_id, &recipe.costs)
+                        affordability_reason(context, producer_id, &costs)
                     } else {
                         String::new()
                     },
                 );
-                row.set(ItemField::Cost, cost_label(&recipe.costs, context.content));
+                row.set(ItemField::Cost, cost_label(&costs, context.content));
                 row.set(ItemField::Title, produce_key.clone());
-                row.set(ItemField::Time, recipe.duration_ms as f64 / 1000.0);
+                row.set(ItemField::Time, duration_ms as f64 / 1000.0);
+                row.set(
+                    ItemField::Upgraded,
+                    upgraded_text(recipe, &costs, duration_ms),
+                );
                 rows.push(row);
             }
         }
@@ -1055,6 +1120,37 @@ fn capability_matches(order: &turts_mod_api::OrderDef, unit: &turts_mod_api::Res
     }
 }
 
+/// API 0.2.31: the cost lines and the time (ms) of `recipe` for a producer of the own slot, with the
+/// research of the own slot (the same rule as the server: `StatTable::recipe_costs`).
+fn effective_recipe(
+    own: Option<&(u8, turts_mod_api::stats::StatTable)>,
+    producer: &str,
+    recipe: &turts_mod_api::ResolvedProduction,
+) -> (Vec<turts_mod_api::ResolvedCost>, u64) {
+    own.map_or_else(
+        || (recipe.costs.clone(), recipe.duration_ms),
+        |(_, table)| {
+            (
+                table.recipe_costs(producer, recipe),
+                table.recipe_ms(producer, recipe),
+            )
+        },
+    )
+}
+
+/// The marker text of a menu row whose cost or time research changed (`ItemField::Upgraded`).
+fn upgraded_text(
+    recipe: &turts_mod_api::ResolvedProduction,
+    costs: &[turts_mod_api::ResolvedCost],
+    duration_ms: u64,
+) -> &'static str {
+    if costs != recipe.costs.as_slice() || duration_ms != recipe.duration_ms {
+        "Upgraded"
+    } else {
+        ""
+    }
+}
+
 fn costs_affordable(
     context: SourceContext<'_>,
     producer: u32,
@@ -1154,6 +1250,19 @@ fn inventory_value(
             .inventories
             .iter()
             .find(|inventory| inventory.unit.0 == unit_id && inventory.port == port);
+        // API 0.2.31: research changes the carry capacity of the main inventory of an own unit.
+        let capacity =
+            inventory_def.map(
+                |inventory| match (port, context.replica.units.get(&unit_id)) {
+                    (InventoryPort::Main, Some(unit)) => unit_hud::effective_u64(
+                        context,
+                        unit,
+                        turts_mod_api::StatKind::CarryAmount,
+                        inventory.capacity,
+                    ),
+                    _ => inventory.capacity,
+                },
+            );
         if let Some(state) = state {
             for balance in &state.items {
                 rows.push(serde_json::json!({
@@ -1162,12 +1271,12 @@ fn inventory_value(
                     "count": balance.on_hand.saturating_sub(balance.reserved),
                     "on_hand": balance.on_hand,
                     "reserved": balance.reserved,
-                    "capacity": inventory_def.map(|inventory| inventory.capacity),
+                    "capacity": capacity,
                 }));
             }
         }
         if inventory_def.is_some() && state.is_none_or(|state| state.items.is_empty()) {
-            rows.push(serde_json::json!({"port": label, "name": format!("{label} inventory"), "count": 0, "capacity": inventory_def.map(|inventory| inventory.capacity)}));
+            rows.push(serde_json::json!({"port": label, "name": format!("{label} inventory"), "count": 0, "capacity": capacity}));
         }
     }
     serde_json::Value::Array(rows)
@@ -1621,12 +1730,21 @@ pub(crate) fn humanize_action(action: &str) -> String {
         .join(" ")
 }
 
+/// API 0.2.31: the guide pages whose `visible` predicates all hold (a page with none always shows).
+fn visible_guide_pages<'a>(
+    context: &'a SourceContext<'a>,
+) -> impl Iterator<Item = &'a GuidePage> + 'a {
+    context.guide.iter().filter(move |page| {
+        page.visible
+            .iter()
+            .all(|predicate| super::values::predicate_matches(predicate, context))
+    })
+}
+
 fn guide_rows(context: SourceContext<'_>) -> SourceData {
     SourceData {
         scalar: None,
-        items: context
-            .guide
-            .iter()
+        items: visible_guide_pages(&context)
             .map(|page| {
                 let mut item = ItemData::default();
                 item.set(ItemField::Name, page.title.clone());
@@ -1750,6 +1868,7 @@ fn item_field_key(field: ItemField) -> &'static str {
         ItemField::Paid => "paid",
         ItemField::Refund => "refund",
         ItemField::Badge => "badge",
+        ItemField::Upgraded => "upgraded",
     }
 }
 
@@ -2289,12 +2408,14 @@ mod tests {
                 title: "Controls".into(),
                 body: "Press F1 to open this guide.".into(),
                 widgets: vec![],
+                visible: vec![],
             },
             GuidePage {
                 id: "orders".into(),
                 title: "Orders".into(),
                 body: "Select a unit first.".into(),
                 widgets: vec![],
+                visible: vec![],
             },
         ];
         let ctx = context(
@@ -2322,6 +2443,295 @@ mod tests {
         assert_eq!(
             rows[0].get(ItemField::Body),
             Some(&serde_json::json!("Press F1 to open this guide."))
+        );
+    }
+
+    /// API 0.2.31. Research of the own slot changes the values that the selection panel reads, marks
+    /// them with `PrimaryUpgraded`, and leaves a unit of another slot at its base values. Red when a value is
+    /// read from the definition, when the marker is missing, or when the research of the own slot shows on a
+    /// foreign unit.
+    #[test]
+    fn research_changes_the_selection_panel_values_and_marks_them_upgraded() {
+        use turts_mod_api::{HealthDef, ResolvedEffect, StatKind, StatOp, VisionDef};
+        let mut replica = Replica::new(20);
+        replica.units.insert(3, unit("rsch:rifle", 1));
+        replica.units.insert(4, unit("rsch:rifle", 2));
+        replica.research.push(turts_net_protocol::ResearchRecord {
+            armour_order: vec![],
+            slot: turts_net_protocol::SlotId(1),
+            completed: vec!["rsch:boots".into()],
+        });
+        let mut content = ClientContent::default();
+        let mut rifle = resolved_unit("rsch:rifle", Some(MovementDef::ground(4.0)));
+        rifle.health = Some(HealthDef { max: 100 });
+        rifle.vision = Some(VisionDef {
+            radius: 12.0,
+            survey: None,
+        });
+        rifle.build_area = Some(8.0);
+        content.catalog.units.insert(rifle.id.clone(), rifle);
+        let effect = |stat, op| ResolvedEffect::StatModifier {
+            stat,
+            unit: ContentId::parse("rsch:rifle").unwrap(),
+            recipe: None,
+            resource: None,
+            op,
+        };
+        content.catalog.technologies.insert(
+            ContentId::parse("rsch:boots").unwrap(),
+            ResolvedTechnology {
+                id: ContentId::parse("rsch:boots").unwrap(),
+                name: "Boots".into(),
+                prerequisites: vec![],
+                duration_ms: 1000,
+                costs: vec![],
+                payment: PaymentPolicy::ChargeOnQueue,
+                cancel_refunds: refunds(),
+                effects: vec![
+                    effect(StatKind::MoveSpeed, StatOp::Percent(25)),
+                    effect(StatKind::MaxHealth, StatOp::Add(20)),
+                    effect(StatKind::SightRadius, StatOp::Add(4000)),
+                    effect(StatKind::BuildRadius, StatOp::Add(10_000)),
+                ],
+            },
+        );
+        let (groups, bindings, alerts, guide) = (BTreeMap::new(), BTreeMap::new(), [], []);
+        let input = InputMapDef {
+            actions: vec![],
+            engine_overrides: vec![],
+        };
+        let read = |selected: u32, field: PrimaryField| {
+            let selection = [selected];
+            let ctx = context(
+                &replica, &content, &selection, &groups, &alerts, &bindings, &input, &guide,
+            );
+            (
+                read_primary(field, ctx),
+                unit_hud::predicate_primary_upgraded(field, &ctx),
+            )
+        };
+        assert_eq!(read(3, PrimaryField::Speed), (serde_json::json!(5.0), true));
+        assert_eq!(
+            read(3, PrimaryField::MaxHealth),
+            (serde_json::json!(120), true)
+        );
+        assert_eq!(
+            read(3, PrimaryField::Sight),
+            (serde_json::json!(16.0), true)
+        );
+        assert_eq!(
+            read(3, PrimaryField::BuildRadius),
+            (serde_json::json!(18.0), true)
+        );
+        // The technology does not change the range: the value is the base and it has no marker.
+        assert!(!read(3, PrimaryField::Range).1);
+        // A unit of another slot: the base health, no marker, and no value for the new fields.
+        assert_eq!(
+            read(4, PrimaryField::MaxHealth),
+            (serde_json::json!(100), false)
+        );
+        assert_eq!(
+            read(4, PrimaryField::Speed),
+            (serde_json::Value::Null, false)
+        );
+    }
+
+    /// API 0.2.31. The build menu shows the cost and the time that the server will use, and the word
+    /// `Upgraded` on a row that research changed. Red when the row shows the recipe as it is written.
+    #[test]
+    fn build_menu_shows_the_researched_cost_and_time_with_a_marker() {
+        use turts_mod_api::{ResolvedCost, ResolvedEffect, StatKind, StatOp};
+        let mut replica = Replica::new(20);
+        replica.units.insert(6, unit("rsch:barracks", 1));
+        replica.economy.balances.push(BalanceState {
+            resource: "rsch:metal".into(),
+            on_hand: 500,
+            reserved: 0,
+        });
+        replica.research.push(turts_net_protocol::ResearchRecord {
+            armour_order: vec![],
+            slot: turts_net_protocol::SlotId(1),
+            completed: vec!["rsch:bulk".into()],
+        });
+        let recipe_id = ContentId::parse("rsch:train").unwrap();
+        let barracks_id = ContentId::parse("rsch:barracks").unwrap();
+        let mut content = ClientContent::default();
+        let mut barracks = resolved_unit("rsch:barracks", None);
+        barracks.producer = Some(turts_mod_api::ResolvedProducer {
+            when_short: Vec::new(),
+            recipes: vec![recipe_id.clone()],
+            queue_capacity: 3,
+            spawn_offsets: vec![],
+        });
+        content.catalog.units.insert(barracks_id.clone(), barracks);
+        let metal = ContentId::parse("rsch:metal").unwrap();
+        content.catalog.production.insert(
+            recipe_id.clone(),
+            ResolvedProduction {
+                requires: vec![],
+                id: recipe_id.clone(),
+                name: "Train".into(),
+                output_unit: ContentId::parse("rsch:rifle").unwrap(),
+                duration_ms: 6_000,
+                costs: vec![ResolvedCost {
+                    resource: metal.clone(),
+                    amount: 50,
+                    source: CostSource::SlotBalance,
+                }],
+                payment: PaymentPolicy::ChargeOnQueue,
+                cancel_refunds: refunds(),
+            },
+        );
+        content.catalog.resources.insert(
+            metal.clone(),
+            turts_mod_api::ResourceDef {
+                id: "metal".into(),
+                name: "Metal".into(),
+                unit_name: "metal".into(),
+                kind: turts_mod_api::ResourceKind::Balance,
+            },
+        );
+        let bulk = ContentId::parse("rsch:bulk").unwrap();
+        content.catalog.technologies.insert(
+            bulk.clone(),
+            ResolvedTechnology {
+                id: bulk,
+                name: "Bulk".into(),
+                prerequisites: vec![],
+                duration_ms: 1000,
+                costs: vec![],
+                payment: PaymentPolicy::ChargeOnQueue,
+                cancel_refunds: refunds(),
+                effects: vec![
+                    ResolvedEffect::StatModifier {
+                        stat: StatKind::RecipeCost,
+                        unit: barracks_id.clone(),
+                        recipe: None,
+                        resource: None,
+                        op: StatOp::Percent(-20),
+                    },
+                    ResolvedEffect::StatModifier {
+                        stat: StatKind::ProductionTime,
+                        unit: barracks_id,
+                        recipe: Some(recipe_id),
+                        resource: None,
+                        op: StatOp::Percent(-50),
+                    },
+                ],
+            },
+        );
+        let selection = [6];
+        let (groups, bindings, alerts, guide) = (BTreeMap::new(), BTreeMap::new(), [], []);
+        let input = InputMapDef {
+            actions: vec![],
+            engine_overrides: vec![],
+        };
+        let rows = read_source(
+            &Source::BuildMenu,
+            context(
+                &replica, &content, &selection, &groups, &alerts, &bindings, &input, &guide,
+            ),
+        )
+        .items;
+        assert_eq!(
+            rows[0].get(ItemField::Cost),
+            Some(&serde_json::json!("40 Metal"))
+        );
+        assert_eq!(rows[0].get(ItemField::Time), Some(&serde_json::json!(3.0)));
+        assert_eq!(
+            rows[0].get(ItemField::Upgraded),
+            Some(&serde_json::json!("Upgraded"))
+        );
+        // With no research the row is as written and the marker is empty.
+        replica.research.clear();
+        let rows = read_source(
+            &Source::BuildMenu,
+            context(
+                &replica, &content, &selection, &groups, &alerts, &bindings, &input, &guide,
+            ),
+        )
+        .items;
+        assert_eq!(
+            rows[0].get(ItemField::Cost),
+            Some(&serde_json::json!("50 Metal"))
+        );
+        assert_eq!(rows[0].get(ItemField::Time), Some(&serde_json::json!(6.0)));
+        assert_eq!(
+            rows[0].get(ItemField::Upgraded),
+            Some(&serde_json::json!(""))
+        );
+    }
+
+    /// API 0.2.31. A guide page with a `visible` list shows only while the list holds, so each lobby
+    /// choice gets its own first steps. Red when the list is ignored: both pages show.
+    #[test]
+    fn a_guide_page_with_a_visible_list_shows_only_for_its_lobby_choice() {
+        let mut replica = Replica::new(20);
+        replica.set_context(crate::replica::ReplicaContext::new(
+            ClientContent {
+                lobby_options: vec![turts_mod_api::LobbyOptionDef {
+                    key: "style".into(),
+                    label: "Style".into(),
+                    choices: ["economy", "army"]
+                        .map(|key| turts_mod_api::OptionChoiceDef {
+                            key: key.into(),
+                            label: key.into(),
+                        })
+                        .to_vec(),
+                    default: "economy".into(),
+                    distinct: false,
+                }],
+                ..Default::default()
+            },
+            1,
+        ));
+        replica.set_slot_options(vec![1]);
+        let page = |id: &str, is: &str| GuidePage {
+            id: id.into(),
+            title: id.into(),
+            body: format!("steps {id}"),
+            widgets: vec![],
+            visible: vec![turts_mod_api::Predicate::SlotOption {
+                option: "style".into(),
+                is: is.into(),
+            }],
+        };
+        let guide = vec![
+            GuidePage {
+                id: "all".into(),
+                title: "All".into(),
+                body: "for everyone".into(),
+                widgets: vec![],
+                visible: vec![],
+            },
+            page("economy", "economy"),
+            page("army", "army"),
+        ];
+        let content = ClientContent::default();
+        let (groups, bindings, alerts) = (BTreeMap::new(), BTreeMap::new(), []);
+        let input = InputMapDef {
+            actions: vec![],
+            engine_overrides: vec![],
+        };
+        let ctx = context(
+            &replica,
+            &content,
+            &[],
+            &groups,
+            &alerts,
+            &bindings,
+            &input,
+            &guide,
+        );
+        let rows = read_source(&Source::Guide, ctx).items;
+        let titles: Vec<_> = rows
+            .iter()
+            .filter_map(|row| row.get(ItemField::Title).and_then(|v| v.as_str()))
+            .collect();
+        assert_eq!(titles, ["All", "army"], "choice 1 is army");
+        assert_eq!(
+            read_value(&Value::Guide, ctx),
+            serde_json::json!("All\nfor everyone\narmy\nsteps army")
         );
     }
 

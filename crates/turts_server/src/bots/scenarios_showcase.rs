@@ -377,3 +377,59 @@ fn a_squad_that_is_too_weak_turns_back_to_its_anchor_and_returns_stronger() {
     );
     assert!(end.is_some(), "and the match ends with a result");
 }
+
+/// API 0.2.31. The computer researches technologies with stat effects on `mods/showcase_research`, and the
+/// effects apply to its units on the real server path: when `thick_hide` is done, the Riflemen of the computer that no fight touched have 120 health
+/// (100 + 20), and the units of the person in slot 0, who did not research, stay at 100 or below. Red when a stat
+/// effect does nothing, or when the table is shared between the slots.
+#[test]
+fn the_computer_researches_stat_technologies_and_the_stats_change() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/showcase_research");
+    let archive = PackageArchive::parse(&pack_dir(&root).unwrap()).unwrap();
+    let mut app = live_archive_seeded(&archive, "showcase_research:opponent", 42, |_| {});
+    let health_of = |app: &App, slot: u8| {
+        let view = turts_sim::completed_world(app.world());
+        view.units
+            .iter()
+            .filter(|unit| unit.owner_slot == slot && unit.content_id == "showcase_research:rifle")
+            .filter_map(|unit| {
+                view.m3
+                    .raw_healths
+                    .iter()
+                    .find(|row| row.unit == unit.unit_id)
+                    .map(|row| row.current)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut before = None;
+    for _ in 0..6000 {
+        step(&mut app);
+        if before.is_none() {
+            before = Some(health_of(&app, 1));
+        }
+        if researched(&app, 1, "showcase_research:thick_hide") {
+            break;
+        }
+    }
+    assert!(
+        researched(&app, 1, "showcase_research:thick_hide"),
+        "the computer did not research thick_hide in 6000 ticks"
+    );
+    let mine = health_of(&app, 1);
+    // A Rifleman that no fight touched has the new maximum. A hurt one got the same 20 (never above 120).
+    assert!(
+        mine.iter().all(|health| *health <= 120),
+        "{before:?} -> {mine:?}"
+    );
+    assert!(
+        mine.iter().filter(|health| **health == 120).count() >= 5,
+        "{before:?} -> {mine:?}"
+    );
+    // Slot 0 did not research: no Rifleman of it is above 100 (the computer may have killed them all).
+    let other = health_of(&app, 0);
+    assert!(
+        other.iter().all(|health| *health <= 100),
+        "slot 0: {other:?}"
+    );
+}

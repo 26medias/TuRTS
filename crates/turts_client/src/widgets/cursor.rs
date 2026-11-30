@@ -728,6 +728,20 @@ fn repair_target_valid(
     let Some(max) = target.health.as_ref().map(|health| health.max) else {
         return false;
     };
+    // API 0.2.31: the maximum health that research gives to the own slot.
+    let max = if target_owner == slot {
+        replica
+            .own_stats(&content.catalog)
+            .map_or(max, |(_, table)| {
+                let name = replica
+                    .units
+                    .get(&target_id)
+                    .map_or("", |unit| unit.content_id.as_str());
+                table.apply_u64(turts_mod_api::StatKind::MaxHealth, name, None, None, max)
+            })
+    } else {
+        max
+    };
     let Some(current) = replica
         .healths
         .iter()

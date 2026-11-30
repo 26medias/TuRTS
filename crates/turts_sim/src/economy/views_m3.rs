@@ -120,6 +120,14 @@ pub enum CatalogEffectAudit {
         stat: WeaponStat,
         add: u64,
     },
+    /// API 0.2.31.
+    StatModifier {
+        stat: turts_mod_api::StatKind,
+        unit: ContentId,
+        recipe: Option<ContentId>,
+        resource: Option<ContentId>,
+        op: turts_mod_api::StatOp,
+    },
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogTechnologyAudit {
@@ -209,6 +217,19 @@ pub fn catalog_technology_audits(catalog: &ContentCatalog) -> Vec<CatalogTechnol
                             add: *add,
                         }
                     }
+                    ResolvedEffect::StatModifier {
+                        stat,
+                        unit,
+                        recipe,
+                        resource,
+                        op,
+                    } => CatalogEffectAudit::StatModifier {
+                        stat: *stat,
+                        unit: unit.clone(),
+                        recipe: recipe.clone(),
+                        resource: resource.clone(),
+                        op: *op,
+                    },
                 })
                 .collect(),
         })

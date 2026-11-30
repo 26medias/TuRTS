@@ -998,6 +998,9 @@ fn capture_units(world: &mut World) -> (Vec<VisibleUnit>, Vec<SightSource>) {
         return (Vec::new(), Vec::new());
     }
     let definitions = sight_type_rows(world);
+    // API 0.2.31: research changes the sight radius of a unit type of a slot (`SightRadius`). A
+    // radius that changes is a new source for `refresh`, which compares the radius of each source.
+    let stats = world.get_resource::<crate::economy::research::ResearchState>();
     let sites = world.get_resource::<crate::economy::construction::ConstructionState>();
     let healths = world.get_resource::<crate::economy::combat::Healths>();
     let mut units = Vec::new();
@@ -1026,7 +1029,17 @@ fn capture_units(world: &mut World) -> (Vec<VisibleUnit>, Vec<SightSource>) {
                     .and_then(|healths| healths.0.get(&id.0))
                     .is_some_and(|health| *health > 0);
             if alive {
-                sources.push((id.0, owner.0.0, position, vision.radius));
+                let radius = stats
+                    .and_then(|research| research.stats.get(&owner.0.0))
+                    .filter(|table| table.has_stat(turts_mod_api::StatKind::SightRadius))
+                    .map_or(vision.radius, |table| {
+                        table.apply_f32(
+                            turts_mod_api::StatKind::SightRadius,
+                            &content.to_string(),
+                            vision.radius,
+                        )
+                    });
+                sources.push((id.0, owner.0.0, position, radius));
             }
         }
     }

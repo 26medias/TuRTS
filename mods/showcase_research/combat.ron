@@ -1,0 +1,6 @@
+(
+    damage_types: ["pierce"], armour_classes: ["body", "structure"], minimum: 1,
+    cells: [
+        (damage: "showcase_research:pierce", armour: "showcase_research:structure", ratio: (numerator: 1, denominator: 2)),
+    ],
+)

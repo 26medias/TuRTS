@@ -568,6 +568,10 @@ struct HealthBarSync<'a> {
     camera: &'a Camera,
     camera_transform: &'a GlobalTransform,
     generation: u64,
+    /// API 0.2.31: the maximum health of an own unit whose type research changed. A unit that is not
+    /// here uses the maximum of its definition, or its current health when that is more (the client
+    /// cannot see the research of another slot).
+    max_health: &'a HashMap<u32, u64>,
 }
 
 fn reconcile_visual_entities(

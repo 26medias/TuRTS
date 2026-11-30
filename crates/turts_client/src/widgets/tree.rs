@@ -286,6 +286,8 @@ pub(super) fn sync_widget_tree(world: &mut World) {
             let mut widget = widget.clone();
             widget.id = format!("guide.{page_index}.{}", widget.id);
             widget.visible.push(Predicate::GuideOpen);
+            // API 0.2.31: the `visible` list of the page limits its widgets too.
+            widget.visible.extend(page.visible.iter().cloned());
             roots.push(spawn_root_widget(
                 world,
                 roots.len(),

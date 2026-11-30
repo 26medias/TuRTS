@@ -208,6 +208,8 @@ fn heal(world: &mut World) {
                 .and_then(|id| catalog.units.get(&id))
                 .and_then(|unit| unit.health)
                 .map_or(0, |health| health.max);
+            // API 0.2.31: the maximum health that research gives to the owner of the unit.
+            let max = super::stats::unit_u64(world, unit, turts_mod_api::StatKind::MaxHealth, max);
             let owner = crate::unit_entity(world, unit)
                 .and_then(|entity| world.get::<Owner>(entity))
                 .map_or(0, |owner| owner.0.0);

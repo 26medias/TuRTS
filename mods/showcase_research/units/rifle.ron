@@ -1,0 +1,11 @@
+(
+    id: "rifle", name: "Rifleman", vision: Some((radius: 12.0)), footprint: Circle(radius: 0.6),
+    movement: Some((speed: 4.0)),
+    inventory: None, gatherer: None, drop_off: None, producer: None,
+    consumes: [(resource: "showcase_research:food", amount: 1)],
+    health: Some((max: 100)),
+    weapon: Some((range: 6.0, range_mode: TargetSurface, cooldown_ms: 800, damage: 12, damage_type: Some("showcase_research:pierce"), ammo: None, targets: (slots: Enemy))),
+    armour: Some((class: "showcase_research:body", flat: 0)),
+    acquire: Some((range: 12.0, leash: 16.0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)
