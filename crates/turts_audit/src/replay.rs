@@ -2626,7 +2626,10 @@ fn expected_order_refusal(
     if unit.owner_slot != sender_slot {
         return Ok(Some(R::NotOwner));
     }
-    if before.economy.construction.sites.contains_key(&unit_id) {
+    // A site takes a rally and no other order (the same rule as `turts_sim::orders::apply`).
+    if order.behaviour != turts_mod_api::Behaviour::SetRally
+        && before.economy.construction.sites.contains_key(&unit_id)
+    {
         return Ok(Some(R::NotApplicable));
     }
     let content_id = before
@@ -3496,10 +3499,42 @@ fn construct_placement_refusal(
             return Ok(Some(R::SiteOutOfArea));
         }
     }
+    // The spot of a held order of the owner is taken, as the spot of a building is (API 0.2.33:
+    // `construction::check_placement`). Only the held orders of the own slot count.
+    let mut held_spots = Vec::new();
+    for (constructor, queue) in &before.economy.construction.held {
+        if !before
+            .raw_units
+            .iter()
+            .any(|raw| raw.unit_id == *constructor && raw.owner_slot == owner)
+        {
+            continue;
+        }
+        let catalog = before.catalog.as_ref().ok_or("Construct catalog missing")?;
+        for held in queue {
+            let held_output = catalog
+                .recipes
+                .iter()
+                .find(|row| row.id == held.recipe)
+                .and_then(|row| catalog.units.iter().find(|unit| unit.id == row.output_unit))
+                .ok_or("Construct held output missing")?;
+            held_spots.push((
+                held.point,
+                held_output.radius,
+                held_output.placement.map_or(0.0, |placement| placement.gap),
+            ));
+        }
+    }
     for candidate in &before.raw_units {
         let definition = construct_actor_definition(before, candidate.unit_id)?;
         let reach = radius + definition.radius;
         if distance(candidate.pos.x, candidate.pos.y) < reach * reach {
+            return Ok(Some(R::SiteBlocked));
+        }
+    }
+    for (spot, held_radius, _) in &held_spots {
+        let reach = radius + held_radius;
+        if distance(spot.x, spot.y) < reach * reach {
             return Ok(Some(R::SiteBlocked));
         }
     }
@@ -3519,6 +3554,12 @@ fn construct_placement_refusal(
             .max(definition.placement.map_or(0.0, |placement| placement.gap));
         let reach = radius + definition.radius + gap;
         if reach > 0.0 && distance(candidate.pos.x, candidate.pos.y) < reach * reach {
+            return Ok(Some(R::SiteNearBuilding));
+        }
+    }
+    for (spot, held_radius, held_gap) in &held_spots {
+        let reach = radius + held_radius + placement.gap.max(*held_gap);
+        if reach > 0.0 && distance(spot.x, spot.y) < reach * reach {
             return Ok(Some(R::SiteNearBuilding));
         }
     }

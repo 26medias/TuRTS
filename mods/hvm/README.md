@@ -123,6 +123,17 @@ The twelve effect sounds are placeholders made with ffmpeg; the game lane may ch
 The ground of the maps is `ground_wasteland` (`assets/ground/wasteland_dust_grey.png`, 1024 by 1024, tile 16 m; the first dust has the hue of the Human units). The gallery has one overlay patch of `ground_concrete`
 (`base_concrete_dark.png`) under the buildings of the Humans (150 by 26 m, feather 6 m). A map has one overlay layer, so `ground_road` is declared and not used.
 
+### Ground layers and decoration of the map `front` (API 0.2.34)
+
+The map `front` paints four layers over `ground_wasteland`: `ground_cracked` (dry earth, in broad flats), `ground_gravel` (rubble fields, and a rim around the map), `ground_concrete` (a dark apron under each start place, in the
+place of the old square patch) and `ground_road` (worn tracks between the bases and the ore fields, and trampled ground around each ore field). It scatters 1,506 objects: small, medium and large rocks, scrap piles and plates, dead shrubs,
+small craters, and two landmarks (a broken wall and a wreck) in a ring around the edge of the map. The objects keep 25 m from a start place, 7 m from an ore field, and stay off the tracks and the aprons. They are presentation only:
+the units, the ore fields, the start places and the rules are the same as before (a bot match with the same seeds ends on the same tick with the same record). The block `// ground:begin` to `// ground:end` of `maps/front.ron` is written by
+`scripts/hvm/make_ground_map.py` from the layout of the same file; the textures `ground_cracked.png` and `ground_gravel.png` by `scripts/hvm/make_ground_textures.py`; the models `assets/models/decor_*.glb` by
+`scripts/hvm/make_decor_models.py`. The decoration colours are muted on purpose: an ore field is the brightest thing on the ground, and no object may look like a unit or an ore field. `break_tiling` is off (it doubled the frame
+time in the browser test); the slow brightness change hides the repeat of the 14 to 16 m tiles. The measurements are in `docs/measurements/ground-layers.md`.
+
+
 ## Size of the package and the memory
 
 The textures are 1024 by 1024 (the tex1024 copies of the art session). Measured with the same client (the gallery, headed Chrome, wasm memory after the load):

@@ -2121,6 +2121,11 @@ impl Replica {
         self.store.construction_queue(constructor)
     }
 
+    /// The held construction orders of every own constructor (a queued building shows at its spot).
+    pub fn construction_queues(&self) -> impl Iterator<Item = (u32, &[HeldOrder])> + '_ {
+        self.store.construction_queues()
+    }
+
     /// `Source::Sites`: the sites that exist, by unit id.
     pub fn sites(&self) -> impl Iterator<Item = u32> + '_ {
         self.store.sites()

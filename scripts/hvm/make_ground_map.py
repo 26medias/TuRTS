@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Write the ground dressing of the map "front" (API 0.2.34): the ground layers and the decoration.
+
+    python3 -I -B scripts/hvm/make_ground_map.py            rewrite the block in mods/hvm/maps/front.ron
+    python3 -I -B scripts/hvm/make_ground_map.py --check    exit 1 when the block in the file is not what this script writes
+    python3 -I -B scripts/hvm/make_ground_map.py --variant layers|decoration    the map text with one part only, to stdout
+
+The block is the text between the two marker lines `// ground:begin` and `// ground:end`. It is presentation only: the
+simulation never reads it. The layout of the map (start places and ore fields) is read from the same file, so the tracks
+and the aprons follow the layout when the design agent moves a base. The design agent owns the layout; this script
+owns the look of the ground. The seed is fixed, so a second run writes the same text.
+"""
+import math
+import os
+import random
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MAP = os.path.join(HERE, "..", "..", "mods", "hvm", "maps", "front.ron")
+BEGIN, END = "// ground:begin", "// ground:end"
+
+
+def read_layout(text):
+    size = re.search(r"size: \(x: ([0-9.]+), y: ([0-9.]+)\)", text)
+    margin = re.search(r"ground_margin: ([0-9.]+)", text)
+    starts = [(float(x), float(y)) for x, y in re.findall(r"\(slot: \d+, pos: \(x: ([0-9.]+), y: ([0-9.]+)\)\)", text)]
+    nodes = [(float(x), float(y)) for x, y in re.findall(r"\(node: \"[^\"]+\", pos: \(x: ([0-9.]+), y: ([0-9.]+)\)", text)]
+    return (float(size.group(1)), float(size.group(2))), float(margin.group(1)), starts, nodes
+
+
+def f(x):
+    text = ("%.2f" % x).rstrip("0")
+    return text + "0" if text.endswith(".") else text
+
+
+def pos(p):
+    return "(x: %s, y: %s)" % (f(p[0]), f(p[1]))
+
+
+def circle(c, r, feather, wobble=0.0, opacity=1.0, scale=8.0):
+    extra = ""
+    if wobble:
+        extra += ", wobble: %s, wobble_scale: %s" % (f(wobble), f(scale))
+    if opacity != 1.0:
+        extra += ", opacity: %s" % f(opacity)
+    return "(shape: Circle(centre: %s, radius: %s), feather: %s%s)" % (pos(c), f(r), f(feather), extra)
+
+
+def polygon(points, feather, wobble=0.0, opacity=1.0, scale=8.0):
+    extra = ""
+    if wobble:
+        extra += ", wobble: %s, wobble_scale: %s" % (f(wobble), f(scale))
+    if opacity != 1.0:
+        extra += ", opacity: %s" % f(opacity)
+    return "(shape: Polygon(points: [%s]), feather: %s%s)" % (", ".join(pos(p) for p in points), f(feather), extra)
+
+
+def rect(c, size, feather, rotation=0.0, wobble=0.0, opacity=1.0):
+    extra = ""
+    if rotation:
+        extra += ", rotation_deg: %s" % f(rotation)
+    return "(shape: Rect(centre: %s, size: %s%s), feather: %s%s%s)" % (
+        pos(c), pos(size), extra, f(feather), ", wobble: %s" % f(wobble) if wobble else "", ", opacity: %s" % f(opacity) if opacity != 1.0 else "")
+
+
+def path(points, width, feather, wobble=0.0, opacity=1.0, scale=8.0):
+    extra = ""
+    if wobble:
+        extra += ", wobble: %s, wobble_scale: %s" % (f(wobble), f(scale))
+    if opacity != 1.0:
+        extra += ", opacity: %s" % f(opacity)
+    return "(shape: Path(points: [%s], width: %s), feather: %s%s)" % (", ".join(pos(p) for p in points), f(width), f(feather), extra)
+
+
+def meander(rng, a, b, step=7.0, amplitude=2.4):
+    """A track between two points that wanders a little: the offsets are two sines with random phases."""
+    length = math.dist(a, b)
+    count = max(2, int(length / step))
+    nx, ny = -(b[1] - a[1]) / length, (b[0] - a[0]) / length
+    phase1, phase2 = rng.random() * 6.28, rng.random() * 6.28
+    out = []
+    for i in range(count + 1):
+        t = i / count
+        wave = (0.65 * math.sin(phase1 + t * length / 17.0) + 0.35 * math.sin(phase2 + t * length / 7.0)) * amplitude * math.sin(math.pi * t) ** 0.5
+        out.append((a[0] + (b[0] - a[0]) * t + nx * wave, a[1] + (b[1] - a[1]) * t + ny * wave))
+    return out
+
+
+def toward(a, b, distance):
+    length = math.dist(a, b)
+    return (a[0] + (b[0] - a[0]) * distance / length, a[1] + (b[1] - a[1]) * distance / length)
+
+
+def build(text, variant="both"):
+    size, margin, starts, nodes = read_layout(text)
+    rng = random.Random(20261130)
+    width, depth = size
+    centre = (width / 2, depth / 2)
+
+    def blobs(count, radius, feather, wobble, keep, avoid_nodes, area, opacity=1.0, tries=4000):
+        """Circles in the area that stay clear of the start places (keep) and of the ore fields."""
+        out = []
+        for _ in range(tries):
+            if len(out) == count:
+                break
+            r = rng.uniform(*radius)
+            p = (rng.uniform(area[0], area[2]), rng.uniform(area[1], area[3]))
+            if any(math.dist(p, s) < keep + r for s in starts):
+                continue
+            if any(math.dist(p, n) < avoid_nodes + r for n in nodes):
+                continue
+            if any(math.dist(p, q[0]) < 0.7 * (r + q[1]) for q in out):
+                continue
+            out.append((p, r))
+        return [circle(p, r, min(feather, r * 0.8), wobble, opacity * rng.uniform(0.8, 1.0)) for p, r in out]
+
+    whole = (-margin * 0.5, -margin * 0.5, width + margin * 0.5, depth + margin * 0.5)
+    # Layer 1: dry cracked earth in broad flats.
+    cracked = blobs(16, (11, 26), 9.0, 4.5, 30.0, 6.0, whole)
+    # Layer 2: gravel and rubble: small fields everywhere, and a rim of fields around the map.
+    gravel = blobs(22, (3.5, 9.0), 3.0, 1.6, 26.0, 7.0, whole)
+    for _ in range(46):
+        side = rng.choice("nsew")
+        if side in "ns":
+            p = (rng.uniform(-margin * 0.5, width + margin * 0.5), rng.uniform(-margin * 0.5, 4.0) if side == "n" else rng.uniform(depth - 4.0, depth + margin * 0.5))
+        else:
+            p = (rng.uniform(-margin * 0.5, 4.0) if side == "w" else rng.uniform(width - 4.0, width + margin * 0.5), rng.uniform(-margin * 0.5, depth + margin * 0.5))
+        if any(math.dist(p, n) < 9.0 for n in nodes):
+            continue
+        gravel.append(circle(p, rng.uniform(5, 12), 4.0, 2.0, rng.uniform(0.75, 1.0)))
+    # Layer 3: a dark concrete apron under each start place: an uneven ring of points, and a few cracked pads around it.
+    aprons = []
+    apron_rings = []
+    for s in starts:
+        ring = []
+        for k in range(14):
+            angle = 2 * math.pi * k / 14
+            radius = 21.0 + rng.uniform(-3.0, 4.0) * (1.0 if k % 2 else 0.6)
+            ring.append((s[0] + radius * math.cos(angle), s[1] + radius * 0.92 * math.sin(angle)))
+        apron_rings.append(ring)
+        aprons.append(polygon(ring, 4.5, 1.3, 1.0, 6.0))
+        for _ in range(5):
+            angle = rng.uniform(0, 6.28)
+            d = rng.uniform(21.0, 27.0)
+            aprons.append(circle((s[0] + d * math.cos(angle), s[1] + d * math.sin(angle)), rng.uniform(3.5, 6.5), 2.5, 1.0, rng.uniform(0.6, 0.95)))
+    # Layer 4: worn vehicle tracks between the bases and the ore fields, and trampled ground around each ore field.
+    tracks = []
+    routes = []
+    for s in starts:
+        near = sorted(nodes, key=lambda n: math.dist(n, s))
+        for n in near[:5]:
+            routes.append((toward(s, n, 19.0), toward(n, s, 6.0)))
+    middle = [n for n in nodes if min(math.dist(n, s) for s in starts) > 60.0]
+    for s in starts:
+        target = min(middle, key=lambda n: math.dist(n, s))
+        routes.append((toward(s, target, 19.0), toward(target, s, 6.0)))
+    for i, a in enumerate(middle):
+        for b in middle[i + 1:]:
+            if math.dist(a, b) < 62.0:
+                routes.append((toward(a, b, 6.0), toward(b, a, 6.0)))
+    exclude_paths = []
+    for a, b in routes:
+        points = meander(rng, a, b)
+        width_m = rng.uniform(3.0, 4.2)
+        tracks.append(path(points, width_m, 1.4, 0.9, rng.uniform(0.8, 0.95), 6.0))
+        exclude_paths.append(path(points, width_m + 2.0, 1.0))
+    for n in nodes:
+        tracks.append(circle(n, rng.uniform(6.5, 8.0), 3.5, 1.2, 0.7))
+    layers = (
+        ("hvm:ground_cracked", 14.0, "#ffffff", cracked),
+        ("hvm:ground_gravel", 10.0, "#e6dfd2", gravel),
+        ("hvm:ground_concrete", 16.0, "#b9b2a6", aprons),
+        ("hvm:ground_road", 12.0, "#ffffff", tracks),
+    )
+    out = ["ground: Some((base_colour: \"hvm:ground_wasteland\", normal: None, tile_size: 16.0,"]
+    if variant != "decoration":
+        out.append("    layers: Some((base_tint: \"#ffffff\", variation: (macro_strength: 0.24, macro_scale: 44.0, break_tiling: false), layers: [")
+        for image, tile, tint, shapes in layers:
+            out.append("        (base_colour: \"%s\", tile_size: %s, tint: \"%s\", shapes: [" % (image, f(tile), tint))
+            out.extend("            %s," % s for s in shapes)
+            out.append("        ]),")
+        out.append("    ])),")
+    # Decoration.
+    mx, my = margin * 0.5, margin * 0.5
+    whole_area = rect(centre, (width + 2 * mx, depth + 2 * my), 14.0)
+    inner = rect(centre, (width - 36.0, depth - 36.0), 10.0)
+    keep = "keep_out: (start_places: 25.0, nodes: 7.0, placements: 4.0)"
+    apron_exclude = [polygon(r, 2.0) for r in apron_rings]
+    exclusions = ", ".join(exclude_paths + apron_exclude)
+
+    def model(name, weight=1.0, scale=1.0):
+        return '(asset: "hvm:%s_glb"%s%s)' % (name, ", weight: %s" % f(weight) if weight != 1.0 else "", ", scale: %s" % f(scale) if scale != 1.0 else "")
+
+    entries = [
+        ("rocks_small", [model("decor_rock_small")], 800, 11, (0.7, 1.5), 1.3, whole_area, exclusions, 0.0, False),
+        ("rocks_medium", [model("decor_rock_medium")], 260, 12, (0.8, 1.4), 4.0, whole_area, exclusions, 0.0, False),
+        ("boulders", [model("decor_rock_large")], 34, 13, (0.8, 1.5), 14.0, whole_area, ", ".join([inner] + exclude_paths + apron_exclude), 0.0, False),
+        ("scrap", [model("decor_scrap_pile", 1.0), model("decor_scrap_plate", 2.0)], 110, 14, (0.7, 1.2), 5.0, whole_area, exclusions, 0.0, False),
+        ("shrubs", [model("decor_shrub_dead")], 260, 15, (0.7, 1.4), 3.0, whole_area, exclusions, 0.0, False),
+        ("craters", [model("decor_crater")], 30, 16, (0.6, 1.7), 11.0, whole_area, exclusions, 0.0, False),
+        ("landmarks", [model("decor_ruin_wall", 1.0), model("decor_wreck_hull", 1.0)], 12, 17, (0.9, 1.35), 26.0,
+         rect(centre, (width + 2 * mx - 6.0, depth + 2 * my - 6.0), 6.0), ", ".join([rect(centre, (width - 6.0, depth - 6.0), 6.0)] + exclude_paths), 0.0, False),
+    ]
+    if variant != "layers":
+        out.append("    decoration: [")
+        for ident, models, count, seed, scale, spacing, area, exclude, sink, shadow in entries:
+            out.append("        (id: \"%s\", models: [%s], count: %d, seed: %d, scale_range: (%s, %s), min_spacing: %s," % (ident, ", ".join(models), count, seed, f(scale[0]), f(scale[1]), f(spacing)))
+            out.append("            area: [%s]," % area)
+            out.append("            exclude: [%s]," % exclude)
+            out.append("            %s%s)," % (keep, ", shadow: true" if shadow else ""))
+        out.append("    ],")
+    out.append(")),")
+    return "\n".join(out)
+
+
+def splice(text, block):
+    start = text.index(BEGIN)
+    stop = text.index(END)
+    return text[: start + len(BEGIN)] + "\n" + block + "\n" + text[stop:]
+
+
+def main():
+    text = open(MAP).read()
+    if BEGIN not in text:
+        sys.exit("the map has no %s marker" % BEGIN)
+    # --variant layers|decoration writes the map text with only one of the two parts to stdout (for the frame-time comparison).
+    if "--variant" in sys.argv:
+        sys.stdout.write(splice(text, build(text, sys.argv[sys.argv.index("--variant") + 1])))
+        return
+    new = splice(text, build(text))
+    if "--check" in sys.argv:
+        sys.exit(0 if new == text else "the ground block of %s is not what this script writes" % MAP)
+    open(MAP, "w").write(new)
+
+
+if __name__ == "__main__":
+    main()

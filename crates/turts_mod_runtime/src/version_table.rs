@@ -1451,6 +1451,19 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Interface,
         &["guide_open_at_start"],
     ),
+    // API 0.2.34: ground layers with anti-tiling, and scattered decoration.
+    raw(
+        "ground.layers",
+        "0.2.34",
+        RawGroup::Maps,
+        &["ground", "layers"],
+    ),
+    raw(
+        "ground.decoration",
+        "0.2.34",
+        RawGroup::Maps,
+        &["ground", "decoration"],
+    ),
 ];
 
 impl Detect {

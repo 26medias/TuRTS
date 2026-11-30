@@ -296,7 +296,13 @@ of a `Construct` recipe:
   recipe. The field `recipes[n].placement` needs `engine_api` `^0.2.29`.
 - *Open sites.* `open_sites_per_slot` in `match.ron` is the most unfinished building sites that a slot may have at one time (a
   `Construct` order over it is refused). A constructor with fewer `concurrent_sites` holds the extra order until a site finishes.
-  The computer never keeps a second order for the same goal, so a held order is not a problem for it. (The economy audit models the
+  The computer never keeps a second order for the same goal, so a held order is not a problem for it.
+- *The spot of a held order (release 1, API 0.2.33).* A held order takes its spot at once, as a site does. A `Construct` order on the spot of a held
+  order of the same slot, or inside its `placement.gap`, is refused with `site_blocked` or `site_near_building`. Without this a second order
+  waited behind the first one, found its spot built over when the first started, and stopped the queue of the constructor. The orders of other slots do not
+  count, so a refusal never shows the held orders of another player. The client shows a held order at its spot from the moment the server accepts it:
+  a pale blue model of the building (the model of the output unit, if its visual has one) and a dashed ring, for the owner only, until the site
+  starts or the order is gone. No field to write: it uses the `model` of the visual of the output unit. The look differs from the green and the red of the placement ghost. (The economy audit models the
   hold since the audit of 2026-11-29: the placement of a held order is the operation phase `Construction`, which runs before the movement of its tick.)
 
 #### Conditions on a goal
@@ -1042,6 +1048,76 @@ table names `visual.work_prop`, `visual.site`, `visual.wreck`, `visual.site.mode
 
 The owner of a model with `team_material` can change (a unit that the `convert` weapon takes over): the client builds the model again with the new colour (API 0.2.32).
 
+## Ground layers and decoration (API 0.2.34)
+
+A flat map or a map with a terrain can have a ground that is not one texture. A map can paint up to four layers over the base ground, and it can scatter models over the ground.
+Both are client presentation only: the simulation never reads them, nothing is on the wire, and no rule changes. Both need `engine_api: "^0.2.34"`. A package that writes
+`ground.layers` or `ground.decoration` for `^0.2.33` is refused with `engine_api: \`ground.layers\` needs engine api 0.2.34`. How shipped RTS games do this: the ground is
+a splat map of 4 or more layers with a macro colour change over the map, plus worn tracks, aprons under the bases and scattered detail objects. The package `mods/hvm` (map `front`) is the example.
+
+**Layers (`ground.layers`).** Layer 0 is the base ground (`ground.base_colour`). Layers 1 to 4 are `layers: [...]`. Each layer is an image of `assets.images`, a `tile_size` in metres, an
+optional `tint` (`#RRGGBB`, multiplies the image) and a list of `shapes` that say where the layer shows. Layer `n` paints over layer `n - 1`.
+
+```ron
+ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0,
+    layers: Some((
+        base_tint: "#ffffff",
+        variation: (macro_strength: 0.24, macro_scale: 44.0, break_tiling: false),
+        layers: [
+            (base_colour: "hvm:ground_cracked", tile_size: 14.0, tint: "#ffffff", shapes: [
+                (shape: Circle(centre: (x: 150.0, y: 40.0), radius: 22.0), feather: 9.0, wobble: 4.5, opacity: 0.9),
+            ]),
+            (base_colour: "hvm:ground_road", tile_size: 12.0, shapes: [
+                (shape: Path(points: [(x: 51.0, y: 96.0), (x: 80.0, y: 92.0), (x: 108.0, y: 96.0)], width: 3.5), feather: 1.4, wobble: 0.9),
+            ]),
+        ],
+    )),
+)),
+```
+
+- *Shapes, not a mask image.* A shape is one of `Circle(centre, radius)`, `Rect(centre, size, rotation_deg)`, `Path(points, width)` (a line with round ends: a track) and `Polygon(points)`. A modder
+  can write them by hand or a script can write them, the map file stays small, and the same shape type also gives the area of a decoration. The client paints the shapes into one RGBA mask
+  when the match starts (a texel is 0.5 m; a ground larger than 1024 m has larger texels, so the mask never has more than 2048 texels on a side). A package does not need to ship a mask picture.
+- *Soft edge.* The coverage is 0 at the edge, grows over `feather` metres inside the edge, and stays at `opacity` (default 1). `feather` is at least 0.00001 and at most half the width of the shape.
+  `wobble` (metres, default 0) moves the edge with smooth noise, over `wobble_scale` metres (default 8), so that a patch does not look drawn with a compass. Where shapes of one layer overlap, the strongest counts.
+- *No repeat shows.* `variation` has two tools. The first is always on: `macro_strength` (0 to 1, default 0.22) and `macro_scale` (metres, default 40) change the brightness slowly over the ground, in two
+  scales of noise, so that no two tiles look the same. It costs a little arithmetic and no texture read. The second is `break_tiling` (default false): it blends each image with a second copy at another scale and angle.
+  It costs one more texture read and one noise for each layer on each pixel. In the browser test of `docs/measurements/ground-layers.md` it doubled the frame time of the `hvm` ground, so turn it on only for a layer
+  whose repeat you can see (a structured image such as cracked earth, in a large patch). `base_tint` multiplies the base ground.
+- *Images.* The layer images and the base image are resampled to one square size: the largest of the images, at most 512 on Low, 1024 on Medium and 4096 on High. Use square images of one size. The layers have no normal map in this edition; the base `normal` still works.
+- *Checks.* The packer refuses 0 or more than 4 layers, more than 512 shapes in a list, a path or a polygon with too few points (1 for a path, 3 for a polygon) or more than 512, a colour that is not `#RRGGBB`,
+  a `tile_size` that is not finite and positive, a `feather` out of range, an unknown image, and a number that is not finite (every coordinate is within 10000 world units). The old `ground.overlay` still works and paints over the layers.
+- *The minimap* does not show the layers in this edition (NOT DONE: the minimap is a widget of the interface file with its own background colour).
+
+**Decoration (`ground.decoration`).** A list of entries. Each entry scatters models over the map from a `seed`. The client computes the places, so all clients show the same objects.
+
+```ron
+decoration: [
+    (id: "rocks_small", models: [(asset: "hvm:decor_rock_small_glb")], count: 1100, seed: 11, scale_range: (0.7, 1.5), min_spacing: 1.3,
+     area: [(shape: Rect(centre: (x: 128.0, y: 96.0), size: (x: 316.0, y: 252.0)), feather: 14.0)],
+     exclude: [(shape: Path(points: [(x: 51.0, y: 96.0), (x: 108.0, y: 96.0)], width: 5.5), feather: 1.0)],
+     keep_out: (start_places: 25.0, nodes: 7.0, placements: 4.0)),
+],
+```
+
+- `models`: one to eight choices. Each has an `asset` of `assets.models`, a `weight` (default 1), a `scale` (default 1) and a `yaw_deg` (default 0). The file must be a static model (no clips). The client puts the
+  lowest point of the scaled model on the ground, less `sink` (metres, default 0). Use models that are 1.0 in scale and sized in metres, or set `scale`.
+- `count` (1 to 5000; 8000 in all entries of a map) is the number of objects to place. The client can place fewer: a try that falls outside `area`, inside `exclude`, near a `keep_out` place or too near to another
+  object of the entry (`min_spacing`, metres) is dropped, and it stops after 40 tries for each object. `scale_range` is the smallest and the largest random factor (default (0.8, 1.25)). Each object also turns by a random angle.
+- `area` and `exclude` are lists of shapes (the same shapes as the layers). The coverage of a shape is the chance to place an object (or to refuse it), so a soft edge thins the objects out. An empty `area` is the whole map.
+  Use a big `Rect` in `area` and a smaller `Rect` in `exclude` to get a ring around the edge of the map (the landmarks of `mods/hvm`).
+- `keep_out` (metres, default 0): the distance to the start places (`visibility.start_locations`; a map with no `visibility` has none), to the resource nodes and to the placed units of the map. A unit or a building that a player makes later is not known at the start,
+  so a decoration object can stand under it: keep the objects small or away from the play area.
+- `shadow` (default false): the objects cast a shadow. An object with no shadow costs less. Known limit: the shadow pass does not read the fog of war, so a shadow can show an object on ground that nobody has explored
+  (the object itself is not drawn there). `mods/hvm` sets no shadow for this reason.
+- *What a decoration object is not:* it is not simulated, is not on the wire, blocks nothing (no collision, no placement rule, no line of sight), cannot be selected or clicked, and has no unit id. Under the fog of war it darkens as the ground does, and it is not
+  drawn at all on ground that nobody has explored. The painted layers also fade to the base ground there, so that tracks and patches do not show where the map leads through the fog.
+  The objects use the ground material, so one model draws in one batch. On Low the client draws every second object. A map with a terrain (`terrain`) cannot have decoration, because the objects do not follow the surface (the packer refuses it).
+- The packer refuses an unknown model asset, a model with clips, `count` out of range, a `weight` or a `scale` that is not positive, `scale_range` that is not ordered, a negative distance, and an id that is empty or used twice.
+
+The version table names `ground.layers` and `ground.decoration` (API 0.2.34). Tools: `scripts/hvm/make_ground_textures.py` (two seamless textures), `scripts/hvm/make_decor_models.py` (the models)
+and `scripts/hvm/make_ground_map.py` (the block of shapes of the map `front`) show how a package makes its ground data with a script.
+
 ## orders/
 
 What it is for: what the player can tell a unit to do. `rules.ron` says what a right-click means.
@@ -1088,6 +1164,13 @@ order: the rows are your data. To let the player set a node rally with a right-c
 Put that row before the rows `ResourceNodeAccepted` and `Node` with `needs: Movement`; a producer has no `Gatherer` and no `Movement`, so
 those rows do not apply to it. Package `holdfast` is the example. The `rally` list of `rules.ron` and `ground_rally: ApplyFirst`
 are not built yet: the packer refuses them.
+
+*A rally on a site (release 1, API 0.2.33, no new field).* A building site takes a `SetRally` order, and no other order. The player places a
+Barracks, selects the site and right-clicks the ground: the site keeps the rally, it stays on the same unit when the building completes, and the
+first unit that the building trains walks to it. A site that is cancelled or destroyed drops the rally with the unit. Nothing to write: a
+`SetRally` order whose `units` list names the producer already serves its site (the site has the content id of the building). The line to the rally point shows
+for a selected site as it does for a finished producer. StarCraft II, Age of Empires II and Command & Conquer let the player set the rally of a
+building that is not finished.
 
 **Units that start with an order (`start_order`, `spawn_order`).** Some games start their workers idle (Age of Empires 2); some start them
 already at work (StarCraft 2). The engine has no default: your package chooses with data. A unit with no start order gets none.
@@ -1561,6 +1644,18 @@ When the player starts a building (a button or the `hotkey` of the recipe), a gh
   needs one (`placement.in_build_area`). The radius is the footprint of the unit plus `build_area`, as the server checks it.
 - `gap_ring: Some((colour: "#ff9f40", width: 1.0))`: the ghost footprint grown by the `placement.gap` of the recipe.
 - `width` is in pixels, about: a line wider than 1 is drawn as up to four rings.
+
+While the player places a building the engine also paints the ground (release 1, API 0.2.33; no field to write, it needs a map with no terrain heightfield):
+the ground where the centre of the building cannot stand is darkened by the cause that the placement rule gives, and the legal ground stays clear.
+Dark and hatched: the player does not see well enough (`placement_unknown`). Dark blue: outside the build area (`site_out_of_area`). Red: under a building (`site_blocked`).
+Orange: in the `placement.gap` of a building (`site_near_building`, the margin round a building). Yellow: by a resource field (`site_near_resource`). The picture runs the same rule as the
+ghost for the centre of each cell (one metre), so it cannot disagree with the colour of the ghost or with the server. A mobile unit is not painted: it moves away.
+It is one quad and one texture, written again at most four times a second and only when the buildings, the build areas, the fields or the observed cells change.
+While the ghost is refused, a line of text by the pointer gives the cause: `reasons["site_near_building"]` and the other keys of the refusal. Write `{name}` in such a text and the engine puts the name of the
+building that is in the way there ("Too close to the {name}." becomes "Too close to the Barracks."). A text of `site_blocked` or `site_near_building` with no `{name}`
+gets the name at its end ("Too close to another building. (Barracks)"). With no text in `reasons`, the engine words are used
+("Too close to the Barracks", "The Pylon is in the way", "Too far from your base"). The text hangs left of the pointer in the right part of the window. A held order of the own slot counts as a building for the check.
+StarCraft II and Age of Empires II paint the ground that refuses a building while the player places it.
 
 A `visible: [Placing]` widget shows only while the ghost follows the pointer (use it for a one-line help). A click on a refused spot shows the
 notice of the cause: `reasons["site_blocked"]` and the other `site_*` keys. The key `placement_unknown` is for a spot whose area the player

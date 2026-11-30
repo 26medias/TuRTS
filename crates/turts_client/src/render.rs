@@ -502,6 +502,12 @@ pub fn setup_scene(
         .mesh()
         .size(ground_width, ground_depth)
         .build();
+    let splat = crate::ground_splat::build_splat(
+        &acquired.0.presentation,
+        acquired.0.map_size,
+        settings.quality,
+        &mut images,
+    );
     let mut ground_material = StandardMaterial::from(Color::srgb(0.25, 0.4, 0.25));
     if let Some(ground) = &acquired.0.presentation.ground {
         if let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) =
@@ -552,6 +558,10 @@ pub fn setup_scene(
         .normal
         .as_ref()
         .map(|source| model_state.texture(source, settings.quality, &mut images));
+    if splat.is_some() {
+        // The layer array holds the base ground, so the material needs no base texture of its own.
+        ground_material.base_color_texture = None;
+    }
     let terrain = acquired.0.content.terrain.as_deref();
     let margin = acquired
         .0
@@ -588,55 +598,48 @@ pub fn setup_scene(
             entity.insert(Visibility::Hidden);
         }
     }
-    if let Some(layer) = acquired
+    let overlay = acquired
         .0
         .presentation
         .ground
         .as_ref()
-        .and_then(|g| g.overlay.as_ref())
-    {
-        let source = layer.base_colour.as_ref().and_then(|id| {
-            let bytes = &acquired.0.presentation.images.get(id)?.bytes;
-            let dynamic = image::load_from_memory(bytes).ok()?;
-            let mut image =
-                Image::from_dynamic(dynamic, true, bevy::asset::RenderAssetUsages::MAIN_WORLD);
-            image.sampler =
-                bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
-                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
-                    address_mode_v: bevy::image::ImageAddressMode::Repeat,
-                    ..default()
-                });
-            Some(images.add(image))
-        });
-        let texture = source
-            .as_ref()
-            .map(|h| model_state.texture(h, settings.quality, &mut images));
-        entity.insert((
-            crate::ground::OverlaySource(source),
-            MeshMaterial3d(layered_materials.add(crate::ground::GroundMaterial {
-                base: ground_material,
-                extension: crate::ground::GroundExtension {
-                    layer: crate::ground::Layer::from_definition(layer),
-                    texture,
-                    fog_grid: Vec4::ZERO,
-                    fog_texture: None,
-                },
-            })),
-        ));
-    } else if acquired.0.presentation.requires_fog {
+        .and_then(|g| g.overlay.as_ref());
+    if overlay.is_some() || acquired.0.presentation.requires_fog || splat.is_some() {
+        let mut extension = crate::ground::GroundExtension::default();
+        if let Some(layer) = overlay {
+            let source = layer.base_colour.as_ref().and_then(|id| {
+                let bytes = &acquired.0.presentation.images.get(id)?.bytes;
+                let dynamic = image::load_from_memory(bytes).ok()?;
+                let mut image =
+                    Image::from_dynamic(dynamic, true, bevy::asset::RenderAssetUsages::MAIN_WORLD);
+                image.sampler =
+                    bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+                        address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                        address_mode_v: bevy::image::ImageAddressMode::Repeat,
+                        ..default()
+                    });
+                Some(images.add(image))
+            });
+            extension.texture = source
+                .as_ref()
+                .map(|h| model_state.texture(h, settings.quality, &mut images));
+            extension.layer = crate::ground::Layer::from_definition(layer);
+            entity.insert(crate::ground::OverlaySource(source));
+        }
+        if let Some(splat) = splat.as_ref() {
+            extension.set_splat(splat);
+        }
         entity.insert(MeshMaterial3d(layered_materials.add(
             crate::ground::GroundMaterial {
                 base: ground_material,
-                extension: crate::ground::GroundExtension {
-                    layer: default(),
-                    texture: None,
-                    fog_grid: Vec4::ZERO,
-                    fog_texture: None,
-                },
+                extension,
             },
         )));
     } else {
         entity.insert(MeshMaterial3d(materials.add(ground_material)));
+    }
+    if let Some(splat) = splat {
+        commands.insert_resource(splat);
     }
 }
 
@@ -882,6 +885,12 @@ impl Plugin for UnitRenderPlugin {
             crate::drag_box::show_drag_box.after(crate::core_adapter::CoreAdapterSet),
         );
         app.add_systems(Update, sync_status_markers.after(sync_units));
+        // API 0.2.34: the ground layers follow the graphics quality.
+        app.add_systems(Update, crate::ground_splat::sync_splat_quality);
+        app.add_systems(
+            Update,
+            crate::decor::sync_decor.after(crate::models::sync_models),
+        );
         // API 0.2.32: the turrets that turn and the rotors that spin.
         app.add_systems(
             Update,

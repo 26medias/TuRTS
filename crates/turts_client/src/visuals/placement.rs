@@ -31,6 +31,15 @@ impl Default for Style {
 }
 
 impl Style {
+    #[cfg(test)]
+    pub(super) fn valid(&self) -> Color {
+        self.valid
+    }
+
+    pub(super) fn invalid(&self) -> Color {
+        self.invalid
+    }
+
     pub(super) fn from_world(world: Option<&turts_mod_api::WorldStyle>) -> Self {
         let mut style = Self::default();
         let Some(world) = world else {
@@ -66,7 +75,16 @@ pub(super) fn ghost_model<'a>(
     catalog: &turts_mod_api::ContentCatalog,
     models: &'a std::collections::BTreeMap<String, turts_mod_api::ModelDef>,
 ) -> Option<&'a turts_mod_api::ModelDef> {
-    let recipe = turts_mod_api::ContentId::parse(&ghost.content).ok()?;
+    recipe_model(&ghost.content, catalog, models)
+}
+
+/// The model of the building that the recipe `recipe` makes (a queued order shows it too).
+pub(super) fn recipe_model<'a>(
+    recipe: &str,
+    catalog: &turts_mod_api::ContentCatalog,
+    models: &'a std::collections::BTreeMap<String, turts_mod_api::ModelDef>,
+) -> Option<&'a turts_mod_api::ModelDef> {
+    let recipe = turts_mod_api::ContentId::parse(recipe).ok()?;
     let unit = catalog.production.get(&recipe)?.output_unit.to_string();
     models.get(&unit)
 }
@@ -237,6 +255,7 @@ mod tests {
 
     fn ghost(content: &str, valid: bool) -> Ghost {
         Ghost {
+            blocker: None,
             facing: None,
             line: Vec::new(),
             content: content.into(),

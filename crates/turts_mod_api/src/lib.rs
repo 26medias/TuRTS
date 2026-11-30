@@ -82,7 +82,12 @@ pub use schema::{
 
 pub use written::Written;
 pub mod field;
+pub mod ground_layers;
 
+pub use ground_layers::{
+    DecorKeepOutDef, DecorModelDef, DecorationDef, GroundLayerDef, GroundLayersDef, GroundShapeDef,
+    GroundShapeKind, GroundVariationDef,
+};
 pub use schema::{PropDef, SiteLookDef, WorkActivity, WorkPropDef, WreckDef};
 
 /// Version of the engine API that this crate defines.

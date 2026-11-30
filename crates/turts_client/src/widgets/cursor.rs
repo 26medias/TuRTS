@@ -1447,6 +1447,7 @@ mod tests {
     #[allow(clippy::field_reassign_with_default)]
     fn the_cursor_feed_reports_place_while_a_ghost_is_valid() {
         let ghost = |valid| turts_interaction::placement::Ghost {
+            blocker: None,
             facing: None,
             line: Vec::new(),
             content: "test:tower".into(),
