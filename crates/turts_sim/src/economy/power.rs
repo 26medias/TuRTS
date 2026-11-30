@@ -53,6 +53,7 @@ impl Contribution {
         unit: &ResolvedUnit,
         slot: u8,
         network: &BTreeSet<ContentId>,
+        stats: Option<&turts_mod_api::stats::StatTable>,
     ) -> Result<Self, RejectReason> {
         let mut contribution = Self {
             slot,
@@ -71,7 +72,16 @@ impl Contribution {
                 }
                 let total = contribution.supply.entry(id).or_default();
                 if provided {
-                    total.provided = row.amount;
+                    // API 0.2.31: research changes what a unit type provides (`SupplyProvided`).
+                    total.provided = stats.map_or(row.amount, |table| {
+                        table.apply_u64(
+                            turts_mod_api::StatKind::SupplyProvided,
+                            &unit.id.to_string(),
+                            None,
+                            Some(&row.resource),
+                            row.amount,
+                        )
+                    });
                 } else {
                     total.consumed = row.amount;
                 }
@@ -131,6 +141,9 @@ pub(crate) struct OperatingResources {
     slot_count: u8,
     /// M6: Supply resources with `SupplyScope::Network`. They have no slot row.
     network_resources: BTreeSet<ContentId>,
+    /// API 0.2.31: the stat table of each slot that has one (`SupplyProvided`). The research commit
+    /// sets it with `retune`; a fork of this state for a transaction carries it.
+    stats: BTreeMap<u8, std::sync::Arc<turts_mod_api::stats::StatTable>>,
 }
 
 /// Whether a catalog needs operating state. This keeps legacy worlds on their old path.
@@ -224,7 +237,12 @@ impl OperatingResources {
         unit: &ResolvedUnit,
         slot: u8,
     ) -> Result<Activation, RejectReason> {
-        let contribution = Contribution::of(unit, slot, &self.network_resources)?;
+        let contribution = Contribution::of(
+            unit,
+            slot,
+            &self.network_resources,
+            self.stats.get(&slot).map(std::sync::Arc::as_ref),
+        )?;
         if !contribution.is_empty() && (!self.initialized || slot >= self.slot_count) {
             return Err(RejectReason::IntegrityViolation);
         }
@@ -361,6 +379,53 @@ impl OperatingResources {
             .get(&(slot, resource.clone()))
             .copied()
             .unwrap_or(0)
+    }
+}
+
+/// API 0.2.31: a slot got a new stat table. Keep it for the grants of new units, and move the supply
+/// that each finished unit of the slot provides to the new value (`SupplyProvided`).
+pub(crate) fn retune(
+    world: &mut World,
+    catalog: &ContentCatalog,
+    slot: u8,
+    table: &turts_mod_api::stats::StatTable,
+    units: &[(u32, ContentId)],
+) {
+    let Some(mut state) = world.get_resource_mut::<OperatingResources>() else {
+        return;
+    };
+    let state = &mut *state;
+    if table.is_empty() {
+        state.stats.remove(&slot);
+    } else {
+        state.stats.insert(slot, std::sync::Arc::new(table.clone()));
+    }
+    for (id, content) in units {
+        let Some(definition) = catalog.units.get(content) else {
+            continue;
+        };
+        let Some(contribution) = state.active.get_mut(id) else {
+            continue;
+        };
+        for row in &definition.provides {
+            let Ok(resource) = ContentId::parse(&row.resource) else {
+                continue;
+            };
+            let Some(held) = contribution.supply.get_mut(&resource) else {
+                continue;
+            };
+            let next = table.apply_u64(
+                turts_mod_api::StatKind::SupplyProvided,
+                &content.to_string(),
+                None,
+                Some(&row.resource),
+                row.amount,
+            );
+            let before = std::mem::replace(&mut held.provided, next);
+            if let Some(total) = state.live_supply.get_mut(&(slot, resource)) {
+                total.provided = total.provided.saturating_sub(before).saturating_add(next);
+            }
+        }
     }
 }
 

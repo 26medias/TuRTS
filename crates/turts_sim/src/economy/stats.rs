@@ -1,0 +1,256 @@
+//! API 0.2.31: research effects on stats (`EffectDef::StatModifier`).
+//!
+//! The stat table of a slot (`turts_mod_api::stats::StatTable`) is built once, when the set of
+//! finished technologies of the slot changes (`rebuild`, called from the research commit). A reader
+//! asks for the effective value of a stat of a unit type of a slot. The rule of the value is in
+//! `turts_mod_api::stats`. A slot with no `StatModifier` has no table, and every reader gives the
+//! base value without any arithmetic: a match that uses no `StatModifier` is not changed.
+//!
+//! What a change does to units that already exist (all other readers read the table in each use):
+//! - `MaxHealth`: the current health of each unit of the slot and type moves by the same amount as
+//!   the maximum, never above the new maximum; a smaller maximum cuts the current health to it, and
+//!   never below 1 for a living unit.
+//! - `CarryAmount`: the capacity of the inventory of each unit moves to the new value, never below
+//!   what the inventory holds.
+//! - `SupplyProvided`: the supply that each finished unit of the type provides moves to the new
+//!   value (`power::OperatingResources::retune`).
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use bevy_ecs::world::World;
+use turts_mod_api::{ContentId, StatKind, stats::StatTable};
+
+use crate::{
+    Owner, UnitId, UnitType,
+    bootstrap::InstalledCatalog,
+    economy::{combat::Healths, ledger::EconomyLedger, research::ResearchState},
+    registry::UnitTypes,
+};
+
+/// The table of `slot`, or `None` when the slot has no `StatModifier` (the common case).
+pub(crate) fn table(world: &World, slot: u8) -> Option<&StatTable> {
+    world
+        .get_resource::<ResearchState>()?
+        .stats
+        .get(&slot)
+        .map(Arc::as_ref)
+}
+
+/// The slot, the qualified type id and the entry of unit `id`.
+fn identity(world: &World, id: u32) -> Option<(u8, String)> {
+    let entity = crate::unit_entity(world, id)?;
+    let slot = world.get::<Owner>(entity)?.0.0;
+    let kind = world.get::<UnitType>(entity)?;
+    let entry = world.get_resource::<UnitTypes>()?.get(kind.0)?;
+    Some((slot, entry.content_id.clone()))
+}
+
+/// The effective value of a whole-number stat of a unit type of a slot.
+pub(crate) fn slot_u64(
+    world: &World,
+    slot: u8,
+    stat: StatKind,
+    unit: &str,
+    recipe: Option<&str>,
+    resource: Option<&str>,
+    base: u64,
+) -> u64 {
+    table(world, slot).map_or(base, |table| {
+        table.apply_u64(stat, unit, recipe, resource, base)
+    })
+}
+
+/// The effective value of a length stat (`f32`) of a unit type of a slot.
+pub(crate) fn slot_f32(world: &World, slot: u8, stat: StatKind, unit: &str, base: f32) -> f32 {
+    table(world, slot).map_or(base, |table| table.apply_f32(stat, unit, base))
+}
+
+/// The effective stat of unit `id` (its owner and its type).
+pub(crate) fn unit_u64(world: &World, id: u32, stat: StatKind, base: u64) -> u64 {
+    if !has_any(world) {
+        return base;
+    }
+    identity(world, id).map_or(base, |(slot, unit)| {
+        slot_u64(world, slot, stat, &unit, None, None, base)
+    })
+}
+
+/// A unit of `slot` that is created now gets the maximum health and the carry capacity of its type
+/// as the slot's table gives them (see the module text).
+pub(crate) fn adjust_rows(
+    world: &World,
+    slot: u8,
+    definition: &turts_mod_api::ResolvedUnit,
+    rows: &mut crate::boot_m3::PreparedCapabilityRows,
+) {
+    let Some(table) = table(world, slot) else {
+        return;
+    };
+    let name = definition.id.to_string();
+    if let (Some(health), Some(current)) = (definition.health, rows.health.as_mut())
+        && *current == health.max
+    {
+        *current = table.apply_u64(StatKind::MaxHealth, &name, None, None, health.max);
+    }
+    if let (Some(inventory), Some(row)) = (&definition.inventory, rows.inventory.as_mut()) {
+        row.capacity =
+            table.apply_u64(StatKind::CarryAmount, &name, None, None, inventory.capacity);
+    }
+}
+
+/// True when some slot has a table. A reader that has no slot at hand tests this first.
+pub(crate) fn has_any(world: &World) -> bool {
+    world
+        .get_resource::<ResearchState>()
+        .is_some_and(|research| !research.stats.is_empty())
+}
+
+/// The cost lines of a recipe that a producer or constructor of `slot` pays now (the rule is
+/// `StatTable::recipe_costs`).
+pub(crate) fn recipe_costs(
+    world: &World,
+    slot: u8,
+    producer: &str,
+    recipe: &turts_mod_api::content::ResolvedProduction,
+) -> Vec<turts_mod_api::content::ResolvedCost> {
+    table(world, slot).map_or_else(
+        || recipe.costs.clone(),
+        |table| table.recipe_costs(producer, recipe),
+    )
+}
+
+/// The duration of a job of `recipe` that a producer or constructor of `slot` starts now, in
+/// ticks. `base_ticks` is the authored duration in ticks (`ProductionDurations`).
+pub(crate) fn recipe_ticks(
+    world: &World,
+    slot: u8,
+    producer: &str,
+    recipe: &turts_mod_api::content::ResolvedProduction,
+    base_ticks: u64,
+) -> u64 {
+    let Some(table) = table(world, slot).filter(|table| table.has_stat(StatKind::ProductionTime))
+    else {
+        return base_ticks;
+    };
+    let Some(hz) = world
+        .get_resource::<crate::SimClock>()
+        .map(|clock| u32::from(clock.tick_hz))
+    else {
+        return base_ticks;
+    };
+    let ms = table.recipe_ms(producer, recipe);
+    if ms == recipe.duration_ms {
+        return base_ticks;
+    }
+    crate::boot_m3::try_ms_to_ticks(ms, hz).map_or(base_ticks, |ticks| ticks.max(1))
+}
+
+/// Rebuild the tables of `slots` after their set of finished technologies changed, then move the
+/// units that exist (see the module text). The old table is the base of the change.
+pub(crate) fn rebuild(world: &mut World, slots: &BTreeSet<u8>) {
+    if !world.contains_resource::<InstalledCatalog>() {
+        return;
+    }
+    world.resource_scope(|world, catalog: bevy_ecs::prelude::Mut<InstalledCatalog>| {
+        rebuild_with(world, &catalog.0, slots);
+    });
+}
+
+fn rebuild_with(world: &mut World, catalog: &turts_mod_api::ContentCatalog, slots: &BTreeSet<u8>) {
+    for slot in slots {
+        let completed: Vec<ContentId> = world
+            .resource::<ResearchState>()
+            .completed
+            .iter()
+            .filter(|(owner, _)| owner == slot)
+            .map(|(_, technology)| technology.clone())
+            .collect();
+        let new = StatTable::build(catalog, completed.iter());
+        let old = world
+            .resource::<ResearchState>()
+            .stats
+            .get(slot)
+            .cloned()
+            .unwrap_or_default();
+        if *old == new {
+            continue;
+        }
+        let research = &mut world.resource_mut::<ResearchState>().stats;
+        if new.is_empty() {
+            research.remove(slot);
+        } else {
+            research.insert(*slot, Arc::new(new.clone()));
+        }
+        retune_existing(world, catalog, *slot, &old, &new);
+    }
+}
+
+fn retune_existing(
+    world: &mut World,
+    catalog: &turts_mod_api::ContentCatalog,
+    slot: u8,
+    old: &StatTable,
+    new: &StatTable,
+) {
+    let units: Vec<(u32, ContentId)> = {
+        let Some(types) = world.get_resource::<UnitTypes>() else {
+            return;
+        };
+        let mut query = world.try_query::<(&UnitId, &Owner, &UnitType)>().unwrap();
+        let mut rows: Vec<_> = query
+            .iter(world)
+            .filter(|(_, owner, _)| owner.0.0 == slot)
+            .filter_map(|(id, _, kind)| {
+                let entry = types.get(kind.0)?;
+                Some((id.0, ContentId::parse(&entry.content_id).ok()?))
+            })
+            .collect();
+        rows.sort_unstable();
+        rows
+    };
+    let sites: BTreeSet<u32> = world
+        .get_resource::<crate::economy::construction::ConstructionState>()
+        .map(|state| state.sites.keys().copied().collect())
+        .unwrap_or_default();
+    for (id, content) in &units {
+        let Some(definition) = catalog.units.get(content) else {
+            continue;
+        };
+        let name = content.to_string();
+        // MaxHealth: the current health moves by the same amount (never above the new maximum).
+        if let Some(health) = definition.health
+            && !sites.contains(id)
+        {
+            let before = old.apply_u64(StatKind::MaxHealth, &name, None, None, health.max);
+            let after = new.apply_u64(StatKind::MaxHealth, &name, None, None, health.max);
+            if before != after
+                && let Some(healths) = world.get_resource_mut::<Healths>().as_deref_mut()
+                && let Some(current) = healths.0.get_mut(id)
+                && *current > 0
+            {
+                *current = if after > before {
+                    current.saturating_add(after - before).min(after)
+                } else {
+                    (*current).min(after).max(1)
+                };
+            }
+        }
+        // CarryAmount: the capacity moves, never below what the inventory holds.
+        if let Some(inventory) = &definition.inventory {
+            let after = new.apply_u64(StatKind::CarryAmount, &name, None, None, inventory.capacity);
+            if let Some(ledger) = world.get_resource_mut::<EconomyLedger>().as_deref_mut()
+                && let Some(held) = ledger.inventories.get_mut(id)
+            {
+                let used: u64 = held
+                    .items
+                    .values()
+                    .map(|account| account.on_hand)
+                    .fold(0_u64, u64::saturating_add);
+                held.capacity = after.max(used);
+            }
+        }
+    }
+    // SupplyProvided: the contribution of each finished unit moves.
+    crate::economy::power::retune(world, catalog, slot, new, &units);
+}

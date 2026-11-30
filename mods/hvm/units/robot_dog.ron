@@ -1,5 +1,5 @@
-(id: "robot_dog", name: "Robot dog", vision: Some((radius: 32)), footprint: Circle(radius: 0.9),
- movement: Some((speed: 5.6)),
+(id: "robot_dog", name: "Robot dog", vision: Some((radius: 32)), footprint: Circle(radius: 1.2),
+ movement: Some((speed: 5.7)),
  inventory: None,
  gatherer: None,
  drop_off: None,

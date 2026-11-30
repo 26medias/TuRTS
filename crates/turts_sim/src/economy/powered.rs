@@ -107,6 +107,12 @@ pub(crate) fn refresh(world: &mut World) {
 
 /// True when `unit` has no source in range now and its `when_unpowered` list names `effect`.
 pub(crate) fn lacks_source_with(world: &World, unit: u32, effect: LossEffect) -> bool {
+    use super::faults::{Fault, on};
+    if (effect == LossEffect::DisableWeapon && on(world, Fault::UnpoweredWeaponFires))
+        || (effect == LossEffect::StopProduction && on(world, Fault::UnpoweredProducerAdvances))
+    {
+        return false;
+    }
     if !world
         .get_resource::<Unpowered>()
         .is_some_and(|set| set.0.contains(&unit))

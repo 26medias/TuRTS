@@ -302,6 +302,114 @@ fn a_rally_on_a_resource_node_and_its_follow_order_validate() {
     run.audit().unwrap();
 }
 
+/// Item 6 of the audit gaps (utility networks). The audit derives the networks of tick T + 1 from
+/// the state at the end of tick T. That state would hold a stale position only for a port unit that
+/// moves in the last movement of tick T. This cannot happen: the packer refuses a port unit type
+/// that has `movement` (`crates/turts_mod_runtime/src/utilities.rs:220`), and the audit refuses a
+/// move of a unit type with no speed (`validate_movement_transition`: the limit is zero). Red when
+/// the packer accepts a mobile port.
+#[test]
+fn a_port_unit_type_that_can_move_is_refused_by_the_packer() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/showcase_economy");
+    let mut source = BTreeMap::new();
+    files(&root, &root, &mut source);
+    let line = "(unit: \"showcase_economy:generator\", offset: (x: 0.0, y: 0.0)),";
+    let text = String::from_utf8(source["utilities/power_line.ron"].clone()).unwrap();
+    assert!(text.contains(line));
+    source.insert(
+        "utilities/power_line.ron".into(),
+        text.replacen(
+            line,
+            &format!(
+                "{line}\n        (unit: \"showcase_economy:worker\", offset: (x: 0.0, y: 0.0)),"
+            ),
+            1,
+        )
+        .into_bytes(),
+    );
+    // The check of the port types is a check of the content of the archive (`PackageArchive::content`),
+    // which the packer and the server both run.
+    let bytes = pack_files(&source).expect("the files pack");
+    let archive = PackageArchive::parse(&bytes).expect("the archive parses");
+    let Err(error) = archive.content() else {
+        panic!("the packer accepted a port unit type that can move");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("a port needs a unit type that cannot move"),
+        "{error}"
+    );
+}
+
+/// The other half of item 6: a log in which a port unit (the Generator of `showcase_economy`) moves
+/// by one world unit in one tick is refused. Red when the audit does not bound the move of a unit
+/// type with no speed.
+#[test]
+fn a_port_unit_that_moves_in_the_log_is_refused() {
+    let mut run = Run::new(&package("showcase_economy", &[]));
+    run.tick(12);
+    run.audit().unwrap();
+    let generator = audit_state(run.app.world_mut())
+        .units
+        .iter()
+        .find(|unit| unit.content_id == "showcase_economy:generator")
+        .map(|unit| unit.unit_id);
+    // The shipped map has no Generator: the Barracks is a port with no movement too.
+    let port = generator.unwrap_or_else(|| {
+        audit_state(run.app.world_mut())
+            .units
+            .iter()
+            .find(|unit| unit.content_id == "showcase_economy:barracks")
+            .unwrap()
+            .unit_id
+    });
+    let first_tick = run
+        .records
+        .iter()
+        .position(|record| matches!(record, EconomyLogRecord::Tick { tick: 6, .. }))
+        .unwrap();
+    let mut records = run.records.clone();
+    for (index, record) in records.iter_mut().enumerate().skip(first_tick) {
+        // The Tick record of tick 6 keeps its `before` (it is the end of tick 5): the port moves
+        // inside tick 6 and stays there.
+        let states = match record {
+            EconomyLogRecord::Tick { state, .. } if index == first_tick => vec![state],
+            _ => states_mut(record),
+        };
+        for state in states {
+            for unit in &mut state.raw_units {
+                if unit.unit_id == port {
+                    unit.pos.x += 1.0;
+                }
+            }
+            for unit in &mut state.units {
+                if unit.unit_id == port {
+                    unit.pos.x += 1.0;
+                }
+            }
+            for unit in &mut state.economy.units {
+                if unit.unit_id == port {
+                    unit.pos.x += 1.0;
+                }
+            }
+        }
+    }
+    let error = validate_records(&records).expect_err("the port moved");
+    assert!(error.contains("moved"), "{error}");
+}
+
+fn states_mut(record: &mut EconomyLogRecord) -> Vec<&mut turts_sim::AuditState> {
+    match record {
+        EconomyLogRecord::Initial(state) => vec![state],
+        EconomyLogRecord::Operation(operation) => vec![&mut operation.before, &mut operation.after],
+        EconomyLogRecord::Tick { before, state, .. } => vec![before, state],
+        EconomyLogRecord::Admission { before, after, .. } => vec![before, after],
+        EconomyLogRecord::CommandBoundary(command) => vec![&mut command.before, &mut command.after],
+        EconomyLogRecord::Actor(_) | EconomyLogRecord::Claim { .. } => Vec::new(),
+    }
+}
+
 fn surrender(run: &mut Run) {
     run.order("holdfast:order_surrender", Vec::new(), OrderTargetSim::None);
 }
@@ -342,13 +450,12 @@ fn a_disconnect_forfeit_validates() {
     run_disconnect_forfeit(&holdfast(&[]));
 }
 
-/// GAP (found 2026-11-29): the same forfeit, with a villager of Holdfast at work (a copy of the map
-/// where one villager has a `start_order`; the shipped map has none), is refused by the audit: "operation before snapshot is discontinuous from the prior
-/// modeled state" (`crates/turts_audit/src/replay.rs:9326`, `validate_clock_continuity`). The shipped game is
-/// not blocked (the audit is a test instrument); the gap is in the model of the audit. Run it with
-/// `--ignored` to see the refusal. It must turn green when the audit models a forfeit while units move.
+/// The same forfeit, with a villager of Holdfast at work (a copy of the map where one villager has a
+/// `start_order`; the shipped map has none). The forfeit runs before the movement of its tick, and the
+/// match does not end at once, so the villager still moves in that tick. Red when the forfeit uses up
+/// the movement of the tick in the audit (found 2026-11-29: "operation before snapshot is discontinuous
+/// from the prior modeled state"; the phase `Forfeit` repaired it).
 #[test]
-#[ignore = "audit gap: a host forfeit while villagers work (replay.rs:9326)"]
 fn a_disconnect_forfeit_with_working_villagers_validates() {
     run_disconnect_forfeit(&holdfast(&[(
         "maps/field.ron",

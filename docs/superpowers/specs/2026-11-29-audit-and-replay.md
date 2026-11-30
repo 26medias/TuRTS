@@ -106,7 +106,52 @@ switched off, the audit fails) and a green run (a match of `mods/showcase_econom
 | G3 `BlockStart` | A `ProductionStarted` event is refused when the output would put the slot over the supply, counting the running jobs of the other producers of the slot. | `paid.rs` `validate_start_allowed` |
 | G11 `requires` | A `Produce` or `Construct` command that the engine refused with `prerequisites_missing` must lack a required unit (finished, alive, own) or technology in the audited state; a command that the engine accepted must have all of them. | `replay.rs` `requirement_missing` |
 | G13 upkeep | The groups are derived from the units and the catalog and must equal the engine groups (`validate_operating_state`). Each `UpkeepPaid` event must name a due group, the whole group (`units x amount`), a balance that can pay, and change only the event, the balance and the clock (`validate_upkeep_operation`). A payment or a clock step runs before the movement, like the income. | `replay.rs` |
-| G15 `powered_by` | Derived state only (the unpowered set is rebuilt each tick from the positions). The weapon and the production hold are not checked: a unit that fires without a source is NOT audited. | none |
-| G8 `auto_join` and the networks | The effective utility rows of each tick are derived again from the units, the conducting segments and the join radius, and must equal the engine rows (`networks`, `unit_short`, `changed`). The audit catalog now holds the utility types. A mobile port unit is seen at the position of the last audited state. Before this section no match with a port unit could be audited (the rows changed with no operation). | `turts_audit/src/utilities.rs` |
+| G15 `powered_by` | Derived state only (the unpowered set is rebuilt each tick from the positions). Since section 9: the weapon and the production hold are checked (the set is derived again from the state at the start of the tick). | `combat_rules.rs` |
+| G8 `auto_join` and the networks | The effective utility rows of each tick are derived again from the units, the conducting segments and the join radius, and must equal the engine rows (`networks`, `unit_short`, `changed`). The audit catalog now holds the utility types. A port unit cannot move (the packer refuses a port type with `movement`), so the position of the last audited state is the position of the pass (section 9, gap 6). Before this section no match with a port unit could be audited (the rows changed with no operation). | `turts_audit/src/utilities.rs` |
 
 The operating audit now skips a Network supply resource in the slot totals (it never enters them).
+
+## 9. Audit gaps closed on 2026-11-29 (lane audit3), the streaming audit and the combat rules
+
+Track: Foundation (audit). Each gap was reproduced red on `release/v1` (9d286390) first, with the run that showed it; the fix has a server-path test.
+
+| Gap | Cause (traced) | Fix | Test (file `crates/turts_server/tests/`) |
+| --- | --- | --- | --- |
+| 1. `showcase_factions`: "automatic Orders operation 2348 ... Attack Unit transition" (tick 178) | Under fog an Attack or Move order on a unit that the slot does not see in the Start basis ends with no failure (`run_orders`, `visibility::validate_target`). The audit had only the TargetGone branch. | `sight::target_hidden_at_start` and a branch in `validate_automatic_order_operation` (phase Orders) | `engine_audit_stream.rs` `the_factions_showcase_with_fog_validates_to_its_end` |
+| 2. `showcase_bots`: operation 39665 (tick 1961), and the default profile at 62185 | The first branch is the Attack Unit branch. A pool dispatch of a deferred Replace (the retreat Move) replaces the current order whatever it is. The default profile failed on gap 1. | `pool_dispatch` guard before the Attack branches | `the_bot_showcase_retreat_and_attack_validate` |
+| 3. held construction in a tick of movement (tick 401 or 681) | `construction::run_construction` places a held request in an `Other` operation before the movement. The audit read an `Other` operation with a change as the movement of the tick. | `AuditPhase::Construction` (new value of the log format) | `a_held_construction_that_is_placed_in_a_tick_of_movement_validates` |
+| 4. host forfeit while villagers work | The same, for `outcome::forfeit` (an `Outcome` operation). The match does not end at once, so the movement still runs. | `AuditPhase::Forfeit` | `engine_audit.rs` `a_disconnect_forfeit_with_working_villagers_validates` (the ignore is removed) |
+| 5. combat not modelled | see below | `combat_rules.rs`, `hashed_extras` | `engine_audit_stream.rs` |
+| 6. mobile port unit | cannot exist: `turts_mod_runtime/src/utilities.rs:220` refuses it, and the movement bound of a unit type with no speed is zero | two tests keep both facts | `engine_audit.rs` `a_port_unit_type_that_can_move_is_refused_by_the_packer`, `a_port_unit_that_moves_in_the_log_is_refused` |
+
+Two more gaps that the full-length matches showed (not in the list of the task):
+
+- `showcase_economy`, tick 9236: the rate of a producer whose `when_short` names a resource that a utility carries follows the network of the unit. The audit kept the old rate when
+  a unit of the network died at the end of the tick before. Fix: `unit_capability_rate` reads `unit_short` of the effective rows (a unit with no row is its own network, as in `utilities::network_short`).
+- `holdfast`, tick 9063: a worker at the very edge of the gather interaction range (distance 3.35009999 for 3.35 + 1e-4) fell on the f32 rounding of the sum. The test is in f64 with a margin of 1e-3.
+
+### The streaming audit
+
+`turts_server --audit` (see `--help` and the guide, section 9): a thread with a `turts_audit::StreamValidator`. `validate_records` is now a loop over `StreamValidator::push` and `finish`, so the file and
+the stream are one rule set. The sink writes each record as a JSON line; the thread parses the line, so the stream sees the bytes of the file. The witnesses of the actor records are kept for two ticks. The stream refuses a terrain log and a
+start with non-final sight (the file audit reads ahead for those). Industry practice: a replay checker that runs next to the game (Factorio's desync check, the hash of StarCraft 2) instead of after it.
+Proof: `the_stream_and_the_file_give_the_same_verdict` (a valid match and a match with a planted engine fault, with `--audit --economy-log`, then the file audit of the same bytes).
+
+### The combat invariants
+
+| Rule | Engine fault that makes the test red (`turts_sim::economy::faults`, feature `test-probes`, env `TURTS_ENGINE_FAULT`) |
+| --- | --- |
+| a weapon does not fire while stunned or disabled | `stunned_weapon_fires` |
+| a stunned unit does not move; a slowed unit keeps its share | `stunned_unit_moves` |
+| a weapon does not fire without a source (`powered_by`, `DisableWeapon`) | `unpowered_weapon_fires` |
+| a producer does not advance without a source (`StopProduction`) | `unpowered_producer_advances` |
+| the applied damage is the damage of the table (the event `Fired` carries `armour`: points and flat after research and fields) | `wrong_damage` |
+| a conversion needs its channel time and the target in reach | `early_conversion` |
+| a field repair does not exceed the maximum | `over_repair` |
+
+Test: `each_dropped_combat_rule_stops_the_stream` runs each row with the fault (the audit must stop the match with the reason) and without it (the match must pass). Limits (open): the armour of a hit after research and
+fields is the one input that the audit takes from the engine; the channel is a necessary condition (the target was in reach for the channel time), because the audit does not choose targets; the upkeep effects are in `replay.rs`.
+The hash of the record (`matchrecord::check_at`) now includes `turts_sim::hashed_extras`: status effects, the units without a source, the conversion channels and the survey state (`a_status_effect_changes_the_hash_of_the_record`, `the_survey_state_is_in_the_hash_of_the_record`).
+
+Known problem, not traced: `Run::new` of `engine_audit.rs` (in-process, `headless_app`) on `mods/showcase_combat` fails the audit at tick 1 ("movement dispatch target for unit 7 differs from its deterministic spread slot"), while the
+same package through the server passes to its end. The server-path tests above do not depend on it.

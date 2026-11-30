@@ -258,6 +258,10 @@ pub(super) fn predicate_matches(
         Predicate::SlotAway => sources::connection::predicate_slot_away(context),
         // API 0.2.27 (G14).
         Predicate::OwnHas(unit) => context.replica.own_has_finished(context.owner_slot, unit),
+        // API 0.2.31.
+        Predicate::PrimaryUpgraded(field) => {
+            sources::unit_hud::predicate_primary_upgraded(*field, context)
+        }
         Predicate::SlotOption { option, is } => context
             .replica
             .slot_option_pairs()

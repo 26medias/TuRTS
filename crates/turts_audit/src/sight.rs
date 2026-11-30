@@ -125,13 +125,8 @@ pub(crate) fn finalized_at_start(
     Ok(None)
 }
 
-/// The sight inputs are constant for a match: every snapshot must repeat those of `Initial`.
-/// Under restricted sight, this replay does not model a pending movement order with a Unit
-/// target (the live server prunes a hidden target). It refuses such a log.
-pub(crate) fn validate_records(
-    records: &[EconomyLogRecord],
-    initial: &AuditState,
-) -> Result<(), String> {
+/// The checks of the `Initial` record alone.
+pub(crate) fn validate_initial(initial: &AuditState) -> Result<(), String> {
     if let Some(sight) = &initial.raw_sight {
         checked_grid(sight)?;
         if sight
@@ -142,7 +137,17 @@ pub(crate) fn validate_records(
             return Err("audited sight unit types are not in strict order".into());
         }
     }
-    for state in records.iter().flat_map(states) {
+    Ok(())
+}
+
+/// The sight inputs are constant for a match: every snapshot must repeat those of `Initial`.
+/// Under restricted sight, this replay does not model a pending movement order with a Unit
+/// target (the live server prunes a hidden target). It refuses such a log.
+pub(crate) fn validate_record(
+    record: &EconomyLogRecord,
+    initial: &AuditState,
+) -> Result<(), String> {
+    for state in states(record) {
         if state.raw_sight != initial.raw_sight {
             return Err("sight inputs changed after the Initial record".into());
         }
@@ -155,18 +160,38 @@ pub(crate) fn validate_records(
     Ok(())
 }
 
-/// The bodies of another slot that `slot` may not see in a group spread of this tick.
-/// `start` is the audited state at the start of the tick: the live dispatch reads the Start
-/// basis, which the server builds before any command or system of the tick runs. A unit
-/// that did not exist at the start is not in that basis, so it is hidden.
-/// With no `raw_sight` (AllVisible) the set is empty.
-pub(crate) fn hidden_bodies(
-    start: &AuditState,
+/// The sight basis of the start of a tick for one slot: the cells that its sources observe and the
+/// units that existed then. `None` with no `raw_sight` (AllVisible).
+struct StartBasis<'a> {
+    grid: Grid,
+    observed: Vec<bool>,
+    units: BTreeMap<u32, &'a turts_sim::economy::views::RawUnitAudit>,
+}
+
+impl StartBasis<'_> {
+    /// The unit existed at the start and the slot owns it or observes its cell
+    /// (`VisibilityBasis::unit_permitted`).
+    fn permits(&self, slot: u8, unit_id: u32) -> bool {
+        self.units.get(&unit_id).is_some_and(|seen| {
+            seen.owner_slot == slot
+                || self
+                    .grid
+                    .cell(Point {
+                        x: seen.pos.x,
+                        y: seen.pos.y,
+                    })
+                    .is_some_and(|cell| self.observed[cell as usize])
+        })
+    }
+}
+
+fn start_basis<'a>(
+    start: &'a AuditState,
     before: &AuditState,
     slot: u8,
-) -> Result<BTreeSet<u32>, String> {
+) -> Result<Option<StartBasis<'a>>, String> {
     let Some(sight) = &before.raw_sight else {
-        return Ok(BTreeSet::new());
+        return Ok(None);
     };
     if start.raw_sight.as_ref() != Some(sight) {
         return Err("sight inputs differ between the tick start and the dispatch".into());
@@ -212,23 +237,45 @@ pub(crate) fn hidden_bodies(
             );
         }
     }
+    Ok(Some(StartBasis {
+        grid,
+        observed,
+        units: start_units,
+    }))
+}
+
+/// The bodies of another slot that `slot` may not see in a group spread of this tick.
+/// `start` is the audited state at the start of the tick: the live dispatch reads the Start
+/// basis, which the server builds before any command or system of the tick runs. A unit
+/// that did not exist at the start is not in that basis, so it is hidden.
+/// With no `raw_sight` (AllVisible) the set is empty.
+pub(crate) fn hidden_bodies(
+    start: &AuditState,
+    before: &AuditState,
+    slot: u8,
+) -> Result<BTreeSet<u32>, String> {
+    let Some(basis) = start_basis(start, before, slot)? else {
+        return Ok(BTreeSet::new());
+    };
     Ok(before
         .raw_units
         .iter()
-        .filter(|unit| {
-            unit.owner_slot != slot
-                && !start_units.get(&unit.unit_id).is_some_and(|seen| {
-                    seen.owner_slot == slot
-                        || grid
-                            .cell(Point {
-                                x: seen.pos.x,
-                                y: seen.pos.y,
-                            })
-                            .is_some_and(|cell| observed[cell as usize])
-                })
-        })
+        .filter(|unit| unit.owner_slot != slot && !basis.permits(slot, unit.unit_id))
         .map(|unit| unit.unit_id)
         .collect())
+}
+
+/// `slot` may not name `unit_id` as the target of an order in this tick: the unit is not in the
+/// Start basis (it was dead or absent at the start, or it stands in a cell that the slot does not
+/// observe). `run_orders` reads that basis (`visibility::validate_target`; `SimSet::Orders` comes
+/// before the refresh of the Tactical basis). With no `raw_sight` it is always `false`.
+pub(crate) fn target_hidden_at_start(
+    start: &AuditState,
+    before: &AuditState,
+    slot: u8,
+    unit_id: u32,
+) -> Result<bool, String> {
+    Ok(start_basis(start, before, slot)?.is_some_and(|basis| !basis.permits(slot, unit_id)))
 }
 
 #[cfg(test)]

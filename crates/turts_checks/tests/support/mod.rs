@@ -414,6 +414,19 @@ pub fn derive_tokens(root: &Path) -> Result<TokenCatalog, ScanError> {
                             );
                         }
                     }
+                    turts_mod_api::EffectDef::StatModifier { unit, resource, .. } => {
+                        add_id(&mut c, &p, &path, "effects.unit", unit, "unit-ref");
+                        if let Some(resource) = resource {
+                            add_id(
+                                &mut c,
+                                &p,
+                                &path,
+                                "effects.resource",
+                                resource,
+                                "resource-ref",
+                            );
+                        }
+                    }
                 }
             }
         }

@@ -26,7 +26,8 @@ Part 1, the first game:
 Part 2, the reference (one section for each file kind):
 
 - [manifest.ron](#manifestron), [units/](#units), [production/](#production), [orders/](#orders),
-  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron), [Combat mechanisms of API 0.2.26](#combat-mechanisms-of-api-0226)
+  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron), [Combat mechanisms of API 0.2.26](#combat-mechanisms-of-api-0226),
+  [Research effects](#research-effects-api-0231)
 - [Logistics that a player builds](#logistics-that-a-player-builds-api-0228) (drill, belt, arm: `mods/showcase_industry`),
   [Ground survey, props, site look and wreck](#ground-survey-props-site-look-and-wreck-api-0228)
 - [interface/](#interface) (with hints, the placement ghost, alerts and notices), [input/](#input),
@@ -295,9 +296,8 @@ of a `Construct` recipe:
   recipe. The field `recipes[n].placement` needs `engine_api` `^0.2.29`.
 - *Open sites.* `open_sites_per_slot` in `match.ron` is the most unfinished building sites that a slot may have at one time (a
   `Construct` order over it is refused). A constructor with fewer `concurrent_sites` holds the extra order until a site finishes.
-  The computer never keeps a second order for the same goal, so a held order is not a problem for it. (The economy audit does not yet
-  model the hold when it ends in the same tick as a movement: give a constructor as many `concurrent_sites` as the site cap if you
-  audit a match.)
+  The computer never keeps a second order for the same goal, so a held order is not a problem for it. (The economy audit models the
+  hold since the audit of 2026-11-29: the placement of a held order is the operation phase `Construction`, which runs before the movement of its tick.)
 
 #### Conditions on a goal
 
@@ -456,7 +456,7 @@ To watch a match with no browser, start two bots (set `start_when: MatchRunning`
 
 `--tick-log` writes `tick,wall_ns,unit_id,x,y` for each unit and tick. When a match ends, the host stops the tick
 (the last tick in the log is the end). A unit id that stops appearing is a unit that died. Without `--max-speed` the match runs
-at the clock rate of `tick_hz`. Do not use `--economy-log` for long runs: it wrote 1.1 GB for one 86 second match at 20 ticks each second.
+at the clock rate of `tick_hz`. Do not use `--economy-log` for long runs: it wrote 1.1 GB for one 86 second match at 20 ticks each second. Use `--audit` instead (see "Check a match with the audit"): it checks in the host process and writes no file.
 Do not use `--run-ticks` to stop a match that has a result: the tick counter stops at the end of the match, so a `--run-ticks` above the end tick never ends the server.
 
 ## 9. Run many matches fast
@@ -544,6 +544,23 @@ holds the commands of every player: it is private test evidence. A package with 
 The replay refuses a record of another package (hash) or another tick rate.
 
 ### Check a match with the audit
+
+**Check a match while it runs: `--audit`.** `turts_server server.ron --bot ... --max-speed --exit-at-match-end --audit` checks the match in the
+host process. A second thread runs the validator of `turts_audit` (`StreamValidator`, the same rules as the file audit) on each record, so a
+match of any length needs no log file. At the first record that breaks a rule the host prints `turts_server: AUDIT FAILED: record N (in the tick
+after tick T): <reason>` on stderr and exits with code 1. At the end of the match it prints `turts_server: AUDIT OK: N records, T ticks` and exits
+with its normal code. Full matches of the packages of this repository, on the machine of the audit lane (2026-11-30, release build): `showcase_economy` 10,007 ticks, `showcase_combat` 1,099,
+`showcase_factions` 911, `showcase_bots` 3,305 (cautious) and 3,454 (default), `outpost` 5,277, and `holdfast` 37,645 ticks (1,594,120 records; about 20 minutes of wall time with the audit on, and a file of about 32 GB if it were written): all `AUDIT OK`. With `--economy-log PATH` too the file
+holds the records that the thread checked, and `audit_log` gives the same verdict on the file. Not supported by `--audit`: a package with terrain (use `--economy-log` and the
+file audit, which reads ahead) and a lobby match whose sight inputs are not final at the first record. The records are the same bytes as the file, so it costs about the time of the
+`--economy-log` write; the memory is bounded (64 lines wait for the thread).
+
+**What the audit checks in the combat phase.** The audit does not run a second combat simulation. It checks invariants that no engine choice can change
+(`crates/turts_audit/src/combat_rules.rs`): a weapon never fires while its unit is stunned or has its weapon disabled (`StatusApplied` events) or has no
+source (`powered_by`, `DisableWeapon`); a stunned unit never moves and a slowed unit moves at most its share of the speed; a producer never advances a job while it has no source
+(`powered_by`, `StopProduction`); the damage that a hit applied is the damage of the table (base, bonus, cell, curve, armour, minimum, and the health); a conversion needs its channel time with the target in
+the reach of the converter; a field repair never gives more health than the maximum. A package that uses these mechanisms is checked with no new field. The replay (`--record`, `--replay`) also hashes the
+status effects, the units without a source, the channels of conversions and the survey state, which the audit log does not carry.
 
 `--economy-log PATH` writes the audit log (about 0.85 MB for each tick of a Holdfast match). The audit (`turts_audit`) validates it:
 `cargo run -p turts_audit --example audit_log -- PATH` prints `AUDIT OK` or the first rule that failed. The audit accepts the orders that the
@@ -936,7 +953,13 @@ never shows a prop for a unit that it may not see.
 
 A building under construction was the finished model with fewer health points. With `site: Some((stage: Some((shape: ..., colour: "#c9b27c")), outline: true))`
 the client draws a stage that rises from 15 percent of its height to the whole as the site progresses, and a ring in the team colour around the footprint.
-The stage and the ring go away when the site completes.
+The stage and the ring go away when the site completes. The stage stands on the ground where the site is, also on a hill (API 0.2.32).
+
+**A model for the site (API 0.2.32).** `site: Some((model: Some((asset: "hvm:human_build_site_glb", scale: 8.0, lift: 1.5))))` shows a model (a foundation with scaffolding)
+in place of the stage. `scale`, `yaw_deg` and `lift` mean what they mean in the model of a unit, and the pack check fits the scaled model to the footprint of the unit
+and wants its lowest point on the ground (`site.model.bounds`, `site.model.pivot`). How shipped games do it: the scaffold stands for the whole build and goes away at the end.
+Here it stands whole until 85 percent, then sinks into the ground by its own height, while the finished model of the unit rises out of the ground as the build goes. The plain
+`stage` shows until the model is loaded.
 
 ### The wreck (`wreck`)
 
@@ -944,8 +967,13 @@ The stage and the ring go away when the site completes.
 seconds (1 to 600) at the place where it died. A wreck has no rule: it does not block a unit, it holds no resource and it is not a unit. The client
 places it when its death presentation releases the death of the unit (the same moment as the `death` effect); the server knows nothing of it.
 
+**A model for the wreck (API 0.2.32).** `wreck: Some((prop: (...), secs: 30, model: Some((asset: "hvm:human_wreck_glb", scale: 4.0, lift: 0.8))))` draws a model in place of the
+plain `prop` when the model is loaded (the `prop` stays the fallback). A wreck stands on the ground where the unit died, also on a hill. The same checks as for the site model.
+
 The packer checks the colours, the shapes (every size positive; a capsule taller than its two caps), `offset` (finite, at most 32) and `secs`. The version
-table names `visual.work_prop`, `visual.site` and `visual.wreck`.
+table names `visual.work_prop`, `visual.site`, `visual.wreck`, `visual.site.model` and `visual.wreck.model` (API 0.2.32).
+
+The owner of a model with `team_material` can change (a unit that the `convert` weapon takes over): the client builds the model again with the new colour (API 0.2.32).
 
 ## orders/
 
@@ -1228,6 +1256,82 @@ Likely mistakes and the real messages:
 
     showcase_combat/units/pylon.ron: field: does nothing: give it weapon_damage, armour or repair
     showcase_combat/units/pylon.ron: field.radius: must be above 0 and at most 100, found 900.0
+
+## Research effects (API 0.2.31)
+
+A technology can change a stat of a unit type for the slot that researched it. This is one engine mechanism for every package: the effect
+is data in `technologies/*.ron`, the server decides the result, and a match with the same seed gives the same match two times. The
+engine API must be `^0.2.31`. The effects `ArmourModifier` and `WeaponModifier` still work as before.
+`mods/showcase_research` has one technology for each stat (its `README.md` says what to look at). Industry practice: Age of Empires 2
+(the Blacksmith and the University) and StarCraft 2 (upgrades) change the stats of all units of a type, also the ones that exist, and the
+effects add up in a fixed way. Warcraft 3 does the same for its upgrades.
+
+    effects: [
+        StatModifier(stat: MoveSpeed, unit: "mygame:rifle", op: Percent(25)),
+        StatModifier(stat: ProductionTime, unit: "mygame:hq", recipe: Some("mygame:train_worker"), op: Percent(-20)),
+        StatModifier(stat: SupplyProvided, unit: "mygame:pylon", resource: Some("mygame:food"), op: Add(2)),
+    ]
+
+- `stat`: one of the 12 stats below. `unit`: the unit type. The packer refuses a unit type that does not have the capability of the stat.
+- `op`: `Add(n)` adds a signed whole number, in the unit of the stat. `Percent(p)` changes the value by a signed whole percent (-100 to 1000).
+- `recipe` (only `ProductionTime` and `RecipeCost`): one recipe of the producer or of the constructor. Absent: every recipe of it.
+- `resource` (only `SupplyProvided` and `RecipeCost`): one resource. Absent: every resource.
+
+| Stat | What changes | `Add` counts | Units that exist when the technology completes |
+| --- | --- | --- | --- |
+| `MoveSpeed` | `movement.speed` | thousandths of a world unit each second | Read in each tick: all units of the type, at once |
+| `SightRadius` | `vision.radius` | thousandths of a world unit | Read in each tick: the fog uses the new radius in the next tick |
+| `MaxHealth` | `health.max` | health points | The current health moves by the same amount, never above the new maximum. A smaller maximum cuts the current health to it, and never below 1 |
+| `WeaponRange` | `weapon.range` (the mode `Centre`, `Surface` or `TargetSurface` keeps its meaning) | thousandths of a world unit | Read in each tick |
+| `WeaponCooldown` | `weapon.cooldown_ms` | milliseconds | The cooldown that runs now ends as it was; the next shot uses the new value |
+| `ProductionTime` | the duration of the recipes of a producer or constructor | milliseconds | A job takes its time when it is queued (a site, when it is placed). A job that is already queued keeps its time, as it keeps its cost |
+| `SupplyProvided` | the `provides` rows of the unit type | supply points | Each finished unit of the type provides the new amount; a unit built later provides it too. A removed unit takes back what it gave |
+| `BuildRadius` | `build_area` | thousandths of a world unit | Read at each placement (server, computer player and placement ghost) |
+| `RecipeCost` | the cost lines of the recipes of a producer or constructor | resource points | A job pays the cost at the time it is queued; the cancel gives back what it paid. A line that falls to 0 is dropped. The packer refuses a recipe that pays over time (its cost is read in each tick of the job) |
+| `GatherRate` | `gatherer.gather_per_second` or `gather_per_second_milli` | thousandths of an item each second | Read in each tick. The fraction that is not paid yet is kept |
+| `CarryAmount` | `inventory.capacity` | items | The capacity of each inventory of the type moves, never below what it holds |
+| `RepairRate` | `repairer.rate_per_second` | thousandths of a health point each second | Read in each tick |
+
+**The result.** All effects of the technologies that a slot finished on one stat of one unit type combine in this fixed order: (1) the base value and
+all `Add` numbers are summed; (2) all `Percent` numbers are summed; (3) the sum of step 1 is multiplied by 100 plus the sum of step 2 (never below 0), divided by
+100, and rounded once, half up. The order of the research never changes the result. Example: base 100, `Add(20)` and `Percent(10)` give (100 + 20) x 110 / 100 = 132 in
+either order. A speed, a range, a cooldown, a time, a rate, a capacity or a maximum health never falls below 1 (thousandths or milliseconds for the
+first ones); a sight radius, a supply, a build radius and a cost can fall to 0. The arithmetic is exact (whole numbers, `i128`). A length is
+counted in thousandths of a world unit: it is converted once from the schema value and once back, and a unit type that has no row keeps its authored
+value bit for bit, so a package that does not use the effect plays as before. The speed of a unit never goes above 100 (the bound of the registry).
+
+**The table is built once.** The engine builds one stat table for each slot when a technology completes (`turts_sim::economy::stats`), not for
+each unit in each tick. The client builds the same table from the finished technologies that the server sends to the own slot
+(`turts_mod_api::stats::StatTable`), so a player sees the value that the simulation uses.
+
+**Radius values that exist.** `build_area` is the radius that a unit type gives to the sites of its owner (a site centre must be within `footprint.radius + build_area`
+of the centre of an own finished unit with `build_area`: `crates/turts_rules/src/placement.rs`, `in_build_area`). It is the one that `BuildRadius` changes.
+These radius values are not modifiable in API 0.2.31: `powered_by.range` (a rule of the unit that needs a source, not of the source), `field.radius`,
+`acquire.range` and `leash`, `vision.survey.radius`, `gatherer.interaction_range` and `placement.node_clearance`.
+
+**Movement and the flock.** The flock reads the speed of each unit in each tick (`crates/turts_sim/src/movement/ecs.rs`); no speed is stored in the group state, so
+a change applies to a group that is on its way. A slow (status effect) is a percent of the effective speed. `crates/turts_pack/tests/research_effects.rs`
+moves a group of 200 units with and without `swift_boots`: the step of each unit stays within the speed (0.20 and 0.25 for each tick), the group arrives and no
+bodies overlap at rest.
+
+**What the player sees.** `PrimaryField::Speed`, `Sight` and `BuildRadius` (new) and `MaxHealth`, `Range` (changed) give the effective value for an own unit.
+The predicate `PrimaryUpgraded(field)` holds when the value is not the base value: show a marker beside it. The build menu rows give the cost and the time that the
+server will use, and `ItemField::Upgraded` is the word `Upgraded` on a row that research changed (empty otherwise). The client cannot see the research of another slot: a
+foreign unit shows the base values, and its health bar uses its current health when that is above the base maximum.
+
+**The computer player** needs no change: it sees the fog that the new radius gives, and it checks a placement with the build radius that the server uses. A
+technology is a recipe of the kind `Research` as before.
+
+Likely mistakes and the real messages:
+
+    showcase_research/technologies/swift_boots.ron: effects[0].unit: the stat MoveSpeed needs a unit type with `movement`
+    showcase_research/technologies/thick_hide.ron: effects[0].recipe: only ProductionTime and RecipeCost take a recipe
+    showcase_research/technologies/bulk_buying.ron: effects[0].recipe: the recipe is not a recipe of this producer or constructor
+    showcase_research/technologies/thick_hide.ron: effects[0].op: an operation of 0 changes nothing
+
+**A guide page for each lobby choice (API 0.2.31).** A page of `guide` in the interface file can have `visible: [Predicate, ...]`. The page (its title, its body and its widgets) shows only
+while every predicate holds. With `SlotOption(option: "style", is: "army")` each lobby choice gets its own first steps. An empty list (the default) shows the page always. See
+`mods/showcase_research/interface/hud.ron` and the option `style` in its `match.ron`.
 
 ## interface/
 
@@ -1767,7 +1871,10 @@ A visual can carry a 3D model (`model: Some((...))`, a binary glTF file of `asse
 | `lift` | (API 0.2.30) Move the model up, in metres, after the scale. Default 0. |
 | `animations` | The clips for `idle`, `move`, `attack`, `death`, `work` and `hit`. |
 | `attachments` | (API 0.2.30) Models fixed to bones of this model. |
-| `team_material`, `turret_node`, `muzzle_node`, `lods` | A material that takes the colour of the owner, two named nodes, and lower levels of detail. |
+| `turret_node`, `muzzle_node` | (the turret turn and `muzzle_node`: API 0.2.32) Names of nodes of the file: the part that turns toward the target, and the place where the shot starts. |
+| `turret_rate_deg`, `turret_return_secs` | (API 0.2.32) How fast the turret turns, in degrees a second (default 120), and how long it waits without a target before it turns back to the front (default 1.5). |
+| `spin` | (API 0.2.32) Nodes that spin about their own up axis while the unit lives. |
+| `team_material`, `lods` | A material that takes the colour of the owner, and lower levels of detail. |
 
 The engine looks along +Z: a unit that walks to larger y turns its +Z side to that direction. Many tools write a model with its front along +X.
 Look at the model from above and from the side, find the axis of its front, and write `yaw_deg`: front along +X needs -90, along -X needs 90,
@@ -1798,8 +1905,42 @@ The offset, the rotation (degrees, applied as X, Y, Z) and the scale are in the 
 0.1 is a tenth of the height). The attached model has no clips. The unit shows only when the attached models are loaded. At most 8 attachments.
 The packer refuses a bone that the model does not have and lists the bones.
 
+**A node for each action (API 0.2.32).** `bone` can name any node of the model: a bone, or a socket (an empty node that the artist put in the hand).
+Four more optional fields, `idle`, `move`, `attack` and `death`, name another node for that action; an action with no field uses `bone`. A soldier holds
+its rifle at the hip while it walks and at the shoulder while it shoots: the file has `socket_R_carry` and `socket_R`, and
+
+```ron
+attachments: [(asset: "hvm:weapon_rifle_glb", bone: "socket_R", idle: Some("socket_R_carry"), move: Some("socket_R_carry"), offset: (0.02, 0.0, -0.04), scale: 0.5)]
+```
+
+puts the rifle in the carry socket while the unit idles or moves, and in `socket_R` while it shoots or dies. The offset, the rotation and the scale of the attachment are
+the same for every node, so artists should make the sockets with one rule: the barrel along +X. When the axes of two sockets are not the same (a carry socket and an aim socket
+are made at two poses of the clip), give a node its own offset and rotation: `idle: Some((node: "socket_R_carry", offset: (0.01, 0.04, 0.0), rotation_deg: (0.0, 0.0, 10.0)))`. A node of the attached model with the name `muzzle` is the place where the shot
+starts (the shot effect, the flash and the sound of the fire effect of this unit start there).
+
+**A turret that turns (API 0.2.32).** A model that has `turret_node: Some("turret")` keeps its node tree. The node `turret` (and every node under it: the barrel,
+the node `muzzle`) turns about its own up axis (glTF +Y) toward the target of the unit, at `turret_rate_deg` degrees a second, and turns back to the front of the unit
+when the unit has had no target for `turret_return_secs`. The front of the unit is the rest position of the node. The origin of the node must be on the axis of the
+turret ring. The hull of such a unit keeps the way that it moves: a tank drives forward and shoots to its side. The server does not know the facing of a turret, so the
+client reads what it already has: the attack order of an own unit, the last target of its weapon, and the shot events (also of enemy units). It works for a vehicle and
+for a building. It works on a static model only; the packer refuses `turret_node` or `spin` on a model with `animations`. `muzzle_node: Some("muzzle")` names the node
+where the shot starts; when it is under the turret it turns with it.
+
+```ron
+model: Some((asset: "hvm:battle_tank_glb", scale: 4.48, yaw_deg: -90.0, lift: 1.33, turret_node: Some("turret"), muzzle_node: Some("muzzle"), turret_rate_deg: Some(90.0)))
+```
+
+**Nodes that spin (API 0.2.32).** `spin: [(node: "rotor_1", deg_per_sec: 1200.0), (node: "rotor_2", deg_per_sec: -1200.0, only_moving: true)]` turns each named node about its
+own up axis while the unit is shown (a negative rate turns the other way; `only_moving` spins it only while the unit moves). At most 16 nodes. The origin of the node is
+on the axis. It is presentation only: it does not make the unit fly. A flying unit has `movement.layer: Air(height: H)` (section "Combat mechanisms of API 0.2.26"); a model
+cannot hover by itself, because the pack check wants its lowest point on the ground.
+
 Likely mistakes and the real messages:
 
+    hvm/visuals/battle_tank.ron: model.turret_rate_deg: turret_rate_deg must be finite, above 0 and at most 3600 degrees a second
+    hvm/visuals/attack_drone.ron: model.spin.node: unknown name `rotor_9`; did you mean `rotor_1`?; names: body, rotor_1, rotor_2, rotor_3, rotor_4
+    hvm/visuals/battle_tank.ron: model.turret_node: turret_node and spin work on a static model: a model with `animations` is refused
+    hvm/visuals/rifle_infantry.ron: model.attachments.idle: unknown name `socket_R_carri`; did you mean `socket_R_carry`?; names: ...
     hvm/visuals/battle_tank.ron: model.pivot: LOD 0 lowest scaled point must be within 0.05 of ground; `lift` moves the model up (it is 0)
     hvm/visuals/battle_tank.ron: model.attachments.bone: unknown name `R_Hnad`; did you mean `R_Hand`?; names: ...
     hvm/visuals/rifle_infantry.ron: model.animations.attack.range: range must be two finite seconds, the first at least 0 and below the second

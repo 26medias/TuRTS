@@ -82,6 +82,16 @@ pub struct SurveyState {
     snapshot: Arc<SurveySnapshot>,
 }
 
+impl SurveyState {
+    /// Some slot is scanning or has surveyed something. An idle state hashes as nothing.
+    pub fn has_state(&self) -> bool {
+        !self.clocks.is_empty()
+            || !self.known.is_empty()
+            || !self.working.is_empty()
+            || !self.snapshot.slots.is_empty()
+    }
+}
+
 /// The snapshot that `world_view` publishes. `None` while no slot has anything.
 pub(crate) fn shared_snapshot(world: &World) -> Option<Arc<SurveySnapshot>> {
     world

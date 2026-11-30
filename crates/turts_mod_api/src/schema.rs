@@ -601,6 +601,53 @@ pub enum WeaponStat {
     Damage,
 }
 
+/// API 0.2.31: a stat that a technology can change (`EffectDef::StatModifier`). Each stat has one
+/// unit of number for `StatOp::Add`; `unit` of the effect names the unit type that the stat belongs
+/// to. The list and the units are in the package guide ("Research effects of API 0.2.31").
+///
+/// | stat | the unit type | `Add` counts |
+/// | --- | --- | --- |
+/// | `MoveSpeed` | `movement.speed` | thousandths of a world unit each second |
+/// | `SightRadius` | `vision.radius` | thousandths of a world unit |
+/// | `MaxHealth` | `health.max` | health points |
+/// | `WeaponRange` | `weapon.range` | thousandths of a world unit |
+/// | `WeaponCooldown` | `weapon.cooldown_ms` | milliseconds |
+/// | `ProductionTime` | the producer; `recipe` limits it to one recipe | milliseconds |
+/// | `SupplyProvided` | `provides` (`resource` limits it to one resource) | supply points |
+/// | `BuildRadius` | `build_area` | thousandths of a world unit |
+/// | `RecipeCost` | the producer; `recipe`, `resource` limit it | resource points |
+/// | `GatherRate` | `gatherer` | thousandths of an item each second |
+/// | `CarryAmount` | `inventory.capacity` | items |
+/// | `RepairRate` | `repairer.rate_per_second` | thousandths of a health point each second |
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum StatKind {
+    MoveSpeed,
+    SightRadius,
+    MaxHealth,
+    WeaponRange,
+    WeaponCooldown,
+    ProductionTime,
+    SupplyProvided,
+    BuildRadius,
+    RecipeCost,
+    GatherRate,
+    CarryAmount,
+    RepairRate,
+}
+
+/// API 0.2.31: how a `StatModifier` changes a stat. The result of all the modifiers of a stat is
+/// `round((base + sum of all Add) x (100 + sum of all Percent) / 100)`, with one rounding (half up)
+/// at the end, so the order of the research never changes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum StatOp {
+    /// Add a signed number, in the unit of the stat (table of `StatKind`).
+    Add(i64),
+    /// Change by a signed whole percent of the sum of the base and all `Add` (`Percent(-20)` is 20 percent less).
+    Percent(i32),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum EffectDef {
@@ -613,6 +660,20 @@ pub enum EffectDef {
         unit: ContentRef,
         stat: WeaponStat,
         add: u64,
+    },
+    /// API 0.2.31: change a stat of a unit type for the slot that researched the technology.
+    StatModifier {
+        stat: StatKind,
+        unit: ContentRef,
+        /// `ProductionTime` and `RecipeCost` only: the one recipe of the producer that the effect
+        /// changes. Absent: every recipe of the producer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recipe: Option<ContentRef>,
+        /// `SupplyProvided` and `RecipeCost` only: the one resource that the effect changes.
+        /// Absent: every resource.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resource: Option<ContentRef>,
+        op: StatOp,
     },
 }
 
@@ -1216,6 +1277,26 @@ pub struct SiteLookDef {
     pub stage: Option<PropDef>,
     #[serde(default)]
     pub outline: bool,
+    /// API 0.2.32: a model for the site (a foundation with scaffolding). It stands on the ground at the
+    /// place of the building for the whole time of the construction and sinks away at the end,
+    /// while the finished model of the unit rises out of the ground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<PropModelDef>,
+}
+
+/// API 0.2.32: a model asset for a site or a wreck. `scale`, `yaw_deg` and `lift` have the meaning that
+/// they have in `ModelDef`. The pack check fits the scaled model to the footprint of the unit (0.5 to
+/// 1.5 times) and wants its lowest point on the ground.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PropModelDef {
+    pub asset: ContentRef,
+    #[serde(default = "model_scale")]
+    pub scale: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub yaw_deg: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lift: f32,
 }
 
 /// API 0.2.28: a wreck stays `secs` seconds where a unit of this visual died. It is presentation
@@ -1225,6 +1306,10 @@ pub struct SiteLookDef {
 pub struct WreckDef {
     pub prop: PropDef,
     pub secs: u32,
+    /// API 0.2.32: a model for the wreck. The client draws it in place of `prop` when the model is
+    /// loaded; `prop` stays the plain shape of a client that has not loaded it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<PropModelDef>,
 }
 
 /// API 0.2.4, row V2: a 3D model for a visual. The three names default to `None`.
@@ -1257,6 +1342,28 @@ pub struct ModelDef {
     /// `animations` and a skeleton.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ModelAttachment>,
+    /// API 0.2.32: how fast `turret_node` turns toward the target of the unit, in degrees a second. The
+    /// client turns the node about its own up axis. Absent: 120.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turret_rate_deg: Option<f32>,
+    /// API 0.2.32: the seconds after its last target that `turret_node` waits before it turns back to the
+    /// front of the unit. Absent: 1.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turret_return_secs: Option<f32>,
+    /// API 0.2.32: nodes that spin about their own up axis while the unit lives (the rotors of a drone).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spin: Vec<NodeSpin>,
+}
+
+/// API 0.2.32: a node of the model that spins about its own up axis. A negative rate turns the other way.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeSpin {
+    pub node: String,
+    pub deg_per_sec: f32,
+    /// Spin only while the unit moves. Default: spin while the unit lives.
+    #[serde(default)]
+    pub only_moving: bool,
 }
 
 fn model_scale() -> f32 {
@@ -1276,13 +1383,56 @@ fn attachment_scale() -> f32 {
 #[serde(deny_unknown_fields)]
 pub struct ModelAttachment {
     pub asset: ContentRef,
+    /// The node that carries the model: a bone or a socket (API 0.2.32: any node of the model). The
+    /// model sits in this node in every action that has no node of its own below.
     pub bone: String,
+    /// API 0.2.32: the node that carries the model while the unit idles, moves, attacks or dies.
+    /// Absent: `bone`. A figure holds a weapon in a carry node while it walks and in an aim node
+    /// while it shoots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<AttachmentNode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#move: Option<AttachmentNode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attack: Option<AttachmentNode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub death: Option<AttachmentNode>,
     #[serde(default)]
     pub offset: (f32, f32, f32),
     #[serde(default)]
     pub rotation_deg: (f32, f32, f32),
     #[serde(default = "attachment_scale")]
     pub scale: f32,
+}
+
+/// API 0.2.32: the node that carries an attachment for one action. A name uses the `offset` and the
+/// `rotation_deg` of the attachment. A name with an offset and a rotation of its own is for a node whose
+/// axes are not those of the first node (a carry socket and an aim socket are made at two poses).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AttachmentNode {
+    Name(String),
+    Placed(PlacedNode),
+}
+
+impl AttachmentNode {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Name(name) => name,
+            Self::Placed(placed) => &placed.node,
+        }
+    }
+}
+
+/// API 0.2.32: a node of an attachment with its own offset and rotation (same units as the attachment).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlacedNode {
+    pub node: String,
+    #[serde(default)]
+    pub offset: (f32, f32, f32),
+    #[serde(default)]
+    pub rotation_deg: (f32, f32, f32),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -54,6 +54,7 @@ pub(crate) fn advance(
         .get_resource::<Healths>()
         .and_then(|healths| healths.0.get(&weapon).copied())
         .unwrap_or(0);
+    let early = super::faults::on(world, super::faults::Fault::EarlyConversion);
     let mut channels = world.get_resource_mut::<ConvertChannels>()?;
     let Some(target) = target else {
         channels.0.remove(&weapon);
@@ -75,7 +76,12 @@ pub(crate) fn advance(
     }
     entry.health = health;
     entry.ticks = entry.ticks.saturating_add(1);
-    if entry.ticks >= channel_ticks {
+    let needed = if early {
+        channel_ticks.div_ceil(2)
+    } else {
+        channel_ticks
+    };
+    if entry.ticks >= needed {
         channels.0.remove(&weapon);
         Some(target)
     } else {

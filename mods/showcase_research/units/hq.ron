@@ -1,0 +1,12 @@
+(
+    id: "hq", name: "Command post", vision: Some((radius: 20.0)), footprint: Circle(radius: 2.0),
+    movement: None, inventory: None, gatherer: None,
+    drop_off: Some((rules: [(item: "showcase_research:ore", effect: Convert(balance: "showcase_research:metal", per_item: 1))])),
+    producer: Some((recipes: ["showcase_research:train_worker", "showcase_research:train_medic"], queue_capacity: 5, spawn_offsets: [(x: 0.0, y: 4.0), (x: 4.0, y: 0.0), (x: 0.0, y: -4.0), (x: -4.0, y: 0.0)],
+        when_short: [(resource: "showcase_research:food", effect: BlockStart)])),
+    constructor: Some((buildings: ["showcase_research:build_pylon", "showcase_research:build_barracks", "showcase_research:build_lab"], concurrent_sites: 4, queue_capacity: 4)),
+    provides: [(resource: "showcase_research:food", amount: 8)],
+    build_area: Some(14.0), health: Some((max: 1500)),
+    armour: Some((class: "showcase_research:structure", flat: 0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)

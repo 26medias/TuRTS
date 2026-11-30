@@ -506,6 +506,14 @@ pub(crate) fn project(
             max: area.max,
             complete: permissions.area_observed(slot, area),
         },
+        stats: turts_mod_api::stats::StatTable::build(
+            &catalog,
+            view.m3
+                .research
+                .iter()
+                .filter(|row| row.slot == slot)
+                .map(|row| &row.technology),
+        ),
         catalog,
         terrain: view.terrain.clone(),
     };

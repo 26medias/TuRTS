@@ -164,6 +164,8 @@ fn eligible_target(
         .as_ref()
         .ok_or(RejectReason::TargetInvalid)?
         .max;
+    // API 0.2.31: the maximum health that research gives to the owner of the target.
+    let max = super::stats::unit_u64(world, target, turts_mod_api::StatKind::MaxHealth, max);
     let health = world
         .get_resource::<Healths>()
         .and_then(|healths| healths.0.get(&target))
@@ -478,8 +480,18 @@ fn heal_source(world: &mut World, source: u32, repairer: &RepairerDef) {
         hold(world, source, RejectReason::ArithmeticOverflow);
         return;
     };
+    // API 0.2.31: research changes the repair rate (`RepairRate`, in thousandths of a health point
+    // each second). The base rate is counted in the same unit, so a unit that research does not touch
+    // heals exactly as before: floor(rate x 1000 x t / (hz x 1000)) = floor(rate x t / hz).
+    let rate_milli = super::stats::unit_u64(
+        world,
+        source,
+        turts_mod_api::StatKind::RepairRate,
+        repairer.rate_per_second.saturating_mul(1000),
+    );
+    let milli_hz = NonZeroU32::new(hz.get().saturating_mul(1000)).unwrap_or(hz);
     let applied = turts_rules::heal::applied_heal(
-        turts_rules::heal::heal_difference(repairer.rate_per_second, next_elapsed, hz),
+        turts_rules::heal::heal_difference(rate_milli, next_elapsed, milli_hz),
         max,
         health,
     );

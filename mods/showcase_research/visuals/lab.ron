@@ -1,0 +1,1 @@
+(target: Unit("showcase_research:lab"), shape: Cuboid(x: 2.2, y: 2.2, z: 2))

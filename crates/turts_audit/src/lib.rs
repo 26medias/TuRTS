@@ -1,3 +1,4 @@
+mod combat_rules;
 mod format;
 mod outcome;
 mod paid;
@@ -12,6 +13,6 @@ pub use format::{
     ActorPhase, ActorTask, EconomyLogRecord, actor_profile_hash,
 };
 pub use replay::{
-    read_jsonl, read_jsonl_file, validate_records, validate_records_with_sight,
+    StreamValidator, read_jsonl, read_jsonl_file, validate_records, validate_records_with_sight,
     validate_records_with_trusted_sight,
 };

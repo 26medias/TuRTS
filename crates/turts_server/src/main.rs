@@ -275,12 +275,19 @@ fn run() -> Result<(), String> {
     if let Some(path) = cli.record.as_deref() {
         matchrecord::install(&mut app, path, &bytes, cli.run_ticks)?;
     }
-    if let Some(path) = cli.economy_log.as_ref() {
+    let mut audit_handle = None::<economylog::AuditHandle>;
+    if cli.economy_log.is_some() || cli.audit {
         app.world_mut().resource_mut::<AuditTrail>().enable();
         let initial = audit_state(app.world_mut());
         let trail = app.world().resource::<AuditTrail>();
-        let sink = economylog::EconomyLogSink::create(path, trail, initial)
-            .map_err(|error| format!("cannot start economy log {}: {error}", path.display()))?;
+        let sink = economylog::EconomyLogSink::create_with(
+            cli.economy_log.as_deref(),
+            cli.audit,
+            trail,
+            initial,
+        )
+        .map_err(|error| format!("cannot start the economy audit: {error}"))?;
+        audit_handle = sink.audit_handle();
         app.insert_resource(sink);
     }
     if let Some(ticks) = cli.run_ticks {
@@ -289,6 +296,7 @@ fn run() -> Result<(), String> {
             FixedLast,
             (
                 economylog::capture_completed_tick.after(session::ParticipantTraceComplete),
+                economylog::exit_on_audit_failure,
                 exit_after_ticks,
             )
                 .chain(),
@@ -296,7 +304,11 @@ fn run() -> Result<(), String> {
     } else {
         app.add_systems(
             FixedLast,
-            economylog::capture_completed_tick.after(session::ParticipantTraceComplete),
+            (
+                economylog::capture_completed_tick.after(session::ParticipantTraceComplete),
+                economylog::exit_on_audit_failure,
+            )
+                .chain(),
         );
     }
 
@@ -317,12 +329,16 @@ fn run() -> Result<(), String> {
         AppExit::Success => Ok(()),
         AppExit::Error(code) => Err(format!("the app stopped with exit code {code}")),
     };
-    if let Some(error) = app
-        .world()
-        .get_resource::<economylog::EconomyLogSink>()
-        .and_then(|sink| sink.error.as_ref())
-    {
-        return Err(format!("economy log evidence failed: {error}"));
+    // `App::run` has emptied the app and dropped its world, so the sink is gone and the channel of the
+    // audit is closed: the thread runs the checks of the end of the log and gives its verdict.
+    if let Some(verdict) = audit_handle.and_then(|handle| handle.verdict()) {
+        match verdict {
+            Ok(summary) => eprintln!(
+                "turts_server: AUDIT OK: {} records, {} ticks",
+                summary.records, summary.ticks
+            ),
+            Err(message) => return Err(format!("AUDIT FAILED: {message}")),
+        }
     }
     if let Some(error) = app
         .world()

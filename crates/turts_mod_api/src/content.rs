@@ -189,6 +189,14 @@ pub enum ResolvedEffect {
         stat: WeaponStat,
         add: u64,
     },
+    /// API 0.2.31.
+    StatModifier {
+        stat: crate::StatKind,
+        unit: ContentId,
+        recipe: Option<ContentId>,
+        resource: Option<ContentId>,
+        op: crate::StatOp,
+    },
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedTechnology {

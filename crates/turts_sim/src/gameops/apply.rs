@@ -391,6 +391,9 @@ fn heal_one(world: &mut World, unit: u32, amount: u64) -> Result<u64, GameOpRefu
         })
         .map(|health| health.max)
         .ok_or(GameOpRefusal::NoHealth)?;
+    // API 0.2.31: the maximum health that research gives to the owner of the unit.
+    let maximum =
+        crate::economy::stats::unit_u64(world, unit, turts_mod_api::StatKind::MaxHealth, maximum);
     let health = current.saturating_add(amount).min(maximum);
     let applied = health.saturating_sub(current);
     if applied == 0 {

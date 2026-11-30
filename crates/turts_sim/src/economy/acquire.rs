@@ -75,6 +75,20 @@ pub(crate) fn run_acquire(world: &mut World) {
                 !crate::neutral::is_neutral_owner(owner)
                     || stance == Some(turts_mod_api::NeutralStance::Hostile)
             });
+            // API 0.2.31: research changes the range of the weapon of this slot and type.
+            let capability = capability.map(|(acquire, range, mode, targets)| {
+                let content = &types.entries()
+                    [entity.get::<UnitType>().map_or(0, |kind| kind.0.0 as usize)]
+                .content_id;
+                let range = super::stats::slot_f32(
+                    world,
+                    owner,
+                    turts_mod_api::StatKind::WeaponRange,
+                    content,
+                    range,
+                );
+                (acquire, range, mode, targets)
+            });
             Some(Actor {
                 id,
                 entity: entity.id(),

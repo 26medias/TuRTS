@@ -211,9 +211,20 @@ impl Plugin for VisualsPlugin {
         app.insert_gizmo_config(OrderMarkerGizmoConfigGroup, order_marker_gizmo_config());
         app.add_plugins(MaterialPlugin::<RingOverlayMaterial>::default());
         app.init_resource::<props::PropState>()
+            .init_resource::<crate::models::PropModelWants>()
             .add_systems(
                 Update,
-                props::sync_props.after(crate::present::update_presented),
+                // After `update_combat`: the death of a unit and the wreck of a unit come in the same frame.
+                props::sync_props
+                    .after(crate::present::update_presented)
+                    .after(crate::fx::update_combat),
+            )
+            // API 0.2.32: the models of sites and wrecks that `sync_props` wants.
+            .add_systems(
+                Update,
+                crate::models::sync_prop_models
+                    .after(props::sync_props)
+                    .after(crate::models::sync_models),
             )
             .init_resource::<VisualAssets>()
             .init_resource::<HealthDisplay>()
@@ -590,6 +601,10 @@ struct HealthBarSync<'a> {
     camera: &'a Camera,
     camera_transform: &'a GlobalTransform,
     generation: u64,
+    /// API 0.2.31: the maximum health of an own unit whose type research changed. A unit that is not
+    /// here uses the maximum of its definition, or its current health when that is more (the client
+    /// cannot see the research of another slot).
+    max_health: &'a HashMap<u32, u64>,
 }
 
 fn reconcile_visual_entities(

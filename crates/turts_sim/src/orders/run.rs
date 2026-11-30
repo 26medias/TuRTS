@@ -576,6 +576,14 @@ fn attack_point_has_target_in_range(
     };
     let radius = index.radii.get(&unit_id).copied().unwrap_or(0.0);
     let sight = crate::visibility::active_basis(world);
+    // API 0.2.31: research changes the range of the weapon of the slot of the unit.
+    let range = crate::economy::stats::slot_f32(
+        world,
+        owner,
+        turts_mod_api::StatKind::WeaponRange,
+        &unit_definition.content_id,
+        weapon.range,
+    );
     index
         .grid
         .within_unsorted(
@@ -583,7 +591,7 @@ fn attack_point_has_target_in_range(
             origin,
             weapon
                 .range_mode
-                .centre_reach(weapon.range, radius, index.max_radius),
+                .centre_reach(range, radius, index.max_radius),
         )
         .into_iter()
         .any(|point_index| {
@@ -607,7 +615,7 @@ fn attack_point_has_target_in_range(
                     .hits_layer(crate::unit_index::is_air(world, target))
                 && index.positions.get(&target).is_some_and(|position| {
                     let reach = weapon.range_mode.centre_reach(
-                        weapon.range,
+                        range,
                         radius,
                         index.radii.get(&target).copied().unwrap_or(0.0),
                     );

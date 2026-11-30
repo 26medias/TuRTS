@@ -243,6 +243,39 @@ pub(crate) fn resolve_content_m3(
                         add: *add,
                     })
                 }
+                EffectDef::StatModifier {
+                    stat,
+                    unit,
+                    recipe,
+                    resource,
+                    op,
+                } => Ok(ResolvedEffect::StatModifier {
+                    stat: *stat,
+                    unit: resolve_one(origin, &src.file, &format!("effects[{index}].unit"), unit)?,
+                    recipe: recipe
+                        .as_ref()
+                        .map(|recipe| {
+                            resolve_one(
+                                origin,
+                                &src.file,
+                                &format!("effects[{index}].recipe"),
+                                recipe,
+                            )
+                        })
+                        .transpose()?,
+                    resource: resource
+                        .as_ref()
+                        .map(|resource| {
+                            resolve_one(
+                                origin,
+                                &src.file,
+                                &format!("effects[{index}].resource"),
+                                resource,
+                            )
+                        })
+                        .transpose()?,
+                    op: *op,
+                }),
                 EffectDef::WeaponModifier { unit, stat, add } => {
                     Ok(ResolvedEffect::WeaponModifier {
                         unit: resolve_one(

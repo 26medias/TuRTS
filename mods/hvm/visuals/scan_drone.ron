@@ -1,1 +1,1 @@
-(target: Unit("hvm:scan_drone"), shape: Cuboid(x: 2.0, y: 2.0, z: 1.2), model: Some((asset: "hvm:scan_drone_glb", scale: 1.7992, yaw_deg: -90.0, lift: 0.631)))
+(target: Unit("hvm:scan_drone"), shape: Cuboid(x: 2.0, y: 2.0, z: 1.2), model: Some((asset: "hvm:scan_drone_glb", scale: 1.7992, yaw_deg: -90.0, lift: 0.631, spin: [(node: "rotor_1", deg_per_sec: 1200.0), (node: "rotor_2", deg_per_sec: -1200.0), (node: "rotor_3", deg_per_sec: -1200.0), (node: "rotor_4", deg_per_sec: 1200.0)])), effects: Some((hit: Some("hvm:hit"), death: Some("hvm:death_unit"))))

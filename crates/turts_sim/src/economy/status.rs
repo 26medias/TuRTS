@@ -112,6 +112,16 @@ pub struct StatusEffects {
     pub(crate) last_applied: u32,
 }
 
+/// Test probe (cargo feature `test-probes`): put the effect on the unit as a hit would, at the
+/// tick `now` for `ticks` ticks, with no weapon and no event. A test of the match record uses it.
+#[cfg(feature = "test-probes")]
+pub fn probe_apply(world: &mut World, unit: u32, effect: StatusEffect, ticks: u32) {
+    let now = now(world);
+    let mut effects = world.get_resource_or_insert_with(StatusEffects::default);
+    let set = effects.units.get(&unit).copied().unwrap_or_default();
+    effects.units.insert(unit, set.applied(effect, now, ticks));
+}
+
 /// One effect on one unit, for the wire and for the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusRow {
@@ -177,6 +187,9 @@ pub(crate) fn movement_effects(world: &World) -> (BTreeSet<u32>, BTreeMap<u32, u
     let Some(effects) = world.get_resource::<StatusEffects>() else {
         return (stunned, slowed);
     };
+    if super::faults::on(world, super::faults::Fault::StunnedUnitMoves) {
+        return (stunned, slowed);
+    }
     let now = now(world);
     for (&unit, set) in &effects.units {
         if set.stunned(now) {

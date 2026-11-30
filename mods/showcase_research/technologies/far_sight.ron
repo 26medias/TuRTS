@@ -1,0 +1,7 @@
+(
+    id: "far_sight", name: "Far sight", prerequisites: [], duration_ms: 6000,
+    costs: [(resource: "showcase_research:metal", amount: 60, source: SlotBalance)],
+    payment: ChargeOnQueue,
+    cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)),
+    effects: [StatModifier(stat: SightRadius, unit: "showcase_research:rifle", op: Add(4000))],
+)

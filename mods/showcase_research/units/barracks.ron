@@ -1,0 +1,10 @@
+(
+    id: "barracks", name: "Barracks", vision: Some((radius: 10.0)), footprint: Circle(radius: 1.5),
+    movement: None, inventory: None, gatherer: None, drop_off: None,
+    producer: Some((recipes: ["showcase_research:train_rifle"], queue_capacity: 6, spawn_offsets: [(x: 0.0, y: 4.0), (x: 4.0, y: 0.0), (x: 0.0, y: -4.0), (x: -4.0, y: 0.0)],
+        when_short: [(resource: "showcase_research:food", effect: BlockStart)])),
+    placement: Some((gap: 1.5, node_clearance: 1.5, in_build_area: true, site_health: (numerator: 1, denominator: 4))),
+    health: Some((max: 500)),
+    armour: Some((class: "showcase_research:structure", flat: 0)),
+    removal: Some((by_command: true, contents: Destroy)),
+)

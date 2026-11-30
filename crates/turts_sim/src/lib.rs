@@ -65,7 +65,7 @@ pub use economy::views::{
     AuditState, BalanceView, CatalogOrderAudit, CostView, EconomyChangesView, EconomyStateView,
     InventoryView, ItemView, JobView, NodeView, OrderView, QueueView, ReservationClaimView,
     ReservationEndpointView, ReservationLineView, UnitTypeView, UnitView, WorldView, audit_state,
-    balance_view, inventory_view, node_view, order_view, queue_view, world_view,
+    balance_view, hashed_extras, inventory_view, node_view, order_view, queue_view, world_view,
 };
 pub use economy::{EconomyOrders, SurfaceNodes};
 pub use harness::headless_app;

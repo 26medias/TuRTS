@@ -231,7 +231,10 @@ pub(super) fn apply_overlays(world: &mut World, writes: &mut WriteSet) {
         apply_key_overlay(&mut orders.0, std::mem::take(&mut writes.orders));
     }
     if !writes.research.is_empty() {
+        // API 0.2.31: the slots whose finished technologies change get a new stat table.
+        let mut touched = std::collections::BTreeSet::new();
         for ((slot, technology), completed) in std::mem::take(&mut writes.research) {
+            touched.insert(slot);
             let has_armour = world
                 .get_resource::<crate::bootstrap::InstalledCatalog>()
                 .and_then(|catalog| catalog.0.technologies.get(&technology))
@@ -252,6 +255,7 @@ pub(super) fn apply_overlays(world: &mut World, writes: &mut WriteSet) {
                     .retain(|entry| entry != &(slot, technology.clone()));
             }
         }
+        crate::economy::stats::rebuild(world, &touched);
     }
     if !writes.disabled.is_empty() {
         let mut disabled = world.resource_mut::<Disabled>();
