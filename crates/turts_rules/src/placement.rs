@@ -196,6 +196,22 @@ pub fn check(site: &Site, view: &View<'_>, visible: impl Fn(u32) -> bool) -> Ver
     Verdict::Valid
 }
 
+/// The lowest id among the static obstacles whose gap holds `site` (check 4): the building that a
+/// `site_near_building` refusal is about. `None` when no static obstacle holds the site. The ids of
+/// the hidden obstacles are not filtered: the caller passes the ones that the viewer may name.
+pub fn gap_blocker(site: &Site, obstacles: &[Obstacle]) -> Option<u32> {
+    obstacles
+        .iter()
+        .filter(|obstacle| match obstacle.kind {
+            ObstacleKind::Static { gap } => {
+                edge_below(&site.footprint, &obstacle.footprint, site.gap.max(gap))
+            }
+            ObstacleKind::Mobile => false,
+        })
+        .map(|obstacle| obstacle.id)
+        .min()
+}
+
 fn refuse(reason: Reason) -> Verdict {
     Verdict::Refused {
         reason,

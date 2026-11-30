@@ -296,7 +296,13 @@ of a `Construct` recipe:
   recipe. The field `recipes[n].placement` needs `engine_api` `^0.2.29`.
 - *Open sites.* `open_sites_per_slot` in `match.ron` is the most unfinished building sites that a slot may have at one time (a
   `Construct` order over it is refused). A constructor with fewer `concurrent_sites` holds the extra order until a site finishes.
-  The computer never keeps a second order for the same goal, so a held order is not a problem for it. (The economy audit models the
+  The computer never keeps a second order for the same goal, so a held order is not a problem for it.
+- *The spot of a held order (release 1, API 0.2.33).* A held order takes its spot at once, as a site does. A `Construct` order on the spot of a held
+  order of the same slot, or inside its `placement.gap`, is refused with `site_blocked` or `site_near_building`. Without this a second order
+  waited behind the first one, found its spot built over when the first started, and stopped the queue of the constructor. The orders of other slots do not
+  count, so a refusal never shows the held orders of another player. The client shows a held order at its spot from the moment the server accepts it:
+  a pale blue model of the building (the model of the output unit, if its visual has one) and a dashed ring, for the owner only, until the site
+  starts or the order is gone. No field to write: it uses the `model` of the visual of the output unit. The look differs from the green and the red of the placement ghost. (The economy audit models the
   hold since the audit of 2026-11-29: the placement of a held order is the operation phase `Construction`, which runs before the movement of its tick.)
 
 #### Conditions on a goal
@@ -1064,6 +1070,13 @@ Put that row before the rows `ResourceNodeAccepted` and `Node` with `needs: Move
 those rows do not apply to it. Package `holdfast` is the example. The `rally` list of `rules.ron` and `ground_rally: ApplyFirst`
 are not built yet: the packer refuses them.
 
+*A rally on a site (release 1, API 0.2.33, no new field).* A building site takes a `SetRally` order, and no other order. The player places a
+Barracks, selects the site and right-clicks the ground: the site keeps the rally, it stays on the same unit when the building completes, and the
+first unit that the building trains walks to it. A site that is cancelled or destroyed drops the rally with the unit. Nothing to write: a
+`SetRally` order whose `units` list names the producer already serves its site (the site has the content id of the building). The line to the rally point shows
+for a selected site as it does for a finished producer. StarCraft II, Age of Empires II and Command & Conquer let the player set the rally of a
+building that is not finished.
+
 **Units that start with an order (`start_order`, `spawn_order`).** Some games start their workers idle (Age of Empires 2); some start them
 already at work (StarCraft 2). The engine has no default: your package chooses with data. A unit with no start order gets none.
 
@@ -1536,6 +1549,18 @@ When the player starts a building (a button or the `hotkey` of the recipe), a gh
   needs one (`placement.in_build_area`). The radius is the footprint of the unit plus `build_area`, as the server checks it.
 - `gap_ring: Some((colour: "#ff9f40", width: 1.0))`: the ghost footprint grown by the `placement.gap` of the recipe.
 - `width` is in pixels, about: a line wider than 1 is drawn as up to four rings.
+
+While the player places a building the engine also paints the ground (release 1, API 0.2.33; no field to write, it needs a map with no terrain heightfield):
+the ground where the centre of the building cannot stand is darkened by the cause that the placement rule gives, and the legal ground stays clear.
+Dark and hatched: the player does not see well enough (`placement_unknown`). Dark blue: outside the build area (`site_out_of_area`). Red: under a building (`site_blocked`).
+Orange: in the `placement.gap` of a building (`site_near_building`, the margin round a building). Yellow: by a resource field (`site_near_resource`). The picture runs the same rule as the
+ghost for the centre of each cell (one metre), so it cannot disagree with the colour of the ghost or with the server. A mobile unit is not painted: it moves away.
+It is one quad and one texture, written again at most four times a second and only when the buildings, the build areas, the fields or the observed cells change.
+While the ghost is refused, a line of text by the pointer gives the cause: `reasons["site_near_building"]` and the other keys of the refusal. Write `{name}` in such a text and the engine puts the name of the
+building that is in the way there ("Too close to the {name}." becomes "Too close to the Barracks."). A text of `site_blocked` or `site_near_building` with no `{name}`
+gets the name at its end ("Too close to another building. (Barracks)"). With no text in `reasons`, the engine words are used
+("Too close to the Barracks", "The Pylon is in the way", "Too far from your base"). The text hangs left of the pointer in the right part of the window. A held order of the own slot counts as a building for the check.
+StarCraft II and Age of Empires II paint the ground that refuses a building while the player places it.
 
 A `visible: [Placing]` widget shows only while the ghost follows the pointer (use it for a one-line help). A click on a refused spot shows the
 notice of the cause: `reasons["site_blocked"]` and the other `site_*` keys. The key `placement_unknown` is for a spot whose area the player

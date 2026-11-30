@@ -18,6 +18,17 @@ fn stream_case(
     grouped: bool,
     produce: bool,
 ) -> Vec<EconomyLogRecord> {
+    stream_full(payment, held, grouped, produce, false)
+}
+/// `second`: a second Construct order on the same point follows the first one (the spot of a held
+/// order is taken, so the server refuses it with `SiteBlocked`).
+fn stream_full(
+    payment: PaymentPolicy,
+    held: bool,
+    grouped: bool,
+    produce: bool,
+    second: bool,
+) -> Vec<EconomyLogRecord> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/cedar");
     let archive = PackageArchive::parse(&pack_dir(&root).unwrap()).unwrap();
     let mut catalog = archive.content().unwrap();
@@ -148,38 +159,44 @@ fn stream_case(
         queue_depth: definition.queue_depth,
         unit_capabilities: definition.unit_capabilities.clone(),
     };
-    let result = turts_sim::apply_command(
-        app.world_mut(),
-        &Command {
-            slot: SlotId(0),
-            seq: 1,
-            kind: CommandKind::Order(Box::new(OrderCommand {
-                order: id("order_construct"),
-                behaviour: order.behaviour,
-                target_kind: order.target,
-                policy: Some(policy),
-                units: if grouped {
-                    initial.raw_units.iter().map(|unit| unit.unit_id).collect()
-                } else {
-                    vec![1]
-                },
-                target: if produce {
-                    OrderTargetSim::Content(id("build"))
-                } else {
-                    OrderTargetSim::ContentAtPoint {
-                        content: id("build"),
-                        point: turts_sim::Vec2::new(20.0, 20.0),
-                        facing: None,
-                    }
-                },
-                queue: QueueMode::Replace,
-                group: 0,
-                allowed_units: order.units,
-                queue_depth: definition.queue_depth,
-            })),
-        },
-    );
+    let command = |seq: u32| Command {
+        slot: SlotId(0),
+        seq,
+        kind: CommandKind::Order(Box::new(OrderCommand {
+            order: id("order_construct"),
+            behaviour: order.behaviour,
+            target_kind: order.target,
+            policy: Some(policy.clone()),
+            units: if grouped {
+                initial.raw_units.iter().map(|unit| unit.unit_id).collect()
+            } else {
+                vec![1]
+            },
+            target: if produce {
+                OrderTargetSim::Content(id("build"))
+            } else {
+                OrderTargetSim::ContentAtPoint {
+                    content: id("build"),
+                    point: turts_sim::Vec2::new(20.0, 20.0),
+                    facing: None,
+                }
+            },
+            queue: QueueMode::Replace,
+            group: 0,
+            allowed_units: order.units.clone(),
+            queue_depth: definition.queue_depth,
+        })),
+    };
+    let result = turts_sim::apply_command(app.world_mut(), &command(1));
     assert!(result.outcome.is_ok(), "ordinary Construct: {result:?}");
+    if second {
+        let again = turts_sim::apply_command(app.world_mut(), &command(2));
+        assert_eq!(
+            again.outcome,
+            Err(turts_sim::RejectReason::SiteBlocked),
+            "the spot of the first order is taken: {again:?}"
+        );
+    }
     if grouped {
         assert_eq!(
             result.units.accepted,
@@ -215,6 +232,16 @@ fn all_current_payments_and_global_cap_held_requests_validate() {
             validate_records(&stream(payment, held))
                 .unwrap_or_else(|error| panic!("{payment:?} held{held}: {error}"));
         }
+    }
+}
+/// The spot of a held order is taken, and the independent admission model agrees: the refusal of a second
+/// order on the spot of a held order validates. Red when the audit does not count the held spots (it then
+/// expects an acceptance and the stream is rejected), or when the server accepts the second order.
+#[test]
+fn a_second_order_on_the_spot_of_a_held_order_is_refused_and_the_audit_agrees() {
+    for payment in [PaymentPolicy::ChargeOnQueue, PaymentPolicy::ChargeOverTime] {
+        validate_records(&stream_full(payment, true, false, false, true))
+            .unwrap_or_else(|error| panic!("{payment:?}: {error}"));
     }
 }
 #[test]

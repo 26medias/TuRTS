@@ -193,6 +193,11 @@ impl CoreRuntime {
     pub fn core(&self) -> Option<&Core> {
         self.core.as_ref()
     }
+    /// The placement facts of the last frame: the buildings, the build areas, the held orders and the
+    /// observed cells that the placement rule reads (the map of the legal ground reads them too).
+    pub(crate) fn placement_facts_now(&self) -> &turts_interaction::placement::Facts {
+        &self.facts.placement
+    }
     pub fn effects(&self) -> &[ValueEffect] {
         &self.last_effects
     }

@@ -106,12 +106,15 @@ fn circle(point: Vec2, radius: f32) -> Circle {
     }
 }
 
+/// `skip_head_of`: the constructor whose first held order is being placed now. That order takes
+/// no part in the check as an obstacle, because it is the order that is checked.
 pub fn check_placement(
     world: &World,
     slot: SlotId,
     output: &turts_mod_api::ResolvedUnit,
     point: Vec2,
     queue: Option<placement::QueueFill>,
+    skip_head_of: Option<u32>,
 ) -> Result<(), RejectReason> {
     let config = output.placement.ok_or(RejectReason::MissingCapability)?;
     if let Some(terrain) = world.get_resource::<crate::terrain::TerrainState>() {
@@ -183,7 +186,41 @@ pub fn check_placement(
             },
         });
     }
+    // The spot of a held order of the own slot is taken: a second order on it would wait behind the
+    // first one, find the spot built over when the first starts, and stop the whole queue. Only
+    // the own held orders count, so that a refusal never shows the held orders of another slot.
+    // StarCraft II, Age of Empires II and Command & Conquer put a queued building on the map at once
+    // and let nothing else take its place.
     let catalog = &world.resource::<InstalledCatalog>().0;
+    let mut next_held_id = u32::MAX;
+    for (constructor, queue) in &state.held {
+        let owned = unit_entity(world, *constructor)
+            .is_some_and(|entity| world.get::<Owner>(entity) == Some(&Owner(slot)));
+        if !owned {
+            continue;
+        }
+        for (index, held) in queue.iter().enumerate() {
+            if skip_head_of == Some(*constructor) && index == 0 {
+                continue;
+            }
+            let Some(held_output) = catalog
+                .production
+                .get(&held.recipe)
+                .and_then(|recipe| catalog.units.get(&recipe.output_unit))
+            else {
+                continue;
+            };
+            let turts_mod_api::Footprint::Circle { radius } = held_output.footprint;
+            obstacles.push(Obstacle {
+                id: next_held_id,
+                footprint: circle(held.point, radius),
+                kind: ObstacleKind::Static {
+                    gap: held_output.placement.map_or(0.0, |placement| placement.gap),
+                },
+            });
+            next_held_id -= 1;
+        }
+    }
     let nodes = world
         .resource::<super::SurfaceNodes>()
         .0
@@ -340,6 +377,7 @@ pub(crate) fn construct_with_origin(
                 .map_or(0, |queue| queue.len() as u32),
             capacity: u32::from(queue_capacity),
         }),
+        None,
     )?;
     let limit = usize::from(
         world
@@ -412,7 +450,14 @@ fn place(
         .get(&recipe.output_unit)
         .ok_or(RejectReason::UnknownRecipe)?
         .clone();
-    check_placement(world, slot, &output, point, None)?;
+    check_placement(
+        world,
+        slot,
+        &output,
+        point,
+        None,
+        held.then_some(constructor),
+    )?;
     let unit_type = world
         .resource::<UnitTypes>()
         .find(&output.id.to_string())
