@@ -4,7 +4,7 @@
  gatherer: None,
  drop_off: Some((rules: [(item: "hvm:metal_ore", effect: Convert(balance: "hvm:metals", per_item: 1))])),
  producer: Some((recipes: ["hvm:train_supply_truck"], queue_capacity: 5, spawn_offsets: [(x: 8.5, y: 0.0), (x: 0.0, y: 8.5), (x: 0.0, y: -8.5), (x: -8.5, y: 0.0)])),
- constructor: Some((buildings: ["hvm:build_farm", "hvm:build_barracks", "hvm:build_vehicle_workshop", "hvm:build_gun_turret"], concurrent_sites: 2, queue_capacity: 4)),
+ constructor: Some((buildings: ["hvm:build_farm", "hvm:build_barracks", "hvm:build_vehicle_workshop", "hvm:build_gun_turret"], concurrent_sites: 4, queue_capacity: 6)),
  health: Some((max: 5000)),
  armour: Some((class: "hvm:structure", flat: 3)),
  removal: Some((by_command: true, contents: Destroy)),

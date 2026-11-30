@@ -1,7 +1,7 @@
 (id: "hauler", name: "Hauler", vision: Some((radius: 16)), footprint: Circle(radius: 2.0),
  movement: Some((speed: 5.7)),
  inventory: Some((capacity: 12, accepts: ["hvm:metal_ore"])),
- gatherer: Some((items: ["hvm:metal_ore"], gather_per_second: 2, unload_per_second: 20, interaction_range: 0.8)),
+ gatherer: Some((items: ["hvm:metal_ore"], gather_per_second: 2, unload_per_second: 20, interaction_range: 2.5)),
  drop_off: None,
  producer: None,
  health: Some((max: 170)),

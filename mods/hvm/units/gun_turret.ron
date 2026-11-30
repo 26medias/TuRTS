@@ -4,7 +4,7 @@
  gatherer: None,
  drop_off: None,
  producer: None,
- placement: Some((gap: 5.0, node_clearance: 3.0, in_build_area: false, site_health: (numerator: 1, denominator: 4))),
+ placement: Some((gap: 0.0, node_clearance: 3.0, in_build_area: false, site_health: (numerator: 1, denominator: 4))),
  health: Some((max: 700)),
  weapon: Some((range: 18, range_mode: TargetSurface, cooldown_ms: 800, damage: 15, damage_type: Some("hvm:bullet"), ammo: None, targets: (slots: Enemy))),
  acquire: Some((range: 18, leash: 0)),
