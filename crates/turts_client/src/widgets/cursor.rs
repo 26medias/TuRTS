@@ -1335,6 +1335,7 @@ mod tests {
                 items: vec![item],
                 gather_per_second: 1,
                 gather_per_second_milli: None,
+                pass_own_gatherers: false,
                 unload_per_second: 1,
                 interaction_range: 1.0,
             }),

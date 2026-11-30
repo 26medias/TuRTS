@@ -28,6 +28,8 @@ pub struct ResolvedGatherer {
     pub gather_per_second_milli: Option<u64>,
     pub unload_per_second: u64,
     pub interaction_range: f32,
+    /// API 0.2.34: see `GathererDef::pass_own_gatherers`.
+    pub pass_own_gatherers: bool,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResolvedDropOffEffect {

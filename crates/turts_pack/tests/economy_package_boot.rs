@@ -590,6 +590,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                     items: vec!["cedar:wood".into()],
                     gather_per_second: 5,
                     gather_per_second_milli: None,
+                    pass_own_gatherers: false,
                     unload_per_second: 10,
                     interaction_range: 0.5,
                 }),

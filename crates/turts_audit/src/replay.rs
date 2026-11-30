@@ -11215,6 +11215,40 @@ fn audit_gather_interaction_reached(
             + 1.0e-3
 }
 
+/// API 0.2.34: the units that pass through the own gatherers in the movement of the next tick: a
+/// unit whose type has `gatherer.pass_own_gatherers` and whose gather cycle is not Idle. It reads
+/// the audited catalog and the audited orders only (the engine reads its own tables).
+fn audit_passing_gatherers(state: &AuditState) -> std::collections::BTreeSet<u32> {
+    let Some(catalog) = state.catalog.as_ref() else {
+        return std::collections::BTreeSet::new();
+    };
+    let flagged: std::collections::BTreeSet<u32> = state
+        .unit_types
+        .iter()
+        .filter(|kind| {
+            turts_mod_api::ContentId::parse(&kind.content_id)
+                .ok()
+                .and_then(|id| catalog.units.iter().find(|unit| unit.id == id))
+                .and_then(|unit| unit.gatherer.as_ref())
+                .is_some_and(|gatherer| gatherer.pass_own_gatherers)
+        })
+        .map(|kind| kind.type_id)
+        .collect();
+    state
+        .raw_orders
+        .iter()
+        .filter(|order| order.stage != turts_sim::economy::gather::GatherStage::Idle)
+        .filter(|order| {
+            state
+                .raw_units
+                .iter()
+                .find(|unit| unit.unit_id == order.unit)
+                .is_some_and(|unit| flagged.contains(&unit.unit_type))
+        })
+        .map(|order| order.unit)
+        .collect()
+}
+
 /// Validate exactly one fixed movement phase. Identity, ownership, economy,
 /// orders, and events stay exact; positions and targets must follow prior targets,
 /// catalog speed, and tick rate.
@@ -11291,6 +11325,7 @@ fn validate_movement_transition(previous: &AuditState, current: &AuditState) -> 
         .iter()
         .map(|escape| (escape.unit_id, escape.escape.clone()))
         .collect();
+    let passing = audit_passing_gatherers(&expected);
     let frame = turts_sim::movement::MovementFrame {
         recovery: expected
             .recovery_jobs
@@ -11332,6 +11367,7 @@ fn validate_movement_transition(previous: &AuditState, current: &AuditState) -> 
                     progress: progress_by_unit.get(&unit.unit_id).cloned(),
                     plain_progress: plain_progress_by_unit.get(&unit.unit_id).cloned(),
                     physical_escape: physical_escape_by_unit.get(&unit.unit_id).cloned(),
+                    gather_pass: passing.contains(&unit.unit_id),
                 }
             })
             .collect(),
@@ -12572,6 +12608,7 @@ mod tests {
                         items: vec![item.clone()],
                         gather_per_second: 20,
                         gather_per_second_milli: None,
+                        pass_own_gatherers: false,
                         unload_per_second: 20,
                         interaction_range: 1.0,
                     }),
@@ -14800,6 +14837,7 @@ mod tests {
                     items: vec![item.clone()],
                     gather_per_second: 1,
                     gather_per_second_milli: None,
+                    pass_own_gatherers: false,
                     unload_per_second: 1,
                     interaction_range: 1.0,
                 }),
@@ -20354,6 +20392,7 @@ mod tests {
                         items: vec![item],
                         gather_per_second: 1,
                         gather_per_second_milli: None,
+                        pass_own_gatherers: false,
                         unload_per_second: 1,
                         interaction_range: 1.0,
                     }),

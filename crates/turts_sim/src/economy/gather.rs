@@ -251,6 +251,7 @@ pub(crate) fn run_gather(world: &mut World) {
         .is_some_and(|t| t.enabled);
     if !auditing {
         world.resource_scope(|world, catalog: Mut<InstalledCatalog>| {
+            super::approach::claim_trips(world, &catalog.0, false);
             for unit in units {
                 process_gatherer(world, unit, &catalog.0);
             }
@@ -260,6 +261,7 @@ pub(crate) fn run_gather(world: &mut World) {
     // The catalog does not change in a match: one copy for all the operations of the tick (a copy for each
     // gatherer was a large part of the time of an audited tick).
     let catalog = world.resource::<InstalledCatalog>().0.clone();
+    super::approach::claim_trips(world, &catalog, true);
     for unit in units {
         super::transaction::capture_operation(world, |world| {
             process_gatherer(world, unit, &catalog);
@@ -412,7 +414,19 @@ fn retry_blocked_trip(
         set_stage(world, unit, GatherStage::MovingToReceiver, Some(receiver));
         let reach = unit_radius + receiver_radius + gatherer.interaction_range;
         if position.distance(receiver_pos) > reach + 1.0e-4 {
-            let target = free_approach(world, unit, position, receiver_pos, reach, unit_radius);
+            let target = if gatherer.pass_own_gatherers {
+                super::approach::approach_point(
+                    world,
+                    unit,
+                    position,
+                    receiver_pos,
+                    reach,
+                    unit_radius,
+                    false,
+                )
+            } else {
+                free_approach(world, unit, position, receiver_pos, reach, unit_radius)
+            };
             set_target(
                 world,
                 unit,
@@ -443,7 +457,19 @@ fn retry_blocked_trip(
     };
     let reach = unit_radius + node_def.radius + gatherer.interaction_range;
     if position.distance(node.position.0) > reach + 1.0e-4 {
-        let target = free_approach(world, unit, position, node.position.0, reach, unit_radius);
+        let target = if gatherer.pass_own_gatherers {
+            super::approach::approach_point(
+                world,
+                unit,
+                position,
+                node.position.0,
+                reach,
+                unit_radius,
+                false,
+            )
+        } else {
+            free_approach(world, unit, position, node.position.0, reach, unit_radius)
+        };
         set_target(
             world,
             unit,
@@ -661,13 +687,26 @@ fn move_or_arrive_node(
         set_stage(world, unit, GatherStage::Gathering, None);
         return;
     }
-    let target = approach_position(
-        position,
-        node.position.0,
-        unit_radius + node_def.radius + gatherer.interaction_range,
-        unit_radius,
-        world.get_resource::<MapBounds>().map(|bounds| bounds.size),
-    );
+    let reach = unit_radius + node_def.radius + gatherer.interaction_range;
+    let target = if gatherer.pass_own_gatherers {
+        super::approach::approach_point(
+            world,
+            unit,
+            position,
+            node.position.0,
+            reach,
+            unit_radius,
+            true,
+        )
+    } else {
+        approach_position(
+            position,
+            node.position.0,
+            reach,
+            unit_radius,
+            world.get_resource::<MapBounds>().map(|bounds| bounds.size),
+        )
+    };
     set_target(
         world,
         unit,
@@ -875,13 +914,25 @@ fn move_or_arrive_receiver(
         set_stage(world, unit, GatherStage::Unloading, Some(receiver));
         return;
     }
-    let target = approach_position(
-        position,
-        receiver_pos,
-        receiver_range,
-        unit_radius,
-        world.get_resource::<MapBounds>().map(|bounds| bounds.size),
-    );
+    let target = if gatherer.pass_own_gatherers {
+        super::approach::approach_point(
+            world,
+            unit,
+            position,
+            receiver_pos,
+            receiver_range,
+            unit_radius,
+            true,
+        )
+    } else {
+        approach_position(
+            position,
+            receiver_pos,
+            receiver_range,
+            unit_radius,
+            world.get_resource::<MapBounds>().map(|bounds| bounds.size),
+        )
+    };
     set_target(
         world,
         unit,
@@ -1388,6 +1439,46 @@ fn approach_position(
     target
 }
 
+/// API 0.2.34: the units that pass through the own gatherers in the movement of this tick: a unit
+/// of a type with `gatherer.pass_own_gatherers` whose gather cycle is not Idle. A package that sets
+/// the field nowhere gets an empty set at the cost of one scan of the unit types.
+pub(crate) fn passing_gatherers(world: &World) -> std::collections::BTreeSet<u32> {
+    let mut passing = std::collections::BTreeSet::new();
+    let (Some(catalog), Some(types), Some(orders)) = (
+        world.get_resource::<InstalledCatalog>(),
+        world.get_resource::<UnitTypes>(),
+        world.get_resource::<EconomyOrders>(),
+    ) else {
+        return passing;
+    };
+    let flagged: std::collections::BTreeSet<u32> = types
+        .entries()
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            ContentId::parse(&entry.content_id)
+                .ok()
+                .and_then(|id| catalog.0.units.get(&id))
+                .and_then(|unit| unit.gatherer.as_ref())
+                .is_some_and(|gatherer| gatherer.pass_own_gatherers)
+        })
+        .map(|(index, _)| index as u32)
+        .collect();
+    if flagged.is_empty() {
+        return passing;
+    }
+    for (&unit, order) in &orders.0 {
+        if order.stage != GatherStage::Idle
+            && unit_entity(world, unit)
+                .and_then(|entity| world.get::<UnitType>(entity))
+                .is_some_and(|kind| flagged.contains(&kind.0.0))
+        {
+            passing.insert(unit);
+        }
+    }
+    passing
+}
+
 /// The budget of one gather tick: the whole rate, or the rate in thousandths (API 0.2.20).
 fn take_gather_budget(
     world: &mut World,
@@ -1516,7 +1607,12 @@ fn set_deposit(world: &mut World, unit: u32, deposit: NodeId) {
         world.entity_mut(entity).remove::<MoveTarget>();
     }
 }
-fn set_target(world: &mut World, unit: u32, target: Vec2, goal: crate::movement::PlainGatherGoal) {
+pub(super) fn set_target(
+    world: &mut World,
+    unit: u32,
+    target: Vec2,
+    goal: crate::movement::PlainGatherGoal,
+) {
     if let Some(entity) = unit_entity(world, unit) {
         if let Some(mut progress) = world.get_mut::<crate::movement::PlainMoveProgress>(entity) {
             match progress.gather_goal {

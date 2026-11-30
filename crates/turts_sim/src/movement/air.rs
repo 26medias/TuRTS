@@ -176,6 +176,7 @@ mod tests {
             progress: None,
             plain_progress: None,
             physical_escape: None,
+            gather_pass: false,
         }
     }
 

@@ -28,6 +28,7 @@ pub(crate) fn integrate_movement(world: &mut World) {
     let stats = world
         .get_resource::<crate::economy::research::ResearchState>()
         .filter(|research| !research.stats.is_empty());
+    let passing = crate::economy::gather::passing_gatherers(world);
     let mut units: Vec<_> = world
         .iter_entities()
         .filter_map(|entity| {
@@ -67,6 +68,9 @@ pub(crate) fn integrate_movement(world: &mut World) {
                     progress: entity.get::<MoveProgress>().cloned(),
                     plain_progress: entity.get::<PlainMoveProgress>().cloned(),
                     physical_escape: entity.get::<PhysicalEscape>().cloned(),
+                    gather_pass: entity
+                        .get::<crate::world::UnitId>()
+                        .is_some_and(|id| passing.contains(&id.0)),
                 },
             ))
         })

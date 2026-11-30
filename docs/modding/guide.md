@@ -773,6 +773,31 @@ field needs `engine_api: "^0.2.20"`. `unload_per_second` stays whole. Messages:
     template/units/worker.ron: gatherer.gather_per_second_milli: must be positive
     template/manifest.ron: engine_api: `gatherer.gather_per_second_milli` needs engine api 0.2.20; `^0.2.19` admits 0.2.19
 
+**Gatherers that pass through each other (API 0.2.34).** By default the gatherers of one owner are bodies like any own units: they steer
+round each other, push each other and wait for each other. At a wide drop-off or a node, a crowd of them drives to the same point, queues
+there and shakes (one step forward, one step to the side), and the model of the unit turns with the shake. Write
+`pass_own_gatherers: true` in the `gatherer` of a unit type to change this for that type:
+
+```ron
+gatherer: Some((items: ["template:wood"], gather_per_second: 2, unload_per_second: 20, interaction_range: 2.5, pass_own_gatherers: true)),
+```
+
+While two gatherers of the same owner are both on a gather order (any stage of the cycle except Idle) and both have the field, they do
+not collide: no separation, no push, no stop. They still collide with every other body (buildings, units of another owner, own units that
+are not gatherers or that have no gather order). Each such gatherer also takes its own place on the ring round its node or drop-off: the free
+place nearest to the line from the target to the gatherer, on one lattice of equal angles. It drives straight to that place and works when
+it is in `interaction_range`. No place is a queue: when a ring has no free place for the gatherer (more gatherers than places), it takes the place
+with the most room and overlaps the others there; it does not wait. A node of `radius: 2.5` with gatherers of `radius: 2.0` and
+`interaction_range: 2.5` holds about 10 places, of which the near half can be reached in a straight line. A gatherer that leaves
+its gather order (a Move or a Stop) is a body again, and the normal separation pushes it apart from the gatherers that it overlaps.
+
+The place is chosen from the geometry and the arrival order at the target (the nearest gatherer chooses first); the unit id decides
+nothing. Without the field nothing changes: a package that does not write it moves its gatherers exactly as before. In `mods/hvm`
+(measured with 4 and 8 supply trucks, 180 s, `crates/turts_pack/tests/gather_approach.rs`) the field takes the longest trip to the
+drop-off from 1.8 times the straight line to 1.07, the largest number of shakes in one trip from 23 to 4, and raises the income by 7 to 24 percent.
+The field needs `engine_api: "^0.2.34"`; the packer refuses an older requirement with
+`engine_api: \`gatherer.pass_own_gatherers\` needs engine api 0.2.34; \`^0.2.33\` admits 0.2.33`.
+
 **A building that shoots and trains (API 0.2.20).** A unit can have `producer` and `weapon` together: a Town Center or a
 fortress with a bow that also trains units. The two do not share state. The weapon keeps its own cooldown and ammo; the
 producer keeps its queue; one does not stop the other. The unit also keeps `constructor` beside them. The rule "at most one
