@@ -1,7 +1,7 @@
 //! The sink of the host writes a state once (`turts_audit::LogElider`, `StateRing`) and the reader puts it back
 //! (`restore_catalogs`, `StreamValidator::push_owned`). Each test names the defect that makes it red.
 
-use turts_audit::{EconomyLogRecord, LogElider, StateRing, restore_catalogs};
+use turts_audit::{EconomyLogRecord, LogElider, LogRestorer, StateRing, restore_catalogs};
 use turts_sim::{AuditState, audit_state, headless_app};
 
 /// `count` different states of one world (the tick moves on between them).
@@ -143,4 +143,79 @@ fn a_reference_to_a_state_that_is_not_there_is_refused() {
         .collect();
     let error = restore_catalogs(&mut read).expect_err("a place that is not there");
     assert!(error.contains("not there"), "{error}");
+}
+
+/// A log that is read in two batches (the live reader of the server tests): a `LogRestorer` kept between the batches
+/// gives the same records as the whole log. Red when the second batch is restored with a new list (the markers then
+/// name states that the batch does not have).
+#[test]
+fn a_log_read_in_two_batches_restores_like_the_whole_log() {
+    let states = states(8);
+    let whole = chain(&states);
+    let mut elider = LogElider::new(&states[0]);
+    let mut written = whole.clone();
+    for record in written.iter_mut().skip(1) {
+        let _ = elider.elide(record);
+    }
+    let mut read: Vec<EconomyLogRecord> = text(&written)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let EconomyLogRecord::Initial(initial) = &read[0] else {
+        panic!("the first record");
+    };
+    let mut restorer = LogRestorer::new(initial);
+    for record in read.iter_mut().skip(1) {
+        restorer.restore(record).unwrap();
+    }
+    assert_eq!(read, whole);
+}
+
+/// A slice of a log that does not start with the `Initial` record and holds a state by its place is an error (the
+/// states are not there), not a record of empty states. Red when `restore_catalogs` returns Ok for it.
+#[test]
+fn a_slice_without_the_initial_record_that_has_a_marker_is_refused() {
+    let states = states(6);
+    let whole = chain(&states);
+    let mut elider = LogElider::new(&states[0]);
+    let mut written = whole.clone();
+    for record in written.iter_mut().skip(1) {
+        let _ = elider.elide(record);
+    }
+    let mut second_half: Vec<EconomyLogRecord> = text(&written[3..])
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let error = restore_catalogs(&mut second_half).expect_err("a marker and no Initial");
+    assert!(error.contains("Initial"), "{error}");
+    // A slice with nothing left out is fine without it.
+    let mut plain: Vec<EconomyLogRecord> = text(&whole[3..])
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    restore_catalogs(&mut plain).unwrap();
+    let mut empty: Vec<EconomyLogRecord> = Vec::new();
+    restore_catalogs(&mut empty).unwrap();
+}
+
+/// One record lost from the log puts the list of the reader out of line with the sink; the tick of the marker finds it.
+/// Red when the marker has no tick (the reader then reads another state with no error).
+#[test]
+fn a_lost_record_is_found_by_the_tick_of_the_marker() {
+    let states = states(8);
+    let whole = chain(&states);
+    let mut elider = LogElider::new(&states[0]);
+    let mut written = whole.clone();
+    for record in written.iter_mut().skip(1) {
+        let _ = elider.elide(record);
+    }
+    // Drop the record 2 of the text: its states never reach the reader's list.
+    let mut lines: Vec<String> = text(&written).lines().map(String::from).collect();
+    lines.remove(2);
+    let mut read: Vec<EconomyLogRecord> = lines
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let error = restore_catalogs(&mut read).expect_err("a record is lost");
+    assert!(error.contains("tick"), "{error}");
 }

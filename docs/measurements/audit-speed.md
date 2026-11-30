@@ -43,7 +43,7 @@ Recorded, not judged. Same machine and package as above (the hvm copy with `star
 the other lanes held the shared lock without a gap in between, so the final run needed a loop of non-blocking tries (a blocking wait of 20 minutes and two loops of 9 and 9.5 minutes did not get it; the fourth loop did, after 4.5 minutes).
 The runs below without the lock had a load average of about 10 (26 hardware threads).
 
-Full match (891,434 records, 26,087 ticks, `AUDIT OK` in every run, the same numbers as before the change):
+Full match (package `mods/hvm` at commit `8ed352bc`: 891,434 records, 26,087 ticks, `AUDIT OK` in every run, the same numbers as before the change):
 
 | build | lock | wall | user CPU |
 | --- | --- | --- | --- |
@@ -79,3 +79,17 @@ Size of the log (`--economy-log`): `showcase_industry` scripted match, 2,810 rec
 The next cost: the host thread is still the limit (9.3 CPU seconds of the 6,000 ticks; the coders have 18.6 over 6 threads, the validator 5.1). About 40 percent of the host thread is `audit_state` (the world view 14 percent of the host,
 the M3 rows 9 percent), 35 percent the simulation itself, 8 percent the question of the change ticks and the ring. What would give the next factor: the rows that follow the units (a state built from rows that the systems keep up to date,
 not from a pass over every entity), and a stop of the inserts of equal values (`MoveTarget`) with a check that the writer of the orders does not need them.
+
+### Re-measure on the current tree (repair of the review, 2026-11-30)
+
+Package `mods/hvm` at commit `9b04198a` (it changed after the first measurement), tree `ba3805e8` plus this repair, seeds 1037 and 1044, humans against machines, `--audit`. Before: the build `6b96b82d` (release/v1 before the lane), built from `git archive` in its own target folder. Both builds give **555,763 records, 15,398 ticks, `AUDIT OK`**; with `TURTS_AUDIT_VERIFY_REUSE=1` the new build gives the same.
+
+| build | lock | wall | user CPU |
+| --- | --- | --- | --- |
+| `6b96b82d` (before) | exclusive (load 6.5 when taken) | 78.1 s | 361 s |
+| this lane, with the repair | exclusive (load 6.0 when taken) | 33.5 s | 112 s |
+| `6b96b82d` (before) | none, load about 10 | 78.1 s | 359 s |
+| this lane, with the repair | none, load about 10 | 33.3 s | 113 s |
+| this lane, with the repair, `TURTS_AUDIT_VERIFY_REUSE=1` | none, load about 10 | 66.1 s | 148 s |
+
+2.3 times with the lock. The machine was not idle (other jobs outside the lock): an idle run was NOT RUN.

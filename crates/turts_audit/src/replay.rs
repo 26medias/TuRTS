@@ -145,7 +145,10 @@ impl StateRing {
             evicted.extend(self.push(state.clone().without_wire()));
             return false;
         };
-        state.wire_mut().share = Some(place as u32);
+        let tick = state.economy.tick;
+        let wire = state.wire_mut();
+        wire.share = Some(place as u32);
+        wire.share_tick = Some(tick);
         if let Some(held) = self.states.remove(place) {
             self.states.push_front(held);
         }
@@ -205,11 +208,21 @@ impl Restorer {
     ) -> Result<(), String> {
         for state in record_states_mut(record) {
             if let Some(place) = state.wire().share {
-                *state = self.ring.recall(place).ok_or_else(|| {
+                let tick = state.wire().share_tick;
+                let held = self.ring.recall(place).ok_or_else(|| {
                     format!(
                         "a state of the log is the state {place} places back, which is not there"
                     )
                 })?;
+                if let Some(tick) = tick
+                    && held.economy.tick != tick
+                {
+                    return Err(format!(
+                        "a state of the log is the state {place} places back and of tick {tick}, but that state is of tick {} (a record of the log is lost, or the list of the reader is out of line)",
+                        held.economy.tick
+                    ));
+                }
+                *state = held;
                 continue;
             }
             if catalog_elided(state, initial) {
@@ -411,18 +424,58 @@ pub fn read_jsonl<R: BufRead>(input: R) -> Result<Vec<EconomyLogRecord>, String>
 /// Put back into every state what the sink left out (`LogElider`: the catalog of the `Initial` record, the
 /// columns of the terrain, a state that an earlier record had), so that a reader of a log sees whole states (the
 /// replay of a match compares them with the live ones).
+///
+/// A slice that does not start with the `Initial` record cannot be restored: it is an error when a record in it
+/// has something left out (a state by its place, the columns of the terrain, the catalog). The restore of a log that
+/// is read in batches keeps one `LogRestorer` between the batches.
 pub fn restore_catalogs(records: &mut [EconomyLogRecord]) -> Result<(), String> {
     let Some(EconomyLogRecord::Initial(initial)) = records.first() else {
-        return Ok(());
+        return match records.iter().position(needs_initial) {
+            Some(index) => Err(format!(
+                "record {} has something that the sink left out, and the slice does not start with the Initial record",
+                index + 1
+            )),
+            None => Ok(()),
+        };
     };
-    let initial = initial.clone();
-    let mut restorer = Restorer::new(&initial);
+    let mut restorer = LogRestorer::new(initial);
     for (index, record) in records.iter_mut().enumerate().skip(1) {
         restorer
-            .restore(record, &initial)
+            .restore(record)
             .map_err(|error| format!("record {}: {error}", index + 1))?;
     }
     Ok(())
+}
+
+/// A record that cannot be read without the `Initial` record of its log.
+fn needs_initial(record: &EconomyLogRecord) -> bool {
+    record_states(record).into_iter().any(|state| {
+        state.wire().share.is_some()
+            || terrain_elided(state)
+            || (state.catalog.is_none() && state.resources.catalog)
+    })
+}
+
+/// The reader of a log that comes in batches (a log that the server is still writing): it keeps the `Initial` record
+/// and the list of states between the calls, so the second batch is restored as if it had been read with the first.
+pub struct LogRestorer {
+    initial: AuditState,
+    restorer: Restorer,
+}
+
+impl LogRestorer {
+    /// `initial` is the first record of the log (it is written whole).
+    pub fn new(initial: &AuditState) -> Self {
+        Self {
+            initial: initial.clone(),
+            restorer: Restorer::new(initial),
+        }
+    }
+
+    /// The next record of the log, in the order of the log.
+    pub fn restore(&mut self, record: &mut EconomyLogRecord) -> Result<(), String> {
+        self.restorer.restore(record, &self.initial)
+    }
 }
 
 #[allow(dead_code)]

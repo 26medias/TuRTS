@@ -3309,8 +3309,12 @@ fn decode_complete_jsonl_lines(
             .map_err(|error| format!("decode complete JSONL line {}: {error}", index + 1))?;
         records.push(record);
     }
-    // The sink leaves the catalog out of every record after the first (`turts_audit::elide_catalog`).
-    turts_audit::restore_catalogs(&mut records).expect("the log restores its shared parts");
+    // The sink leaves out of every record after the first what the log already has: the catalog, the columns of the
+    // terrain, a state by its place (`turts_audit::LogElider`). Each call reads the file from its first byte, so the
+    // restore starts at the `Initial` record with an empty list, as the sink did; a reader that keeps the batches
+    // apart keeps a `turts_audit::LogRestorer` between them (`crates/turts_audit/tests/state_ring.rs`). A slice
+    // with something left out and no `Initial` is an error, not an empty state.
+    turts_audit::restore_catalogs(&mut records)?;
     Ok(records)
 }
 

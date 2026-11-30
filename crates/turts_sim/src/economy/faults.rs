@@ -73,10 +73,14 @@ pub enum Fault {
     TerrainEditOutsideStep,
     /// An unload of cargo moves one item more than its budget of the tick (`terrain::cargo`).
     CargoOverUnload,
+    /// In tick 30, after an operation, one is added to the first balance of the ledger through
+    /// `bypass_change_detection`: a write with no change tick (`stray_write`). The audit reuses a stale state for the next
+    /// operation unless `TURTS_AUDIT_VERIFY_REUSE` is on. The permanent red proof of the verify mode.
+    UnstampedWrite,
 }
 
 impl Fault {
-    pub const ALL: [Fault; 37] = [
+    pub const ALL: [Fault; 38] = [
         Fault::StunnedWeaponFires,
         Fault::StunnedUnitMoves,
         Fault::UnpoweredWeaponFires,
@@ -114,6 +118,7 @@ impl Fault {
         Fault::TerrainPassesTarget,
         Fault::TerrainEditOutsideStep,
         Fault::CargoOverUnload,
+        Fault::UnstampedWrite,
     ];
 
     /// The name in `TURTS_ENGINE_FAULT`.
@@ -156,6 +161,7 @@ impl Fault {
             Fault::TerrainPassesTarget => "terrain_passes_target",
             Fault::TerrainEditOutsideStep => "terrain_edit_outside_step",
             Fault::CargoOverUnload => "cargo_over_unload",
+            Fault::UnstampedWrite => "unstamped_write",
         }
     }
 }
@@ -191,6 +197,42 @@ pub(crate) fn on(world: &World, fault: Fault) -> bool {
         .get_resource::<EngineFaults>()
         .is_some_and(|faults| faults.0.contains(&fault))
 }
+
+/// The engine fault `UnstampedWrite`: the first balance of the ledger gains one in tick 30, once, through
+/// `bypass_change_detection` (no change tick: `WorldMark` does not see it). This is the one place of `turts_sim`
+/// that writes behind the change tick; `crates/turts_checks/tests/change_ticks.rs` allows it for this reason.
+#[cfg(feature = "test-probes")]
+pub(crate) fn stray_write(world: &mut World) {
+    use bevy_ecs::change_detection::DetectChangesMut;
+    if !on(world, Fault::UnstampedWrite)
+        || world
+            .get_resource::<crate::world::Tick>()
+            .map(|tick| tick.0)
+            != Some(30)
+    {
+        return;
+    }
+    // Once per process. (A resource would do, but its insert is a write that the audit sees.)
+    if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Some(mut ledger) = world.get_resource_mut::<crate::economy::ledger::EconomyLedger>()
+        && let Some(account) = ledger
+            .bypass_change_detection()
+            .balances
+            .values_mut()
+            .next()
+    {
+        account.on_hand += 1;
+    }
+}
+
+#[cfg(feature = "test-probes")]
+static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(not(feature = "test-probes"))]
+#[inline(always)]
+pub(crate) fn stray_write(_world: &mut World) {}
 
 #[cfg(not(feature = "test-probes"))]
 #[inline(always)]

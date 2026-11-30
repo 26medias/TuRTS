@@ -672,6 +672,9 @@ pub struct Wire {
     /// The state is the one that sits this many places back in the list of the last states of the log
     /// (`turts_audit::StateRing`): the text holds no rows.
     pub share: Option<u32>,
+    /// The tick of the state that `share` names (`economy.tick`). The reader checks it against the state that it
+    /// recalls: a lost record puts its list out of line with the sink, and the ticks then differ.
+    pub share_tick: Option<u32>,
     /// The catalog is left out: the first record has it (`turts_audit::elide_catalog`).
     pub catalog_elided: bool,
     /// The columns of the terrain are left out, and these are the columns that differ from the state before
@@ -748,6 +751,7 @@ impl std::fmt::Debug for AuditState {
 #[derive(Serialize)]
 struct SharedMarker<'a> {
     same_as_state: u32,
+    same_as_tick: u32,
     #[serde(flatten)]
     empty: &'a AuditBody,
 }
@@ -773,6 +777,7 @@ impl Serialize for AuditState {
         if let Some(place) = self.wire.share {
             return SharedMarker {
                 same_as_state: place,
+                same_as_tick: self.wire.share_tick.unwrap_or(self.body.economy.tick),
                 empty: empty_body(),
             }
             .serialize(serializer);
@@ -788,10 +793,12 @@ impl<'de> Deserialize<'de> for AuditState {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let body = AuditBody::deserialize(deserializer)?;
         let share = body.same_as_state;
+        let share_tick = body.same_as_tick;
         Ok(Self {
             body: std::sync::Arc::new(body),
             wire: Wire {
                 share,
+                share_tick,
                 ..Wire::default()
             },
         })
@@ -841,6 +848,9 @@ pub struct AuditBody {
     /// every state that the audit reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_as_state: Option<u32>,
+    /// With `same_as_state`: the tick of that state (`Wire::share_tick`). Absent in a log that has no tick in its markers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_as_tick: Option<u32>,
     /// The constant inputs of restricted sight. Absent means AllVisible; a log from before
     /// this field has no restricted dispatch rule, so it replays as AllVisible too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2185,6 +2195,7 @@ pub fn audit_state(world: &mut World) -> AuditState {
     };
     AuditState::new(AuditBody {
         same_as_state: None,
+        same_as_tick: None,
         raw_sight: crate::visibility::audit_with_types(world, sight_types),
         raw_terrain,
         construction_limit: world
