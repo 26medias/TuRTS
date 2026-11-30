@@ -1023,6 +1023,76 @@ table names `visual.work_prop`, `visual.site`, `visual.wreck`, `visual.site.mode
 
 The owner of a model with `team_material` can change (a unit that the `convert` weapon takes over): the client builds the model again with the new colour (API 0.2.32).
 
+## Ground layers and decoration (API 0.2.34)
+
+A flat map or a map with a terrain can have a ground that is not one texture. A map can paint up to four layers over the base ground, and it can scatter models over the ground.
+Both are client presentation only: the simulation never reads them, nothing is on the wire, and no rule changes. Both need `engine_api: "^0.2.34"`. A package that writes
+`ground.layers` or `ground.decoration` for `^0.2.33` is refused with `engine_api: \`ground.layers\` needs engine api 0.2.34`. How shipped RTS games do this: the ground is
+a splat map of 4 or more layers with a macro colour change over the map, plus worn tracks, aprons under the bases and scattered detail objects. The package `mods/hvm` (map `front`) is the example.
+
+**Layers (`ground.layers`).** Layer 0 is the base ground (`ground.base_colour`). Layers 1 to 4 are `layers: [...]`. Each layer is an image of `assets.images`, a `tile_size` in metres, an
+optional `tint` (`#RRGGBB`, multiplies the image) and a list of `shapes` that say where the layer shows. Layer `n` paints over layer `n - 1`.
+
+```ron
+ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0,
+    layers: Some((
+        base_tint: "#ffffff",
+        variation: (macro_strength: 0.24, macro_scale: 44.0, break_tiling: false),
+        layers: [
+            (base_colour: "hvm:ground_cracked", tile_size: 14.0, tint: "#ffffff", shapes: [
+                (shape: Circle(centre: (x: 150.0, y: 40.0), radius: 22.0), feather: 9.0, wobble: 4.5, opacity: 0.9),
+            ]),
+            (base_colour: "hvm:ground_road", tile_size: 12.0, shapes: [
+                (shape: Path(points: [(x: 51.0, y: 96.0), (x: 80.0, y: 92.0), (x: 108.0, y: 96.0)], width: 3.5), feather: 1.4, wobble: 0.9),
+            ]),
+        ],
+    )),
+)),
+```
+
+- *Shapes, not a mask image.* A shape is one of `Circle(centre, radius)`, `Rect(centre, size, rotation_deg)`, `Path(points, width)` (a line with round ends: a track) and `Polygon(points)`. A modder
+  can write them by hand or a script can write them, the map file stays small, and the same shape type also gives the area of a decoration. The client paints the shapes into one RGBA mask
+  when the match starts (a texel is 0.5 m; a ground larger than 1024 m has larger texels, so the mask never has more than 2048 texels on a side). A package does not need to ship a mask picture.
+- *Soft edge.* The coverage is 0 at the edge, grows over `feather` metres inside the edge, and stays at `opacity` (default 1). `feather` is at least 0.00001 and at most half the width of the shape.
+  `wobble` (metres, default 0) moves the edge with smooth noise, over `wobble_scale` metres (default 8), so that a patch does not look drawn with a compass. Where shapes of one layer overlap, the strongest counts.
+- *No repeat shows.* `variation` has two tools. The first is always on: `macro_strength` (0 to 1, default 0.22) and `macro_scale` (metres, default 40) change the brightness slowly over the ground, in two
+  scales of noise, so that no two tiles look the same. It costs a little arithmetic and no texture read. The second is `break_tiling` (default false): it blends each image with a second copy at another scale and angle.
+  It costs one more texture read and one noise for each layer on each pixel. In the browser test of `docs/measurements/ground-layers.md` it doubled the frame time of the `hvm` ground, so turn it on only for a layer
+  whose repeat you can see (a structured image such as cracked earth, in a large patch). `base_tint` multiplies the base ground.
+- *Images.* The layer images and the base image are resampled to one square size: the largest of the images, at most 512 on Low, 1024 on Medium and 4096 on High. Use square images of one size. The layers have no normal map in this edition; the base `normal` still works.
+- *Checks.* The packer refuses 0 or more than 4 layers, more than 512 shapes in a list, a path or a polygon with too few points (1 for a path, 3 for a polygon) or more than 512, a colour that is not `#RRGGBB`,
+  a `tile_size` that is not finite and positive, a `feather` out of range, an unknown image, and a number that is not finite (every coordinate is within 10000 world units). The old `ground.overlay` still works and paints over the layers.
+- *The minimap* does not show the layers in this edition (NOT DONE: the minimap is a widget of the interface file with its own background colour).
+
+**Decoration (`ground.decoration`).** A list of entries. Each entry scatters models over the map from a `seed`. The client computes the places, so all clients show the same objects.
+
+```ron
+decoration: [
+    (id: "rocks_small", models: [(asset: "hvm:decor_rock_small_glb")], count: 1100, seed: 11, scale_range: (0.7, 1.5), min_spacing: 1.3,
+     area: [(shape: Rect(centre: (x: 128.0, y: 96.0), size: (x: 316.0, y: 252.0)), feather: 14.0)],
+     exclude: [(shape: Path(points: [(x: 51.0, y: 96.0), (x: 108.0, y: 96.0)], width: 5.5), feather: 1.0)],
+     keep_out: (start_places: 25.0, nodes: 7.0, placements: 4.0)),
+],
+```
+
+- `models`: one to eight choices. Each has an `asset` of `assets.models`, a `weight` (default 1), a `scale` (default 1) and a `yaw_deg` (default 0). The file must be a static model (no clips). The client puts the
+  lowest point of the scaled model on the ground, less `sink` (metres, default 0). Use models that are 1.0 in scale and sized in metres, or set `scale`.
+- `count` (1 to 5000; 8000 in all entries of a map) is the number of objects to place. The client can place fewer: a try that falls outside `area`, inside `exclude`, near a `keep_out` place or too near to another
+  object of the entry (`min_spacing`, metres) is dropped, and it stops after 40 tries for each object. `scale_range` is the smallest and the largest random factor (default (0.8, 1.25)). Each object also turns by a random angle.
+- `area` and `exclude` are lists of shapes (the same shapes as the layers). The coverage of a shape is the chance to place an object (or to refuse it), so a soft edge thins the objects out. An empty `area` is the whole map.
+  Use a big `Rect` in `area` and a smaller `Rect` in `exclude` to get a ring around the edge of the map (the landmarks of `mods/hvm`).
+- `keep_out` (metres, default 0): the distance to the start places (`visibility.start_locations`; a map with no `visibility` has none), to the resource nodes and to the placed units of the map. A unit or a building that a player makes later is not known at the start,
+  so a decoration object can stand under it: keep the objects small or away from the play area.
+- `shadow` (default false): the objects cast a shadow. An object with no shadow costs less. Known limit: the shadow pass does not read the fog of war, so a shadow can show an object on ground that nobody has explored
+  (the object itself is not drawn there). `mods/hvm` sets no shadow for this reason.
+- *What a decoration object is not:* it is not simulated, is not on the wire, blocks nothing (no collision, no placement rule, no line of sight), cannot be selected or clicked, and has no unit id. Under the fog of war it darkens as the ground does, and it is not
+  drawn at all on ground that nobody has explored. The painted layers also fade to the base ground there, so that tracks and patches do not show where the map leads through the fog.
+  The objects use the ground material, so one model draws in one batch. On Low the client draws every second object. A map with a terrain (`terrain`) cannot have decoration, because the objects do not follow the surface (the packer refuses it).
+- The packer refuses an unknown model asset, a model with clips, `count` out of range, a `weight` or a `scale` that is not positive, `scale_range` that is not ordered, a negative distance, and an id that is empty or used twice.
+
+The version table names `ground.layers` and `ground.decoration` (API 0.2.34). Tools: `scripts/hvm/make_ground_textures.py` (two seamless textures), `scripts/hvm/make_decor_models.py` (the models)
+and `scripts/hvm/make_ground_map.py` (the block of shapes of the map `front`) show how a package makes its ground data with a script.
+
 ## orders/
 
 What it is for: what the player can tell a unit to do. `rules.ron` says what a right-click means.
