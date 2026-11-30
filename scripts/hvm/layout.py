@@ -17,6 +17,13 @@ def _head(map_id, size, overlay=""):
     ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0%s)),
 """ % (map_id, _num(size[0]), _num(size[1]), overlay)
 
+def minimal(table, placement):
+    """The map that mods/hvm exports until the game lane exports its own: two units, one for each slot (it only has to pack). The gallery is a variant."""
+    text = _head("minimal", (40, 40))
+    text += "    placements: [\n        " + ",\n        ".join([_place("rifle_infantry", 0, 10, 20), _place("humanoid_robot", 1, 30, 20)]) + ",\n    ],\n"
+    text += "    nodes: [],\n    slot_economy: [],\n)\n"
+    return text
+
 def gallery(table, placement):
     by = {r[0]: r for r in table}
     out = []
@@ -66,6 +73,54 @@ def parade(table, placement):
         out.append(_place(human, 0, 220, y))
         out.append(_place(machine, 1, 230, y))
     text = _head("parade", (260, 125))
+    text += "    placements: [\n        " + ",\n        ".join(out) + ",\n    ],\n"
+    text += "    nodes: [],\n    slot_economy: [],\n)\n"
+    return text
+
+def proof(table, placement):
+    """The map for the proofs of API 0.2.32 (scripts/hvm/variants): areas in rows, each with its own camera start.
+
+    The match starts when the server starts, before the page is ready, so a walker must be in view at any time: each lane has a unit every
+    15 m, from x = 4, and every unit walks east; the camera of a walk shot stands at x = 380. A duel has a high health (variant.py).
+      A  y 20      the armed figures and the robot dog stand still (idle)        camera (50, 26)
+      B  y 50..90  one lane for each of rifle, maser, sapper, humanoid, dog       camera (380, y)
+      C  y 120..150 duels: figure against figure (the shoot clip)                 camera (380, y)
+      D  y 180     tanks drive east past a pylon 14 m to the south of the lane    camera (380, 188)
+      E  y 235     a gun turret, and humanoid robots that walk past it            camera (380, 238)
+      F  y 270     the two drones, still                                          camera (380, 274)
+      G  y 300..340 a battle tank and a sentient tank walk to each other and fight (a wreck); a barracks, and a sentient tank that walks to it (a wreck) camera (380, 300) and (380, 340)
+    """
+    out = []
+    nodes = []
+    # A: idle
+    for i, (mid, slot) in enumerate([("rifle_infantry", 0), ("maser_trooper", 0), ("emp_sapper", 0), ("humanoid_robot", 1), ("robot_dog", 1)]):
+        out.append(_place(mid, slot, 20 + 10 * i, 20))
+    # B: lanes, a unit every 15 m. Humans are slot 0, machines slot 1.
+    for y, mid, slot in [(50, "rifle_infantry", 0), (60, "maser_trooper", 0), (70, "emp_sapper", 0), (80, "humanoid_robot", 1), (90, "robot_dog", 1)]:
+        for k in range(26):
+            out.append(_place(mid, slot, 4 + 15 * k, y, order=(750, y)))
+    # C: duels (they stand 7 m apart and shoot each other)
+    for y, human, machine in [(120, "rifle_infantry", "humanoid_robot"), (135, "maser_trooper", "robot_dog"), (150, "emp_sapper", "hacker")]:
+        out.append(_place(human, 0, 376, y))
+        out.append(_place(machine, 1, 384 if machine != "robot_dog" else 380, y))
+    # D: tanks drive east past a pylon (slot 1) that stands 14 m to the south of the lane.
+    out.append(_place("pylon", 1, 380, 194))
+    for k in range(25):
+        out.append(_place("battle_tank", 0, 4 + 15 * k, 180, order=(750, 180)))
+    # E: a gun turret (slot 0) and humanoid robots (slot 1) that walk east, 12 m to the south of it.
+    out.append(_place("gun_turret", 0, 380, 232))
+    for k in range(26):
+        out.append(_place("humanoid_robot", 1, 4 + 15 * k, 244, order=(750, 244)))
+    # F: drones
+    out.append(_place("scan_drone", 1, 372, 270))
+    out.append(_place("attack_drone", 1, 388, 270))
+    # G: a battle tank (slot 0) and a sentient tank (slot 1) walk to each other from 300 m apart; a barracks (slot 0) and a sentient tank
+    # that walks 280 m to it.
+    out.append(_place("battle_tank", 0, 230, 300, order=(380, 300)))
+    out.append(_place("sentient_tank", 1, 530, 300, order=(385, 300)))
+    out.append(_place("barracks", 0, 380, 340))
+    out.append(_place("sentient_tank", 1, 100, 340, order=(358, 340)))
+    text = _head("proof", (760, 360))
     text += "    placements: [\n        " + ",\n        ".join(out) + ",\n    ],\n"
     text += "    nodes: [],\n    slot_economy: [],\n)\n"
     return text

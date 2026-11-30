@@ -2,17 +2,19 @@
 """Write the data files of mods/hvm from the table below (the GLB files are copied by hand from the art session).
 
     python3 -I scripts/hvm/make_package.py            # rewrites mods/hvm/{units,visuals,maps,...}
-    python3 -I scripts/hvm/make_package.py --variant parade DEST [X,Y,HEIGHT]   # (the camera start of the copy) a copy of the package with the parade map, id hvm_parade
+    python3 -I scripts/hvm/make_package.py --variant parade|proof|gallery DEST [X,Y,HEIGHT]   # (the camera start of the copy) a copy of the package with another map, id hvm_<name>
 
 The scale rule is in mods/hvm/README.md: the footprint radius (metres, one number per unit, the table below) gives the scale of the
 model (scale = 1.15 * radius / the half diagonal of the model in the file). `front` is the axis of the file that the model looks along; the engine
 looks along +Z, so +X needs yaw -90, -X needs 90, +Z needs 0 and -Z needs 180.
 """
-import json, os, struct, sys, shutil, math
+import json, os, re, struct, sys, shutil, math
+sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-PKG = os.path.join(ROOT, "mods", "hvm")
+PKG = os.environ.get("HVM_PKG") or os.path.join(ROOT, "mods", "hvm")  # the tests run on a scratch copy
+ART = os.environ.get("HVM_ART", "/home/julien/Data/work-dir/TuRTS/art-models")  # only the copy of the site and wreck models reads it
 MODELS = os.path.join(PKG, "assets", "models")
 
 # id, faction, kind, name, source of the footprint, footprint radius (m), front, speed, health, armour, weapon (range, damage, cooldown_ms, type)
@@ -80,6 +82,25 @@ def pose_clip(row):
     mid, kind = row[0], row[2]
     return "idle" if kind == "figure" else (QUAD_CLIP if mid in QUADS else None)
 
+# API 0.2.32. The turret of a vehicle or a building (the node `turret` and its child `muzzle` are in the files of final-turrets) and its turn rate in degrees a second.
+TURRETS = {"battle_tank": 90.0, "sentient_tank": 90.0, "laser_air_defence": 180.0, "gun_turret": 120.0, "beam_turret": 150.0}
+# The rotors of the two drones (final-rotors): the diagonal pairs turn the same way.
+SPINS = {"scan_drone": 1200.0, "attack_drone": 1200.0}
+ROTORS = (("rotor_1", 1), ("rotor_2", -1), ("rotor_3", -1), ("rotor_4", 1))
+# The weapon in the hand of a figure: the model and the scale (the weapon files are 1.0 long; a figure is 1.0 tall).
+WEAPONS_OF = {"rifle_infantry": ("weapon_rifle", 0.55), "maser_trooper": ("weapon_maser", 0.50),
+              "emp_sapper": ("weapon_emp", 0.42), "humanoid_robot": ("weapon_machine_rifle", 0.55)}
+PALM = 0.055   # model units from the wrist (the origin of the socket) to the centre of the palm, along the hand
+# Wrecks: the vehicles and the buildings. Sites: the buildings. The model is the one of the faction.
+WRECKS = {"engineer_truck", "supply_truck", "battle_tank", "laser_air_defence", "constructor", "hauler", "sentient_tank", "feral_machine"}
+SITE_WRECK_MODELS = {"human": ("human_build_site", "human_wreck"), "machine": ("machine_build_site", "machine_wreck"), "neutral": ("machine_build_site", "machine_wreck")}
+# The effects of a weapon: the fire effect (a flash and the sound of the shot) and the shot that flies, by unit.
+FIRE = {"rifle_infantry": ("fire_rifle", "bolt_bullet"), "humanoid_robot": ("fire_rifle", "bolt_bullet"), "maser_trooper": ("fire_maser", "bolt_energy"),
+        "emp_sapper": ("fire_emp", "bolt_emp"), "hacker": ("fire_emp", "bolt_emp"), "battle_tank": ("fire_tank", "bolt_shell"),
+        "sentient_tank": ("fire_beam", "bolt_energy"), "laser_air_defence": ("fire_laser", "bolt_laser"), "gun_turret": ("fire_turret", "bolt_bullet"),
+        "beam_turret": ("fire_beam", "bolt_energy"), "attack_drone": ("fire_rifle", "bolt_bullet"), "robot_dog": ("fire_bite", None),
+        "feral_machine": ("fire_turret", "bolt_bullet")}
+
 def glb_bounds(row):
     """Bounds of the model of a table row in model units: the scene nodes for a static file, the first frame of the pose clip for a skinned one."""
     key = row[0]
@@ -104,9 +125,22 @@ def stride_m(row, scale):
     speed, _, _ = glbpose.measure_walk(g, clip, feet)
     return round(speed * glbpose.clip_duration(g, clip) * scale, 3)
 
+def read_radius(row):
+    """The footprint radius of a unit or node, read from its file (units/<id>.ron: `footprint: Circle(radius: R)`, nodes/<id>.ron: `radius: R`).
+    The unit file is the source of truth (the game design lane owns it); the table is the value of a file that does not exist yet."""
+    mid, kind = row[0], row[2]
+    path = os.path.join(PKG, "nodes" if kind == "node" else "units", mid + ".ron")
+    if os.path.exists(path):
+        found = re.search(r"footprint: Circle\(radius: ([0-9.]+)\)" if kind != "node" else r"radius: ([0-9.]+)", open(path).read())
+        if not found:
+            raise SystemExit("%s: no footprint radius" % path)
+        return float(found.group(1))
+    return row[5]
+
 def placement(row):
     """scale, yaw, lift, footprint radius of one table row."""
-    mid, faction, kind, name, source, radius, front, speed, hp, armour, weapon = row
+    mid, faction, kind, name, source, _table_radius, front, speed, hp, armour, weapon = row
+    radius = read_radius(row)
     lo, hi = glb_bounds(row)
     # The scale follows the footprint: the radius of the scaled model in the horizontal plane (the hypotenuse of
     # the two half sides) is FIT times the footprint radius. The pack check (model.bounds) wants 0.5 to 1.5.
@@ -116,6 +150,39 @@ def placement(row):
     scale = FIT * radius / math.hypot(half_x, half_z)
     lift = round(-lo[1] * scale, 3)
     return round(scale, 4), YAW[front], lift, radius
+
+def prop_model(asset, radius):
+    """The model of a site or a wreck, fitted to the footprint radius like the model of a unit (scale, lift)."""
+    g = glbpose.Glb(os.path.join(MODELS, asset + ".glb"))
+    lo, hi = g.bounds()
+    scale = FIT * radius / math.hypot(max(abs(lo[0]), abs(hi[0])), max(abs(lo[2]), abs(hi[2])))
+    return 'model: Some((asset: "hvm:%s_glb", scale: %s, lift: %s))' % (asset, ron_num(round(scale, 4)), ron_num(round(-lo[1] * scale, 3)))
+
+def attachment_ron(mid):
+    """The weapon of a figure: in the aim socket while it shoots, in the carry socket while it idles and walks. The grip is at the palm
+    in both sockets: the offset is the palm length along the hand axis of the wrist, written in the frame of each socket."""
+    import numpy as np
+    weapon, scale = WEAPONS_OF[mid]
+    g = glbpose.Glb(os.path.join(MODELS, mid + ".glb"))
+    names = g.node_names()
+    def palm(socket):
+        m = np.array(g.js["nodes"][names.index(socket)]["matrix"], dtype=float).reshape(4, 4).T[:3, :3]
+        return tuple(round(float(v) * PALM, 3) for v in m.T @ np.array([0.0, 1.0, 0.0]))
+    aim, carry = palm("socket_R"), palm("socket_R_carry")
+    placed = 'Some((node: "socket_R_carry", offset: (%s, %s, %s)))' % tuple(ron_num(v) for v in carry)
+    return '(asset: "hvm:%s_glb", bone: "socket_R", offset: (%s, %s, %s), scale: %s, idle: %s, move: %s)' % (
+        weapon, ron_num(aim[0]), ron_num(aim[1]), ron_num(aim[2]), ron_num(scale), placed, placed)
+
+def effects_ron(mid, kind, weapon):
+    fire = FIRE.get(mid)
+    parts = []
+    if fire:
+        parts.append('fire: Some("hvm:%s")' % fire[0])
+        if fire[1]:
+            parts.append('projectile: Some("hvm:%s")' % fire[1])
+    parts.append('hit: Some("hvm:hit")')
+    parts.append('death: Some("hvm:%s")' % ("death_building" if kind == "building" else "death_unit"))
+    return "effects: Some((%s))" % ", ".join(parts)
 
 def ron_num(v):
     return ("%.4f" % v).rstrip("0").rstrip(".") if v != int(v) else "%d.0" % int(v)
@@ -140,7 +207,7 @@ def unit_ron(row):
     return "(" + " ".join(parts) + ")\n"
 
 def visual_ron(row):
-    mid, faction, kind, name, source, radius_r, front, speed, hp, armour, weapon = row
+    mid, faction, kind, name, source, _table_radius, front, speed, hp, armour, weapon = row
     scale, yaw, lift, radius = placement(row)
     target = "Node" if kind == "node" else "Unit"
     cube = ron_num(round(radius * 2, 1))
@@ -151,6 +218,12 @@ def visual_ron(row):
         # No idle clip: the first instants of the walk clip stand for the idle (the pack check fits the first frame).
         walk = 'clip: "%s", stride: Some(%s)' % (QUAD_CLIP, ron_num(stride_m(row, scale)))
         model.append('animations: Some((idle: Some((clip: "%s", range: Some((0.0, 0.05)))), move: Some((%s))))' % (QUAD_CLIP, walk))
+    if mid in TURRETS:
+        model.append('turret_node: Some("turret")')
+        model.append('muzzle_node: Some("muzzle")')
+        model.append("turret_rate_deg: Some(%s)" % ron_num(TURRETS[mid]))
+    if mid in SPINS:
+        model.append("spin: [%s]" % ", ".join("(node: \"%s\", deg_per_sec: %s)" % (n, ron_num(SPINS[mid] * sign)) for n, sign in ROTORS))
     if kind == "figure":
         f = FIGURE.get(mid, {})
         anim = ['idle: Some((clip: "idle"))']
@@ -161,10 +234,19 @@ def visual_ron(row):
             anim.append('attack: Some((clip: "shoot", fire_at: Some(%s), range: Some((%s, %s)), hold: Some("shoot")))' % (ron_num(f.get("fire_at", 0.3)), ron_num(a), ron_num(b)))
         anim.append('death: Some((clip: "fall"))')
         model.append("animations: Some((%s))" % ", ".join(anim))
-        if f.get("attachments"):
-            model.append("attachments: [%s]" % ", ".join(f["attachments"]))
+        if mid in WEAPONS_OF:
+            model.append("attachments: [%s]" % attachment_ron(mid))
     shape = "Cuboid(x: %s, y: %s, z: %s)" % (cube, cube, ron_num(round(max(1.0, radius * 1.2), 1)))
-    return "(target: %s(\"hvm:%s\"), shape: %s, model: Some((%s)))\n" % (target, mid, shape, ", ".join(model))
+    extra = ""
+    if kind != "node":
+        extra += ", " + effects_ron(mid, kind, weapon)
+    site_model, wreck_model = SITE_WRECK_MODELS[faction]
+    if kind == "building":
+        extra += ", site: Some((%s))" % prop_model(site_model, radius)
+    if kind == "building" or mid in WRECKS:
+        side = ron_num(round(radius * 1.6, 1))
+        extra += ', wreck: Some((prop: (shape: Cuboid(x: %s, y: 0.5, z: %s), colour: "#3a3a3a"), secs: 30, %s))' % (side, side, prop_model(wreck_model, radius))
+    return "(target: %s(\"hvm:%s\"), shape: %s, model: Some((%s))%s)\n" % (target, mid, shape, ", ".join(model), extra)
 
 def node_ron(row):
     mid, faction, kind, name, source, *_ = row
@@ -176,104 +258,154 @@ def w(path, text):
     os.makedirs(os.path.dirname(full), exist_ok=True)
     open(full, "w").write(text)
 
-README_HEAD = """# Humans against Machines (working title): the models of release 1
-
-This package holds the 41 models that the operator's art session made on 2026-11-29 (see `assets/CREDITS.md`), and one unit or node
-for each of the 37 models that are not weapons. The stats are placeholders so that the package packs and loads: a later lane writes the rules.
-The package id is `hvm`. It is a Game package with one map, the **gallery**: every model, in rows by faction, for two slots (the Humans are
-slot 0, the Machines are slot 1; the two neutral creatures belong to slot 1 because a unit needs a slot). Each unit shows its name over it
-(`world.unit_labels`). The strip on the right of the map has the same unarmed types for both slots, side by side, to show the owner colour
-(`world.owner_marker`). The two nodes (`metal_ore_node`, `deposit_marker`) are resource nodes and have no label.
-
-A Game package exports exactly one map, so the second map, the **parade**, is a second package that the script makes from this one:
-`python3 -I scripts/hvm/make_package.py --variant parade DEST` copies the package, puts the map `scripts/hvm/variants/parade/maps/parade.ron` in the map
-list, and calls it `hvm_parade`. In the parade, three of each unit type walk on orders along lanes, and four pairs fight far from the lanes
-(the shoot and the fall clips). The parade map is outside `mods/hvm` on purpose: a Game package exports one map, and the no-content scan of
-`turts_checks` refuses a `.ron` file under `mods/` that no `exports` list names.
-
-Everything in the data files except the hand-made files (`interface/hud.ron`, `input`, `combat.ron`, `orders/rules.ron`, `match.ron`,
-`resources`) is written by `scripts/hvm/make_package.py` from the table in that script. Run it again after you change the table.
-
-## The scale rule
-
-One number sets the size of a model: the footprint radius of its unit, in metres (the table below; "design" values come from the game design
-session of 2026-11-29, "derived" values follow the class rule of that session: infantry 0.65 to 0.75, vehicles 2.0 to 2.3, drones 1.0,
-small buildings 4.0 to 4.5, large buildings 5.0, headquarters 6.0). The scale is a function of it:
-
-    scale = 1.15 * radius / hypot(half x, half z)      (half x and half z: the largest distance from the origin of the file, in model units)
-
-so the radius of the scaled model in the horizontal plane is 1.15 times the footprint radius. The pack check (`model.bounds`) wants 0.5 to 1.5 times and
-the packer warns above 1.2, so 1.15 is the largest value that stays quiet. The figures use the half sides of the first frame of their idle clip,
-not the T pose of the file. `lift` is the model height below the origin times the scale. To change a size: change the radius in the table of
-`scripts/hvm/make_package.py` and run it again; it rewrites the unit, the visual and this table. Nothing else needs a number.
-
-Examples: infantry 1.8 m to 1.9 m tall, a battle tank 4.5 m long, a supply truck 4.8 m long, a headquarters 10 m wide and about 14 m tall (the model is a tower).
-
-## Who follows whom (for the lane that writes the rules)
-
-The unit ids, the visual links (`visuals/<id>.ron` targets `hvm:<id>`) and the footprints are kept. The stub numbers are not: health, speed, weapon,
-armour and the whole of `combat.ron` (damage types `bullet`, `energy`, `emp`; armour classes `light`, `heavy`, `structure`) can be replaced. No visual, no
-map and no order file reads a damage type or an armour class: they appear only in `units/*.ron` and `combat.ron`. The maps place units by id and slot; the
-parade also uses the order id `hvm:order_move`.
-
-What depends on the footprint radius of a unit:
-
-- `model.bounds` of the packer: the radius of the scaled model (hypotenuse of the two half sides) must be 0.5 to 1.5 times the footprint radius. A footprint
-  that changes by more than that makes `turts-pack` refuse the package: change `scale` (the table below) or the footprint back. The table gives the
-  footprint that is 1.15 below the model radius.
-- The simulation (collision, formation, weapon range from the surface) and the width of the health bar (`scale_to_footprint`).
-- The selection ring and the hover ring (they use the footprint).
-
-What follows the footprint here: `scale` and `lift` (they are functions of the radius: change the radius in the table of `scripts/hvm/make_package.py` and run it, and
-they follow), and through the scale the owner ring (radius = larger half side of the scaled model times `world.owner_marker.size`) and the click box (the scaled
-model bounds). `yaw_deg` does not depend on it. If the design lane edits a footprint in `units/<id>.ron` by hand and not in the table, then `scale` and `lift`
-do not follow: either run the script, or keep the radius of the unit between 0.77 and 2.3 times the value of this table, which is the range of the pack check around
-1.15 (a radius that is too small makes the model overflow the circle and the packer refuse above 1.5 times).
-
-## Ground, facing and placement
-
-The files centre every static model on its origin, so half of the model is below the ground: `lift` is half of the scaled height (API 0.2.30).
-The figures stand on their feet; their `lift` is the 2 to 6 cm that the idle pose sinks below the ground. Every model looks along +X in its
-file, except the robot dog (-Z). The engine looks along +Z, so `yaw_deg` is -90 (the robot dog: 180). With the default camera (`yaw: 0.0`) the
-camera stands on the +y side of the map: the front of every building faces the camera.
-
-## Clips of the five figures
-
-| Figure | idle | move | attack | death | Stride (m per cycle) |
-| --- | --- | --- | --- | --- | --- |
-| rifle infantry, MASER trooper, EMP sapper, humanoid robot | `idle` | `walk` | `shoot`, part 3.5 s to 6.75 s, hold `shoot` | `fall` | see the table |
-| surveyor | `idle` | `walk` | none (the file has no `shoot` clip) | `fall` | see the table |
-
-The `shoot` clip is a crouch and aim of 9.1 s (the same timing for all four shooters). It crouches from 1 s to 2.2 s, then aims; it has a small
-recoil at 3.6 s, 6.4 s and 7.4 s. The part from 3.5 s to 6.75 s has two recoils and ends in nearly the same pose as it starts, so it loops.
-The stride is the speed of the foot during its contact with the ground (the median of the backward speed of the two toe bones while the foot is in the lowest
-third of its height), times the length of the clip (2.367 s), times the scale. The script that measures it is in the report of the lane.
-
-## Owner colour
-
-The models have one material and no team part, so the package writes `world.owner_marker` in `interface/hud.ron`: a ring on the ground under every
-unit and building, in the colour of its slot (blue for slot 0, orange for slot 1). It is an engine feature for every package (API 0.2.30).
+# The effects of the weapons, the hits and the deaths (API 0.2.4 effects). The sound of an effect is a file name of the art session (sounds.json).
+EFFECTS = """(effects: [
+ (id: "fire_rifle", layers: [(kind: Flash(radius: 0.22), colour: "#fff2ce", ms: 70)], cost: Small, sound: Some("shot_rifle")),
+ (id: "fire_maser", layers: [(kind: Flash(radius: 0.4), colour: "#a8ffb8", ms: 120)], cost: Small, sound: Some("shot_maser")),
+ (id: "fire_emp", layers: [(kind: Flash(radius: 0.4), colour: "#9fc2ff", ms: 140)], cost: Small, sound: Some("shot_emp")),
+ (id: "fire_laser", layers: [(kind: Flash(radius: 0.45), colour: "#ff8c8c", ms: 90)], cost: Small, sound: Some("shot_laser")),
+ (id: "fire_beam", layers: [(kind: Flash(radius: 0.6), colour: "#7fe9ff", ms: 120)], cost: Small, sound: Some("shot_beam")),
+ (id: "fire_turret", layers: [(kind: Flash(radius: 0.55), colour: "#ffe2a8", ms: 80), (kind: Sparks(count: 6, speed: 4.0, spread_deg: 40.0, gravity: 9.0), colour: "#ffd27a", size: 0.2, ms: 250)], cost: Small, sound: Some("shot_turret")),
+ (id: "fire_tank", layers: [(kind: Flash(radius: 1.0), colour: "#ffe2a8", ms: 110), (kind: Sparks(count: 12, speed: 6.0, spread_deg: 35.0, gravity: 9.0), colour: "#ffc861", size: 0.3, ms: 350)], cost: Medium, sound: Some("shot_tank")),
+ (id: "fire_bite", layers: [(kind: Flash(radius: 0.25), colour: "#ffffff", ms: 60)], cost: Small, sound: Some("bite")),
+ (id: "bolt_bullet", layers: [(kind: Projectile(speed: 90.0, arc_height: 0.0, trail: Some("hvm:trail_bullet")), colour: "#ffd27a", size: 0.22, ms: 300)], cost: Small),
+ (id: "bolt_shell", layers: [(kind: Projectile(speed: 70.0, arc_height: 0.05, trail: Some("hvm:trail_bullet")), colour: "#ffb347", size: 0.4, ms: 400)], cost: Small),
+ (id: "bolt_energy", layers: [(kind: Projectile(speed: 80.0, arc_height: 0.0, trail: Some("hvm:trail_energy")), colour: "#7fe9ff", size: 0.3, ms: 300)], cost: Small),
+ (id: "bolt_laser", layers: [(kind: Projectile(speed: 120.0, arc_height: 0.0, trail: Some("hvm:trail_laser")), colour: "#ff6b6b", size: 0.25, ms: 250)], cost: Small),
+ (id: "bolt_emp", layers: [(kind: Projectile(speed: 60.0, arc_height: 0.0, trail: Some("hvm:trail_emp")), colour: "#9fa8ff", size: 0.3, ms: 350)], cost: Small),
+ (id: "trail_bullet", layers: [(kind: Trail(width: 0.08, ms: 100), colour: "#fff0c0", ms: 100)], cost: Small),
+ (id: "trail_energy", layers: [(kind: Trail(width: 0.12, ms: 120), colour: "#c8f6ff", ms: 120)], cost: Small),
+ (id: "trail_laser", layers: [(kind: Trail(width: 0.1, ms: 120), colour: "#ffc0c0", ms: 120)], cost: Small),
+ (id: "trail_emp", layers: [(kind: Trail(width: 0.12, ms: 120), colour: "#d0d4ff", ms: 120)], cost: Small),
+ (id: "hit", layers: [(kind: Sparks(count: 8, speed: 3.0, spread_deg: 150.0, gravity: 9.0), colour: "#ffd27a", size: 0.24, offset: (0.0, 0.65, 0.0), ms: 250), (kind: Flash(radius: 0.25), colour: "#fff2ce", ms: 80)], cost: Small, sound: Some("impact_metal")),
+ (id: "death_unit", layers: [(kind: Burst(radius_start: 0.3, radius_end: 1.4), colour: "#d8a15c", size: 0.4, ms: 550), (kind: Smoke(rate: 8.0, rise: 1.0, spread: 0.6), colour: "#6c6762", size: 0.6, end_size: Some(1.4), ms: 1500)], cost: Medium, sound: Some("explosion_small")),
+ (id: "death_building", layers: [
+  (kind: Burst(radius_start: 0.5, radius_end: 4.0), colour: "#d8a15c", ms: 800),
+  (kind: Debris(count: 14, speed: 4.0), colour: "#7a6a58", size: 0.4, ms: 1600),
+  (kind: Smoke(rate: 10.0, rise: 1.2, spread: 1.2), colour: "#6c6762", size: 1.2, end_size: Some(3.0), ms: 3000),
+  (kind: Shake(strength: 0.15, ms: 350), ms: 350),
+ ], cost: Large, sound: Some("explosion_large")),
+])
 """
 
-def main():
+def write_models_table(table):
+    """assets/models.md: the table of the models (footprint, scale, yaw, lift) and the ids of the images. The README of the package is written by hand."""
+    rows = ["| Model | Unit or node id | Kind | Footprint radius (m), read from its file | Scale | Yaw | Lift (m) | Height (m) | Stride (m a cycle) |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for r in table:
+        scale, yaw, lift, radius = placement(r)
+        lo, hi = glb_bounds(r)
+        height = round((hi[1] - lo[1]) * scale, 1)
+        stride = stride_m(r, scale) if r[2] == "figure" or r[0] in QUADS else ""
+        rows.append("| %s | `hvm:%s` | %s | %s | %s | %s | %s | %s | %s |" % (r[0], r[0], r[2], ron_num(radius), scale, int(yaw), lift, height, stride))
+    hud = json.load(open(os.path.join(HERE, "hud_images.json")))
+    contexts = {"cursor_default": "default", "cursor_move": "move", "cursor_attack": "attack", "cursor_gather": "gather", "cursor_repair": "repair", "cursor_rally": "rally", "cursor_place": "place", "cursor_invalid": "forbidden"}
+    ids = ["| Id | File | Purpose | Note |", "| --- | --- | --- | --- |"]
+    for e in hud:
+        note = ""
+        if e.get("nine_slice"):
+            note = "nine-slice, border %d px" % e["nine_slice"][0]
+        elif e["kind"] == "pointer":
+            note = "hot spot (1, 1)" + (("; cursor context `%s` in `interface/hud.ron`" % contexts[e["id"]]) if e["id"] in contexts else "; for a high-DPI screen (no context uses it yet)")
+        ids.append("| `%s` | `%s` | %s | %s |" % (e["id"], e["file"], e["purpose"], note))
+    sounds = json.load(open(os.path.join(HERE, "sounds.json")))
+    sound_rows = ["| Id | File | Kind | Seconds | Note |", "| --- | --- | --- | --- | --- |"]
+    for s in sounds["music"]:
+        sound_rows.append("| `%s` | `%s` | music | %s | %s |" % (s["id"], s["file"], s["seconds"], s["purpose"]))
+    for s in sounds["sounds"]:
+        sound_rows.append("| `%s` | `%s` | %s | %s | %s |" % (s["id"], s["file"], s["kind"], s["seconds"], s["text"] or s["purpose"]))
+    w("assets/models.md", "# Models, images and sounds of mods/hvm (written by scripts/hvm/make_package.py; do not edit)\n\n## Models\n\n" + "\n".join(rows)
+      + "\n\n## Images\n\n" + "\n".join(ids) + "\n\n## Sounds and music\n\n" + "\n".join(sound_rows) + "\n")
+
+def write_if_missing(path, text):
+    """A file of another lane is never written: only a file that does not exist yet."""
+    if os.path.exists(os.path.join(PKG, path)):
+        return False
+    w(path, text)
+    return True
+
+def patch_visual(row):
+    """Write only the numbers that follow from the footprint (scale and lift of the model, of the site model and of the wreck model) into an existing
+    visual file. Returns the new text."""
+    path = os.path.join(PKG, "visuals", row[0] + ".ron")
+    new = visual_ron(row)
+    # The numbers are the ones that the generated text has, in the same order; the rest of the file stays as it is.
+    wanted = re.findall(r"scale: ([0-9.]+)(?:, yaw_deg: -?[0-9.]+)?(?:, lift: ([0-9.]+))?", new)
+    text = open(path).read()
+    it = iter(wanted)
+    pattern = re.compile(r"scale: ([0-9.]+)((?:, yaw_deg: -?[0-9.]+)?)(?:, lift: ([0-9.]+))?")
+    def sub(m):
+        scale, lift = next(it)
+        out = "scale: %s%s" % (scale, m.group(2))
+        if m.group(3) is not None or lift:
+            out += ", lift: %s" % lift
+        return out
+    return pattern.sub(sub, text) if len(pattern.findall(text)) == len(wanted) else None
+
+def check():
+    """Exit non-zero when a visual does not match the footprint of its unit (the scale and lift that the rule gives), or when the footprint is outside the window of the pack check."""
+    bad = []
+    for row in T:
+        path = os.path.join(PKG, "visuals", row[0] + ".ron")
+        if not os.path.exists(path):
+            bad.append("%s: no visual file" % row[0])
+            continue
+        scale, yaw, lift, radius = placement(row)
+        text = open(path).read()
+        found = re.search(r"model: Some\(\(asset: \"hvm:%s_glb\", scale: ([0-9.]+)(?:, yaw_deg: (-?[0-9.]+))?(?:, lift: ([0-9.]+))?" % row[0], text)
+        if not found:
+            bad.append("%s: no model" % row[0])
+            continue
+        got_scale, got_lift = float(found.group(1)), float(found.group(3) or 0)
+        if abs(got_scale - scale) > 0.0005 or abs(got_lift - lift) > 0.0015:
+            bad.append("%s: footprint %s m wants scale %s lift %s, the visual has scale %s lift %s (run make_package.py)" % (row[0], radius, scale, lift, got_scale, got_lift))
+        lo, hi = glb_bounds(row)
+        ratio = math.hypot(max(abs(lo[0]), abs(hi[0])), max(abs(lo[2]), abs(hi[2]))) * got_scale / radius
+        if not 0.5 <= ratio <= 1.5:
+            bad.append("%s: the model is %.2f times the footprint; the pack check wants 0.5 to 1.5" % (row[0], ratio))
+    print("\n".join(bad) if bad else "visuals match the footprints of the units")
+    return 1 if bad else 0
+
+def main(argv):
+    if "--check" in argv:
+        sys.exit(check())
+    regenerate = "--regenerate-visuals" in argv
+    for faction, (site, wreck) in {"human": ("human_build_site", "human_wreck"), "machine": ("machine_build_site", "machine_wreck")}.items():
+        for name, src in ((site, "build_site"), (wreck, "wreck")):
+            if not os.path.exists(os.path.join(MODELS, name + ".glb")):
+                shutil.copyfile(os.path.join(ART, "tex1024", "final", faction, src + ".glb"), os.path.join(MODELS, name + ".glb"))
     units = [r for r in T if r[2] != "node"]
     nodes = [r for r in T if r[2] == "node"]
+    # Unit and node files: written only when missing (the game design lane owns them; only footprint and movement.speed are read or shared).
     for r in units:
-        w("units/%s.ron" % r[0], unit_ron(r))
+        write_if_missing("units/%s.ron" % r[0], unit_ron(r))
     for r in nodes:
-        w("nodes/%s.ron" % r[0], node_ron(r))
+        write_if_missing("nodes/%s.ron" % r[0], node_ron(r))
+    # Visual files: updated in place (scale and lift only), or written whole with --regenerate-visuals or when missing.
     for r in T:
-        w("visuals/%s.ron" % r[0], visual_ron(r))
+        path = os.path.join(PKG, "visuals", r[0] + ".ron")
+        if regenerate or not os.path.exists(path):
+            w("visuals/%s.ron" % r[0], visual_ron(r))
+        else:
+            text = patch_visual(r)
+            if text is None:
+                print("%s: the visual has another shape than the generated one; run with --regenerate-visuals" % r[0])
+            elif text != open(path).read():
+                open(path, "w").write(text)
+    w("effects/fx.ron", EFFECTS)
     movers = [r for r in units if r[7]]
     armed = [r for r in units if r[10]]
     ids = lambda rows: "[" + ", ".join('"hvm:%s"' % r[0] for r in rows) + "]"
-    w("orders/move.ron", '(id: "order_move", name: "Move", behaviour: Move, target: PointOrUnit, fire: None, engage: None, icon: "icon_order_move", hotkey: "key_move", cursor: None, card: None, units: %s, description: "Move.")\n' % ids(movers))
-    w("orders/stop.ron", '(id: "order_stop", name: "Stop", behaviour: Stop, target: None, fire: None, engage: None, icon: "icon_order_stop", hotkey: "key_stop", cursor: None, card: None, units: %s, description: "Stop.")\n' % ids(movers))
-    w("orders/attack.ron", '(id: "order_attack", name: "Attack", behaviour: Attack, target: Unit, fire: None, engage: None, icon: "icon_order_attack", hotkey: "key_attack", cursor: None, card: None, units: %s, description: "Attack an enemy.")\n' % ids(armed))
+    write_if_missing("orders/move.ron", '(id: "order_move", name: "Move", behaviour: Move, target: PointOrUnit, fire: None, engage: None, icon: "icon_order_move", hotkey: "key_move", cursor: None, card: None, units: %s, description: "Move.")\n' % ids(movers))
+    write_if_missing("orders/stop.ron", '(id: "order_stop", name: "Stop", behaviour: Stop, target: None, fire: None, engage: None, icon: "icon_order_stop", hotkey: "key_stop", cursor: None, card: None, units: %s, description: "Stop.")\n' % ids(movers))
+    write_if_missing("orders/attack.ron", '(id: "order_attack", name: "Attack", behaviour: Attack, target: Unit, fire: None, engage: None, icon: "icon_order_attack", hotkey: "key_attack", cursor: None, card: None, units: %s, description: "Attack an enemy.")\n' % ids(armed))
     names = lambda rows: ", ".join('"%s"' % ("visuals/%s.ron" % r[0]) for r in rows)
     portraits = "".join('    (id: "portrait_%s", path: "assets/portraits/%s.png", nine_slice: None),\n' % (r[0], r[0]) for r in units)
     models = ", ".join('(id: "%s_glb", path: "assets/models/%s.glb")' % (r[0], r[0]) for r in T)
     models += ", " + ", ".join('(id: "%s_glb", path: "assets/models/%s.glb")' % (m, m) for m, _ in WEAPONS)
+    models += ", " + ", ".join('(id: "%s_glb", path: "assets/models/%s.glb")' % (m, m) for m in ("human_build_site", "human_wreck", "machine_build_site", "machine_wreck"))
+    sounds_json = json.load(open(os.path.join(HERE, "sounds.json")))
+    sounds = ", ".join('(id: "%s", path: "%s")' % (s["id"], s["file"]) for s in sounds_json["sounds"])
+    music = ", ".join('(id: "%s", path: "%s")' % (m["id"], m["file"]) for m in sounds_json["music"])
     hud = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hud_images.json")))
     hud_images = ""
     for e in hud:
@@ -282,19 +414,23 @@ def main():
     ground = "".join('    (id: "%s", path: "assets/ground/%s.png", nine_slice: None),\n' % (i, f) for i, f in [("ground_wasteland", "wasteland_dust_grey"), ("ground_concrete", "base_concrete_dark"), ("ground_road", "road_dirt")])
     cursors = ", ".join('(id: "%s", image: "%s", hotspot: (%d, %d))' % (e["id"], e["id"], e["hotspot"][0], e["hotspot"][1]) for e in hud if e["kind"] == "pointer")
     w("assets/assets.ron", """(images: [
-%s%s%s], fonts: [], sounds: [], cursors: [%s], models: [%s])
-""" % (hud_images, ground, portraits, cursors, models))
+%s%s%s], fonts: [], sounds: [%s], music: [%s], cursors: [%s], models: [%s])
+""" % (hud_images, ground, portraits, sounds, music, cursors, models))
+    from layout import gallery, parade, proof, minimal
+    # The manifest and the minimal map: written only when missing. An existing manifest gets only the two lines that this lane needs
+    # (the engine API of the new fields and the effects file); its map list and every other export are not touched.
     manifest = """(
     id: "hvm",
     title: "Humans against Machines (working title)",
     version: "0.1.0",
     kind: Game,
-    engine_api: "^0.2.30",
+    engine_api: "^0.2.32",
     dependencies: {},
     exports: (
         units: [%s],
-        maps: ["maps/gallery.ron"],
+        maps: ["maps/minimal.ron"],
         visuals: [%s],
+        visual_effects: ["effects/fx.ron"],
         resources: ["resources/metal.ron"],
         nodes: [%s],
         production: [],
@@ -310,45 +446,52 @@ def main():
     license: "LicenseRef-TBD",
 )
 """ % (", ".join('"units/%s.ron"' % r[0] for r in units), names(T), ", ".join('"nodes/%s.ron"' % r[0] for r in nodes))
-    w("manifest.ron", manifest)
-    # Portraits and icons: one image for each unit (256 by 256 PNG from the art session), named in the HUD.
-    import re
-    hud = open(os.path.join(PKG, "interface/hud.ron")).read()
-    block = "    units: {" + ", ".join('"hvm:%s": (icon: Some("portrait_%s"), portrait: Some("portrait_%s"), responses: {})' % (r[0], r[0], r[0]) for r in units) + "},\n"
-    hud = re.sub(r"    units: \{.*\},\n", lambda m: block, hud, count=1)
-    open(os.path.join(PKG, "interface/hud.ron"), "w").write(hud)
-    write_readme(T)
-    from layout import gallery, parade
-    w("maps/gallery.ron", gallery(T, placement))
-    # The parade map is not part of the package (a Game package exports one map, and the no-content scan of
-    # turts_checks refuses an unexported .ron file under mods/): it lives next to this script.
-    out = os.path.join(HERE, "variants", "parade", "maps", "parade.ron")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    open(out, "w").write(parade(T, placement))
-
-def write_readme(table):
-    rows = ["| Model | Unit or node id | Kind | Footprint radius (m) and its source | Scale | Yaw | Lift (m) | Height (m) | Speed (m/s) |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
-    for r in table:
-        scale, yaw, lift, radius = placement(r)
-        lo, hi = glb_bounds(r)
-        height = round((hi[1] - lo[1]) * scale, 1)
-        rows.append("| %s | `hvm:%s` | %s | %s (%s) | %s | %s | %s | %s | %s |" % (r[0], r[0], r[2], ron_num(radius), r[4], scale, int(yaw), lift, height, r[7] if r[7] else "static"))
-    hud = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hud_images.json")))
-    contexts = {"cursor_default": "default", "cursor_move": "move", "cursor_attack": "attack", "cursor_gather": "gather", "cursor_repair": "repair", "cursor_rally": "rally", "cursor_place": "place", "cursor_invalid": "forbidden"}
-    ids = ["| Id | File | Purpose | Note |", "| --- | --- | --- | --- |"]
-    for e in hud:
-        note = ""
-        if e.get("nine_slice"):
-            note = "nine-slice, border %d px" % e["nine_slice"][0]
-        elif e["kind"] == "pointer":
-            note = "hot spot (1, 1)" + (("; cursor context `%s` in `interface/hud.ron`" % contexts[e["id"]]) if e["id"] in contexts else "; for a high-DPI screen (no context uses it yet)")
-        ids.append("| `%s` | `%s` | %s | %s |" % (e["id"], e["file"], e["purpose"], note))
-    for i, f, p in [("ground_wasteland", "assets/ground/wasteland_dust_grey.png", "base ground of the map (`ground.base_colour`, tile 16 m); used by the gallery"), ("ground_concrete", "assets/ground/base_concrete_dark.png", "overlay for base areas (`ground.overlay.base_colour`, tile 16 m); the gallery has one patch under the Human buildings"), ("ground_road", "assets/ground/road_dirt.png", "overlay for roads and tracks (tile 12 m); declared, a map has one overlay layer")]:
-        ids.append("| `%s` | `%s` | %s | 1024 by 1024, opaque |" % (i, f, p))
-    ids.append("| `portrait_<unit id>` | `assets/portraits/<unit id>.png` | portrait and icon of each of the 37 units | 256 by 256 |")
-    w("README.md", README_HEAD + "## Table of the models\n\n" + "\n".join(rows) + "\n\n## Declared image ids (`assets/assets.ron`)\n\nThe two order icons that the order files use are `icon_order_move`, `icon_order_stop` and `icon_order_attack`. The HUD of this package is a test layout (two nine-slice test panels, the selection panel): the design lane writes the real one with these ids.\n\n" + "\n".join(ids) + "\n\n" + README_TAIL)
-
-README_TAIL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "readme_tail.md")).read()
+    if write_if_missing("manifest.ron", manifest):
+        pass
+    else:
+        path = os.path.join(PKG, "manifest.ron")
+        text = open(path).read()
+        if "visual_effects" not in text:
+            text = text.replace("visuals: [", 'visual_effects: ["effects/fx.ron"], visuals: [', 1)
+        if not re.search(r'engine_api: "\^0\.2\.(3[2-9]|[4-9][0-9])', text):
+            text = re.sub(r'engine_api: "[^"]*"', 'engine_api: "^0.2.32"', text)
+        open(path, "w").write(text)
+    write_if_missing("maps/minimal.ron", minimal(T, placement))
+    # The HUD is the file of the design lane. The sound mapping of this lane is written into it once, into fields that are still empty
+    # (the voice lines of a unit with no `responses`, `music`, `ui_sounds`, and `alerts` that is `[]`); later runs leave it as it is.
+    hud_path = os.path.join(PKG, "interface/hud.ron")
+    hud = open(hud_path).read()
+    voices = {}
+    for s in sounds_json["sounds"]:
+        if s["kind"] == "voice" and s["group"] in ("select", "order"):
+            voices.setdefault(s["unit"], {}).setdefault(s["group"], []).append(s["id"])
+    for r in units:
+        lines = voices.get(r[0])
+        if lines:
+            empty = '"hvm:%s": (icon: Some("portrait_%s"), portrait: Some("portrait_%s"), responses: {})' % (r[0], r[0], r[0])
+            full = empty[:-3] + "{" + ", ".join('"%s": [%s]' % (k, ", ".join('"%s"' % i for i in sorted(v))) for k, v in sorted(lines.items())) + ', "error": ["error"]})'
+            hud = hud.replace(empty, full)
+    human = ", ".join('"hvm:%s"' % r[0] for r in units if r[1] == "human")
+    machine = ", ".join('"hvm:%s"' % r[0] for r in units if r[1] != "human")
+    alerts = ("    alerts: [\n"
+              '        (id: "human_under_attack", trigger: OwnUnitDamaged, sound: Some("human_alert"), text: "{unit} is under attack!", minimap_ping: true, cooldown: 10.0, priority: 8, coalesce_radius: 400.0, units: [%s]),\n'
+              '        (id: "machine_under_attack", trigger: OwnUnitDamaged, sound: Some("machine_alert"), text: "{unit} is under attack!", minimap_ping: true, cooldown: 10.0, priority: 8, coalesce_radius: 400.0, units: [%s]),\n'
+              '        (id: "building_done", trigger: ConstructionComplete, sound: Some("build_complete"), text: "{unit} is finished.", minimap_ping: true, cooldown: 2.0, priority: 3, coalesce_radius: 0.0),\n'
+              "    ],\n") % (human, machine)
+    hud = hud.replace("    alerts: [],\n", alerts, 1)
+    if "    music:" not in hud:
+        hud = hud.replace("    alerts: [", '    music: Some((playlist: ["theme_wasteland", "theme_machines", "theme_battle"], order: InOrder, fade_secs: 3.0, victory: Some("stinger_victory"), defeat: Some("stinger_defeat"))),\n', 1)
+    if "    ui_sounds:" not in hud:
+        hud = hud.replace("    alerts: [", '    ui_sounds: Some((button_click: Some("button_click"))),\n    alerts: [', 1)
+    if hud != open(hud_path).read():
+        open(hud_path, "w").write(hud)
+    write_models_table(T)
+    # The maps of the variants are outside the package on purpose (a Game package exports one map, and the no-content scan of
+    # turts_checks refuses an unexported .ron file under mods/). They live next to this script, and variant.py copies one into a package copy.
+    for name, build in (("gallery", gallery), ("parade", parade), ("proof", proof)):
+        out = os.path.join(HERE, "variants", name, "maps", name + ".ron")
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        open(out, "w").write(build(T, placement))
 
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(__file__))
@@ -356,4 +499,4 @@ if __name__ == "__main__":
         from variant import make_variant
         make_variant(PKG, sys.argv[2], sys.argv[3], sys.argv[4].split(",") if len(sys.argv) > 4 else None)
     else:
-        main()
+        main(sys.argv[1:])
