@@ -48,6 +48,64 @@ struct Layer {
 @group(3) @binding(104) var fog_texture: texture_2d<f32>;
 @group(3) @binding(105) var fog_sampler: sampler;
 
+// API 0.2.34: ground layers (ground_splat.rs). info[i] is the tile size and the tint of layer i (0 is the
+// base ground). params: x is the number of layers with the base, y the strength and z the size of the
+// slow brightness change, w is 1 when the repeat of the images is broken.
+struct Splat {
+    area: vec4<f32>,
+    info: array<vec4<f32>, 5>,
+    params: vec4<f32>,
+}
+@group(3) @binding(106) var<uniform> splat: Splat;
+@group(3) @binding(107) var splat_layers: texture_2d_array<f32>;
+@group(3) @binding(108) var splat_layers_sampler: sampler;
+@group(3) @binding(109) var splat_mask: texture_2d<f32>;
+@group(3) @binding(110) var splat_mask_sampler: sampler;
+
+fn lattice(p: vec2<i32>) -> f32 {
+    var h = (bitcast<u32>(p.x) * 2654435761u) ^ (bitcast<u32>(p.y) * 2246822519u);
+    h = h ^ (h >> 15u);
+    h = h * 739982445u;
+    h = h ^ (h >> 12u);
+    h = h * 696954169u;
+    h = h ^ (h >> 15u);
+    return f32(h >> 8u) / 16777216.0;
+}
+
+// Smooth value noise from 0 to 1, the same as value_noise in turts_mod_api (ground_layers.rs).
+fn value_noise(p: vec2<f32>) -> f32 {
+    let base = floor(p);
+    let f = p - base;
+    let s = f * f * (3.0 - 2.0 * f);
+    let i = vec2<i32>(base);
+    let top = mix(lattice(i), lattice(i + vec2<i32>(1, 0)), s.x);
+    let bottom = mix(lattice(i + vec2<i32>(0, 1)), lattice(i + vec2<i32>(1, 1)), s.x);
+    return mix(top, bottom, s.y);
+}
+
+// One layer image at a world place. With break_tiling a second copy (turned, and at 0.71 of the scale)
+// takes over where a smooth noise is high, so that no repeat shows. Gradients come from the caller, so a
+// branch on the noise or on the mask never reads a wrong mip level.
+fn sample_layer(i: u32, world: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
+    let info = splat.info[i];
+    let inv = 1.0 / info.x;
+    var pick = 0.0;
+    if splat.params.w > 0.5 {
+        pick = smoothstep(0.3, 0.7, value_noise(world * inv / 1.7 + vec2<f32>(11.0 * f32(i), 3.0)));
+    }
+    var c = vec3<f32>(0.0);
+    if pick < 0.999 {
+        c = (1.0 - pick) * textureSampleGrad(splat_layers, splat_layers_sampler, world * inv, i32(i), dx * inv, dy * inv).rgb;
+    }
+    if pick > 0.001 {
+        let turn = mat2x2<f32>(0.8, 0.6, -0.6, 0.8);
+        let k = 0.71 * inv;
+        let other = turn * world * k + vec2<f32>(0.37 * f32(i), 0.21);
+        c += pick * textureSampleGrad(splat_layers, splat_layers_sampler, other, i32(i), turn * dx * k, turn * dy * k).rgb;
+    }
+    return c * info.yzw;
+}
+
 // Fog texels: red is observed, green is explored (fog_field.rs). Cubic B-spline through four
 // bilinear taps (GPU Gems 2, ch. 20): smooth with no visible cell steps at any zoom.
 fn fog_field(world: vec2<f32>) -> vec2<f32> {
@@ -117,6 +175,32 @@ fn fragment(
 
     // generate a PbrInput struct from the StandardMaterial bindings
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+
+    if splat.params.x > 0.5 {
+        let world = in.world_position.xz;
+        let dx = dpdx(world);
+        let dy = dpdy(world);
+        let count = u32(splat.params.x);
+        let m = textureSampleLevel(splat_mask, splat_mask_sampler, (world - splat.area.xy) * splat.area.zw, 0.0);
+        var c = sample_layer(0u, world, dx, dy);
+        if count > 1u && m.r > 0.002 {
+            c = mix(c, sample_layer(1u, world, dx, dy), m.r);
+        }
+        if count > 2u && m.g > 0.002 {
+            c = mix(c, sample_layer(2u, world, dx, dy), m.g);
+        }
+        if count > 3u && m.b > 0.002 {
+            c = mix(c, sample_layer(3u, world, dx, dy), m.b);
+        }
+        if count > 4u && m.a > 0.002 {
+            c = mix(c, sample_layer(4u, world, dx, dy), m.a);
+        }
+        // A slow change of brightness over the ground: two scales of noise, so that no tile looks the same.
+        let wide = value_noise(world / splat.params.z) * 2.0 - 1.0;
+        let fine = value_noise(world / (splat.params.z * 0.29) + vec2<f32>(5.2, 1.3)) * 2.0 - 1.0;
+        c = c * (1.0 + splat.params.y * (0.7 * wide + 0.3 * fine));
+        pbr_input.material.base_color = vec4<f32>(c, pbr_input.material.base_color.a);
+    }
 
     let mask = layer_mask(in.world_position.xz);
     // Always sample outside the varying mask branch so texture derivatives stay valid.

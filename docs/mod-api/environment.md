@@ -69,3 +69,9 @@ All qualities retain the masks. Optional images use the existing texture limits.
 The shader uses at most 16 masks and one added image sample per ground fragment.
 The server validates the data. It never uses the layer for navigation, visibility, or match results.
 This slice does not add heightfield geometry, water, or custom mod shaders.
+
+## Ground layers and decoration (API 0.2.34)
+
+`ground.layers` paints up to four more layers over the base ground with soft shapes, with anti-tiling. `ground.decoration` scatters models over a flat map from a seed.
+Both are client presentation only. The full text, with an example, is in `docs/modding/guide.md`, section "Ground layers and decoration (API 0.2.34)".
+Use `engine_api: "^0.2.34"`.

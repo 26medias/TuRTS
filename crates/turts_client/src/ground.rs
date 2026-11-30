@@ -61,7 +61,25 @@ impl Layer {
     }
 }
 
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+/// API 0.2.34: the ground layers (`ground_splat.rs`). `params.x` is the number of layers with the base
+/// ground, or 0 for a ground with no layers. `info` holds the tile size and the tint of each layer.
+#[derive(Clone, Copy, Debug, ShaderType)]
+pub struct Splat {
+    pub area: Vec4,
+    pub info: [Vec4; 5],
+    pub params: Vec4,
+}
+impl Default for Splat {
+    fn default() -> Self {
+        Self {
+            area: Vec4::ZERO,
+            info: [Vec4::ONE; 5],
+            params: Vec4::ZERO,
+        }
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub struct GroundExtension {
     #[uniform(100)]
     pub layer: Layer,
@@ -73,10 +91,25 @@ pub struct GroundExtension {
     #[texture(104)]
     #[sampler(105)]
     pub fog_texture: Option<Handle<Image>>,
+    #[uniform(106)]
+    pub splat: Splat,
+    #[texture(107, dimension = "2d_array")]
+    #[sampler(108)]
+    pub splat_layers: Option<Handle<Image>>,
+    #[texture(109)]
+    #[sampler(110)]
+    pub splat_mask: Option<Handle<Image>>,
 }
 impl GroundExtension {
-    pub(crate) fn observe(&self, images: &Assets<Image>) -> serde_json::Value {
-        serde_json::json!({"patches":self.layer.settings.x as u32,"colour":self.layer.colour.to_array(),"tile_size":self.layer.settings.y,"roughness":self.layer.settings.z,"texture_size":self.texture.as_ref().and_then(|h| images.get(h)).map(|i|[i.width(),i.height()])})
+    /// Point this material at the ground layers of the map.
+    pub(crate) fn set_splat(&mut self, splat: &crate::ground_splat::SplatGround) {
+        self.splat = splat.uniform;
+        self.splat_layers = Some(splat.layers.clone());
+        self.splat_mask = Some(splat.mask.clone());
+    }
+
+    pub fn observe(&self, images: &Assets<Image>) -> serde_json::Value {
+        serde_json::json!({"patches":self.layer.settings.x as u32,"colour":self.layer.colour.to_array(),"tile_size":self.layer.settings.y,"roughness":self.layer.settings.z,"texture_size":self.texture.as_ref().and_then(|h| images.get(h)).map(|i|[i.width(),i.height()]),"splat":self.splat_layers.as_ref().and_then(|h| images.get(h)).map(|i|serde_json::json!({"layers":self.splat.params.x as u32,"side":i.width(),"mips":i.texture_descriptor.mip_level_count,"mask":self.splat_mask.as_ref().and_then(|m| images.get(m)).map(|m|[m.width(),m.height()])}))})
     }
 }
 impl MaterialExtension for GroundExtension {
@@ -119,9 +152,11 @@ pub fn sync_quality(
         let Some(mut material) = materials.get_mut(&handle.0) else {
             continue;
         };
+        // A ground with layers draws its base from the layer array, so the base texture stays off.
         material.base.base_color_texture = source
             .base
             .as_ref()
+            .filter(|_| material.extension.splat_layers.is_none())
             .map(|h| state.texture(h, settings.quality, &mut images));
         material.base.normal_map_texture = source
             .normal
@@ -219,12 +254,7 @@ mod tests {
             .resource_mut::<Assets<GroundMaterial>>()
             .add(GroundMaterial {
                 base: default(),
-                extension: GroundExtension {
-                    layer: default(),
-                    texture: None,
-                    fog_grid: Vec4::ZERO,
-                    fog_texture: None,
-                },
+                extension: GroundExtension::default(),
             });
         app.update();
         let texture = app.world().resource::<FogField>().world.clone().unwrap();

@@ -64,6 +64,9 @@ WEAPONS = [
     ("weapon_rifle", "human"), ("weapon_maser", "human"), ("weapon_emp", "human"),
     ("weapon_machine_rifle", "machine"),
 ]
+# The decoration models of the map (API 0.2.34), made by scripts/hvm/make_decor_models.py.
+DECOR_MODELS = ["decor_rock_small", "decor_rock_medium", "decor_rock_large", "decor_scrap_pile", "decor_scrap_plate",
+                "decor_shrub_dead", "decor_crater", "decor_ruin_wall", "decor_wreck_hull"]
 CLIPS = {"idle": "idle", "walk": "walk", "shoot": "shoot", "fall": "fall"}
 # Per figure: the stride of the walk clip in metres of ground for one cycle (measured, see README), the part
 # of the shoot clip that plays for an attack, and the hold clip.
@@ -403,6 +406,8 @@ def main(argv):
     models = ", ".join('(id: "%s_glb", path: "assets/models/%s.glb")' % (r[0], r[0]) for r in T)
     models += ", " + ", ".join('(id: "%s_glb", path: "assets/models/%s.glb")' % (m, m) for m, _ in WEAPONS)
     models += ", " + ", ".join('(id: "%s_glb", path: "assets/models/%s.glb")' % (m, m) for m in ("human_build_site", "human_wreck", "machine_build_site", "machine_wreck"))
+    # API 0.2.34: the decoration models (scripts/hvm/make_decor_models.py) that the map scatters.
+    models += ", " + ", ".join('(id: "%s_glb", path: "assets/models/%s.glb")' % (m, m) for m in DECOR_MODELS)
     sounds_json = json.load(open(os.path.join(HERE, "sounds.json")))
     sounds = ", ".join('(id: "%s", path: "%s")' % (s["id"], s["file"]) for s in sounds_json["sounds"])
     music = ", ".join('(id: "%s", path: "%s")' % (m["id"], m["file"]) for m in sounds_json["music"])
@@ -411,7 +416,7 @@ def main(argv):
     for e in hud:
         nine = "Some((%d, %d, %d, %d))" % tuple(e["nine_slice"]) if e.get("nine_slice") else "None"
         hud_images += '    (id: "%s", path: "%s", nine_slice: %s),\n' % (e["id"], e["file"], nine)
-    ground = "".join('    (id: "%s", path: "assets/ground/%s.png", nine_slice: None),\n' % (i, f) for i, f in [("ground_wasteland", "wasteland_dust_grey"), ("ground_concrete", "base_concrete_dark"), ("ground_road", "road_dirt")])
+    ground = "".join('    (id: "%s", path: "assets/ground/%s.png", nine_slice: None),\n' % (i, f) for i, f in [("ground_wasteland", "wasteland_dust_grey"), ("ground_concrete", "base_concrete_dark"), ("ground_road", "road_dirt"), ("ground_cracked", "ground_cracked"), ("ground_gravel", "ground_gravel")])
     cursors = ", ".join('(id: "%s", image: "%s", hotspot: (%d, %d))' % (e["id"], e["id"], e["hotspot"][0], e["hotspot"][1]) for e in hud if e["kind"] == "pointer")
     w("assets/assets.ron", """(images: [
 %s%s%s], fonts: [], sounds: [%s], music: [%s], cursors: [%s], models: [%s])

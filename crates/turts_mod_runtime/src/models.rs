@@ -618,6 +618,313 @@ pub(crate) fn validate_ground_overlay(
     Ok(())
 }
 
+fn hex_colour(value: &str) -> bool {
+    value.len() == 7
+        && value.starts_with('#')
+        && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+/// The images that the ground layers of a map name (API 0.2.34).
+pub(crate) fn ground_layer_images(map: &turts_mod_api::MapDef) -> Vec<&String> {
+    map.ground
+        .iter()
+        .filter_map(|ground| ground.layers.as_ref())
+        .flat_map(|layers| layers.layers.iter().map(|layer| &layer.base_colour))
+        .collect()
+}
+
+/// The model assets that the decoration of a map names (API 0.2.34).
+pub(crate) fn decoration_assets(map: &turts_mod_api::MapDef) -> Vec<&String> {
+    map.ground
+        .iter()
+        .flat_map(|ground| ground.decoration.iter())
+        .flat_map(|decoration| decoration.models.iter().map(|model| &model.asset))
+        .collect()
+}
+
+fn check_shape(
+    package: &str,
+    file: &str,
+    field: &str,
+    shape: &turts_mod_api::GroundShapeDef,
+) -> Result<(), ModError> {
+    use turts_mod_api::GroundShapeKind;
+    let fail =
+        |name: &str, message: &str| error(package, file, &format!("{field}.{name}"), message);
+    let ok_pos = |p: &turts_mod_api::WorldPos| {
+        p.x.is_finite() && p.y.is_finite() && p.x.abs() <= 10000.0 && p.y.abs() <= 10000.0
+    };
+    let ok_length = |x: f32| x.is_finite() && x > 0.0 && x <= 10000.0;
+    let half_limit = match &shape.shape {
+        GroundShapeKind::Circle { centre, radius } => {
+            if !ok_pos(centre) {
+                return Err(fail(
+                    "shape",
+                    "the centre must be finite and within 10000 world units",
+                ));
+            }
+            if !ok_length(*radius) {
+                return Err(fail(
+                    "shape",
+                    "the radius must be finite, positive, and at most 10000",
+                ));
+            }
+            *radius
+        }
+        GroundShapeKind::Rect {
+            centre,
+            size,
+            rotation_deg,
+        } => {
+            if !ok_pos(centre) {
+                return Err(fail(
+                    "shape",
+                    "the centre must be finite and within 10000 world units",
+                ));
+            }
+            if !ok_length(size.x) || !ok_length(size.y) {
+                return Err(fail(
+                    "shape",
+                    "the size must be finite, positive, and at most 10000",
+                ));
+            }
+            if !rotation_deg.is_finite() || !(-360.0..=360.0).contains(rotation_deg) {
+                return Err(fail(
+                    "shape",
+                    "rotation_deg must be finite and between -360 and 360",
+                ));
+            }
+            size.x.min(size.y) * 0.5
+        }
+        GroundShapeKind::Path { points, width } => {
+            if points.is_empty() || points.len() > turts_mod_api::ground_layers::MAX_SHAPE_POINTS {
+                return Err(fail("shape", "a path has 1 to 512 points"));
+            }
+            if !points.iter().all(ok_pos) {
+                return Err(fail(
+                    "shape",
+                    "every point must be finite and within 10000 world units",
+                ));
+            }
+            if !ok_length(*width) {
+                return Err(fail(
+                    "shape",
+                    "the width must be finite, positive, and at most 10000",
+                ));
+            }
+            *width * 0.5
+        }
+        GroundShapeKind::Polygon { points } => {
+            if points.len() < 3 || points.len() > turts_mod_api::ground_layers::MAX_SHAPE_POINTS {
+                return Err(fail("shape", "a polygon has 3 to 512 points"));
+            }
+            if !points.iter().all(ok_pos) {
+                return Err(fail(
+                    "shape",
+                    "every point must be finite and within 10000 world units",
+                ));
+            }
+            f32::INFINITY
+        }
+    };
+    if !shape.feather.is_finite() || shape.feather < 0.00001 || shape.feather > half_limit {
+        return Err(fail(
+            "feather",
+            "must be at least 0.00001 and no larger than half the width of the shape",
+        ));
+    }
+    if !shape.opacity.is_finite() || !(0.0..=1.0).contains(&shape.opacity) {
+        return Err(fail("opacity", "must be finite and between 0 and 1"));
+    }
+    if !shape.wobble.is_finite() || !(0.0..=100.0).contains(&shape.wobble) {
+        return Err(fail("wobble", "must be finite and between 0 and 100"));
+    }
+    if !shape.wobble_scale.is_finite() || !(0.1..=10000.0).contains(&shape.wobble_scale) {
+        return Err(fail(
+            "wobble_scale",
+            "must be finite and between 0.1 and 10000",
+        ));
+    }
+    Ok(())
+}
+
+fn check_shapes(
+    package: &str,
+    file: &str,
+    field: &str,
+    shapes: &[turts_mod_api::GroundShapeDef],
+) -> Result<(), ModError> {
+    use turts_mod_api::ground_layers::MAX_GROUND_SHAPES;
+    if shapes.len() > MAX_GROUND_SHAPES {
+        return Err(error(
+            package,
+            file,
+            field,
+            format!("at most {MAX_GROUND_SHAPES} shapes are supported"),
+        ));
+    }
+    for (i, shape) in shapes.iter().enumerate() {
+        check_shape(package, file, &format!("{field}[{i}]"), shape)?;
+    }
+    Ok(())
+}
+
+/// Shared pack/content validation of the ground layers and the decoration (API 0.2.34). Presentation
+/// never enters simulation state. The names of images and models are checked by the callers.
+pub(crate) fn validate_ground_layers(
+    package: &str,
+    file: &str,
+    map: &turts_mod_api::MapDef,
+) -> Result<(), ModError> {
+    use turts_mod_api::ground_layers::{
+        MAX_DECOR_COUNT, MAX_DECOR_MODELS, MAX_DECOR_TOTAL, MAX_DECORATIONS, MAX_GROUND_LAYERS,
+    };
+    let Some(ground) = map.ground.as_ref() else {
+        return Ok(());
+    };
+    if let Some(layers) = ground.layers.as_ref() {
+        let fail = |field: &str, message: &str| {
+            error(package, file, &format!("ground.layers.{field}"), message)
+        };
+        if layers.layers.is_empty() || layers.layers.len() > MAX_GROUND_LAYERS {
+            return Err(fail("layers", "a map has 1 to 4 ground layers"));
+        }
+        if !hex_colour(&layers.base_tint) {
+            return Err(fail("base_tint", "must use opaque #RRGGBB"));
+        }
+        let variation = &layers.variation;
+        if !variation.macro_strength.is_finite() || !(0.0..=1.0).contains(&variation.macro_strength)
+        {
+            return Err(fail(
+                "variation.macro_strength",
+                "must be finite and between 0 and 1",
+            ));
+        }
+        if !variation.macro_scale.is_finite() || !(1.0..=10000.0).contains(&variation.macro_scale) {
+            return Err(fail(
+                "variation.macro_scale",
+                "must be finite and between 1 and 10000",
+            ));
+        }
+        let margin = map.environment.as_ref().map_or(0.0, |e| e.ground_margin);
+        for (i, layer) in layers.layers.iter().enumerate() {
+            if !hex_colour(&layer.tint) {
+                return Err(fail(
+                    &format!("layers[{i}].tint"),
+                    "must use opaque #RRGGBB",
+                ));
+            }
+            if !layer.tile_size.is_finite()
+                || layer.tile_size <= 0.0
+                || [margin, map.size.x + margin, map.size.y + margin]
+                    .iter()
+                    .any(|x| !(x / layer.tile_size).is_finite())
+            {
+                return Err(fail(
+                    &format!("layers[{i}].tile_size"),
+                    "must be finite and positive, and the world texture coordinates must be finite",
+                ));
+            }
+            check_shapes(
+                package,
+                file,
+                &format!("ground.layers.layers[{i}].shapes"),
+                &layer.shapes,
+            )?;
+        }
+    }
+    if ground.decoration.is_empty() {
+        return Ok(());
+    }
+    let fail = |field: &str, message: &str| {
+        error(package, file, &format!("ground.decoration{field}"), message)
+    };
+    if map.terrain.is_some() {
+        return Err(fail(
+            "",
+            "decoration needs a flat map: the objects do not follow a terrain surface",
+        ));
+    }
+    if ground.decoration.len() > MAX_DECORATIONS {
+        return Err(fail("", "a map has at most 16 decoration entries"));
+    }
+    let mut total = 0u32;
+    let mut ids = std::collections::BTreeSet::new();
+    for (i, decoration) in ground.decoration.iter().enumerate() {
+        let at = |name: &str| format!("[{i}].{name}");
+        if decoration.id.is_empty() || !ids.insert(decoration.id.as_str()) {
+            return Err(fail(&at("id"), "must be set and different for each entry"));
+        }
+        if decoration.models.is_empty() || decoration.models.len() > MAX_DECOR_MODELS {
+            return Err(fail(&at("models"), "an entry has 1 to 8 model choices"));
+        }
+        for model in &decoration.models {
+            if !model.weight.is_finite() || model.weight <= 0.0 || model.weight > 1000.0 {
+                return Err(fail(
+                    &at("models.weight"),
+                    "must be finite, positive, and at most 1000",
+                ));
+            }
+            if !model.scale.is_finite() || model.scale <= 0.0 || model.scale > 100.0 {
+                return Err(fail(
+                    &at("models.scale"),
+                    "must be finite, positive, and at most 100",
+                ));
+            }
+            if !model.yaw_deg.is_finite() {
+                return Err(fail(&at("models.yaw_deg"), "must be finite"));
+            }
+        }
+        if decoration.count == 0 || decoration.count > MAX_DECOR_COUNT {
+            return Err(fail(&at("count"), "must be 1 to 5000"));
+        }
+        total += decoration.count;
+        if total > MAX_DECOR_TOTAL {
+            return Err(fail("", "all entries together place at most 8000 objects"));
+        }
+        let (low, high) = decoration.scale_range;
+        if !low.is_finite() || !high.is_finite() || low <= 0.0 || high < low || high > 100.0 {
+            return Err(fail(
+                &at("scale_range"),
+                "must be finite, above 0, ordered, and at most 100",
+            ));
+        }
+        if !decoration.min_spacing.is_finite() || !(0.0..=1000.0).contains(&decoration.min_spacing)
+        {
+            return Err(fail(
+                &at("min_spacing"),
+                "must be finite and between 0 and 1000",
+            ));
+        }
+        if !decoration.sink.is_finite() || !(0.0..=10.0).contains(&decoration.sink) {
+            return Err(fail(&at("sink"), "must be finite and between 0 and 10"));
+        }
+        let keep = decoration.keep_out;
+        if [keep.start_places, keep.nodes, keep.placements]
+            .iter()
+            .any(|x| !x.is_finite() || !(0.0..=10000.0).contains(x))
+        {
+            return Err(fail(
+                &at("keep_out"),
+                "each distance must be finite and between 0 and 10000",
+            ));
+        }
+        check_shapes(
+            package,
+            file,
+            &format!("ground.decoration[{i}].area"),
+            &decoration.area,
+        )?;
+        check_shapes(
+            package,
+            file,
+            &format!("ground.decoration[{i}].exclude"),
+            &decoration.exclude,
+        )?;
+    }
+    Ok(())
+}
+
 pub fn validate_models(archive: &PackageArchive) -> Result<Vec<String>, ModError> {
     let package = &archive.id().0;
     let mut images = std::collections::BTreeSet::new();
@@ -669,6 +976,39 @@ pub fn validate_models(archive: &PackageArchive) -> Result<Vec<String>, ModError
     for (file, map) in archive.maps()? {
         validate_environment_ground(package, &file, &map)?;
         validate_ground_overlay(package, &file, &map)?;
+        validate_ground_layers(package, &file, &map)?;
+        for image in ground_layer_images(&map) {
+            if !images.contains(image) {
+                return Err(error(
+                    package,
+                    &file,
+                    "ground.layers",
+                    format!("unknown ground image `{image}`"),
+                ));
+            }
+        }
+        for asset in decoration_assets(&map) {
+            let local = asset.strip_prefix(&format!("{package}:")).unwrap_or(asset);
+            match models.get(local) {
+                None => {
+                    return Err(error(
+                        package,
+                        &file,
+                        "ground.decoration.models.asset",
+                        format!("unknown model asset `{asset}`"),
+                    ));
+                }
+                Some(info) if !info.clips.is_empty() => {
+                    return Err(error(
+                        package,
+                        &file,
+                        "ground.decoration.models.asset",
+                        format!("`{asset}` has clips; decoration is a static model"),
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
         if let Some(ground) = map.ground {
             if !ground.tile_size.is_finite() || ground.tile_size <= 0.0 {
                 return Err(error(

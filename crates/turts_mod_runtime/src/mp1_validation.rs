@@ -1550,6 +1550,22 @@ impl Pack {
     fn maps_group(&self) -> Result<(), ModError> {
         for (file, map) in &self.maps {
             crate::models::validate_ground_overlay(&self.package.0, file, map)?;
+            crate::models::validate_ground_layers(&self.package.0, file, map)?;
+            for image in crate::models::ground_layer_images(map) {
+                let found = self.assets.iter().any(|(_, assets)| {
+                    assets
+                        .images
+                        .iter()
+                        .any(|asset| format!("{}:{}", self.package.0, asset.id) == *image)
+                });
+                if !found {
+                    return Err(self.fail(
+                        file,
+                        "ground.layers",
+                        format!("unknown ground image `{image}`"),
+                    ));
+                }
+            }
             if let Some(image) = map
                 .ground
                 .as_ref()

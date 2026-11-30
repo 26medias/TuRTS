@@ -74,7 +74,7 @@ impl Quality {
             Self::High => "High",
         }
     }
-    fn texture_limit(self) -> u32 {
+    pub(crate) fn texture_limit(self) -> u32 {
         match self {
             Self::Low => 512,
             Self::Medium => 1024,
@@ -94,10 +94,10 @@ pub struct GraphicsSettings {
     pub quality: Quality,
 }
 #[derive(Clone)]
-struct Primitive {
-    mesh: Handle<Mesh>,
-    material: Handle<GltfMaterial>,
-    transform: Transform,
+pub(crate) struct Primitive {
+    pub(crate) mesh: Handle<Mesh>,
+    pub(crate) material: Handle<GltfMaterial>,
+    pub(crate) transform: Transform,
     /// The index of the glTF node that holds the mesh (API 0.2.32: a model with a turret or a spinning
     /// node keeps its node tree).
     node: usize,
@@ -139,6 +139,28 @@ impl ModelState {
     /// True when the glTF of an asset is loaded and flattened: a prop can draw it (API 0.2.32).
     pub(crate) fn has_template(&self, id: &str) -> bool {
         self.templates.contains_key(id)
+    }
+    /// A loaded model with one mesh and one material, for the tests of the decoration (API 0.2.34).
+    #[cfg(test)]
+    pub(crate) fn insert_test_template(
+        &mut self,
+        id: &str,
+        mesh: Handle<Mesh>,
+        material: Handle<GltfMaterial>,
+    ) {
+        self.templates.insert(
+            id.to_string(),
+            vec![Primitive {
+                mesh,
+                material,
+                transform: Transform::IDENTITY,
+                node: 0,
+            }],
+        );
+    }
+    /// The flattened meshes of a loaded model (the decoration draws them, API 0.2.34).
+    pub(crate) fn template(&self, id: &str) -> Option<Vec<Primitive>> {
+        self.templates.get(id).cloned()
     }
     pub(crate) fn effect_model(&self, id: &str) -> Option<Handle<Gltf>> {
         self.handles.get(id).cloned()
