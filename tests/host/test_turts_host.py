@@ -773,7 +773,8 @@ class TokenRouting(HttpCase):
         status, headers, _ = self.request(f"/__auth/w/{token}")
         self.assertEqual((status, headers["X-Turts-Port"]), (200, str(match.ws_port)))
         self.assertEqual(headers["Cache-Control"], "no-store")
-        for path in (f"/__auth/m/{token[:-1]}A", f"/__auth/m/{match.http_port}", "/__auth/m/", "/__auth/m",
+        last = "A" if token[-1] != "A" else "B"  # never the real last character
+        for path in (f"/__auth/m/{token[:-1]}{last}", f"/__auth/m/{match.http_port}", "/__auth/m/", "/__auth/m",
                      "/__auth/", "/__auth", f"/__auth/q/{token}", f"/__auth/m/{token}/extra", f"/__auth/m//{token}"):
             status, headers, _ = self.request(path)
             self.assertEqual(status, 404, path)
