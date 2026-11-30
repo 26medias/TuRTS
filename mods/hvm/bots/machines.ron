@@ -82,7 +82,7 @@
    (key: "vs_trucks", seen_roles: ["h_trucks"], per: 2, target: "dog_b", add: 1, max_add: 4),
    (key: "vs_infantry", seen_roles: ["h_infantry"], per: 4, target: "tank_b", add: 1, max_add: 3),
   ],
-  squads: [(key: "main_army", role: "army", min_units: 20, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 36.0, assemble_radius: 20.0, priority: 50, search_starts: true,
-   patience_secs: 420, patience_min_units: 6, retreat: Some((enemy_radius: 24.0, strength_percent: 60, regroup_secs: 40)))],
+  squads: [(key: "main_army", role: "army", min_units: 24, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 36.0, assemble_radius: 20.0, priority: 50, search_starts: true,
+   patience_secs: 540, patience_min_units: 6, retreat: Some((enemy_radius: 24.0, strength_percent: 60, regroup_secs: 40)))],
  ),
 )
