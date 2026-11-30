@@ -92,6 +92,10 @@ pub struct SimPlugin {
 
 impl Plugin for SimPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(feature = "test-probes")]
+        if let Some(faults) = crate::economy::faults::EngineFaults::from_env() {
+            app.insert_resource(faults);
+        }
         assert!(self.tick_hz > 0, "tick_hz must be above 0");
         crate::economy::extractor::install(app);
         crate::economy::conveyor::install(app);

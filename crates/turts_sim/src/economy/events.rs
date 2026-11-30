@@ -126,6 +126,10 @@ pub enum EconomyEventKind {
         applied: u64,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reduced: bool,
+        /// The armour that the hit met after research and fields, as `(points, flat)`. `None`
+        /// when the package has no damage table. The audit recomputes `applied` from it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        armour: Option<(u64, u64)>,
     },
     EnabledChanged {
         unit: u32,
@@ -476,6 +480,7 @@ mod visual_effect_tests {
                     ammo: 0,
                     damage: 20,
                     applied: 20,
+                    armour: None,
                 },
             },
             EconomyEvent {

@@ -125,6 +125,9 @@ fn check_at(world: &mut World) -> Result<Check, String> {
     if let Some(stats) = world.get_resource::<turts_sim::MatchStatistics>() {
         bytes.extend(serde_json::to_vec(stats).map_err(|error| format!("state hash: {error}"))?);
     }
+    // The status effects, the power state, the conversion channels and the survey state are sim
+    // state too (the audit log does not carry them). They are hashed as text (empty when unused).
+    bytes.extend(turts_sim::hashed_extras(world).as_bytes());
     let outcomes = world.get_resource::<MatchOutcomes>().cloned();
     Ok(Check {
         tick,
@@ -860,5 +863,41 @@ mod tests {
         let changed = path.with_extension("moved");
         std::fs::write(&changed, rows.join("\n")).unwrap();
         assert!(replay(&changed, &archive).is_err());
+    }
+
+    /// Item 5a of the audit gaps: a status effect is sim state that `audit_state` does not carry.
+    /// The hash of the record must change when a status changes, and the audited state alone must
+    /// not (so the test goes red when `check_at` hashes only the audited state).
+    #[test]
+    fn a_status_effect_changes_the_hash_of_the_record() {
+        let (mut app, _) = holdfast();
+        app.update();
+        let audited = |world: &mut World| {
+            let bytes = serde_json::to_vec(&turts_sim::audit_state(world)).unwrap();
+            sha256_hex(&bytes)
+        };
+        let unit = turts_sim::audit_state(app.world_mut()).units[0].unit_id;
+        let (check_before, audited_before) = (
+            check_at(app.world_mut()).unwrap().hash,
+            audited(app.world_mut()),
+        );
+        turts_sim::economy::status::probe_apply(
+            app.world_mut(),
+            unit,
+            turts_mod_api::StatusEffect::Stun,
+            100,
+        );
+        let (check_after, audited_after) = (
+            check_at(app.world_mut()).unwrap().hash,
+            audited(app.world_mut()),
+        );
+        assert_eq!(
+            audited_before, audited_after,
+            "the audited state holds no status"
+        );
+        assert_ne!(
+            check_before, check_after,
+            "the hash of the record holds the status"
+        );
     }
 }

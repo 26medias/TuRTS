@@ -169,33 +169,162 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
     if let Some(finalized) = crate::sight::finalized_at_start(records, initial)? {
         return validate_records(&finalized);
     }
-    crate::sight::validate_records(records, initial)?;
+    // The terrain rules read ahead in the whole log (the reset spans of the orders). The stream
+    // validator has no look-ahead and refuses a terrain log (`StreamValidator::new`).
     crate::terrain::validate_records(records)?;
-    validate_actor_records(records, initial)?;
-    crate::paid::validate_published_state(initial)?;
-    validate_operating_state(initial)?;
-    let mut cursor = initial.clone();
-    let mut tick_start = initial.clone();
-    let mut commands = BTreeMap::new();
-    let mut operations = BTreeSet::new();
-    let mut active_order_command: Option<ActiveOrderSpan> = None;
-    let mut active_queued_capacity_failure: Option<ActiveQueuedCapacityFailureSpan> = None;
-    let mut plain_move_identities = BTreeMap::new();
-    let mut plain_candidates = BTreeMap::<u32, PlainCandidateReplay>::new();
-    let mut pending_dispatch_members = BTreeMap::<(u8, u64), PendingDispatchReplay>::new();
-    let mut legacy_pending_move_to = BTreeSet::<u32>::new();
-    let mut plain_arrival_ordinal = 0_u64;
-    let mut last_operation: Option<u64> = None;
-    let mut last_tick = initial.economy.tick;
-    let mut tick_events = initial.pending_events.clone();
-    // Movement runs once after command admission and before the automatic systems.
-    let mut movement_pending = true;
-
+    let mut validator = StreamValidator::start(initial.clone(), true)?;
     for record in records.iter().skip(1) {
+        validator.push(record)?;
+    }
+    validator.finish()
+}
+
+/// The validator of an economy log as a state machine: `push` takes the records one at a time and
+/// `finish` checks the end of the log. `validate_records` is a loop over the same two calls, so a
+/// stream (the host with `--audit`) and a file give the same verdict. The validator keeps the
+/// state that the rules carry from one record to the next (the model cursor, the open spans of
+/// orders, the pending group dispatches, the witnesses of the actors of one tick); it keeps no
+/// record after the rules have used it, so a match of any length needs a bounded memory.
+pub struct StreamValidator {
+    initial: AuditState,
+    terrain_checked: bool,
+    cursor: AuditState,
+    tick_start: AuditState,
+    commands: BTreeMap<u64, CommandAudit>,
+    operations: BTreeSet<u64>,
+    active_order_command: Option<ActiveOrderSpan>,
+    active_queued_capacity_failure: Option<ActiveQueuedCapacityFailureSpan>,
+    plain_move_identities: BTreeMap<u32, turts_sim::Order>,
+    plain_candidates: BTreeMap<u32, PlainCandidateReplay>,
+    pending_dispatch_members: BTreeMap<(u8, u64), PendingDispatchReplay>,
+    legacy_pending_move_to: BTreeSet<u32>,
+    plain_arrival_ordinal: u64,
+    last_operation: Option<u64>,
+    last_tick: u32,
+    tick_events: Vec<EconomyEvent>,
+    // Movement runs once after command admission and before the automatic systems.
+    movement_pending: bool,
+    combat: crate::combat_rules::CombatRules,
+    actors: ActorStream,
+}
+
+impl StreamValidator {
+    /// Start the validation of a live stream. `initial` is the first record. The stream
+    /// validator refuses what it cannot check without a look-ahead: a terrain log, and a start
+    /// whose sight inputs the room has not finalized yet (use the file audit for those).
+    pub fn new(initial: AuditState) -> Result<Self, String> {
+        if initial.raw_terrain.is_some() {
+            return Err("the streaming audit does not support a terrain log".into());
+        }
+        if initial
+            .raw_sight
+            .as_ref()
+            .is_some_and(|sight| !sight.finalized)
+        {
+            return Err(
+                "the streaming audit needs finalized sight inputs in the first record".into(),
+            );
+        }
+        Self::start(initial, false)
+    }
+
+    fn start(initial: AuditState, terrain_checked: bool) -> Result<Self, String> {
+        crate::sight::validate_initial(&initial)?;
+        crate::paid::validate_published_state(&initial)?;
+        validate_operating_state(&initial)?;
+        Ok(Self {
+            terrain_checked,
+            cursor: initial.clone(),
+            tick_start: initial.clone(),
+            commands: BTreeMap::new(),
+            operations: BTreeSet::new(),
+            active_order_command: None,
+            active_queued_capacity_failure: None,
+            plain_move_identities: BTreeMap::new(),
+            plain_candidates: BTreeMap::new(),
+            pending_dispatch_members: BTreeMap::new(),
+            legacy_pending_move_to: BTreeSet::new(),
+            plain_arrival_ordinal: 0,
+            last_operation: None,
+            last_tick: initial.economy.tick,
+            tick_events: initial.pending_events.clone(),
+            movement_pending: true,
+            combat: crate::combat_rules::CombatRules::new(&initial),
+            actors: ActorStream::new(&initial),
+            initial,
+        })
+    }
+
+    /// Check one record against the state that the earlier records left.
+    pub fn push(&mut self, record: &EconomyLogRecord) -> Result<(), String> {
+        if matches!(record, EconomyLogRecord::Initial(_)) {
+            return Err("economy log contains more than one Initial record".into());
+        }
+        crate::sight::validate_record(record, &self.initial)?;
+        if !self.terrain_checked {
+            crate::terrain::validate_flat_record(record)?;
+        }
+        self.actors.push(record)?;
+        self.combat.observe(record, &self.cursor)?;
+        self.step(record)
+    }
+
+    /// The checks of the end of the log: no open span, no pending dispatch, every actor submission
+    /// has its witness.
+    pub fn finish(self) -> Result<(), String> {
+        let Self {
+            commands,
+            active_order_command,
+            active_queued_capacity_failure,
+            pending_dispatch_members,
+            mut actors,
+            ..
+        } = self;
+        actors.finish()?;
+        if let Some(operation_id) = commands.keys().next() {
+            return Err(format!(
+                "command operation id {operation_id} has no matching operation"
+            ));
+        }
+        if active_order_command.is_some() {
+            return Err("order command operation span is incomplete".into());
+        }
+        if active_queued_capacity_failure.is_some() {
+            return Err("queued capacity-failure span omitted group members".into());
+        }
+        if let Some(((slot, pool_id), context)) = pending_dispatch_members.first_key_value() {
+            return Err(format!(
+                "movement dispatch envelope {pool_id} for slot {slot} ended before members {:?} were dispatched",
+                &context.request.unit_ids[context.next_member_index..]
+            ));
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, record: &EconomyLogRecord) -> Result<(), String> {
+        let Self {
+            initial,
+            cursor,
+            tick_start,
+            commands,
+            operations,
+            active_order_command,
+            active_queued_capacity_failure,
+            plain_move_identities,
+            plain_candidates,
+            pending_dispatch_members,
+            legacy_pending_move_to,
+            plain_arrival_ordinal,
+            last_operation,
+            last_tick,
+            tick_events,
+            movement_pending,
+            ..
+        } = self;
         // Actor metadata has already been checked against ordinary evidence. It
         // contributes no gameplay mutation and cannot interrupt an operation span.
         if matches!(record, EconomyLogRecord::Actor(_)) {
-            continue;
+            return Ok(());
         }
         if let Some(((slot, pool_id), context)) = pending_dispatch_members.first_key_value() {
             let expected_member = context.request.unit_ids.get(context.next_member_index);
@@ -254,7 +383,10 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                     validate_order_policy(command)?;
                     validate_order_result(command)?;
                 }
-                if commands.insert(command.operation_id, command).is_some() {
+                if commands
+                    .insert(command.operation_id, command.clone())
+                    .is_some()
+                {
                     return Err(format!(
                         "duplicate command operation id {}",
                         command.operation_id
@@ -296,7 +428,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         operation.operation_id
                     ));
                 }
-                last_operation = Some(operation.operation_id);
+                *last_operation = Some(operation.operation_id);
                 crate::paid::validate_state(&operation.before)?;
                 crate::paid::validate_state(&operation.after)?;
                 crate::paid::validate_operation(operation)?;
@@ -324,7 +456,8 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         operation.operation_id
                     ));
                 }
-                let command_start = commands.remove(&operation.operation_id);
+                let command_start_owned = commands.remove(&operation.operation_id);
+                let command_start = command_start_owned.as_ref();
                 let is_command = command_start.is_some();
                 if let Some(command) = command_start
                     && let turts_sim::CommandKind::Remove { unit_id } = command.input.kind
@@ -344,9 +477,9 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                     && operation.phase != turts_sim::economy::transaction::AuditPhase::Command
                 {
                     reconcile_plain_candidate_dispatches(
-                        &mut cursor,
+                        cursor,
                         &operation.before,
-                        &mut plain_candidates,
+                        plain_candidates,
                         require_direct_winners,
                     )?;
                 }
@@ -376,7 +509,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         validate_operation_phase(
                             &cursor,
                             &operation.before,
-                            movement_pending,
+                            *movement_pending,
                             operation.phase,
                         )?;
                     }
@@ -419,10 +552,10 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         validate_operation_phase(
                             &cursor,
                             &operation.before,
-                            movement_pending,
+                            *movement_pending,
                             operation.phase,
                         )?;
-                        movement_pending = false;
+                        *movement_pending = false;
                         crate::outcome::validate_outcome_operation(operation)?;
                     }
                     turts_sim::economy::transaction::AuditPhase::Other => {
@@ -469,10 +602,10 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                             validate_operation_phase(
                                 &cursor,
                                 &operation.before,
-                                movement_pending,
+                                *movement_pending,
                                 operation.phase,
                             )?;
-                            movement_pending = false;
+                            *movement_pending = false;
                         }
                     }
                     turts_sim::economy::transaction::AuditPhase::PostMovementOrders => {
@@ -491,10 +624,10 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         validate_operation_phase(
                             &cursor,
                             &operation.before,
-                            movement_pending,
+                            *movement_pending,
                             operation.phase,
                         )?;
-                        movement_pending = false;
+                        *movement_pending = false;
                     }
                 }
                 // A finished match runs no more systems of the tick (`SimSet::Movement` and the
@@ -507,7 +640,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                     .as_ref()
                     .is_some_and(|outcomes| outcomes.end_tick.is_some())
                 {
-                    movement_pending = false;
+                    *movement_pending = false;
                 }
                 if operation
                     .events
@@ -626,7 +759,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                                     repair_hooks: BTreeSet::new(),
                                 };
                                 validate_order_operation(&mut span, operation)?;
-                                active_order_command = Some(span);
+                                *active_order_command = Some(span);
                                 started_order_span = true;
                             }
                         }
@@ -646,7 +779,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         validate_order_span_end(&span, operation)?;
                         completed_order_span = true;
                     } else {
-                        active_order_command = Some(span);
+                        *active_order_command = Some(span);
                     }
                 }
                 if let Some(command) = command_start
@@ -656,9 +789,9 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                     let candidate = plain_candidate_from_command(
                         command,
                         &plain_move_identities,
-                        &mut plain_arrival_ordinal,
+                        plain_arrival_ordinal,
                     );
-                    update_plain_move_identities(command, &mut plain_move_identities);
+                    update_plain_move_identities(command, plain_move_identities);
                     if is_deferred_move_replace(&command.input.kind) {
                         for unit_id in &command.result.units.accepted {
                             if let Some(candidate) = plain_candidates.get(unit_id) {
@@ -744,7 +877,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                             )?;
                             span.next_subject_index += 1;
                             if span.next_subject_index < span.unit_ids.len() {
-                                active_queued_capacity_failure = Some(span);
+                                *active_queued_capacity_failure = Some(span);
                             }
                         } else if let Some(span) = queued_capacity_failure_span(operation)? {
                             let first_id = span.unit_ids[0];
@@ -761,7 +894,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                                 span.unit_ids.len(),
                             )?;
                             if span.unit_ids.len() > 1 {
-                                active_queued_capacity_failure =
+                                *active_queued_capacity_failure =
                                     Some(ActiveQueuedCapacityFailureSpan {
                                         next_subject_index: 1,
                                         ..span
@@ -864,7 +997,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                                 plain_candidates.get(&unit_id),
                                 &plain_candidates,
                                 legacy_pending_move_to.contains(&unit_id),
-                                &mut pending_dispatch_members,
+                                pending_dispatch_members,
                                 &tick_start,
                             )?;
                             if legacy_pending_move_to.contains(&unit_id)
@@ -890,17 +1023,17 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         }
                     }
                 }
-                cursor = operation.after.clone();
+                *cursor = operation.after.clone();
                 if operation.phase == turts_sim::economy::transaction::AuditPhase::Command
-                    && operation.before.economy.tick == last_tick
+                    && operation.before.economy.tick == *last_tick
                 {
                     // A command applied outside FixedPreUpdate belongs to the next tick's
                     // baseline. Commands drained after the clock advances are inside the
                     // tick and leave its pre-command snapshot unchanged.
-                    tick_start = operation.after.clone();
+                    *tick_start = operation.after.clone();
                 }
-                if completed_order_span && operation.before.economy.tick == last_tick {
-                    tick_start = operation.after.clone();
+                if completed_order_span && operation.before.economy.tick == *last_tick {
+                    *tick_start = operation.after.clone();
                 }
                 tick_events.extend(operation.events.iter().cloned());
             }
@@ -965,7 +1098,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         "wire admission tick {tick} differs from its snapshot"
                     ));
                 }
-                cursor = after.clone();
+                *cursor = after.clone();
             }
             EconomyLogRecord::Tick {
                 tick,
@@ -975,16 +1108,11 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
             } => {
                 crate::paid::validate_published_state(state)?;
                 validate_operating_state(state)?;
-                reconcile_plain_candidate_dispatches(
-                    &mut cursor,
-                    state,
-                    &mut plain_candidates,
-                    true,
-                )?;
+                reconcile_plain_candidate_dispatches(cursor, state, plain_candidates, true)?;
                 if last_tick.checked_add(1) != Some(*tick) {
                     return Err(format!("tick {tick} is out of order or discontinuous"));
                 }
-                if before != &tick_start {
+                if before != &*tick_start {
                     return Err(format!(
                         "tick {tick} before snapshot differs from prior tick state"
                     ));
@@ -994,7 +1122,7 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                     return Err(format!("tick {tick} state clock is inconsistent"));
                 }
                 tick_events.sort_by_key(|event| event.ordinal);
-                if events != &tick_events {
+                if events != &*tick_events {
                     return Err(format!(
                         "tick {tick} published events differ from operation contributions"
                     ));
@@ -1013,55 +1141,122 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
                         "tick {tick} did not drain and reset pending events"
                     ));
                 }
-                validate_tick_state(&cursor, state, *tick, movement_pending)?;
-                reconcile_plain_move_identities(state, &mut plain_move_identities);
+                validate_tick_state(&cursor, state, *tick, *movement_pending)?;
+                reconcile_plain_move_identities(state, plain_move_identities);
                 plain_candidates.clear();
-                cursor = state.clone();
-                tick_start = state.clone();
+                *cursor = state.clone();
+                *tick_start = state.clone();
                 tick_events.clear();
-                last_tick = *tick;
-                movement_pending = true;
+                *last_tick = *tick;
+                *movement_pending = true;
             }
         }
+        Ok(())
     }
-    if let Some(operation_id) = commands.keys().next() {
-        return Err(format!(
-            "command operation id {operation_id} has no matching operation"
-        ));
-    }
-    if active_order_command.is_some() {
-        return Err("order command operation span is incomplete".into());
-    }
-    if active_queued_capacity_failure.is_some() {
-        return Err("queued capacity-failure span omitted group members".into());
-    }
-    if let Some(((slot, pool_id), context)) = pending_dispatch_members.first_key_value() {
-        return Err(format!(
-            "movement dispatch envelope {pool_id} for slot {slot} ended before members {:?} were dispatched",
-            &context.request.unit_ids[context.next_member_index..]
-        ));
-    }
-    Ok(())
 }
 
 /// Actor metadata never replaces the ordinary state-transition evidence. Each
 /// attempt and complete result must have one independently validated witness.
-fn validate_actor_records(
-    records: &[EconomyLogRecord],
-    initial: &AuditState,
-) -> Result<(), String> {
-    let mut installation = None::<&crate::ActorInstallation>;
-    let mut installed_bots = BTreeMap::new();
-    let mut human_connections = BTreeMap::new();
-    let mut lifecycle = None;
-    let mut previous_phase = None;
-    let mut last_ordinal = 0;
-    let mut submissions = BTreeMap::new();
-    let mut results = BTreeMap::new();
-    let mut claims = initial.claims.clone();
-    let mut bindings = BTreeMap::new();
-    let mut latest_actor_tick = initial.economy.tick;
-    for record in records.iter().skip(1) {
+///
+/// The check is a state machine like the validator that owns it. The submissions and results of
+/// the actor records are checked as they arrive. The witnesses (the player commands and the wire
+/// refusals) of the last two ticks are kept until the Tick record that follows their tick, and
+/// then each submission of those ticks needs exactly one unused matching witness.
+struct ActorStream {
+    installation: Option<crate::ActorInstallation>,
+    installed_bots: BTreeMap<u8, turts_mod_api::ContentId>,
+    human_connections: BTreeMap<u64, (u64, u8)>,
+    lifecycle: Option<u32>,
+    previous_phase: Option<ActorPhase>,
+    last_ordinal: u64,
+    submissions: BTreeMap<(u32, u64), (ActorLogIdentity, u32, turts_net_protocol::PlayerCommand)>,
+    results: BTreeMap<(u32, u64), turts_net_protocol::OrderResult>,
+    claims: Vec<Option<u64>>,
+    initial_claims: Vec<Option<u64>>,
+    bindings: BTreeMap<u8, ActorLogIdentity>,
+    latest_actor_tick: u32,
+    /// The number of the record in the stream: the order of the witnesses.
+    arrival: u64,
+    witnesses: BTreeMap<(u32, u8, u32), Vec<(u64, EconomyLogRecord)>>,
+    used: BTreeSet<u64>,
+    last_command_witness: BTreeMap<u32, u64>,
+}
+
+impl ActorStream {
+    fn new(initial: &AuditState) -> Self {
+        Self {
+            installation: None,
+            installed_bots: BTreeMap::new(),
+            human_connections: BTreeMap::new(),
+            lifecycle: None,
+            previous_phase: None,
+            last_ordinal: 0,
+            submissions: BTreeMap::new(),
+            results: BTreeMap::new(),
+            claims: initial.claims.clone(),
+            initial_claims: initial.claims.clone(),
+            bindings: BTreeMap::new(),
+            latest_actor_tick: initial.economy.tick,
+            arrival: 0,
+            witnesses: BTreeMap::new(),
+            used: BTreeSet::new(),
+            last_command_witness: BTreeMap::new(),
+        }
+    }
+
+    fn push(&mut self, record: &EconomyLogRecord) -> Result<(), String> {
+        self.arrival += 1;
+        self.record(record)?;
+        if self.installation.is_some() {
+            let key = match record {
+                // A command of a script or of the engine is not an actor submission: it has no
+                // witness duty, and it must not take the place of the command of a player with the
+                // same slot and sequence (design 14.5, A16).
+                EconomyLogRecord::CommandBoundary(command) if !command.origin.is_player() => None,
+                EconomyLogRecord::CommandBoundary(command) => Some((
+                    command.before.economy.tick,
+                    command.input.slot.0,
+                    command.input.seq,
+                )),
+                EconomyLogRecord::Admission {
+                    tick, slot, seq, ..
+                } => Some((*tick, *slot, *seq)),
+                _ => None,
+            };
+            if let Some(key) = key {
+                self.witnesses
+                    .entry(key)
+                    .or_default()
+                    .push((self.arrival, record.clone()));
+            }
+        }
+        if let EconomyLogRecord::Tick { tick, .. } = record {
+            self.resolve(tick.saturating_sub(1))?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        self.resolve(u32::MAX)
+    }
+
+    /// The check of the submission and result records themselves.
+    fn record(&mut self, record: &EconomyLogRecord) -> Result<(), String> {
+        let Self {
+            installation,
+            installed_bots,
+            human_connections,
+            lifecycle,
+            previous_phase,
+            last_ordinal,
+            submissions,
+            results,
+            claims,
+            initial_claims,
+            bindings,
+            latest_actor_tick,
+            ..
+        } = self;
         let actor_record = match record {
             EconomyLogRecord::Claim {
                 player_id, slot, ..
@@ -1070,10 +1265,10 @@ fn validate_actor_records(
                 if let Some(claim) = claims.get_mut(usize::from(*slot)) {
                     *claim = Some(*player_id);
                 }
-                continue;
+                return Ok(());
             }
             EconomyLogRecord::Actor(record) => record,
-            _ => continue,
+            _ => return Ok(()),
         };
         if let ActorLogRecord::Installation(header) = actor_record {
             if installation.is_some() || lifecycle.is_some() {
@@ -1105,9 +1300,11 @@ fn validate_actor_records(
                 if turts_mod_api::ContentId::parse(&bot.profile.to_string()).as_ref()
                     != Ok(&bot.profile)
                     || !hash_valid(&bot.profile_hash)
-                    || initial.claims.get(usize::from(bot.slot))
+                    || initial_claims.get(usize::from(bot.slot))
                         != Some(&Some(u64::MAX - u64::from(bot.slot)))
-                    || installed_bots.insert(bot.slot, &bot.profile).is_some()
+                    || installed_bots
+                        .insert(bot.slot, bot.profile.clone())
+                        .is_some()
                 {
                     return Err(
                         "actor installation has an invalid bot identity or reserved slot claim"
@@ -1115,8 +1312,8 @@ fn validate_actor_records(
                     );
                 }
             }
-            installation = Some(header);
-            continue;
+            *installation = Some(header.clone());
+            return Ok(());
         }
         if installation.is_none() {
             return Err("actor record has no preceding installation".into());
@@ -1127,10 +1324,10 @@ fn validate_actor_records(
             | ActorLogRecord::Submission { tick, .. }
             | ActorLogRecord::Result { tick, .. } => *tick,
         };
-        if tick < latest_actor_tick {
+        if tick < *latest_actor_tick {
             return Err("actor records have decreasing admission ticks".into());
         }
-        latest_actor_tick = tick;
+        *latest_actor_tick = tick;
         match actor_record {
             ActorLogRecord::Installation(_) => unreachable!("installation handled above"),
             ActorLogRecord::Lifecycle { tick, phase, .. } => {
@@ -1145,9 +1342,9 @@ fn validate_actor_records(
                 if previous_phase.is_some_and(|old| rank(*phase) < rank(old)) {
                     return Err("actor lifecycle phase moved backwards".into());
                 }
-                previous_phase = Some(*phase);
-                lifecycle = Some(*tick);
-                last_ordinal = 0;
+                *previous_phase = Some(*phase);
+                *lifecycle = Some(*tick);
+                *last_ordinal = 0;
             }
             ActorLogRecord::Submission {
                 tick,
@@ -1157,17 +1354,17 @@ fn validate_actor_records(
                 task,
                 envelope,
             } => {
-                if lifecycle != Some(*tick) {
+                if *lifecycle != Some(*tick) {
                     return Err(
                         "actor submission has no preceding lifecycle input for its tick".into(),
                     );
                 }
-                if *ordinal == 0 || *ordinal <= last_ordinal {
+                if *ordinal == 0 || *ordinal <= *last_ordinal {
                     return Err(
                         "actor submission admission ordinal is duplicated or out of order".into(),
                     );
                 }
-                last_ordinal = *ordinal;
+                *last_ordinal = *ordinal;
                 if envelope.seq != *sequence {
                     return Err("actor submission sequence differs from its envelope".into());
                 }
@@ -1201,7 +1398,7 @@ fn validate_actor_records(
                         }
                     }
                     ActorLogIdentity::Bot { profile, slot } => {
-                        if installed_bots.get(slot).copied() != Some(profile)
+                        if installed_bots.get(slot) != Some(profile)
                             || claims[usize::from(*slot)] != Some(u64::MAX - u64::from(*slot))
                             || turts_mod_api::ContentId::parse(&profile.to_string()).as_ref()
                                 != Ok(profile)
@@ -1222,7 +1419,10 @@ fn validate_actor_records(
                     return Err("a trusted actor slot changed identity within one log".into());
                 }
                 if submissions
-                    .insert((*tick, *ordinal), (actor, *sequence, envelope))
+                    .insert(
+                        (*tick, *ordinal),
+                        (actor.clone(), *sequence, envelope.clone()),
+                    )
                     .is_some()
                 {
                     return Err("duplicate actor submission association".into());
@@ -1240,122 +1440,122 @@ fn validate_actor_records(
                 else {
                     return Err("actor result has no preceding submission".into());
                 };
-                if *submitted_actor != actor
+                if submitted_actor != actor
                     || *submitted_sequence != *sequence
                     || result.seq != *sequence
                     || result.tick != *tick
                 {
                     return Err("actor result identity differs from its submission".into());
                 }
-                if results.insert((*tick, *ordinal), result).is_some() {
+                if results.insert((*tick, *ordinal), result.clone()).is_some() {
                     return Err("duplicate actor result association".into());
                 }
             }
         }
+        Ok(())
     }
-    // Index only witness identities. Do not scan the whole state-heavy log for
-    // each attempted order when validating a long match.
-    let mut witness_index = BTreeMap::<(u32, u8, u32), Vec<(usize, &EconomyLogRecord)>>::new();
-    for (index, record) in records.iter().enumerate() {
-        let key = match record {
-            // A command of a script or of the engine is not an actor submission: it has no
-            // witness duty, and it must not take the place of the command of a player with the
-            // same slot and sequence (design 14.5, A16).
-            EconomyLogRecord::CommandBoundary(command) if !command.origin.is_player() => None,
-            EconomyLogRecord::CommandBoundary(command) => Some((
-                command.before.economy.tick,
-                command.input.slot.0,
-                command.input.seq,
-            )),
-            EconomyLogRecord::Admission {
-                tick, slot, seq, ..
-            } => Some((*tick, *slot, *seq)),
-            _ => None,
-        };
-        if let Some(key) = key {
-            witness_index.entry(key).or_default().push((index, record));
-        }
-    }
-    let mut used = BTreeSet::new();
-    let mut last_command_witness = BTreeMap::<u32, usize>::new();
-    for ((tick, ordinal), (actor, sequence, envelope)) in submissions {
-        let Some(result) = results.get(&(tick, ordinal)) else {
-            return Err("actor submission has no complete result".into());
-        };
-        let mut witnesses = Vec::new();
-        for &(index, record) in witness_index
-            .get(&(tick, actor_slot(actor), sequence))
-            .into_iter()
-            .flatten()
-        {
-            let matches = match record {
-                EconomyLogRecord::CommandBoundary(command) => {
-                    command.before.economy.tick == tick
-                        && command.input.slot.0 == actor_slot(actor)
-                        && command.input.seq == sequence
-                        && actor_command_matches(envelope, command)
-                        && actor_result_matches(result, command)
-                }
-                EconomyLogRecord::Admission {
-                    ordinal: admission_ordinal,
-                    player_id,
-                    slot,
-                    seq,
-                    tick: admission_tick,
-                    reason,
-                    raw_envelope,
-                    wire_format,
-                    connection,
-                    ..
-                } => {
-                    let identity_matches = match actor {
-                        ActorLogIdentity::Human {
-                            player_id: expected,
-                            connection: expected_connection,
-                            ..
-                        } => {
-                            *connection != 0
-                                && connection == expected_connection
-                                && player_id == expected
-                        }
-                        ActorLogIdentity::Bot { slot, .. } => {
-                            *connection == 0 && *player_id == u64::MAX - u64::from(*slot)
-                        }
-                    };
-                    *admission_ordinal == ordinal
-                        && *admission_tick == tick
-                        && *slot == actor_slot(actor)
-                        && *seq == sequence
-                        && identity_matches
-                        && wire_format == "postcard"
-                        && postcard::from_bytes::<turts_net_protocol::PlayerCommand>(raw_envelope)
-                            .as_ref()
-                            == Ok(envelope)
-                        && actor_refusal_matches(result, envelope, *reason)
-                }
-                _ => false,
+
+    /// Each submission of a tick up to `through` has one unique ordinary witness, in the order of
+    /// the execution of the commands. The witnesses of those ticks are then forgotten.
+    fn resolve(&mut self, through: u32) -> Result<(), String> {
+        let due: Vec<(u32, u64)> = self
+            .submissions
+            .range(..=(through, u64::MAX))
+            .map(|(key, _)| *key)
+            .collect();
+        for (tick, ordinal) in due {
+            let (actor, sequence, envelope) = self
+                .submissions
+                .remove(&(tick, ordinal))
+                .expect("a due submission exists");
+            let Some(result) = self.results.remove(&(tick, ordinal)) else {
+                return Err("actor submission has no complete result".into());
             };
-            if matches {
-                witnesses.push(index);
+            let (actor, envelope, result) = (&actor, &envelope, &result);
+            let mut witnesses = Vec::new();
+            for (index, record) in self
+                .witnesses
+                .get(&(tick, actor_slot(actor), sequence))
+                .into_iter()
+                .flatten()
+            {
+                let matches = match record {
+                    EconomyLogRecord::CommandBoundary(command) => {
+                        command.before.economy.tick == tick
+                            && command.input.slot.0 == actor_slot(actor)
+                            && command.input.seq == sequence
+                            && actor_command_matches(envelope, command)
+                            && actor_result_matches(result, command)
+                    }
+                    EconomyLogRecord::Admission {
+                        ordinal: admission_ordinal,
+                        player_id,
+                        slot,
+                        seq,
+                        tick: admission_tick,
+                        reason,
+                        raw_envelope,
+                        wire_format,
+                        connection,
+                        ..
+                    } => {
+                        let identity_matches = match actor {
+                            ActorLogIdentity::Human {
+                                player_id: expected,
+                                connection: expected_connection,
+                                ..
+                            } => {
+                                *connection != 0
+                                    && connection == expected_connection
+                                    && player_id == expected
+                            }
+                            ActorLogIdentity::Bot { slot, .. } => {
+                                *connection == 0 && *player_id == u64::MAX - u64::from(*slot)
+                            }
+                        };
+                        *admission_ordinal == ordinal
+                            && *admission_tick == tick
+                            && *slot == actor_slot(actor)
+                            && *seq == sequence
+                            && identity_matches
+                            && wire_format == "postcard"
+                            && postcard::from_bytes::<turts_net_protocol::PlayerCommand>(
+                                raw_envelope,
+                            )
+                            .as_ref()
+                                == Ok(envelope)
+                            && actor_refusal_matches(result, envelope, *reason)
+                    }
+                    _ => false,
+                };
+                if matches {
+                    witnesses.push((
+                        *index,
+                        matches!(record, EconomyLogRecord::CommandBoundary(_)),
+                    ));
+                }
+            }
+            if witnesses.len() != 1 || !self.used.insert(witnesses[0].0) {
+                return Err(format!(
+                    "actor admission {tick}/{ordinal} does not have one unique ordinary witness"
+                ));
+            }
+            if witnesses[0].1
+                && self
+                    .last_command_witness
+                    .insert(tick, witnesses[0].0)
+                    .is_some_and(|old| old >= witnesses[0].0)
+            {
+                return Err(
+                    "actor admission order differs from ordinary command execution order".into(),
+                );
             }
         }
-        if witnesses.len() != 1 || !used.insert(witnesses[0]) {
-            return Err(format!(
-                "actor admission {tick}/{ordinal} does not have one unique ordinary witness"
-            ));
-        }
-        if matches!(records[witnesses[0]], EconomyLogRecord::CommandBoundary(_))
-            && last_command_witness
-                .insert(tick, witnesses[0])
-                .is_some_and(|old| old >= witnesses[0])
-        {
-            return Err(
-                "actor admission order differs from ordinary command execution order".into(),
-            );
-        }
+        self.witnesses.retain(|key, _| key.0 > through);
+        Ok(())
     }
-    Ok(())
 }
+
 fn same_actor_slot_identity(a: &ActorLogIdentity, b: &ActorLogIdentity) -> bool {
     match (a, b) {
         (
@@ -3326,15 +3526,76 @@ fn construct_capability_rate(
     owner: u8,
     rules: &[turts_mod_api::WhenShort],
 ) -> Result<(u64, u64), String> {
-    let mut result = (1u64, 1u64);
-    for rule in rules {
-        let short = before.raw_operating.as_ref().is_some_and(|operating| {
+    capability_rate_with(rules, |rule| {
+        before.raw_operating.as_ref().is_some_and(|operating| {
             operating.effects.iter().any(|row| {
                 row.slot == owner
                     && row.resource.to_string() == rule.resource
                     && row.consumed > row.provided
             })
-        });
+        })
+    })
+}
+
+/// The rate of the work of one unit when a rule on a resource that a utility carries is short for the
+/// network of the unit (`unit_short` of the effective rows), and on the slot totals for any other
+/// resource (`power::shortage`).
+fn unit_capability_rate(
+    state: &AuditState,
+    unit: u32,
+    owner: u8,
+    definition: &turts_sim::economy::views::CatalogUnitAudit,
+    rules: &[turts_mod_api::WhenShort],
+) -> Result<(u64, u64), String> {
+    let carried = |resource: &str| {
+        state.catalog.as_ref().is_some_and(|catalog| {
+            catalog
+                .utilities
+                .iter()
+                .any(|utility| utility.carries.to_string() == resource)
+        })
+    };
+    capability_rate_with(rules, |rule| {
+        if carried(&rule.resource) {
+            let row = state.economy.utilities.as_ref().and_then(|shared| {
+                shared.0.unit_short.get(&unit).and_then(|rows| {
+                    rows.iter()
+                        .find(|(resource, _)| resource.to_string() == rule.resource)
+                })
+            });
+            match row {
+                Some((_, short)) => *short,
+                // A unit with no row (it completed after the last pass) is a network of its own:
+                // short when its own consumption is above its own supply (`utilities::network_short`).
+                None => {
+                    let amount = |rows: &[turts_mod_api::SupplyAmount]| {
+                        rows.iter()
+                            .filter(|row| row.resource == rule.resource)
+                            .map(|row| u128::from(row.amount))
+                            .sum::<u128>()
+                    };
+                    amount(&definition.consumes) > amount(&definition.provides)
+                }
+            }
+        } else {
+            state.raw_operating.as_ref().is_some_and(|operating| {
+                operating.effects.iter().any(|row| {
+                    row.slot == owner
+                        && row.resource.to_string() == rule.resource
+                        && row.consumed > row.provided
+                })
+            })
+        }
+    })
+}
+
+fn capability_rate_with(
+    rules: &[turts_mod_api::WhenShort],
+    short: impl Fn(&turts_mod_api::WhenShort) -> bool,
+) -> Result<(u64, u64), String> {
+    let mut result = (1u64, 1u64);
+    for rule in rules {
+        let short = short(rule);
         if short && let turts_mod_api::ShortEffect::Rate(rate) = rule.effect {
             let rate = (u64::from(rate.numerator), u64::from(rate.denominator));
             if rate.1 == 0 {
@@ -9650,27 +9911,20 @@ fn refresh_operating_rates(state: &mut AuditState) {
             .as_ref()
             .map_or(&[][..], |capability| capability.when_short.as_slice());
         // A rule on a resource that a utility carries (API 0.2.25, M6) is short for the network of
-        // the unit, not for the slot: the slot totals say nothing about it, so the rate stays as
-        // the audited state holds it (release v1 merge: the supply refresh of API 0.2.29 must not
-        // reset a power-limited producer to the full rate).
-        let on_network = |rules: &[turts_mod_api::WhenShort]| {
-            rules.iter().any(|rule| {
-                catalog
-                    .utilities
-                    .iter()
-                    .any(|utility| utility.carries.to_string() == rule.resource)
-            })
-        };
-        let producer = if on_network(producer_rules) {
-            Ok(row.producer)
-        } else {
-            construct_capability_rate(state, unit.owner_slot, producer_rules)
-        };
-        let constructor = if on_network(constructor_rules) {
-            Ok(row.constructor)
-        } else {
-            construct_capability_rate(state, unit.owner_slot, constructor_rules)
-        };
+        // the unit, not for the slot: the effective rows of the new tick (`utilities::advance`, run
+        // before this function) say which units are short. The rate follows them (a unit of the
+        // network that died or joined at the end of the tick before changes the rate of the
+        // producers of the network at the start of this tick: found on the full match of
+        // `showcase_economy`, tick 9236, 2026-11-29).
+        let producer =
+            unit_capability_rate(state, row.unit, unit.owner_slot, definition, producer_rules);
+        let constructor = unit_capability_rate(
+            state,
+            row.unit,
+            unit.owner_slot,
+            definition,
+            constructor_rules,
+        );
         if let (Ok(producer), Ok(constructor)) = (producer, constructor) {
             refreshed.push((index, producer, constructor));
         }
@@ -10374,9 +10628,16 @@ fn audit_gather_interaction_reached(
         }
         _ => return false,
     };
-    let dx = actor.pos.x - other_position.x;
-    let dy = actor.pos.y - other_position.y;
-    dx.hypot(dy) <= actor_type.radius + other_radius + gatherer.interaction_range + 1.0e-4
+    // In f64 with a margin of 1e-3: the engine tests the range in f32, and a worker that stands at
+    // the very edge of the range (distance 3.35009999 for a reach of 3.35 + 1e-4, full match of
+    // Holdfast, tick 9063, 2026-11-29) must not fall on the rounding of the sum.
+    let dx = f64::from(actor.pos.x) - f64::from(other_position.x);
+    let dy = f64::from(actor.pos.y) - f64::from(other_position.y);
+    dx.hypot(dy)
+        <= f64::from(actor_type.radius)
+            + f64::from(other_radius)
+            + f64::from(gatherer.interaction_range)
+            + 1.0e-3
 }
 
 /// Validate exactly one fixed movement phase. Identity, ownership, economy,
@@ -11972,6 +12233,9 @@ mod tests {
                 upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
+                powered_by: None,
+                weapon_convert: None,
+                max_health: None,
                 acquire: None,
                 armour: None,
                 weapon_bonus: Vec::new(),
@@ -13914,6 +14178,9 @@ mod tests {
                 upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
+                powered_by: None,
+                weapon_convert: None,
+                max_health: None,
                 acquire: None,
                 armour: None,
                 weapon_bonus: Vec::new(),
@@ -18440,6 +18707,9 @@ mod tests {
                 upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
+                powered_by: None,
+                weapon_convert: None,
+                max_health: None,
                 acquire: None,
                 armour: None,
                 weapon_bonus: Vec::new(),
@@ -19463,6 +19733,9 @@ mod tests {
                 upkeep: Vec::new(),
                 producer_when_short: Vec::new(),
                 weapon_when_short: Vec::new(),
+                powered_by: None,
+                weapon_convert: None,
+                max_health: None,
                 acquire: None,
                 armour: None,
                 weapon_bonus: Vec::new(),

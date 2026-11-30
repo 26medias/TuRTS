@@ -102,6 +102,15 @@ Options:
                   accepts the orders that the engine gives (start orders, spawn orders, the
                   order of a rally on a resource node), a surrender, a forfeit of the host and
                   the end of the match (an operation of the phase Outcome).
+  --audit         Check the economy audit while the match runs, in this process (no log file, so no
+                  multi-gigabyte file for a long match). A second thread reads each record that the
+                  sink makes and runs the validator of turts_audit on it (`StreamValidator`, the
+                  same rules as the file audit). At the first record that breaks a rule the host
+                  prints the reason on stderr and exits with code 1. At the end of the match it
+                  prints one line `turts_server: AUDIT OK: N records, T ticks` on stderr and exits
+                  with its normal code. It can be used with --economy-log: the file then holds
+                  the records that the thread checked. Not supported: a package with terrain, and
+                  a lobby match whose sight inputs are not final at the first record.
   --record PATH   Write the match record: a JSON line for the header, for each tick that had
                   an input (slot claims, forfeits, script operations, the commands of players
                   and bots) and for a check every second, at the end of the match and at the
@@ -324,7 +333,7 @@ pub fn read_config(path: &Path) -> Result<HostConfig, String> {
 }
 
 /// The command line: `turts_server <server.ron> [--tick-log P] [--stats P]
-/// [--synthetic-units N] [--run-ticks N] [--economy-log PATH] [--command-script PATH]
+/// [--synthetic-units N] [--run-ticks N] [--economy-log PATH] [--audit] [--command-script PATH]
 /// [--order-log PATH] [--send-trace PATH] [--exit-at-match-end] [--max-speed]
 /// [--exit-when-stdin-closes]`.
 #[allow(dead_code)] // Tasks 7b and 7c read the options that Task 7a does not.
@@ -340,6 +349,8 @@ pub struct Cli {
     pub synthetic_units: u32,
     pub run_ticks: Option<u32>,
     pub economy_log: Option<PathBuf>,
+    /// `--audit`: check the economy audit while the match runs (a validator thread).
+    pub audit: bool,
     pub command_script: Option<PathBuf>,
     pub order_log: Option<PathBuf>,
     pub send_trace: Option<PathBuf>,
@@ -371,6 +382,7 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
         synthetic_units: 0,
         run_ticks: None,
         economy_log: None,
+        audit: false,
         command_script: None,
         order_log: None,
         send_trace: None,
@@ -404,6 +416,7 @@ pub fn parse_cli(args: &[String]) -> Result<Cli, String> {
             "--synthetic-units" => cli.synthetic_units = number(arg, value(arg)?)?,
             "--run-ticks" => cli.run_ticks = Some(number(arg, value(arg)?)?),
             "--economy-log" => cli.economy_log = Some(PathBuf::from(value(arg)?)),
+            "--audit" => cli.audit = true,
             "--command-script" => cli.command_script = Some(PathBuf::from(value(arg)?)),
             "--order-log" => cli.order_log = Some(PathBuf::from(value(arg)?)),
             "--send-trace" => cli.send_trace = Some(PathBuf::from(value(arg)?)),

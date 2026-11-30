@@ -365,6 +365,7 @@ mod tests {
             tick_log: None,
             stats: stats.map(Path::to_path_buf),
             economy_log: None,
+            audit: false,
             command_script: None,
             order_log: None,
             send_trace: None,

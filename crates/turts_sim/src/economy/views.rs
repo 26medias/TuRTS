@@ -393,6 +393,16 @@ pub struct CatalogUnitAudit {
     pub armour: Option<turts_mod_api::ArmourDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acquire: Option<turts_mod_api::AcquireDef>,
+    /// API 0.2.25 (G15): the sources that the unit needs, and what it loses without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub powered_by: Option<turts_mod_api::PoweredByDef>,
+    /// API 0.2.26 (take control): the channel of the weapon that converts instead of shooting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon_convert: Option<turts_mod_api::ConvertDef>,
+    /// The health of a new unit, for the audit of the repair of a field (API 0.2.26). Present only
+    /// in a catalog that has a unit with a `field`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_health: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weapon_damage_type: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1522,6 +1532,14 @@ pub fn audit_state(world: &mut World) -> AuditState {
                             .map_or_else(Vec::new, |weapon| weapon.when_short.clone()),
                         armour: d.armour.clone(),
                         acquire: d.acquire,
+                        powered_by: d.powered_by.clone(),
+                        weapon_convert: d.weapon.as_ref().and_then(|weapon| weapon.convert.clone()),
+                        max_health: c
+                            .units
+                            .values()
+                            .any(|unit| unit.field.is_some())
+                            .then(|| d.health.as_ref().map(|health| health.max))
+                            .flatten(),
                         weapon_damage_type: d
                             .weapon
                             .as_ref()
@@ -2006,4 +2024,38 @@ fn unit_owner(world: &World, unit_id: u32) -> Result<crate::SlotId, crate::Rejec
                 .then(|| entity.get::<Owner>().map(|owner| owner.0))?
         })
         .ok_or(crate::RejectReason::UnknownUnit)
+}
+
+/// State that the match record hashes next to `audit_state` (`turts_server/src/matchrecord.rs`) and that
+/// the audit log does not carry: the status effects of the units (API 0.2.26), the set of units that
+/// have no source (`powered_by`, API 0.2.25), the channels of conversions, and the survey state
+/// (`vision.survey`). `--replay` compares the hash of this text with the one of the record, so a
+/// replay that reaches another status, power or survey state fails at the next check. Each part is
+/// the `Debug` text of a type whose maps are ordered (no hash map), so the text is the same in every
+/// process. A part that the package does not use is empty.
+pub fn hashed_extras(world: &World) -> String {
+    let mut text = String::new();
+    if let Some(effects) = world.get_resource::<super::status::StatusEffects>()
+        && !effects.is_empty()
+    {
+        text.push_str(&format!("status={effects:?};"));
+    }
+    if let Some(unpowered) = world.get_resource::<super::powered::Unpowered>()
+        && !unpowered.0.is_empty()
+    {
+        text.push_str(&format!("unpowered={unpowered:?};"));
+    }
+    if let Some(channels) = world.get_resource::<super::convert::ConvertChannels>()
+        && !channels.0.is_empty()
+    {
+        text.push_str(&format!("convert={channels:?};"));
+    }
+    if let Some(survey) = world.get_resource::<crate::survey::SurveyState>() {
+        let rendered = format!("{survey:?}");
+        // An idle survey state has only its constant type table and empty maps.
+        if survey.has_state() {
+            text.push_str(&format!("survey={rendered};"));
+        }
+    }
+    text
 }

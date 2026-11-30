@@ -125,13 +125,8 @@ pub(crate) fn finalized_at_start(
     Ok(None)
 }
 
-/// The sight inputs are constant for a match: every snapshot must repeat those of `Initial`.
-/// Under restricted sight, this replay does not model a pending movement order with a Unit
-/// target (the live server prunes a hidden target). It refuses such a log.
-pub(crate) fn validate_records(
-    records: &[EconomyLogRecord],
-    initial: &AuditState,
-) -> Result<(), String> {
+/// The checks of the `Initial` record alone.
+pub(crate) fn validate_initial(initial: &AuditState) -> Result<(), String> {
     if let Some(sight) = &initial.raw_sight {
         checked_grid(sight)?;
         if sight
@@ -142,7 +137,17 @@ pub(crate) fn validate_records(
             return Err("audited sight unit types are not in strict order".into());
         }
     }
-    for state in records.iter().flat_map(states) {
+    Ok(())
+}
+
+/// The sight inputs are constant for a match: every snapshot must repeat those of `Initial`.
+/// Under restricted sight, this replay does not model a pending movement order with a Unit
+/// target (the live server prunes a hidden target). It refuses such a log.
+pub(crate) fn validate_record(
+    record: &EconomyLogRecord,
+    initial: &AuditState,
+) -> Result<(), String> {
+    for state in states(record) {
         if state.raw_sight != initial.raw_sight {
             return Err("sight inputs changed after the Initial record".into());
         }

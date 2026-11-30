@@ -29,6 +29,8 @@ postcard = { workspace = true }
 getrandom = "=0.4.3"
 
 [dev-dependencies]
+# `test-probes`: the engine faults of the audit tests (`turts_sim::economy::faults`) and the status probe.
+turts_sim = { path = "../turts_sim", features = ["test-probes"] }
 turts_client = { path = "../turts_client" }
 libm = "=0.2.16"
 libc = "=0.2.191"

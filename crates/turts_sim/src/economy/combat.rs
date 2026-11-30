@@ -309,8 +309,9 @@ pub(crate) fn run_combat(world: &mut World) {
         });
         // A weapon acts only when the supply rule, the repair action and the status effects of
         // the unit (a stun or a disabled weapon, API 0.2.26) all allow it.
-        let usable =
-            power::weapon_enabled(world, weapon) && !super::status::weapon_blocked(world, weapon);
+        let usable = power::weapon_enabled(world, weapon)
+            && (super::faults::on(world, super::faults::Fault::StunnedWeaponFires)
+                || !super::status::weapon_blocked(world, weapon));
         let target = if suppressed_by_fire_policy
             || suppressed_by_engage
             // A passive neutral unit never fires by itself (API 0.2.27).
@@ -360,7 +361,11 @@ pub(crate) fn run_combat(world: &mut World) {
                 .get(&weapon)
                 .is_some_and(|state| state.cooldown <= 1)
         });
-        let hit = ready.map(|target| resolve_hit(world, target, &parameters));
+        let resolved = ready.map(|target| resolve_hit(world, target, &parameters));
+        let hit = resolved.map(|result| result.map(|(damage, _)| damage));
+        let armour = resolved
+            .and_then(|result| result.ok())
+            .and_then(|(_, armour)| armour);
         // API 0.2.26 (status effects): the effects of this hit that apply to this target.
         let on_hit: Vec<(turts_mod_api::StatusEffect, u32)> = ready
             .map(|target| {
@@ -375,6 +380,7 @@ pub(crate) fn run_combat(world: &mut World) {
         let mut shot = Shot {
             ordered_attack: ordered_attack && target.is_some() && focus == target,
             hit: hit.unwrap_or(Err(RejectReason::UnknownUnit)),
+            armour,
             on_hit,
             applies: false,
         };
@@ -715,17 +721,20 @@ fn choose_target(
         .map(|(_, _, id)| id)
 }
 
+/// The damage of one hit after the table and the armour, and the armour that it met (`points`,
+/// `flat` after research and fields; `None` when the package has no damage table). The audit
+/// recomputes the damage from the armour (`turts_audit/src/combat_rules.rs`).
 fn resolve_hit(
     world: &World,
     target: u32,
     parameters: &WeaponParameters,
-) -> Result<u64, RejectReason> {
+) -> Result<(u64, Option<(u64, u64)>), RejectReason> {
     use turts_rules::damage::{Curve, Hit};
     let base = turts_rules::damage::base(parameters.damage, parameters.modifier?)
         .ok_or(RejectReason::ArithmeticOverflow)?;
     let catalog = &world.resource::<InstalledCatalog>().0;
     let Some(table) = &catalog.combat else {
-        return Ok(base);
+        return Ok((base, None));
     };
     let entity = crate::unit_index::unit_entity(world, target).ok_or(RejectReason::UnknownUnit)?;
     let unit = world
@@ -794,7 +803,7 @@ fn resolve_hit(
                 .map_or(armour.flat, |(_, value)| *value),
         )
     });
-    Hit {
+    let hit = Hit {
         base,
         bonus,
         cell,
@@ -804,7 +813,13 @@ fn resolve_hit(
         minimum: table.minimum,
     }
     .resolve()
-    .ok_or(RejectReason::ArithmeticOverflow)
+    .ok_or(RejectReason::ArithmeticOverflow)?;
+    let hit = if super::faults::on(world, super::faults::Fault::WrongDamage) {
+        hit.saturating_add(1)
+    } else {
+        hit
+    };
+    Ok((hit, Some((points, flat))))
 }
 
 /// What one shot carries besides its weapon and its target: whether an Attack order named the
@@ -813,6 +828,8 @@ fn resolve_hit(
 struct Shot {
     ordered_attack: bool,
     hit: Result<u64, RejectReason>,
+    /// The armour that the hit met: `(points, flat)`.
+    armour: Option<(u64, u64)>,
     on_hit: Vec<(turts_mod_api::StatusEffect, u32)>,
     applies: bool,
 }
@@ -828,10 +845,11 @@ fn fire(
     let Shot {
         ordered_attack,
         hit,
+        armour,
         on_hit,
         applies,
     } = shot;
-    let (ordered_attack, hit) = (*ordered_attack, *hit);
+    let (ordered_attack, hit, armour) = (*ordered_attack, *hit, *armour);
     let ammo_amount = if let Some((item, per_shot)) = &parameters.ammo {
         tx.inventory(Endpoint::Inventory(weapon))?;
         let mut account = tx.account(Endpoint::Inventory(weapon), item);
@@ -891,6 +909,7 @@ fn fire(
             damage,
             applied,
             reduced,
+            armour,
         },
     )?;
     if remaining == 0 {

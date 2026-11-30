@@ -5,6 +5,7 @@ pub mod convert;
 pub mod conveyor;
 pub mod events;
 pub mod extractor;
+pub mod faults;
 pub mod field;
 pub mod gather;
 pub mod income;

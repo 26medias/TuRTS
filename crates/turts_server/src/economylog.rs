@@ -80,8 +80,155 @@ impl<W: Write> EconomyLogWriter<W> {
 #[derive(Resource)]
 #[allow(dead_code)] // Standalone logger tests include this module without the server process sink.
 pub(crate) struct EconomyLogSink {
-    writer: EconomyLogWriter<BufWriter<std::fs::File>>,
+    writer: EconomyLogWriter<Box<dyn Write + Send + Sync>>,
     pub(crate) error: Option<String>,
+    /// `--audit`: the validator thread that reads the lines of this sink.
+    audit: Option<AuditHandle>,
+}
+
+/// What the validator thread reports when the stream ends well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AuditSummary {
+    pub(crate) records: u64,
+    pub(crate) ticks: u32,
+}
+
+/// The validator thread of `--audit`. It parses each line that the sink wrote (the bytes of the file
+/// audit, so a stream and a file give the same verdict) and pushes the record into a
+/// `turts_audit::StreamValidator`. The first failure goes into `failure` and ends the thread.
+struct AuditShared {
+    thread: std::sync::Mutex<Option<std::thread::JoinHandle<Result<AuditSummary, String>>>>,
+    failure: std::sync::Mutex<Option<String>>,
+}
+
+/// The handle of the validator thread. `main` keeps a copy: `App::run` empties the app and drops the
+/// world (with the sink) when the run ends, so the verdict is read from this copy after the run.
+#[derive(Clone)]
+pub(crate) struct AuditHandle(std::sync::Arc<AuditShared>);
+
+impl AuditHandle {
+    /// The first failure of the validator thread, when it has one.
+    pub(crate) fn failure(&self) -> Option<String> {
+        self.0
+            .failure
+            .lock()
+            .ok()
+            .and_then(|failure| failure.clone())
+    }
+
+    /// Wait for the validator thread and return its verdict. The thread ends when the sink is
+    /// dropped (the channel closes) and after the checks of the end of the log. `None` after the
+    /// first call.
+    pub(crate) fn verdict(&self) -> Option<Result<AuditSummary, String>> {
+        let thread = self.0.thread.lock().ok()?.take()?;
+        Some(
+            thread
+                .join()
+                .unwrap_or_else(|_| Err("the audit thread panicked".to_string())),
+        )
+    }
+}
+
+/// A writer that sends each complete line to the validator thread.
+struct LineChannel {
+    sender: std::sync::mpsc::SyncSender<Vec<u8>>,
+    line: Vec<u8>,
+}
+
+impl Write for LineChannel {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.line.extend_from_slice(bytes);
+        if self.line.last() == Some(&b'\n') {
+            let line = std::mem::take(&mut self.line);
+            self.sender.send(line).map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "the audit validator stopped",
+                )
+            })?;
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The two outputs of a sink that has a file and a validator: each byte goes to both.
+struct Tee<A: Write, B: Write>(A, B);
+
+impl<A: Write, B: Write> Write for Tee<A, B> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write_all(bytes)?;
+        self.1.write_all(bytes)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()?;
+        self.1.flush()
+    }
+}
+
+/// The lines that wait for the validator: a bound of about one tick of records for each slot
+/// keeps the memory of a long match small.
+const AUDIT_QUEUE_LINES: usize = 64;
+
+fn spawn_audit_thread() -> (AuditHandle, std::sync::mpsc::SyncSender<Vec<u8>>) {
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<Vec<u8>>(AUDIT_QUEUE_LINES);
+    let shared = std::sync::Arc::new(AuditShared {
+        thread: std::sync::Mutex::new(None),
+        failure: std::sync::Mutex::new(None),
+    });
+    let thread_shared = std::sync::Arc::clone(&shared);
+    let thread = std::thread::Builder::new()
+        .name("economy-audit".into())
+        .spawn(move || {
+            let result = run_audit(receiver);
+            if let Err(message) = &result {
+                *thread_shared.failure.lock().expect("the failure lock") = Some(message.clone());
+            }
+            result
+        })
+        .expect("the audit thread starts");
+    *shared.thread.lock().expect("the thread lock") = Some(thread);
+    (AuditHandle(shared), sender)
+}
+
+fn run_audit(receiver: std::sync::mpsc::Receiver<Vec<u8>>) -> Result<AuditSummary, String> {
+    let mut validator = None::<turts_audit::StreamValidator>;
+    let mut summary = AuditSummary {
+        records: 0,
+        ticks: 0,
+    };
+    for (index, line) in receiver.iter().enumerate() {
+        let record: EconomyLogRecord = serde_json::from_slice(&line)
+            .map_err(|error| format!("decode audit record {}: {error}", index + 1))?;
+        summary.records += 1;
+        match (&mut validator, &record) {
+            (None, EconomyLogRecord::Initial(initial)) => {
+                validator = Some(turts_audit::StreamValidator::new(initial.clone())?);
+            }
+            (None, _) => return Err("the first economy log record must be Initial".into()),
+            (Some(validator), record) => {
+                validator.push(record).map_err(|error| {
+                    format!(
+                        "record {} (in the tick after tick {}): {error}",
+                        index + 1,
+                        summary.ticks
+                    )
+                })?;
+                if let EconomyLogRecord::Tick { tick, .. } = record {
+                    summary.ticks = *tick;
+                }
+            }
+        }
+    }
+    validator
+        .ok_or_else(|| "the audit stream was empty".to_string())?
+        .finish()?;
+    Ok(summary)
 }
 
 #[allow(dead_code)] // Process-only sink methods are intentionally absent from standalone logger tests.
@@ -91,15 +238,58 @@ impl EconomyLogSink {
         trail: &AuditTrail,
         initial: AuditState,
     ) -> Result<Self, std::io::Error> {
+        Self::create_with(Some(path.as_ref()), false, trail, initial)
+    }
+
+    /// The sink of `--economy-log PATH` (a file), of `--audit` (a validator thread), or of both.
+    pub(crate) fn create_with(
+        path: Option<&Path>,
+        audit: bool,
+        trail: &AuditTrail,
+        initial: AuditState,
+    ) -> Result<Self, std::io::Error> {
         ensure_valid(trail)?;
-        let file = std::fs::File::create(path)?;
+        let file = path
+            .map(|path| std::fs::File::create(path).map(BufWriter::new))
+            .transpose()?;
+        let (audit, output): (Option<AuditHandle>, Box<dyn Write + Send + Sync>) =
+            match (file, audit) {
+                (Some(file), false) => (None, Box::new(file)),
+                (file, true) => {
+                    let (thread, sender) = spawn_audit_thread();
+                    let channel = LineChannel {
+                        sender,
+                        line: Vec::new(),
+                    };
+                    let output: Box<dyn Write + Send + Sync> = match file {
+                        Some(file) => Box::new(Tee(file, channel)),
+                        None => Box::new(channel),
+                    };
+                    (Some(thread), output)
+                }
+                (None, false) => {
+                    return Err(std::io::Error::other("a sink needs a file or an audit"));
+                }
+            };
         let mut sink = Self {
-            writer: EconomyLogWriter::new(BufWriter::new(file)),
+            writer: EconomyLogWriter::new(output),
             error: None,
+            audit,
         };
         sink.writer.write_initial(trail, initial)?;
         sink.writer.flush()?;
         Ok(sink)
+    }
+
+    /// The handle of the validator thread (`--audit`).
+    pub(crate) fn audit_handle(&self) -> Option<AuditHandle> {
+        self.audit.clone()
+    }
+
+    /// The first failure of the validator thread, when it has one. The host reads it after each
+    /// tick and stops at once.
+    pub(crate) fn audit_failure(&self) -> Option<String> {
+        self.audit.as_ref()?.failure()
     }
 
     pub(crate) fn write_actor(&mut self, record: ActorLogRecord) {
@@ -222,6 +412,19 @@ pub(crate) fn capture_completed_tick(world: &mut bevy::prelude::World) {
     };
     sink.capture_completed_tick(world);
     world.insert_resource(sink);
+}
+
+/// `--audit`: when the validator thread found a violation, stop the host now. The verdict and
+/// the exit code come from `main` after the app has stopped.
+#[allow(dead_code)] // Standalone logger tests include this module without the server process sink.
+pub(crate) fn exit_on_audit_failure(
+    sink: Option<bevy::prelude::Res<EconomyLogSink>>,
+    mut exit: bevy::prelude::MessageWriter<bevy::app::AppExit>,
+) {
+    if let Some(message) = sink.and_then(|sink| sink.audit_failure()) {
+        eprintln!("turts_server: AUDIT FAILED: {message}");
+        exit.write(bevy::app::AppExit::error());
+    }
 }
 
 fn ensure_valid(trail: &turts_sim::AuditTrail) -> Result<(), std::io::Error> {
