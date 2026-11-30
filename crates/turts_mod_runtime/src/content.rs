@@ -367,6 +367,7 @@ fn validate_content_m2(
                     gather_per_second_milli: x.gather_per_second_milli,
                     unload_per_second: x.unload_per_second,
                     interaction_range: x.interaction_range,
+                    pass_own_gatherers: x.pass_own_gatherers,
                 })
             })
             .transpose()?;

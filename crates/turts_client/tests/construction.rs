@@ -267,6 +267,7 @@ fn an_unfinished_convert_dropoff_cannot_receive_cargo() {
             items: vec![cid("ore")],
             gather_per_second: 20,
             gather_per_second_milli: None,
+            pass_own_gatherers: false,
             unload_per_second: 20,
             interaction_range: 1.0,
         });

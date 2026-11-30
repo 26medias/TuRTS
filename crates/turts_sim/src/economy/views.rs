@@ -475,6 +475,9 @@ pub struct CatalogGathererAudit {
     pub gather_per_second_milli: Option<u64>,
     pub unload_per_second: u64,
     pub interaction_range: f32,
+    /// API 0.2.35: gatherers of this type pass through the own gatherers on a gather order.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pass_own_gatherers: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogDropOffAudit {
@@ -1946,6 +1949,7 @@ pub fn audit_state(world: &mut World) -> AuditState {
                                 gather_per_second_milli: g.gather_per_second_milli,
                                 unload_per_second: g.unload_per_second,
                                 interaction_range: g.interaction_range,
+                                pass_own_gatherers: g.pass_own_gatherers,
                             }),
                             drop_off: d.drop_off.as_ref().map_or_else(Vec::new, |d| {
                                 d.rules

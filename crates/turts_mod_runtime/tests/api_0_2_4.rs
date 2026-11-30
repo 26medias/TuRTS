@@ -1121,9 +1121,9 @@ fn a_package_with_no_new_feature_is_accepted_at_both_requirements() {
 /// The current release preserves the historical releases used by feature-floor fixtures.
 #[test]
 fn the_engine_api_retains_historical_releases_and_adds_0_2_32() {
-    assert_eq!(ENGINE_API_VERSION, "0.2.34");
-    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.34"));
-    assert_eq!(RELEASED_ENGINE_APIS.len(), 36);
+    assert_eq!(ENGINE_API_VERSION, "0.2.35");
+    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.35"));
+    assert_eq!(RELEASED_ENGINE_APIS.len(), 37);
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
     assert_eq!(RELEASED_ENGINE_APIS[18], "0.2.17");
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
@@ -1633,4 +1633,35 @@ fn the_guide_open_at_start_field_needs_api_0_2_33() {
         )
     );
     load(&archive("^0.2.33", &case)).unwrap_or_else(|error| panic!("at ^0.2.33: {error}"));
+}
+
+// ---- API 0.2.35: gatherers that pass through each other ----
+
+/// `gatherer.pass_own_gatherers` needs API 0.2.35: a package that says `^0.2.34` is refused with the
+/// field and the version, and the package packs at `^0.2.35`. Red when the row of the version table is
+/// missing (the package then packs at `^0.2.34`).
+#[test]
+fn the_pass_own_gatherers_field_needs_api_0_2_35() {
+    const EDITS: &[Edit] = &[(
+        WORKER,
+        "unload_per_second: 10, interaction_range: 0.5)",
+        "unload_per_second: 10, interaction_range: 0.5, pass_own_gatherers: true)",
+    )];
+    let case = Case {
+        feature: "gatherer.pass_own_gatherers",
+        owner: "",
+        file: WORKER,
+        path: "gatherer.pass_own_gatherers",
+        edits: EDITS,
+        adds: &[],
+    };
+    let error = refusal(&archive("^0.2.34", &case), "pass_own_gatherers").to_string();
+    assert!(
+        error.contains("engine_api: `gatherer.pass_own_gatherers` needs engine api 0.2.35; `^0.2.34` admits 0.2.34"),
+        "{error}"
+    );
+    load(&archive("^0.2.35", &case)).unwrap_or_else(|error| panic!("at ^0.2.35: {error}"));
+    // A package that does not write the field packs at the old API, as before.
+    let plain = Case { edits: &[], ..case };
+    load(&archive("^0.2.33", &plain)).unwrap_or_else(|error| panic!("without the field: {error}"));
 }

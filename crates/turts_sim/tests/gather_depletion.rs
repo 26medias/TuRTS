@@ -125,6 +125,7 @@ fn catalog() -> ContentCatalog {
         items: vec![ore.clone()],
         gather_per_second: 20,
         gather_per_second_milli: None,
+        pass_own_gatherers: false,
         unload_per_second: 20,
         interaction_range: 0.5,
     });
