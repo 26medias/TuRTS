@@ -678,6 +678,17 @@ struct Body {
     /// A body that never moves in this tick and that no step may enter for its own owner:
     /// a building or an own unit on Hold. Bodies of another owner are solid for every unit.
     fixed: bool,
+    /// The unit is a gatherer on a gather order whose type passes through the own gatherers
+    /// (`gatherer.pass_own_gatherers`): two such bodies of one owner are not obstacles to each
+    /// other (no separation, no push, no stop).
+    ghost: bool,
+}
+
+impl Body {
+    /// Two bodies that pass through each other.
+    fn passes(&self, other: &Body) -> bool {
+        self.ghost && other.ghost && self.owner == other.owner
+    }
 }
 
 /// The frozen snapshot: bodies in a flat grid of buckets of `size` metres (a uniform-grid
@@ -831,7 +842,7 @@ fn sort_neighbours(
     snapshot.near(here, search, |other| {
         let body = &snapshot.bodies[other];
         let there = positions[other];
-        if other != me && there != here && accept(body) {
+        if other != me && there != here && !snapshot.bodies[me].passes(body) && accept(body) {
             let gap = here.distance(there) - snapshot.bodies[me].radius - body.radius;
             if gap <= reach {
                 found.push((
@@ -1118,6 +1129,7 @@ fn step_inner(
                 owner: unit.owner_slot,
                 position: unit.position,
                 radius: unit.radius,
+                ghost: unit.gather_pass,
                 fixed: unit.speed.is_none() || holds[row],
             })
             .collect(),
@@ -1175,7 +1187,7 @@ fn step_inner(
     // of `goal`. An own mover and the own crowd of the goal do not stop it.
     let stops = |row: usize, goal: Vec2, other: usize| -> bool {
         let body = &snapshot.bodies[other];
-        if other == row {
+        if other == row || snapshot.bodies[row].passes(body) {
             return false;
         }
         if body.fixed || body.owner != units[row].owner_slot {
@@ -1796,6 +1808,7 @@ fn step_inner(
                 owner: unit.owner_slot,
                 position: positions[row],
                 radius: unit.radius,
+                ghost: unit.gather_pass,
                 fixed: !soft(row),
             })
             .collect(),
@@ -1959,6 +1972,7 @@ fn step_inner(
                     owner: unit.owner_slot,
                     position: positions[row],
                     radius: unit.radius,
+                    ghost: unit.gather_pass,
                     // A firm unit that walks moves in this tick: own pairs with it keep the
                     // overlap limit of two moving own units.
                     fixed: unit.speed.is_none() || (holds[row] && !walks_firm[row]),
@@ -1972,6 +1986,9 @@ fn step_inner(
             }
             moved.near(positions[row], unit.radius + max_radius, |other| {
                 let body = &moved.bodies[other];
+                if moved.bodies[row].passes(body) {
+                    return;
+                }
                 let limit = if body.fixed || body.owner != unit.owner_slot {
                     0.0
                 } else {
@@ -2043,6 +2060,7 @@ fn step_inner(
                 owner: unit.owner_slot,
                 position: positions[row],
                 radius: unit.radius,
+                ghost: unit.gather_pass,
                 fixed: !soft(row),
             })
             .collect(),
@@ -2124,6 +2142,9 @@ fn step_inner(
         let reach = TOUCH + 2.0 * speed * dt;
         snapshot.near(here, unit.radius + max_radius + reach, |other| {
             let body = &snapshot.bodies[other];
+            if snapshot.bodies[row].passes(body) {
+                return;
+            }
             let stands = body.fixed
                 || (body.owner != unit.owner_slot
                     && state

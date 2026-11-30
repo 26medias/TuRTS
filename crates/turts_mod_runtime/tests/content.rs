@@ -45,6 +45,7 @@ fn valid_worker() -> SourceDef<UnitDef> {
                 items: vec!["cedar:wood".into()],
                 gather_per_second: 1,
                 gather_per_second_milli: None,
+                pass_own_gatherers: false,
                 unload_per_second: 1,
                 interaction_range: 0.0,
             }),
@@ -478,6 +479,7 @@ fn capability_and_recipe_matrix() {
         items: vec![],
         gather_per_second: 1,
         gather_per_second_milli: None,
+        pass_own_gatherers: false,
         unload_per_second: 1,
         interaction_range: f32::NAN,
     });

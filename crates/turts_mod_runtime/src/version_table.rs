@@ -214,6 +214,13 @@ fn gather_milli(_: &Manifest, content: &ParsedMcContent) -> bool {
             .is_some_and(|gatherer| gatherer.gather_per_second_milli.is_some())
     })
 }
+fn pass_own_gatherers(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.units.iter().any(|(_, unit)| {
+        unit.gatherer
+            .as_ref()
+            .is_some_and(|gatherer| gatherer.pass_own_gatherers)
+    })
+}
 /// API 0.2.28 (G7): a constructor builds a drill, an arm or a belt piece. The packer refused it
 /// before. The recipe names the output unit, so the row reads the unit that the recipe makes.
 fn constructor_builds_logistics(_: &Manifest, content: &ParsedMcContent) -> bool {
@@ -1431,6 +1438,12 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Visuals,
         &["wreck", "model"],
     ),
+    // API 0.2.35: gatherers of one owner pass through each other while they are on a gather order.
+    VersionTableRow {
+        name: "gatherer.pass_own_gatherers",
+        detect: Detect::Parsed(pass_own_gatherers),
+        since_api: "0.2.35",
+    },
     // API 0.2.33: the guide panel can start closed.
     raw(
         "guide_open_at_start",
