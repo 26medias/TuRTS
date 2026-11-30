@@ -39,6 +39,9 @@ pub(crate) struct ObservationBasis {
     /// What the own slot surveyed (API 0.2.28, G9). Never a deposit that the slot did not find.
     pub deposits: Vec<turts_bot::DepositObservation>,
     pub catalog: Arc<ContentCatalog>,
+    /// API 0.2.31: the stat table of the own slot (research). The same table as the server uses, so a
+    /// placement that the bot proposes uses the build radius that the server checks.
+    pub stats: turts_mod_api::stats::StatTable,
 }
 
 fn terrain_cell_count(
@@ -372,9 +375,14 @@ impl ObservationBasis {
             .iter()
             .filter(|unit| unit.owner_slot == self.slot && !unit.site)
             .filter_map(|unit| {
+                let area = self.catalog.units.get(&unit.content)?.build_area?;
                 Some(rules::BuildSource {
                     footprint: circle(unit.position, unit.radius),
-                    build_area: self.catalog.units.get(&unit.content)?.build_area?,
+                    build_area: self.stats.apply_f32(
+                        turts_mod_api::StatKind::BuildRadius,
+                        &unit.content.to_string(),
+                        area,
+                    ),
                 })
             })
             .collect::<Vec<_>>();
@@ -1591,6 +1599,7 @@ mod tests {
                 complete: true,
             },
             catalog: Arc::new(empty_catalog()),
+            stats: Default::default(),
         }
     }
     #[test]

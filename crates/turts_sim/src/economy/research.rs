@@ -26,6 +26,10 @@ pub(crate) struct ResearchState {
     pub(crate) completed: BTreeSet<(u8, ContentId)>,
     /// Armour effects retain completion order: a new per-type row captures flat at that time.
     pub(crate) armour_order: Vec<(u8, ContentId)>,
+    /// API 0.2.31: the stat table of each slot that has a `StatModifier` (`economy::stats`). It is
+    /// derived from `completed` when the set changes, never stored by a command.
+    pub(crate) stats:
+        std::collections::BTreeMap<u8, std::sync::Arc<turts_mod_api::stats::StatTable>>,
 }
 
 /// Unit ids whose toggleable capabilities are disabled.

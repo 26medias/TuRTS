@@ -224,7 +224,7 @@ script runs on the server only. Its design is
 
 Release 1 is the aim. The full project specification is the larger target:
 [RTS-Engine-Project-Specifications.md](RTS-Engine-Project-Specifications.md) (version 0.9). The engine API version is
-0.2.30 and the wire protocol version is 15 (`ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`,
+0.2.31 and the wire protocol version is 15 (`ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`,
 `NET_PROTOCOL_VERSION` in `crates/turts_net_protocol/src/lib.rs`).
 
 | Part of release 1 | State | What is in the code |

@@ -28,9 +28,21 @@ pub(super) fn attack_goal(
         .get(&id)?
         .weapon
         .as_ref()?;
+    // API 0.2.31: research changes the range of the weapon of the slot of the unit.
+    let owner = world
+        .entity(entity)
+        .get::<crate::world::Owner>()
+        .map_or(0, |owner| owner.0.0);
+    let range = crate::economy::stats::slot_f32(
+        world,
+        owner,
+        turts_mod_api::StatKind::WeaponRange,
+        &unit.content_id,
+        weapon.range,
+    );
     let reach = weapon
         .range_mode
-        .centre_reach(weapon.range, unit.radius, target_radius);
+        .centre_reach(range, unit.radius, target_radius);
     // One rule for "in range": the one that lets the weapon fire (`combat::within_weapon_range`).
     // The approach ends at a point that passes the same rule (`combat::weapon_stand_off`).
     (!crate::economy::combat::within_weapon_range(actor, target_position, reach)).then(|| {

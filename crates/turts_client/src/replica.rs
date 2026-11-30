@@ -190,6 +190,9 @@ pub struct ReplicaContext {
     pub content: ClientContent,
     pub slot: u8,
     unit_ids: HashMap<String, ContentId>,
+    /// API 0.2.31: the most that any slot can add to a stat by research. The client cannot see the
+    /// research of another slot, so it checks the health of a foreign unit against this bound.
+    ceiling: turts_mod_api::stats::StatTable,
 }
 
 impl ReplicaContext {
@@ -203,10 +206,12 @@ impl ReplicaContext {
                 (ContentId::parse(&name).ok().as_ref() == Some(id)).then(|| (name, id.clone()))
             })
             .collect();
+        let ceiling = turts_mod_api::stats::StatTable::ceiling(&content.catalog);
         Self {
             content,
             slot,
             unit_ids,
+            ceiling,
         }
     }
     pub(crate) fn unit_definition(&self, text: &str) -> Option<&turts_mod_api::ResolvedUnit> {
@@ -447,6 +452,25 @@ impl Replica {
                     .map(|choice| (option.key.clone(), choice.key.clone()))
             })
             .collect()
+    }
+
+    /// API 0.2.31: the slot and the stat table of the own slot, from the finished technologies that
+    /// the server sent (the server sends the research of the own slot only). `None` while no
+    /// finished technology has a `StatModifier`: a reader then shows the base values.
+    pub fn own_stats(
+        &self,
+        catalog: &turts_mod_api::ContentCatalog,
+    ) -> Option<(u8, turts_mod_api::stats::StatTable)> {
+        let slot = self.research.first()?.slot.0;
+        let completed: Vec<ContentId> = self
+            .research
+            .iter()
+            .filter(|row| row.slot.0 == slot)
+            .flat_map(|row| row.completed.iter())
+            .filter_map(|text| ContentId::parse(text).ok())
+            .collect();
+        let table = turts_mod_api::stats::StatTable::build(catalog, completed.iter());
+        (!table.is_empty()).then_some((slot, table))
     }
 
     /// True when the own slot has a finished unit of this type (a building site does not count).
@@ -2910,8 +2934,23 @@ fn unit_definition<'a>(
 
 fn valid_health(context: &ReplicaContext, units: &impl UnitTable, record: &HealthRecord) -> bool {
     unit_definition(context, units, record.unit.0, false)
-        .and_then(|definition| definition.health.as_ref())
-        .is_some_and(|health| record.current <= health.max)
+        .and_then(|definition| {
+            definition
+                .health
+                .as_ref()
+                .map(|health| (definition, health))
+        })
+        .is_some_and(|(definition, health)| {
+            // API 0.2.31: research can raise the maximum health of a unit type.
+            let max = context.ceiling.apply_u64(
+                turts_mod_api::StatKind::MaxHealth,
+                &definition.id.to_string(),
+                None,
+                None,
+                health.max,
+            );
+            record.current <= max
+        })
 }
 
 fn apply_health_records(

@@ -374,6 +374,9 @@ fn interface_uses(uses: &mut Uses, file: &str, interface: &InterfaceDef) {
         walk.widget(widget, &format!("root[{}]", widget.id));
     }
     for page in &interface.guide {
+        for predicate in &page.visible {
+            walk.predicate(predicate, &format!("guide[{}].visible", page.id));
+        }
         for widget in &page.widgets {
             walk.widget(
                 widget,
@@ -555,6 +558,9 @@ impl InterfaceWalk<'_> {
             PrimaryField::Activity => Some("PrimaryField::Activity"),
             PrimaryField::Cargo => Some("PrimaryField::Cargo"),
             PrimaryField::Armour => Some("PrimaryField::Armour"),
+            PrimaryField::Speed => Some("PrimaryField::Speed"),
+            PrimaryField::Sight => Some("PrimaryField::Sight"),
+            PrimaryField::BuildRadius => Some("PrimaryField::BuildRadius"),
             _ => None,
         };
         if let Some(name) = name {
@@ -572,6 +578,7 @@ impl InterfaceWalk<'_> {
             ItemField::Paid => Some("ItemField::Paid"),
             ItemField::Refund => Some("ItemField::Refund"),
             ItemField::Badge => Some("ItemField::Badge"),
+            ItemField::Upgraded => Some("ItemField::Upgraded"),
             _ => None,
         };
         if let Some(name) = name {
@@ -598,6 +605,7 @@ impl InterfaceWalk<'_> {
             Predicate::SlotAway => Some("Predicate::SlotAway"),
             Predicate::SlotOption { .. } => Some("Predicate::SlotOption"),
             Predicate::OwnHas(_) => Some("Predicate::OwnHas"),
+            Predicate::PrimaryUpgraded(_) => Some("Predicate::PrimaryUpgraded"),
             _ => None,
         };
         if let Some(name) = name {
@@ -605,7 +613,9 @@ impl InterfaceWalk<'_> {
         }
         match predicate {
             Predicate::ItemHas(field) => self.item_field(*field, path),
-            Predicate::PrimaryHasValue(field) => self.primary_field(*field, path),
+            Predicate::PrimaryHasValue(field) | Predicate::PrimaryUpgraded(field) => {
+                self.primary_field(*field, path)
+            }
             Predicate::Not(inner) => self.predicate(inner, path),
             _ => {}
         }

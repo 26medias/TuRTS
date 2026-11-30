@@ -1,0 +1,12 @@
+(
+    open_sites_per_slot: Some(4),
+    victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["showcase_research:hq"])])),
+    // API 0.2.31: each choice of this lobby option gets its own first steps in the guide
+    // (`guide[].visible` in interface/hud.ron).
+    options: [
+        (key: "style", label: "First steps", choices: [
+            (key: "economy", label: "Economy first"),
+            (key: "army", label: "Army first"),
+        ], default: "economy"),
+    ],
+)

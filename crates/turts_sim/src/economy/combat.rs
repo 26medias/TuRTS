@@ -475,7 +475,17 @@ fn weapon_parameters(
         .get(&unit_def)?;
     let weapon_def = definition.weapon.as_ref()?;
     let tick_hz = u32::from(world.resource::<SimClock>().tick_hz);
-    let cooldown_ticks = crate::boot_m3::try_weapon_cooldown_ticks(weapon_def.cooldown_ms, tick_hz)
+    // API 0.2.31: research changes the cooldown and the range of the weapon of this slot and type.
+    let cooldown_ms = super::stats::slot_u64(
+        world,
+        owner,
+        turts_mod_api::StatKind::WeaponCooldown,
+        &type_entry.content_id,
+        None,
+        None,
+        weapon_def.cooldown_ms,
+    );
+    let cooldown_ticks = crate::boot_m3::try_weapon_cooldown_ticks(cooldown_ms, tick_hz)
         .ok_or(RejectReason::ArithmeticOverflow);
     let research = world.resource::<ResearchState>();
     let modifier = modifier(
@@ -498,7 +508,13 @@ fn weapon_parameters(
     });
     Some(WeaponParameters {
         owner,
-        range: weapon_def.range,
+        range: super::stats::slot_f32(
+            world,
+            owner,
+            turts_mod_api::StatKind::WeaponRange,
+            &type_entry.content_id,
+            weapon_def.range,
+        ),
         range_mode: weapon_def.range_mode,
         radius: type_entry.radius,
         damage: weapon_def.damage,

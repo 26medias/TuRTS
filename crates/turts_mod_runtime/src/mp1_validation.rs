@@ -1973,6 +1973,9 @@ impl Pack {
             self.widget(file, widget, &format!("root[{}]", widget.id), &fonts)?;
         }
         for page in &interface.guide {
+            for predicate in &page.visible {
+                self.predicate(file, &format!("guide[{}].visible", page.id), predicate)?;
+            }
             for widget in &page.widgets {
                 self.widget(
                     file,

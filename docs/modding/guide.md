@@ -26,7 +26,8 @@ Part 1, the first game:
 Part 2, the reference (one section for each file kind):
 
 - [manifest.ron](#manifestron), [units/](#units), [production/](#production), [orders/](#orders),
-  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron), [Combat mechanisms of API 0.2.26](#combat-mechanisms-of-api-0226)
+  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron), [Combat mechanisms of API 0.2.26](#combat-mechanisms-of-api-0226),
+  [Research effects](#research-effects-api-0231)
 - [Logistics that a player builds](#logistics-that-a-player-builds-api-0228) (drill, belt, arm: `mods/showcase_industry`),
   [Ground survey, props, site look and wreck](#ground-survey-props-site-look-and-wreck-api-0228)
 - [interface/](#interface) (with hints, the placement ghost, alerts and notices), [input/](#input),
@@ -1228,6 +1229,82 @@ Likely mistakes and the real messages:
 
     showcase_combat/units/pylon.ron: field: does nothing: give it weapon_damage, armour or repair
     showcase_combat/units/pylon.ron: field.radius: must be above 0 and at most 100, found 900.0
+
+## Research effects (API 0.2.31)
+
+A technology can change a stat of a unit type for the slot that researched it. This is one engine mechanism for every package: the effect
+is data in `technologies/*.ron`, the server decides the result, and a match with the same seed gives the same match two times. The
+engine API must be `^0.2.31`. The effects `ArmourModifier` and `WeaponModifier` still work as before.
+`mods/showcase_research` has one technology for each stat (its `README.md` says what to look at). Industry practice: Age of Empires 2
+(the Blacksmith and the University) and StarCraft 2 (upgrades) change the stats of all units of a type, also the ones that exist, and the
+effects add up in a fixed way. Warcraft 3 does the same for its upgrades.
+
+    effects: [
+        StatModifier(stat: MoveSpeed, unit: "mygame:rifle", op: Percent(25)),
+        StatModifier(stat: ProductionTime, unit: "mygame:hq", recipe: Some("mygame:train_worker"), op: Percent(-20)),
+        StatModifier(stat: SupplyProvided, unit: "mygame:pylon", resource: Some("mygame:food"), op: Add(2)),
+    ]
+
+- `stat`: one of the 12 stats below. `unit`: the unit type. The packer refuses a unit type that does not have the capability of the stat.
+- `op`: `Add(n)` adds a signed whole number, in the unit of the stat. `Percent(p)` changes the value by a signed whole percent (-100 to 1000).
+- `recipe` (only `ProductionTime` and `RecipeCost`): one recipe of the producer or of the constructor. Absent: every recipe of it.
+- `resource` (only `SupplyProvided` and `RecipeCost`): one resource. Absent: every resource.
+
+| Stat | What changes | `Add` counts | Units that exist when the technology completes |
+| --- | --- | --- | --- |
+| `MoveSpeed` | `movement.speed` | thousandths of a world unit each second | Read in each tick: all units of the type, at once |
+| `SightRadius` | `vision.radius` | thousandths of a world unit | Read in each tick: the fog uses the new radius in the next tick |
+| `MaxHealth` | `health.max` | health points | The current health moves by the same amount, never above the new maximum. A smaller maximum cuts the current health to it, and never below 1 |
+| `WeaponRange` | `weapon.range` (the mode `Centre`, `Surface` or `TargetSurface` keeps its meaning) | thousandths of a world unit | Read in each tick |
+| `WeaponCooldown` | `weapon.cooldown_ms` | milliseconds | The cooldown that runs now ends as it was; the next shot uses the new value |
+| `ProductionTime` | the duration of the recipes of a producer or constructor | milliseconds | A job takes its time when it is queued (a site, when it is placed). A job that is already queued keeps its time, as it keeps its cost |
+| `SupplyProvided` | the `provides` rows of the unit type | supply points | Each finished unit of the type provides the new amount; a unit built later provides it too. A removed unit takes back what it gave |
+| `BuildRadius` | `build_area` | thousandths of a world unit | Read at each placement (server, computer player and placement ghost) |
+| `RecipeCost` | the cost lines of the recipes of a producer or constructor | resource points | A job pays the cost at the time it is queued; the cancel gives back what it paid. A line that falls to 0 is dropped. The packer refuses a recipe that pays over time (its cost is read in each tick of the job) |
+| `GatherRate` | `gatherer.gather_per_second` or `gather_per_second_milli` | thousandths of an item each second | Read in each tick. The fraction that is not paid yet is kept |
+| `CarryAmount` | `inventory.capacity` | items | The capacity of each inventory of the type moves, never below what it holds |
+| `RepairRate` | `repairer.rate_per_second` | thousandths of a health point each second | Read in each tick |
+
+**The result.** All effects of the technologies that a slot finished on one stat of one unit type combine in this fixed order: (1) the base value and
+all `Add` numbers are summed; (2) all `Percent` numbers are summed; (3) the sum of step 1 is multiplied by 100 plus the sum of step 2 (never below 0), divided by
+100, and rounded once, half up. The order of the research never changes the result. Example: base 100, `Add(20)` and `Percent(10)` give (100 + 20) x 110 / 100 = 132 in
+either order. A speed, a range, a cooldown, a time, a rate, a capacity or a maximum health never falls below 1 (thousandths or milliseconds for the
+first ones); a sight radius, a supply, a build radius and a cost can fall to 0. The arithmetic is exact (whole numbers, `i128`). A length is
+counted in thousandths of a world unit: it is converted once from the schema value and once back, and a unit type that has no row keeps its authored
+value bit for bit, so a package that does not use the effect plays as before. The speed of a unit never goes above 100 (the bound of the registry).
+
+**The table is built once.** The engine builds one stat table for each slot when a technology completes (`turts_sim::economy::stats`), not for
+each unit in each tick. The client builds the same table from the finished technologies that the server sends to the own slot
+(`turts_mod_api::stats::StatTable`), so a player sees the value that the simulation uses.
+
+**Radius values that exist.** `build_area` is the radius that a unit type gives to the sites of its owner (a site centre must be within `footprint.radius + build_area`
+of the centre of an own finished unit with `build_area`: `crates/turts_rules/src/placement.rs`, `in_build_area`). It is the one that `BuildRadius` changes.
+These radius values are not modifiable in API 0.2.31: `powered_by.range` (a rule of the unit that needs a source, not of the source), `field.radius`,
+`acquire.range` and `leash`, `vision.survey.radius`, `gatherer.interaction_range` and `placement.node_clearance`.
+
+**Movement and the flock.** The flock reads the speed of each unit in each tick (`crates/turts_sim/src/movement/ecs.rs`); no speed is stored in the group state, so
+a change applies to a group that is on its way. A slow (status effect) is a percent of the effective speed. `crates/turts_pack/tests/research_effects.rs`
+moves a group of 200 units with and without `swift_boots`: the step of each unit stays within the speed (0.20 and 0.25 for each tick), the group arrives and no
+bodies overlap at rest.
+
+**What the player sees.** `PrimaryField::Speed`, `Sight` and `BuildRadius` (new) and `MaxHealth`, `Range` (changed) give the effective value for an own unit.
+The predicate `PrimaryUpgraded(field)` holds when the value is not the base value: show a marker beside it. The build menu rows give the cost and the time that the
+server will use, and `ItemField::Upgraded` is the word `Upgraded` on a row that research changed (empty otherwise). The client cannot see the research of another slot: a
+foreign unit shows the base values, and its health bar uses its current health when that is above the base maximum.
+
+**The computer player** needs no change: it sees the fog that the new radius gives, and it checks a placement with the build radius that the server uses. A
+technology is a recipe of the kind `Research` as before.
+
+Likely mistakes and the real messages:
+
+    showcase_research/technologies/swift_boots.ron: effects[0].unit: the stat MoveSpeed needs a unit type with `movement`
+    showcase_research/technologies/thick_hide.ron: effects[0].recipe: only ProductionTime and RecipeCost take a recipe
+    showcase_research/technologies/bulk_buying.ron: effects[0].recipe: the recipe is not a recipe of this producer or constructor
+    showcase_research/technologies/thick_hide.ron: effects[0].op: an operation of 0 changes nothing
+
+**A guide page for each lobby choice (API 0.2.31).** A page of `guide` in the interface file can have `visible: [Predicate, ...]`. The page (its title, its body and its widgets) shows only
+while every predicate holds. With `SlotOption(option: "style", is: "army")` each lobby choice gets its own first steps. An empty list (the default) shows the page always. See
+`mods/showcase_research/interface/hud.ron` and the option `style` in its `match.ron`.
 
 ## interface/
 

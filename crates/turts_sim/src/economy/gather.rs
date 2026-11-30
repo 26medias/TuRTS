@@ -1393,12 +1393,23 @@ fn take_gather_budget(
     gatherer: &turts_mod_api::ResolvedGatherer,
 ) -> Result<u64, RejectReason> {
     let hz = world.resource::<SimClock>().tick_hz;
+    // API 0.2.31: research changes the gather rate (`GatherRate`, in thousandths of an item each
+    // second). A unit that research does not touch keeps the path below, bit for bit.
+    let base_milli = turts_mod_api::stats::rate_milli(
+        gatherer.gather_per_second,
+        gatherer.gather_per_second_milli,
+    );
+    let effective =
+        super::stats::unit_u64(world, unit, turts_mod_api::StatKind::GatherRate, base_milli);
     let mut orders = world.resource_mut::<EconomyOrders>();
     let carry = &mut orders
         .0
         .get_mut(&unit)
         .ok_or(RejectReason::MissingCapability)?
         .carry;
+    if effective != base_milli {
+        return carry.take_budget_milli(effective, hz);
+    }
     match gatherer.gather_per_second_milli {
         Some(milli) => carry.take_budget_milli(milli, hz),
         None => carry.take_budget(gatherer.gather_per_second, hz),

@@ -1,0 +1,1 @@
+(id: "order_research", name: "Research", behaviour: Produce, target: Content, fire: None, engage: None, icon: "icon_order_produce", hotkey: "key_produce", cursor: None, card: None, units: ["showcase_research:lab"], description: "Research an upgrade.")

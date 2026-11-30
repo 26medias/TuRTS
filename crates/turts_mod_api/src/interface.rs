@@ -391,6 +391,14 @@ pub enum PrimaryField {
     Activity,
     Cargo,
     Armour,
+    /// API 0.2.31: the effective speed of the own selected unit, in world units each second
+    /// (research changes it: `StatKind::MoveSpeed`). Null for a unit that does not move.
+    Speed,
+    /// API 0.2.31: the effective sight radius of the own selected unit (`StatKind::SightRadius`).
+    Sight,
+    /// API 0.2.31: the effective build radius that the own selected unit gives (`build_area`,
+    /// `StatKind::BuildRadius`), from its centre edge, in world units.
+    BuildRadius,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -419,6 +427,9 @@ pub enum ItemField {
     Paid,
     Refund,
     Badge,
+    /// API 0.2.31: the word `Upgraded` on a build-menu row whose cost or time a technology changed;
+    /// an empty text otherwise.
+    Upgraded,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -504,6 +515,10 @@ pub enum Predicate {
         option: String,
         is: String,
     },
+    /// API 0.2.31: the value that `Value::SelectionPrimary` gives for this field differs from the
+    /// base value of the unit type because of a technology of the own slot (`StatModifier`). Use it
+    /// to show a marker beside the value.
+    PrimaryUpgraded(PrimaryField),
 }
 
 /// API 0.2.14: owner repair states for mod-authored predicates.
@@ -909,6 +924,11 @@ pub struct GuidePage {
     pub body: String,
     #[serde(default)]
     pub widgets: Vec<Widget>,
+    /// API 0.2.31: the page (its title, its body and its widgets) shows only while every predicate
+    /// of the list holds, for example `SlotOption(option: "faction", is: "machines")`. Empty (the
+    /// default): the page always shows, as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visible: Vec<Predicate>,
 }
 
 /// API 0.2.4, row H14: one hint of the player guide. Every field is required.

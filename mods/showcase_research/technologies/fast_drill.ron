@@ -1,0 +1,7 @@
+(
+    id: "fast_drill", name: "Fast drill", prerequisites: [], duration_ms: 6000,
+    costs: [(resource: "showcase_research:metal", amount: 60, source: SlotBalance)],
+    payment: ChargeOnQueue,
+    cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)),
+    effects: [StatModifier(stat: ProductionTime, unit: "showcase_research:barracks", op: Percent(-30)), StatModifier(stat: ProductionTime, unit: "showcase_research:hq", recipe: Some("showcase_research:train_worker"), op: Percent(-20))],
+)

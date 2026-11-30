@@ -3,6 +3,7 @@
 use super::materials::world_units_for_pixels;
 use super::*;
 use crate::{content::ClientContent, present::PresentedUnit, replica::Replica};
+use turts_mod_api::StatKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HealthMode {
@@ -80,6 +81,7 @@ pub(super) fn sync_health_bars(
         camera_transform,
         generation,
         terrain,
+        max_health,
     } = input;
     let (Some(mesh), Some(background), Some(fill)) =
         (&assets.bar, &assets.bar_background, &assets.bar_health)
@@ -99,6 +101,10 @@ pub(super) fn sync_health_bars(
         let Some(max) = def.health.map(|health| health.max).filter(|max| *max > 0) else {
             continue;
         };
+        let max = max_health
+            .get(&health.unit.0)
+            .copied()
+            .unwrap_or_else(|| max.max(health.current));
         let is_selected = selected.contains(&health.unit.0);
         if !health_bar_visible(mode, is_selected, health.current, max) {
             continue;
@@ -201,8 +207,30 @@ pub(super) fn collect_health_bars(
             }
         }
     }
+    // API 0.2.31: research changes the maximum health of the own units of a type.
+    let max_health: HashMap<u32, u64> = replica
+        .own_stats(&content.catalog)
+        .map(|(slot, table)| {
+            replica
+                .units
+                .iter()
+                .filter(|(_, unit)| unit.owner_slot == slot)
+                .filter_map(|(id, unit)| {
+                    let def = ContentId::parse(&unit.content_id)
+                        .ok()
+                        .and_then(|id| content.catalog.units.get(&id))?;
+                    let base = def.health?.max;
+                    Some((
+                        *id,
+                        table.apply_u64(StatKind::MaxHealth, &unit.content_id, None, None, base),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     sync_health_bars(
         HealthBarSync {
+            max_health: &max_health,
             healths: &healths,
             presented: &retained,
             catalog: &content.catalog,

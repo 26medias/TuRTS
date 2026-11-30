@@ -1,0 +1,7 @@
+(
+    id: "wide_survey", name: "Wide survey", prerequisites: [], duration_ms: 6000,
+    costs: [(resource: "showcase_research:metal", amount: 60, source: SlotBalance)],
+    payment: ChargeOnQueue,
+    cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)),
+    effects: [StatModifier(stat: BuildRadius, unit: "showcase_research:hq", op: Add(10000))],
+)

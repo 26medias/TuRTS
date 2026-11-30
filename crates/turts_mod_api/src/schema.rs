@@ -601,6 +601,53 @@ pub enum WeaponStat {
     Damage,
 }
 
+/// API 0.2.31: a stat that a technology can change (`EffectDef::StatModifier`). Each stat has one
+/// unit of number for `StatOp::Add`; `unit` of the effect names the unit type that the stat belongs
+/// to. The list and the units are in the package guide ("Research effects of API 0.2.31").
+///
+/// | stat | the unit type | `Add` counts |
+/// | --- | --- | --- |
+/// | `MoveSpeed` | `movement.speed` | thousandths of a world unit each second |
+/// | `SightRadius` | `vision.radius` | thousandths of a world unit |
+/// | `MaxHealth` | `health.max` | health points |
+/// | `WeaponRange` | `weapon.range` | thousandths of a world unit |
+/// | `WeaponCooldown` | `weapon.cooldown_ms` | milliseconds |
+/// | `ProductionTime` | the producer; `recipe` limits it to one recipe | milliseconds |
+/// | `SupplyProvided` | `provides` (`resource` limits it to one resource) | supply points |
+/// | `BuildRadius` | `build_area` | thousandths of a world unit |
+/// | `RecipeCost` | the producer; `recipe`, `resource` limit it | resource points |
+/// | `GatherRate` | `gatherer` | thousandths of an item each second |
+/// | `CarryAmount` | `inventory.capacity` | items |
+/// | `RepairRate` | `repairer.rate_per_second` | thousandths of a health point each second |
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum StatKind {
+    MoveSpeed,
+    SightRadius,
+    MaxHealth,
+    WeaponRange,
+    WeaponCooldown,
+    ProductionTime,
+    SupplyProvided,
+    BuildRadius,
+    RecipeCost,
+    GatherRate,
+    CarryAmount,
+    RepairRate,
+}
+
+/// API 0.2.31: how a `StatModifier` changes a stat. The result of all the modifiers of a stat is
+/// `round((base + sum of all Add) x (100 + sum of all Percent) / 100)`, with one rounding (half up)
+/// at the end, so the order of the research never changes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum StatOp {
+    /// Add a signed number, in the unit of the stat (table of `StatKind`).
+    Add(i64),
+    /// Change by a signed whole percent of the sum of the base and all `Add` (`Percent(-20)` is 20 percent less).
+    Percent(i32),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum EffectDef {
@@ -613,6 +660,20 @@ pub enum EffectDef {
         unit: ContentRef,
         stat: WeaponStat,
         add: u64,
+    },
+    /// API 0.2.31: change a stat of a unit type for the slot that researched the technology.
+    StatModifier {
+        stat: StatKind,
+        unit: ContentRef,
+        /// `ProductionTime` and `RecipeCost` only: the one recipe of the producer that the effect
+        /// changes. Absent: every recipe of the producer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recipe: Option<ContentRef>,
+        /// `SupplyProvided` and `RecipeCost` only: the one resource that the effect changes.
+        /// Absent: every resource.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resource: Option<ContentRef>,
+        op: StatOp,
     },
 }
 

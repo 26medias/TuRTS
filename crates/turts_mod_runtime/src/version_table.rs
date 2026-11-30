@@ -243,6 +243,15 @@ fn packed_placement(_: &Manifest, content: &ParsedMcContent) -> bool {
         .iter()
         .any(|(_, unit)| unit.placement.is_some_and(|placement| placement.gap == 0.0))
 }
+/// API 0.2.31: a technology with a `StatModifier` effect.
+fn stat_modifier(_: &Manifest, content: &ParsedMcContent) -> bool {
+    content.technologies.iter().any(|(_, technology)| {
+        technology
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, turts_mod_api::EffectDef::StatModifier { .. }))
+    })
+}
 fn armour_modifier(_: &Manifest, content: &ParsedMcContent) -> bool {
     content.technologies.iter().any(|(_, technology)| {
         technology
@@ -288,6 +297,14 @@ const fn variant_0_2_19(name: &'static str) -> VersionTableRow {
 /// API 0.2.27 (lane E: lobby options, start sets, neutral owner). The orchestrator renumbers this
 /// number at the merge: it is the only place that names it besides `RELEASED_ENGINE_APIS`.
 const API_LANE_E: &str = "0.2.27";
+
+const fn variant_0_2_31(name: &'static str) -> VersionTableRow {
+    VersionTableRow {
+        name,
+        detect: Detect::Variant(name),
+        since_api: "0.2.31",
+    }
+}
 
 const fn variant_0_2_27(name: &'static str) -> VersionTableRow {
     VersionTableRow {
@@ -1338,6 +1355,25 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         "0.2.30",
         RawGroup::Interface,
         &["world", "owner_marker"],
+    ),
+    // API 0.2.31 (lane research): the effect `StatModifier` of a
+    // technology, the three primary fields, the marker field and predicate of an upgraded value, and
+    // the `visible` list of a guide page.
+    VersionTableRow {
+        name: "StatModifier",
+        detect: Detect::Parsed(stat_modifier),
+        since_api: "0.2.31",
+    },
+    variant_0_2_31("PrimaryField::Speed"),
+    variant_0_2_31("PrimaryField::Sight"),
+    variant_0_2_31("PrimaryField::BuildRadius"),
+    variant_0_2_31("ItemField::Upgraded"),
+    variant_0_2_31("Predicate::PrimaryUpgraded"),
+    raw(
+        "guide.visible",
+        "0.2.31",
+        RawGroup::Interface,
+        &["guide", "visible"],
     ),
 ];
 

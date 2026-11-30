@@ -255,11 +255,20 @@ pub fn queue_production(
         .and_then(|durations| durations.0.get(&recipe_id))
         .copied()
         .ok_or(RejectReason::UnknownRecipe)?;
+    // API 0.2.31: research changes the time and the cost of a recipe of this producer for its slot.
+    // Both are fixed when the job is queued, like the rest of the job.
+    let duration_ticks = super::stats::recipe_ticks(
+        world,
+        slot.0,
+        &type_entry.content_id,
+        recipe,
+        duration_ticks,
+    );
+    let costs = super::stats::recipe_costs(world, slot.0, &type_entry.content_id, recipe);
     // The total is fixed when the job is queued (design 6.4: `total = duration_ticks x Q`).
     let total = duration_ticks
         .checked_mul(power::rate_q(world))
         .ok_or(RejectReason::ArithmeticOverflow)?;
-    let costs = recipe.costs.clone();
     let policy = recipe.payment;
     let queue_capacity = producer_def.queue_capacity as usize;
     let lines = costs
@@ -1358,7 +1367,16 @@ pub(crate) fn prepare_unit_at(
         });
     let binding =
         crate::boot_m3::resolve_spawn_capability_binding(world, output, point, owner.0, None)?;
-    let capability_rows = crate::boot_m3::install_capability_rows(output, binding);
+    let mut capability_rows = crate::boot_m3::install_capability_rows(output, binding);
+    // API 0.2.31: a new unit gets the maximum health and the carry capacity that research gives to
+    // its owner.
+    super::stats::adjust_rows(world, owner.0, output, &mut capability_rows);
+    let inventory = inventory.map(|mut inventory| {
+        if let Some(rows) = &capability_rows.inventory {
+            inventory.capacity = rows.capacity;
+        }
+        inventory
+    });
     let activation = if world.contains_resource::<power::OperatingResources>() {
         Some(super::operating::prepare_activation(
             world, output, owner.0,

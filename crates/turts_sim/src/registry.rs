@@ -6,7 +6,7 @@ use turts_mod_api::{
 };
 
 /// Upper bound of a unit speed, in world units per second.
-const MAX_SPEED: f32 = 100.0;
+pub(crate) const MAX_SPEED: f32 = 100.0;
 /// Upper bound of a circle footprint radius, in world units.
 const MAX_RADIUS: f32 = 50.0;
 

@@ -1,0 +1,1 @@
+(id: "food", name: "Food", unit_name: "food", kind: Supply(scope: Slot, counts: Completed))
