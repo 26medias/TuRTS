@@ -649,10 +649,15 @@ fn validate_member(
     if owner != Some(slot) {
         return Err(R::NotOwner);
     }
-    if world
-        .resource::<crate::economy::construction::ConstructionState>()
-        .sites
-        .contains_key(unit_id)
+    // A site takes no order, except a rally: the player sets the rally of a barracks while it is
+    // built, and the rally stays on the same unit when the building completes. StarCraft II,
+    // Age of Empires II and Command & Conquer let a player set a rally on a building that is not
+    // finished.
+    if command.behaviour != Behaviour::SetRally
+        && world
+            .resource::<crate::economy::construction::ConstructionState>()
+            .sites
+            .contains_key(unit_id)
     {
         return Err(R::NotApplicable);
     }

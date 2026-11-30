@@ -150,6 +150,13 @@ impl RecordStore {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The held construction orders of every own constructor that holds any, by constructor id.
+    pub fn construction_queues(&self) -> impl Iterator<Item = (u32, &[HeldOrder])> + '_ {
+        self.construction_queues
+            .iter()
+            .map(|(constructor, orders)| (*constructor, orders.as_slice()))
+    }
+
     /// The supply record of (`slot`, `resource`).
     pub fn supply_record(&self, slot: u8, resource: &str) -> Option<&SupplyRecord> {
         self.supply.get(&(slot, resource.to_string()))

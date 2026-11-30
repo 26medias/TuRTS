@@ -575,3 +575,27 @@ fn the_first_failing_check_in_design_order_is_the_reported_reason() {
         "coverage of the causes: {seen:?}"
     );
 }
+
+/// `gap_blocker` names the lowest id of the static buildings that hold the site, never a mobile unit, and
+/// nothing when no building holds it. Red when it names the first in the list, or a mobile unit.
+#[test]
+fn gap_blocker_names_the_lowest_static_building_in_the_gap() {
+    use turts_rules::placement::gap_blocker;
+    let site = site(0.0, 0.0);
+    let obstacle = |id: u32, x: f32, kind: ObstacleKind| Obstacle {
+        id,
+        footprint: circle(x, 0.0, 1.0),
+        kind,
+    };
+    let near = ObstacleKind::Static { gap: 1.0 };
+    // The site has radius 1 and gap 2, so a building of radius 1 and gap 1 holds it at a distance below 4.
+    let obstacles = [
+        obstacle(9, 3.5, near),
+        obstacle(3, -3.5, near),
+        obstacle(1, 3.0, ObstacleKind::Mobile),
+        obstacle(0, 4.5, near),
+        obstacle(2, 30.0, near),
+    ];
+    assert_eq!(gap_blocker(&site, &obstacles), Some(3));
+    assert_eq!(gap_blocker(&site, &obstacles[2..]), None);
+}

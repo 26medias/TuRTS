@@ -14,8 +14,10 @@ mod materials;
 mod order_markers;
 mod owner;
 mod placement;
+mod placement_overlay;
 mod props;
 mod queued;
+mod queued_sites;
 mod rings;
 mod session;
 mod world_tooltip;
@@ -226,6 +228,23 @@ impl Plugin for VisualsPlugin {
                     .after(props::sync_props)
                     .before(crate::models::sync_prop_models),
             )
+            // A queued building shows at its spot at once: the models of the held orders go into the same list.
+            .add_systems(
+                Update,
+                queued_sites::sync_queued_models
+                    .after(props::sync_props)
+                    .before(crate::models::sync_prop_models),
+            )
+            // The ground overlay of the placement mode and the refusal at the pointer.
+            .init_resource::<placement_overlay::PlacementOverlay>()
+            .add_systems(
+                Update,
+                (
+                    placement_overlay::sync_overlay,
+                    placement_overlay::sync_hint,
+                )
+                    .after(crate::core_adapter::CoreAdapterSet),
+            )
             // API 0.2.32: the models of sites and wrecks that `sync_props` wants.
             .add_systems(
                 Update,
@@ -434,6 +453,7 @@ fn draw_world_visuals(
     if let Some(ghost) = &runtime.placement_ghost {
         placement::draw(&mut marker_gizmos, ghost, &assets.placement_style);
     }
+    queued_sites::draw_rings(&mut marker_gizmos, replica, &content.catalog);
     let selected_ids: HashSet<u32> = selected.0.iter().copied().collect();
     let presented_by_id: HashMap<u32, _> = presented
         .units
