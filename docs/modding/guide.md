@@ -548,12 +548,43 @@ The replay refuses a record of another package (hash) or another tick rate.
 **Check a match while it runs: `--audit`.** `turts_server server.ron --bot ... --max-speed --exit-at-match-end --audit` checks the match in the
 host process. A second thread runs the validator of `turts_audit` (`StreamValidator`, the same rules as the file audit) on each record, so a
 match of any length needs no log file. At the first record that breaks a rule the host prints `turts_server: AUDIT FAILED: record N (in the tick
-after tick T): <reason>` on stderr and exits with code 1. At the end of the match it prints `turts_server: AUDIT OK: N records, T ticks` and exits
-with its normal code. Full matches of the packages of this repository, on the machine of the audit lane (2026-11-30, release build): `showcase_economy` 10,007 ticks, `showcase_combat` 1,099,
+after tick T): <reason>` on stderr and exits with code 1. At the end of the match it prints `turts_server: AUDIT OK: N records, T ticks, K technologies, C conversions` and exits
+with its normal code (`K` counts the `ResearchCompleted` events and `C` the `UnitConverted` events that the audit checked). Full matches of the packages of this repository, on the machine of the audit lane (2026-11-30, release build): `showcase_economy` 10,007 ticks, `showcase_combat` 1,099,
 `showcase_factions` 911, `showcase_bots` 3,305 (cautious) and 3,454 (default), `outpost` 5,277, and `holdfast` 37,645 ticks (1,594,120 records; about 20 minutes of wall time with the audit on, and a file of about 32 GB if it were written): all `AUDIT OK`. With `--economy-log PATH` too the file
 holds the records that the thread checked, and `audit_log` gives the same verdict on the file. Not supported by `--audit`: a package with terrain (use `--economy-log` and the
 file audit, which reads ahead) and a lobby match whose sight inputs are not final at the first record. The records are the same bytes as the file, so it costs about the time of the
 `--economy-log` write; the memory is bounded (64 lines wait for the thread).
+
+**The audit follows research (API 0.2.31, `crates/turts_audit/src/stats.rs`).** A slot that finished a technology with `StatModifier` effects plays with other
+values than the base values of the package, so each rule of the audit that reads one of the 12 stats reads the value of the slot at that moment. The audit builds its own table of each slot
+from the technologies of the catalog record of the log and from the set of finished technologies, and it checks that set: it grows only by a `ResearchCompleted` event that the audit
+checked (a station of the slot that lists the technology, the prerequisites held, the job at the head of the queue and gone after). The audit shares one thing with the engine: the
+arithmetic of `turts_mod_api::stats::StatTable` (additions first, then the summed percents, one rounding). It never reads the table of the engine. Each rule reads the table of the
+state before the operation that uses the stat, so a technology that completes in a tick applies from the next operation. The engine order of a tick (`SimSet` in `plugin.rs`) is: commands, income, orders,
+movement, gather, production (which completes the research first, then the producers: `run_production` calls `run_research` before the queues), acquire, repair, combat. So the movement and the gather step of
+the tick of a completion use the old value, and the repair, the combat and a unit that finishes in the same production step use the new one. A job that a command queues in the tick in which `fast_drill`
+completes has the time and the cost of before (the commands come first); a job of the next tick has the new ones.
+
+| Stat | What the audit checks | An engine that is wrong here is stopped with |
+| --- | --- | --- |
+| `MoveSpeed` | no unit moves more than its speed in one tick (the speed of its owner, never above 100); a slowed unit moves at most its share | `unit N moved X in one tick; its limit is Y` |
+| `SightRadius` | the Start basis that decides which units a slot sees (hidden bodies in a group spread, a target that an order loses) uses the radius of the owner of each source | an order that the engine refuses or accepts against the audit |
+| `MaxHealth` | a new unit has the maximum of its owner; a research moves the health of the units of the slot (the rule of the table above); a conversion moves the health of the converted unit (below); a repair, a heal, a field and a site stop at the maximum | `has health X after a change of its table; the rule gives Y` |
+| `WeaponRange` | a shot is fired from inside the reach of the owner of the weapon; a conversion needs the target in that reach; the approach point of an attack order is on the ring of that reach | `fired at unit N from X; its reach is Y` |
+| `WeaponCooldown` | after a shot the weapon waits the cooldown of its owner (the ceiling of the milliseconds in ticks) | `fired and waits N ticks; its cooldown ... is M ticks` |
+| `ProductionTime`, `RecipeCost` | a new job (a production job, a site) has the time and the cost of the producer or constructor of its owner; a refusal for funds uses that cost | `Produce changed state outside the catalog-derived job` |
+| `SupplyProvided` | the supply totals of each slot are the sum over its units, with the amount of the owner | `operating live contributions or totals differ` |
+| `BuildRadius` | a site is inside the build area (radius plus the build radius of the owner) of a finished unit of its slot | `accepted order ... should be refused as SiteOutOfArea` |
+| `GatherRate` | the budget of one gather tick (`floor((carry + rate) / (scale x ticks each second))`, the rest is the new carry) and the amount that a gatherer takes (no more than the budget, the node and the room) | `the carry went X to Y but the rate gives Z` |
+| `CarryAmount` | the capacity of a new inventory; a research or a change of owner moves it (never below what it holds); no other operation changes a capacity | `has the carry capacity X but the rule gives Y` |
+| `RepairRate` | a repair heals the amount of the rate of its source | `repair health differs from capped fractional healing` |
+
+The audit checks `MoveSpeed` and `WeaponRange` with an upper bound (a unit that moves slower, or fires from closer than its range, is legal), so an engine that gives less than the table is not found
+there. `crates/turts_server/tests/engine_audit_research.rs` runs a scripted match of `mods/showcase_research` with all 12 technologies and, for each stat, the same match with an engine fault
+(`TURTS_ENGINE_FAULT=wrong_move_speed` and the like, feature `test-probes`): the audit stops each one. Not checked yet: the research of a construction that was held for lack of room (its site is
+placed in the phase `Construction`, where the audit checks the accounting only), a player `Repair` order or
+the walk of an automatic repair (the audit does not accept the behaviour `Repair` yet: an `order_repair` of a player stops the audit with `has an invalid behavior/target policy pair`; a medic that stands
+next to its target repairs with no walk and is checked).
 
 **What the audit checks in the combat phase.** The audit does not run a second combat simulation. It checks invariants that no engine choice can change
 (`crates/turts_audit/src/combat_rules.rs`): a weapon never fires while its unit is stunned or has its weapon disabled (`StatusApplied` events) or has no
@@ -1299,6 +1330,13 @@ either order. A speed, a range, a cooldown, a time, a rate, a capacity or a maxi
 first ones); a sight radius, a supply, a build radius and a cost can fall to 0. The arithmetic is exact (whole numbers, `i128`). A length is
 counted in thousandths of a world unit: it is converted once from the schema value and once back, and a unit type that has no row keeps its authored
 value bit for bit, so a package that does not use the effect plays as before. The speed of a unit never goes above 100 (the bound of the registry).
+
+**A unit that changes its owner takes the stats of its new owner.** A conversion (`weapon.convert`) and the script operation `change_owner` are one engine function. The stats follow the owner, as in the
+Age of Empires 2 and StarCraft 2 upgrades of a player: the values that are read in each tick (speed, sight, range, cooldown, repair rate, gather rate, the cost and the time of a job) are those of the new owner
+from the next tick, and the two values that the engine keeps for each unit move from the table of the old owner to the table of the new owner with the rule of a change of table: the current health moves
+by the change of the maximum (never above the new maximum, never below 1), and the carry capacity becomes the new value, never below what the inventory holds. A unit that was at full health with
+`thick_hide` (maximum 120) and is taken by a slot with no technology has 100 health. The supply that the unit provides moves to the new owner with the new amount. Before this rule the converted unit kept the
+health and the capacity of the old owner while every other value followed the new one.
 
 **The table is built once.** The engine builds one stat table for each slot when a technology completes (`turts_sim::economy::stats`), not for
 each unit in each tick. The client builds the same table from the finished technologies that the server sends to the own slot

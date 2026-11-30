@@ -107,7 +107,8 @@ Options:
                   sink makes and runs the validator of turts_audit on it (`StreamValidator`, the
                   same rules as the file audit). At the first record that breaks a rule the host
                   prints the reason on stderr and exits with code 1. At the end of the match it
-                  prints one line `turts_server: AUDIT OK: N records, T ticks` on stderr and exits
+                  prints one line `turts_server: AUDIT OK: N records, T ticks, K technologies, C conversions` on
+                  stderr and exits
                   with its normal code. It can be used with --economy-log: the file then holds
                   the records that the thread checked. Not supported: a package with terrain, and
                   a lobby match whose sight inputs are not final at the first record.

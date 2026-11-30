@@ -212,6 +212,9 @@ pub(crate) fn validate_game_op(operation: &OperationAudit) -> Result<(), String>
     // 3. Units that stay: the same position, an owner that changes only with an event, and a
     // health that changes only by the damage and the heal of the events.
     let (old_health, new_health) = (healths(before), healths(after));
+    // API 0.2.31: stats follow the owner. A unit that changes its owner has its health moved from the
+    // table of its old owner to the table of its new owner; a heal stops at the maximum of its owner.
+    let tables = crate::stats::Tables::of(before);
     for (unit, (old_owner, _, old_pos)) in &old_units {
         let Some((new_owner, _, new_pos)) = new_units.get(unit) else {
             continue;
@@ -236,6 +239,18 @@ pub(crate) fn validate_game_op(operation: &OperationAudit) -> Result<(), String>
         let gained = heal.get(unit).copied().unwrap_or(0);
         let lost = damage.get(unit).map_or(0, |row| row.0);
         let old = old_health.get(unit).copied();
+        let old = match (
+            old,
+            owners.get(unit),
+            crate::stats::unit_info(before, *unit),
+        ) {
+            (Some(current), Some((from, to)), Some((_, content, definition))) => {
+                Some(definition.health_max.map_or(current, |base| {
+                    crate::stats::retuned_health(&tables, *from, *to, content, base, current)
+                }))
+            }
+            _ => old,
+        };
         let new = new_health.get(unit).copied();
         match (old, new) {
             (Some(old), Some(new)) => {
@@ -247,6 +262,15 @@ pub(crate) fn validate_game_op(operation: &OperationAudit) -> Result<(), String>
             }
             (None, None) if lost == 0 && gained == 0 => {}
             _ => return Err(format!("health row of unit {unit} appeared or vanished")),
+        }
+    }
+    for event in &operation.events {
+        if let EconomyEventKind::ScriptHealed { unit, health, .. } = &event.kind
+            && let Some((_, _, definition)) = crate::stats::unit_info(after, *unit)
+            && let Some(base) = definition.health_max
+            && *health > crate::stats::max_health(&tables, before, *unit, base)
+        {
+            return Err(format!("heal of unit {unit} went above its maximum health"));
         }
     }
     for unit in owners.keys() {

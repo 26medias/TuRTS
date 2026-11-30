@@ -403,6 +403,10 @@ pub struct CatalogUnitAudit {
     /// in a catalog that has a unit with a `field`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_health: Option<u64>,
+    /// API 0.2.31: the base cooldown of the weapon. Present only in a catalog with a `StatModifier`
+    /// effect (the audit applies `WeaponCooldown` to it), so no other log changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon_cooldown_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weapon_damage_type: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1416,6 +1420,12 @@ pub fn audit_state(world: &mut World) -> AuditState {
         .get_resource::<crate::bootstrap::InstalledCatalog>()
         .map(|installed| {
             let c = &installed.0;
+            // API 0.2.31: the audit needs more base values when some technology changes a stat.
+            let stat_rows = c.technologies.values().any(|technology| {
+                technology.effects.iter().any(|effect| {
+                    matches!(effect, turts_mod_api::ResolvedEffect::StatModifier { .. })
+                })
+            });
             CatalogAudit {
                 terrain_materials: c
                     .terrain_materials
@@ -1508,13 +1518,15 @@ pub fn audit_state(world: &mut World) -> AuditState {
                         terrain_cargo: d.terrain_cargo,
                         terrain_class: d.terrain_class.clone(),
                         terrain_foundation: d.terrain_foundation,
-                        health_max: (c.units.values().any(|unit| {
-                            unit.repairer.is_some()
-                                || unit.constructor.is_some()
-                                || unit.placement.is_some()
-                        }) || c.production.values().any(|production| {
-                            production.payment == turts_mod_api::PaymentPolicy::ChargeOverTime
-                        }))
+                        health_max: (stat_rows
+                            || c.units.values().any(|unit| {
+                                unit.repairer.is_some()
+                                    || unit.constructor.is_some()
+                                    || unit.placement.is_some()
+                            })
+                            || c.production.values().any(|production| {
+                                production.payment == turts_mod_api::PaymentPolicy::ChargeOverTime
+                            }))
                         .then(|| d.health.as_ref().map(|health| health.max))
                         .flatten(),
                         repairer: d.repairer.clone(),
@@ -1539,6 +1551,9 @@ pub fn audit_state(world: &mut World) -> AuditState {
                             .values()
                             .any(|unit| unit.field.is_some())
                             .then(|| d.health.as_ref().map(|health| health.max))
+                            .flatten(),
+                        weapon_cooldown_ms: stat_rows
+                            .then(|| d.weapon.as_ref().map(|weapon| weapon.cooldown_ms))
                             .flatten(),
                         weapon_damage_type: d
                             .weapon

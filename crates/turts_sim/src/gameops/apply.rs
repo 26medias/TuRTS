@@ -582,6 +582,8 @@ pub(crate) fn change_owner_core(
         order.carry = crate::economy::gather::RateCarry::default();
     }
     world.get_mut::<Owner>(info.entity).expect("owner exists").0 = SlotId(slot);
+    // API 0.2.31: stats follow the owner (health and carry capacity move to the table of the new owner).
+    crate::economy::stats::retune_owner_change(world, unit, info.owner, slot);
     // The wire carries the new owner (protocol 14); the sim keeps no other copy of it.
     world
         .resource_mut::<crate::economy::events::OwnerChangesThisTick>()

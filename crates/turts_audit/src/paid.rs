@@ -631,6 +631,26 @@ pub(crate) fn validate_operation(operation: &OperationAudit) -> Result<(), Strin
     Ok(())
 }
 
+/// The repair rate of a source in thousandths of a health point each second (API 0.2.31: the rate of
+/// the owner of the source after research).
+fn repair_rate_milli(
+    tables: &crate::stats::Tables,
+    state: &AuditState,
+    source: u32,
+    whole: u64,
+) -> u64 {
+    let base = whole.saturating_mul(1000);
+    crate::stats::unit_info(state, source).map_or(base, |(owner, content, _)| {
+        tables.u64(
+            owner,
+            turts_mod_api::StatKind::RepairRate,
+            content,
+            None,
+            None,
+            base,
+        )
+    })
+}
 fn unit_definition(
     state: &AuditState,
     unit: u32,
@@ -795,6 +815,15 @@ fn validate_repair_operation(operation: &OperationAudit) -> Result<(), String> {
         let max = target
             .health_max
             .ok_or("repair target has no captured health maximum")?;
+        // API 0.2.31: research changes the maximum of the owner of the target and the rate of the source.
+        let tables = crate::stats::Tables::of(&operation.before);
+        let max = crate::stats::max_health(&tables, &operation.before, action.target, max);
+        let rate_milli = repair_rate_milli(
+            &tables,
+            &operation.before,
+            next.repairer,
+            definition.rate_per_second,
+        );
         let health = operation
             .before
             .raw_healths
@@ -847,8 +876,8 @@ fn validate_repair_operation(operation: &OperationAudit) -> Result<(), String> {
                 .filter(|hz| *hz != 0)
                 .ok_or("repair has no tick rate")?,
         );
-        let healed = (u128::from(definition.rate_per_second) * u128::from(action.elapsed) / hz)
-            - (u128::from(definition.rate_per_second) * u128::from(old.elapsed) / hz);
+        let healed = (u128::from(rate_milli) * u128::from(action.elapsed) / (hz * 1000))
+            - (u128::from(rate_milli) * u128::from(old.elapsed) / (hz * 1000));
         let applied = u64::try_from(healed.min(u128::from(max - health)))
             .map_err(|_| "repair heal overflow")?;
         *healings.entry(action.target).or_default() += applied;
@@ -1243,6 +1272,15 @@ fn validate_site_health(operation: &OperationAudit, job: &Job, next: u64) -> Res
         })
         .ok_or("paid site output definition missing")?;
     if let (Some(max), Some(placement)) = (output.health_max, output.placement) {
+        // API 0.2.31: a site ramps up to the maximum that research gives to its owner.
+        let max = crate::stats::Tables::of(&operation.before).u64(
+            job.owner,
+            turts_mod_api::StatKind::MaxHealth,
+            &output.id.to_string(),
+            None,
+            None,
+            max,
+        );
         let ratio = placement.site_health;
         if ratio.denominator == 0 {
             return Err("paid site initial health denominator is zero".into());
@@ -1431,6 +1469,10 @@ fn validate_repair_wait(
     let maximum = unit_definition(state, action.target)?
         .health_max
         .ok_or("repair funding wait has no health maximum")?;
+    // API 0.2.31: research changes the maximum of the owner of the target and the rate of the source.
+    let tables = crate::stats::Tables::of(state);
+    let maximum = crate::stats::max_health(&tables, state, action.target, maximum);
+    let rate_milli = repair_rate_milli(&tables, state, source, definition.rate_per_second);
     let health = state
         .raw_healths
         .iter()
@@ -1447,8 +1489,8 @@ fn validate_repair_wait(
             .filter(|hz| *hz != 0)
             .ok_or("repair wait has no tick rate")?,
     );
-    let applied = (u128::from(definition.rate_per_second) * u128::from(next) / hz
-        - u128::from(definition.rate_per_second) * u128::from(action.elapsed) / hz)
+    let applied = (u128::from(rate_milli) * u128::from(next) / (hz * 1000)
+        - u128::from(rate_milli) * u128::from(action.elapsed) / (hz * 1000))
         .min(u128::from(
             maximum
                 .checked_sub(health)

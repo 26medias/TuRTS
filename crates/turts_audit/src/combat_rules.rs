@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::math::Vec2;
-use turts_mod_api::{LossEffect, StatusEffect};
+use turts_mod_api::{LossEffect, StatKind, StatusEffect};
 use turts_sim::economy::views::CatalogUnitAudit;
 use turts_sim::{AuditState, EconomyEvent, EconomyEventKind};
 
@@ -235,10 +235,17 @@ impl CombatRules {
             let (Some(percent), Some(hz)) = (slow, after.tick_hz.filter(|hz| *hz > 0)) else {
                 continue;
             };
-            let Some(speed) = catalog_unit(after, *unit).and_then(|unit| unit.movement_speed)
+            // API 0.2.31: the speed that the owner of the unit has (the table of the state before).
+            let Some((owner, content, base)) =
+                crate::stats::unit_info(before, *unit).and_then(|(owner, content, definition)| {
+                    definition.movement_speed.map(|base| (owner, content, base))
+                })
             else {
                 continue;
             };
+            let speed = crate::stats::Tables::of(before)
+                .f32(owner, StatKind::MoveSpeed, content, base)
+                .min(crate::stats::MAX_SPEED);
             let limit =
                 f64::from(speed) * f64::from(percent) / 100.0 / f64::from(hz) * 1.001 + 1.0e-6;
             if moved > limit {
@@ -284,6 +291,7 @@ impl CombatRules {
     ) -> Result<(), String> {
         // The checks use the effects of the tick before: a hit puts its effects on at the end of the
         // phase, after every weapon of the tick has fired.
+        let tables = crate::stats::Tables::of(before);
         for event in events {
             match &event.kind {
                 EconomyEventKind::Fired {
@@ -298,9 +306,10 @@ impl CombatRules {
                     self.check_fired(
                         event.tick, *weapon, *target, *damage, *applied, *reduced, *armour, before,
                     )?;
+                    check_fire_stats(*weapon, *target, before, after, &tables)?;
                 }
                 EconomyEventKind::UnitConverted { unit, from, to, by } => {
-                    self.check_conversion(event.tick, *unit, *from, *to, *by, before)?;
+                    self.check_conversion(event.tick, *unit, *from, *to, *by, before, &tables)?;
                 }
                 EconomyEventKind::FieldRepaired { unit, amount } => {
                     check_field_repair(*unit, *amount, before, after)?;
@@ -366,6 +375,7 @@ impl CombatRules {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // The fields of one `UnitConverted` event, the state and the tables.
     fn check_conversion(
         &self,
         tick: u32,
@@ -374,6 +384,7 @@ impl CombatRules {
         to: u8,
         by: u32,
         before: &AuditState,
+        tables: &crate::stats::Tables,
     ) -> Result<(), String> {
         let converter = catalog_unit(before, by).ok_or_else(|| {
             format!("unit {unit} was converted at tick {tick} by the absent unit {by}")
@@ -401,7 +412,7 @@ impl CombatRules {
         let channel = (convert.channel_ms * hz).div_ceil(1000).max(1);
         let streak = u64::from(self.streaks.get(&(by, unit)).copied().unwrap_or(0));
         // The ticks before this one are in the streak; this tick counts when the target is in reach now.
-        let in_reach_now = in_reach(before, converter, by, unit);
+        let in_reach_now = in_reach(before, converter, by, unit, tables);
         if !in_reach_now {
             return Err(format!(
                 "unit {by} converted unit {unit} at tick {tick} but the unit was not in its reach"
@@ -429,6 +440,7 @@ impl CombatRules {
             return Ok(());
         }
         let mut next = BTreeMap::new();
+        let tables = crate::stats::Tables::of(state);
         for converter in &state.raw_units {
             let Some(definition) = catalog_unit(state, converter.unit_id) else {
                 continue;
@@ -440,7 +452,7 @@ impl CombatRules {
                 if other.unit_id == converter.unit_id {
                     continue;
                 }
-                if in_reach(state, definition, converter.unit_id, other.unit_id) {
+                if in_reach(state, definition, converter.unit_id, other.unit_id, &tables) {
                     let key = (converter.unit_id, other.unit_id);
                     next.insert(key, self.streaks.get(&key).copied().unwrap_or(0) + 1);
                 }
@@ -458,14 +470,27 @@ fn in_reach(
     definition: &CatalogUnitAudit,
     converter: u32,
     target: u32,
+    tables: &crate::stats::Tables,
 ) -> bool {
-    let (Some(from), Some(to), Some(range)) = (
+    let (Some(from), Some(to), Some(range), Some(owner)) = (
         position(state, converter),
         position(state, target),
         definition.weapon_range,
+        state
+            .raw_units
+            .iter()
+            .find(|row| row.unit_id == converter)
+            .map(|row| row.owner_slot),
     ) else {
         return false;
     };
+    // API 0.2.31: the range that the owner of the weapon has now.
+    let range = tables.f32(
+        owner,
+        StatKind::WeaponRange,
+        &definition.id.to_string(),
+        range,
+    );
     let radius = |unit: u32| catalog_unit(state, unit).map_or(0.0, |definition| definition.radius);
     let reach = definition
         .weapon_range_mode
@@ -550,6 +575,8 @@ fn check_field_repair(
                 "unit {unit} was repaired by a field but the catalog has no maximum health for it"
             )
         })?;
+    // API 0.2.31: the maximum that research gives to the owner of the unit.
+    let max = crate::stats::max_health(&crate::stats::Tables::of(before), before, unit, max);
     let (Some(was), Some(now)) = (health(before, unit), health(after, unit)) else {
         return Err(format!(
             "unit {unit} was repaired by a field and has no health in the state"
@@ -559,6 +586,58 @@ fn check_field_repair(
         return Err(format!(
             "a field repaired unit {unit} by {amount}: health {was} then {now}, maximum {max}"
         ));
+    }
+    Ok(())
+}
+
+/// `WeaponRange` and `WeaponCooldown` (API 0.2.31): a shot is fired from inside the range that the
+/// owner of the weapon has, and the weapon waits the cooldown that its owner has. The tables are those of
+/// the state before the shot (a technology that completes later in the tick does not count).
+fn check_fire_stats(
+    weapon: u32,
+    target: u32,
+    before: &AuditState,
+    after: &AuditState,
+    tables: &crate::stats::Tables,
+) -> Result<(), String> {
+    let Some((owner, content, definition)) = crate::stats::unit_info(before, weapon) else {
+        return Ok(());
+    };
+    if let (Some(base), Some(from), Some(to)) = (
+        definition.weapon_range,
+        position(before, weapon),
+        position(before, target),
+    ) {
+        let range = tables.f32(owner, StatKind::WeaponRange, content, base);
+        let radius =
+            |unit: u32| catalog_unit(before, unit).map_or(0.0, |definition| definition.radius);
+        let reach =
+            definition
+                .weapon_range_mode
+                .centre_reach(range, radius(weapon), radius(target));
+        let distance = f64::from(from.distance(to));
+        if distance > f64::from(reach) * 1.0001 + 1.0e-4 {
+            return Err(format!(
+                "unit {weapon} ({content}) of slot {owner} fired at unit {target} from {distance}; its reach is {reach} (range {range})"
+            ));
+        }
+    }
+    if let (Some(base), Some(hz)) = (
+        definition.weapon_cooldown_ms,
+        before.tick_hz.filter(|hz| *hz > 0),
+    ) {
+        let ms = tables.u64(owner, StatKind::WeaponCooldown, content, None, None, base);
+        let want = (u128::from(ms) * u128::from(hz)).div_ceil(1000);
+        let got = after
+            .raw_weapons
+            .iter()
+            .find(|row| row.unit == weapon)
+            .map(|row| u128::from(row.cooldown));
+        if got != Some(want) {
+            return Err(format!(
+                "unit {weapon} ({content}) of slot {owner} fired and waits {got:?} ticks; its cooldown of {ms} ms is {want} ticks"
+            ));
+        }
     }
     Ok(())
 }

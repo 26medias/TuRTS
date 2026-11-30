@@ -212,6 +212,14 @@ fn start_basis<'a>(
         .map(|row| row.unit)
         .collect();
     let mut start_units = BTreeMap::new();
+    // API 0.2.31: research changes the sight radius of a unit type of a slot. The Start basis is built
+    // at the start of the tick, so it reads the table of the state at the start.
+    let tables = crate::stats::Tables::of(start);
+    let contents: BTreeMap<u32, &str> = start
+        .unit_types
+        .iter()
+        .map(|kind| (kind.type_id, kind.content_id.as_str()))
+        .collect();
     // The fail-closed placeholder has an empty basis: it permits no unit of another slot.
     if sight.finalized {
         for unit in &start.raw_units {
@@ -222,6 +230,14 @@ fn start_basis<'a>(
             let Some(radius) = kind.radius else {
                 continue;
             };
+            let radius = contents.get(&unit.unit_type).map_or(radius, |content| {
+                tables.f32(
+                    unit.owner_slot,
+                    turts_mod_api::StatKind::SightRadius,
+                    content,
+                    radius,
+                )
+            });
             let site = start.economy.construction.sites.contains_key(&unit.unit_id);
             let alive = !kind.has_health || alive_units.contains(&unit.unit_id);
             if site || !alive || !shared(&sight.policy, slot, unit.owner_slot) {

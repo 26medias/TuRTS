@@ -28,6 +28,82 @@ use crate::{
     registry::UnitTypes,
 };
 
+/// Move the current health and the carry capacity of one unit from the table `old` to the table `new`
+/// (the rule of the module text). A site keeps its health: it ramps up to the maximum of its owner.
+fn retune_one(
+    world: &mut World,
+    catalog: &turts_mod_api::ContentCatalog,
+    id: u32,
+    content: &ContentId,
+    old: &StatTable,
+    new: &StatTable,
+    site: bool,
+) {
+    let Some(definition) = catalog.units.get(content) else {
+        return;
+    };
+    let name = content.to_string();
+    // MaxHealth: the current health moves by the same amount (never above the new maximum).
+    if let Some(health) = definition.health
+        && !site
+    {
+        let before = old.apply_u64(StatKind::MaxHealth, &name, None, None, health.max);
+        let after = new.apply_u64(StatKind::MaxHealth, &name, None, None, health.max);
+        if before != after
+            && let Some(healths) = world.get_resource_mut::<Healths>().as_deref_mut()
+            && let Some(current) = healths.0.get_mut(&id)
+            && *current > 0
+        {
+            *current = if after > before {
+                current.saturating_add(after - before).min(after)
+            } else {
+                (*current).min(after).max(1)
+            };
+        }
+    }
+    // CarryAmount: the capacity moves, never below what the inventory holds.
+    if let Some(inventory) = &definition.inventory {
+        let after = new.apply_u64(StatKind::CarryAmount, &name, None, None, inventory.capacity);
+        if let Some(ledger) = world.get_resource_mut::<EconomyLedger>().as_deref_mut()
+            && let Some(held) = ledger.inventories.get_mut(&id)
+        {
+            let used: u64 = held
+                .items
+                .values()
+                .map(|account| account.on_hand)
+                .fold(0_u64, u64::saturating_add);
+            held.capacity = after.max(used);
+        }
+    }
+}
+
+/// A unit changed its owner from `from` to `to` (a conversion or the script operation
+/// `change_owner`). Stats follow the owner, as in the shipped RTS games (the Age of Empires 2 and
+/// StarCraft 2 upgrades of a player apply to the units that the player owns, also a unit that it
+/// took from another player): the current health and the carry capacity move from the table of the
+/// old owner to the table of the new owner, with the rule of a change of table (`retune_one`). The
+/// supply that the unit provides is moved by the activation of the new owner.
+pub(crate) fn retune_owner_change(world: &mut World, unit: u32, from: u8, to: u8) {
+    if super::faults::on(world, super::faults::Fault::ConvertKeepsStats) {
+        return;
+    }
+    if !has_any(world) || !world.contains_resource::<InstalledCatalog>() {
+        return;
+    }
+    let Some(content) = crate::unit_entity(world, unit)
+        .and_then(|entity| world.get::<UnitType>(entity))
+        .and_then(|kind| world.get_resource::<UnitTypes>()?.get(kind.0))
+        .and_then(|entry| ContentId::parse(&entry.content_id).ok())
+    else {
+        return;
+    };
+    let old = table(world, from).cloned().unwrap_or_default();
+    let new = table(world, to).cloned().unwrap_or_default();
+    world.resource_scope(|world, catalog: bevy_ecs::prelude::Mut<InstalledCatalog>| {
+        retune_one(world, &catalog.0, unit, &content, &old, &new, false);
+    });
+}
+
 /// The table of `slot`, or `None` when the slot has no `StatModifier` (the common case).
 pub(crate) fn table(world: &World, slot: u8) -> Option<&StatTable> {
     world
@@ -84,18 +160,33 @@ pub(crate) fn adjust_rows(
     definition: &turts_mod_api::ResolvedUnit,
     rows: &mut crate::boot_m3::PreparedCapabilityRows,
 ) {
-    let Some(table) = table(world, slot) else {
-        return;
-    };
-    let name = definition.id.to_string();
-    if let (Some(health), Some(current)) = (definition.health, rows.health.as_mut())
-        && *current == health.max
-    {
-        *current = table.apply_u64(StatKind::MaxHealth, &name, None, None, health.max);
+    if let Some(table) = table(world, slot) {
+        let name = definition.id.to_string();
+        if let (Some(health), Some(current)) = (definition.health, rows.health.as_mut())
+            && *current == health.max
+        {
+            *current = table.apply_u64(StatKind::MaxHealth, &name, None, None, health.max);
+        }
+        if let (Some(inventory), Some(row)) = (&definition.inventory, rows.inventory.as_mut()) {
+            row.capacity =
+                table.apply_u64(StatKind::CarryAmount, &name, None, None, inventory.capacity);
+        }
     }
-    if let (Some(inventory), Some(row)) = (&definition.inventory, rows.inventory.as_mut()) {
-        row.capacity =
-            table.apply_u64(StatKind::CarryAmount, &name, None, None, inventory.capacity);
+    skew_new_unit(world, rows);
+}
+
+/// The two spawn faults of the audit tests (`faults::Fault::WrongSpawnHealth`, `WrongSpawnCapacity`):
+/// a new unit gets one more than the table gives. A no-op in a build without `test-probes`.
+pub(crate) fn skew_new_unit(world: &World, rows: &mut crate::boot_m3::PreparedCapabilityRows) {
+    if super::faults::on(world, super::faults::Fault::WrongSpawnHealth)
+        && let Some(health) = rows.health.as_mut()
+    {
+        *health += 1;
+    }
+    if super::faults::on(world, super::faults::Fault::WrongSpawnCapacity)
+        && let Some(row) = rows.inventory.as_mut()
+    {
+        row.capacity += 1;
     }
 }
 
@@ -166,7 +257,16 @@ fn rebuild_with(world: &mut World, catalog: &turts_mod_api::ContentCatalog, slot
             .filter(|(owner, _)| owner == slot)
             .map(|(_, technology)| technology.clone())
             .collect();
-        let new = StatTable::build(catalog, completed.iter());
+        // The effects of the finished technologies, and (a test build with a `WrongStat` fault only)
+        // the skew of the fault.
+        let skew = super::faults::skew_effects(world, catalog);
+        let new = StatTable::from_effects(
+            completed
+                .iter()
+                .filter_map(|technology| catalog.technologies.get(technology))
+                .flat_map(|definition| definition.effects.iter())
+                .chain(skew.iter()),
+        );
         let old = world
             .resource::<ResearchState>()
             .stats
@@ -214,42 +314,7 @@ fn retune_existing(
         .map(|state| state.sites.keys().copied().collect())
         .unwrap_or_default();
     for (id, content) in &units {
-        let Some(definition) = catalog.units.get(content) else {
-            continue;
-        };
-        let name = content.to_string();
-        // MaxHealth: the current health moves by the same amount (never above the new maximum).
-        if let Some(health) = definition.health
-            && !sites.contains(id)
-        {
-            let before = old.apply_u64(StatKind::MaxHealth, &name, None, None, health.max);
-            let after = new.apply_u64(StatKind::MaxHealth, &name, None, None, health.max);
-            if before != after
-                && let Some(healths) = world.get_resource_mut::<Healths>().as_deref_mut()
-                && let Some(current) = healths.0.get_mut(id)
-                && *current > 0
-            {
-                *current = if after > before {
-                    current.saturating_add(after - before).min(after)
-                } else {
-                    (*current).min(after).max(1)
-                };
-            }
-        }
-        // CarryAmount: the capacity moves, never below what the inventory holds.
-        if let Some(inventory) = &definition.inventory {
-            let after = new.apply_u64(StatKind::CarryAmount, &name, None, None, inventory.capacity);
-            if let Some(ledger) = world.get_resource_mut::<EconomyLedger>().as_deref_mut()
-                && let Some(held) = ledger.inventories.get_mut(id)
-            {
-                let used: u64 = held
-                    .items
-                    .values()
-                    .map(|account| account.on_hand)
-                    .fold(0_u64, u64::saturating_add);
-                held.capacity = after.max(used);
-            }
-        }
+        retune_one(world, catalog, *id, content, old, new, sites.contains(id));
     }
     // SupplyProvided: the contribution of each finished unit moves.
     crate::economy::power::retune(world, catalog, slot, new, &units);

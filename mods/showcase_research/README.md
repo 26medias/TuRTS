@@ -39,3 +39,7 @@ person). Watch two bots (see section 9 of the guide): copy the package, pack, an
 
 Tests: `cargo test --release -p turts_pack --test research_effects --test research_validation` (each test says which defect makes it red), and
 `cargo test --release -p turts_client --lib widgets::sources` for the panel and the menu.
+
+The audit follows the research: `turts_server ... --audit` checks a match of this package (the line at the end names the technologies that it checked), and
+`cargo test --release -p turts_server --test engine_audit_research` runs a scripted match with all 12 technologies, once for each stat with an engine that gives a wrong value
+(the audit must stop it). The audit does not accept a player Repair order yet, so the Medic repairs next to its target in that match.

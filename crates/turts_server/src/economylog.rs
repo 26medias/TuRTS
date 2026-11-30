@@ -91,6 +91,10 @@ pub(crate) struct EconomyLogSink {
 pub(crate) struct AuditSummary {
     pub(crate) records: u64,
     pub(crate) ticks: u32,
+    /// The `ResearchCompleted` events that the audit checked.
+    pub(crate) technologies: u32,
+    /// The `UnitConverted` events that the audit checked.
+    pub(crate) conversions: u32,
 }
 
 /// The validator thread of `--audit`. It parses each line that the sink wrote (the bytes of the file
@@ -205,6 +209,8 @@ fn run_audit(receiver: &std::sync::mpsc::Receiver<Vec<u8>>) -> Result<AuditSumma
     let mut summary = AuditSummary {
         records: 0,
         ticks: 0,
+        technologies: 0,
+        conversions: 0,
     };
     for (index, line) in receiver.iter().enumerate() {
         let record: EconomyLogRecord = serde_json::from_slice(&line)
@@ -225,6 +231,21 @@ fn run_audit(receiver: &std::sync::mpsc::Receiver<Vec<u8>>) -> Result<AuditSumma
                 })?;
                 if let EconomyLogRecord::Tick { tick, .. } = record {
                     summary.ticks = *tick;
+                }
+                if let EconomyLogRecord::Operation(operation) = record {
+                    let count = |wanted: fn(&turts_sim::EconomyEventKind) -> bool| {
+                        operation
+                            .events
+                            .iter()
+                            .filter(|event| wanted(&event.kind))
+                            .count() as u32
+                    };
+                    summary.technologies += count(|kind| {
+                        matches!(kind, turts_sim::EconomyEventKind::ResearchCompleted { .. })
+                    });
+                    summary.conversions += count(|kind| {
+                        matches!(kind, turts_sim::EconomyEventKind::UnitConverted { .. })
+                    });
                 }
             }
         }
