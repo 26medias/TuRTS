@@ -1,7 +1,11 @@
 //! Gather approach (operator play, 2026-11-30): gatherers that drop cargo at a wide drop-off must drive
 //! straight to a free place at its wall, and not turn on the spot, queue for the same point, or
-//! shake. The test runs a full gather cycle (node, drop-off, node) of 4 and 8 gatherers on
-//! mods/hvm for both factions for 180 s, and measures each trip from the sim state alone.
+//! shake. The test runs a full gather cycle (node, drop-off, node) of 4 and 8 gatherers of two types
+//! for 180 s, and measures each trip from the sim state alone.
+//!
+//! The package is the fixture `tests/fixtures/gather` (the numbers of the trucks of `mods/hvm` of
+//! 2026-11-30, frozen), so that the bounds do not move when the balance of a game changes. One smoke test
+//! reads the real `mods/hvm`: it must pack and its trucks must deliver cargo; it has no bounds.
 //!
 //! Cause (measured with this file): the flock treats two own bodies on the way as bodies. Its
 //! separation, push and stop rules turn a crowd of gatherers at one wall into a queue that shakes.
@@ -23,7 +27,7 @@ use turts_sim::{
 };
 
 const TICK_HZ: u16 = 20;
-/// Radius of the gatherer footprint and of the drop-off footprint in mods/hvm.
+/// Radius of the gatherer footprint and of the drop-off footprint of the fixture.
 const UNIT_R: f32 = 2.0;
 const DROP_R: f32 = 6.0;
 /// A trip is "near" the drop-off when the body is within two truck lengths of its wall.
@@ -45,7 +49,7 @@ fn files(root: &Path, here: &Path, output: &mut BTreeMap<String, Vec<u8>>) {
     }
 }
 
-/// The start places for up to 8 gatherers of slot 0. The first three are the places of mods/hvm.
+/// The start places for up to 8 gatherers of slot 0 (the order of the map of the fixture).
 const PLACES: [(f32, f32); 8] = [
     (52.0, 96.0),
     (46.0, 105.0),
@@ -57,56 +61,51 @@ const PLACES: [(f32, f32); 8] = [
     (38.0, 112.0),
 ];
 
-/// mods/hvm with `count` gatherers for slot 0 (of the unit `gatherer`) and the text edits `edits`:
-/// (file, from, to).
+/// The fixture with `count` gatherers for slot 0 (of the unit `gatherer`: `truck` or `hauler`) and the
+/// text edits `edits`: (file, from, to).
 fn package(gatherer: &str, count: usize, edits: &[(&str, &str, &str)]) -> PackageArchive {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/hvm");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gather");
     let mut source = BTreeMap::new();
     files(&root, &root, &mut source);
-    let mut text = String::from_utf8(source["match.ron"].clone()).unwrap();
+    source.remove("README.md");
+    let mut text = String::from_utf8(source["maps/field.ron"].clone()).unwrap();
     let line = |x: f32, y: f32| {
         format!(
-            "(unit: \"hvm:{gatherer}\", owner_slot: 0, pos: (x: {x:.1}, y: {y:.1}), contents: []),"
+            "(unit: \"gather:truck\", owner_slot: 0, pos: (x: {x:.1}, y: {y:.1}), contents: [])"
         )
     };
-    for (x, y) in &PLACES[..3] {
-        let old = line(*x, *y);
-        assert!(text.contains(&old), "match.ron lacks {old}");
+    for (x, y) in &PLACES[count..] {
+        let old = format!(", {}", line(*x, *y));
+        assert!(text.contains(&old), "the map lacks {old}");
         text = text.replacen(&old, "", 1);
     }
-    let marker = if gatherer == "supply_truck" {
-        "(unit: \"hvm:gun_turret\", owner_slot: 0, pos: (x: 60.0, y: 96.0), contents: []),"
-    } else {
-        "(unit: \"hvm:beam_turret\", owner_slot: 0, pos: (x: 60.0, y: 96.0), contents: []),"
-    };
-    assert!(text.contains(marker), "match.ron lacks {marker}");
-    let added: String = PLACES[..count].iter().map(|(x, y)| line(*x, *y)).collect();
-    text = text.replacen(marker, &format!("{marker}{added}"), 1);
-    source.insert("match.ron".into(), text.into_bytes());
+    if gatherer == "hauler" {
+        text = text.replace("gather:truck", "gather:hauler");
+    }
+    source.insert("maps/field.ron".into(), text.into_bytes());
     for (file, from, to) in edits {
         let text = String::from_utf8(source[*file].clone()).unwrap();
         assert!(text.contains(from), "{file} lacks {from}");
         source.insert((*file).into(), text.replacen(from, to, 1).into_bytes());
     }
-    PackageArchive::parse(&pack_files(&source).unwrap()).unwrap()
+    let bytes =
+        pack_files(&source).unwrap_or_else(|error| panic!("the fixture does not pack: {error}"));
+    PackageArchive::parse(&bytes).unwrap()
 }
 
-/// The edits that set `pass_own_gatherers` on the gatherer type (API 0.2.35). This is the line that
-/// the package author writes in `units/supply_truck.ron` and `units/hauler.ron`.
+/// The edit that sets `pass_own_gatherers` on the gatherer type (API 0.2.35). This is the text that the
+/// package author writes in the unit file.
 fn pass_edits(gatherer: &str) -> Vec<(&'static str, &'static str, &'static str)> {
     let unit = if gatherer == "hauler" {
         "units/hauler.ron"
     } else {
-        "units/supply_truck.ron"
+        "units/truck.ron"
     };
-    vec![
-        ("manifest.ron", "\"^0.2.34\"", "\"^0.2.35\""),
-        (
-            unit,
-            "interaction_range: 2.5)",
-            "interaction_range: 2.5, pass_own_gatherers: true)",
-        ),
-    ]
+    vec![(
+        unit,
+        "interaction_range: 2.5)",
+        "interaction_range: 2.5, pass_own_gatherers: true)",
+    )]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -224,15 +223,19 @@ struct Run {
     drop: (f32, f32),
 }
 
-fn start(archive: &PackageArchive, gatherer: &str, count: usize) -> Run {
+/// Load `archive` and give the gatherers of `gatherer_id` (slot 0, `count` of them) the order to gather
+/// at the node nearest to the drop-off of slot 0 (the unit at (32, 96)).
+fn start(
+    archive: &PackageArchive,
+    gatherer_id: &str,
+    count: Option<usize>,
+    options: Option<&SlotOptions>,
+) -> Run {
     let mut app: App = headless_app(TICK_HZ);
-    // Option 0 of mods/hvm is the faction: choice 0 is Humans, choice 1 is Machines.
-    let faction = u8::from(gatherer == "hauler");
-    let options = SlotOptions::from_rows(vec![vec![faction], vec![faction]]);
     load_package_with_options(
         app.world_mut(),
         archive,
-        Some(&options),
+        options,
         Some(PrivateTerrainSeed::new(7)),
     )
     .unwrap();
@@ -241,7 +244,6 @@ fn start(archive: &PackageArchive, gatherer: &str, count: usize) -> Run {
     turts_sim::visibility::initialize_context(app.world_mut(), 1, &[0, 1]).unwrap();
     app.update();
     let world = completed_world(app.world());
-    let gatherer_id = format!("hvm:{gatherer}");
     let mut ids: Vec<u32> = world
         .units
         .iter()
@@ -249,7 +251,10 @@ fn start(archive: &PackageArchive, gatherer: &str, count: usize) -> Run {
         .map(|unit| unit.unit_id)
         .collect();
     ids.sort_unstable();
-    assert_eq!(ids.len(), count);
+    if let Some(count) = count {
+        assert_eq!(ids.len(), count);
+    }
+    assert!(!ids.is_empty(), "no gatherer {gatherer_id}");
     let drop = world
         .units
         .iter()
@@ -289,8 +294,8 @@ fn start(archive: &PackageArchive, gatherer: &str, count: usize) -> Run {
     }
 }
 
-fn metals(app: &mut App) -> u64 {
-    let metals = ContentId::parse("hvm:metals").unwrap();
+fn metals(app: &mut App, balance: &str) -> u64 {
+    let metals = ContentId::parse(balance).unwrap();
     audit_state(app.world_mut())
         .economy
         .balances
@@ -306,8 +311,9 @@ fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
 
 /// Run `ticks` ticks of a gather cycle of `count` gatherers on the node nearest to the drop-off.
 fn run(archive: &PackageArchive, gatherer: &str, count: usize, ticks: u32) -> Report {
-    let Run { mut app, ids, drop } = start(archive, gatherer, count);
-    let start_balance = metals(&mut app);
+    let Run { mut app, ids, drop } =
+        start(archive, &format!("gather:{gatherer}"), Some(count), None);
+    let start_balance = metals(&mut app, "gather:metals");
     let mut report = Report {
         trace_hash: 0xcbf2_9ce4_8422_2325,
         ..Report::default()
@@ -382,7 +388,7 @@ fn run(archive: &PackageArchive, gatherer: &str, count: usize, ticks: u32) -> Re
             }
         }
     }
-    report.delivered = metals(&mut app) - start_balance;
+    report.delivered = metals(&mut app, "gather:metals") - start_balance;
     report.income_per_minute =
         report.delivered as f64 * 60.0 / (f64::from(ticks) / f64::from(TICK_HZ));
     report
@@ -438,14 +444,15 @@ fn trip(leg: Leg, points: &[(f32, f32)], drop: (f32, f32)) -> Trip {
     }
 }
 
-const FACTIONS: [(&str, &str); 2] = [("supply_truck", "humans"), ("hauler", "machines")];
+const FACTIONS: [(&str, &str); 2] = [("truck", "trucks"), ("hauler", "haulers")];
 
-/// Golden hashes of the default package (no `pass_own_gatherers`) at API 0.2.33, taken on the build
-/// before API 0.2.35. A package that does not set the field must move exactly as before (byte for
-/// byte). Red when any code path of the default movement or of the gather cycle changes.
+/// Golden hashes of the fixture without `pass_own_gatherers` (4 gatherers, 180 s). A package that does not
+/// set the field must move exactly as before (byte for byte). The summary numbers of these runs (trips, path
+/// ratios, income) are the same as those measured on `mods/hvm` before the field existed: 590 and 618 items
+/// delivered. Red when any code path of the default movement or of the gather cycle changes.
 const GOLDEN_DEFAULT: [(&str, usize, u64); 2] = [
-    ("supply_truck", 4, 0x4e86_9de5_fcd8_e398),
-    ("hauler", 4, 0x6350_e2c0_51cc_85f8),
+    ("truck", 4, 0x39cc_240d_ece4_72a8),
+    ("hauler", 4, 0xf9d0_7c58_91b6_ab5c),
 ];
 
 #[test]
@@ -544,8 +551,8 @@ fn the_bounds_are_broken_by_the_default_movement_with_8_gatherers() {
 /// separation). Red when `gather_pass` stays on for a unit with no order (the stack does not clear).
 #[test]
 fn gatherers_that_leave_the_order_come_apart() {
-    let archive = package("supply_truck", 8, &pass_edits("supply_truck"));
-    let Run { mut app, ids, .. } = start(&archive, "supply_truck", 8);
+    let archive = package("truck", 8, &pass_edits("truck"));
+    let Run { mut app, ids, .. } = start(&archive, "gather:truck", Some(8), None);
     let overlaps = |app: &mut App| -> f32 {
         let state = audit_state(app.world_mut());
         let at: Vec<(f32, f32)> = state
@@ -582,5 +589,27 @@ fn gatherers_that_leave_the_order_come_apart() {
     assert!(
         worst <= 0.25,
         "gatherers with no order still overlap by {worst:.2} radii"
+    );
+}
+
+/// The real game: `mods/hvm` packs on the server path and on the client path, and its start gatherers deliver
+/// cargo in 60 s. No bound and no hash: its balance changes each day. Red when the game does not pack
+/// (a field the engine does not know, a version it does not have) or when its gatherers cannot finish a trip.
+#[test]
+fn the_real_hvm_packs_and_its_gatherers_deliver_cargo() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/hvm");
+    turts_pack::pack_checked(&root).expect("mods/hvm packs");
+    let mut source = BTreeMap::new();
+    files(&root, &root, &mut source);
+    let archive = PackageArchive::parse(&pack_files(&source).unwrap()).unwrap();
+    let Run { mut app, .. } = start(&archive, "hvm:supply_truck", None, None);
+    let before = metals(&mut app, "hvm:metals");
+    for _ in 0..60 * u32::from(TICK_HZ) {
+        app.update();
+    }
+    let after = metals(&mut app, "hvm:metals");
+    assert!(
+        after > before,
+        "no cargo reached the drop-off in 60 s: {before} then {after}"
     );
 }
