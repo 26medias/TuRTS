@@ -620,9 +620,9 @@ pub fn animate_units(
             _ => 0.,
         };
         rig.pending_time += dt;
-        if moving
-            && !rig.dead
-            && !attacking
+        // The distance drives the move clip. A unit that moves while it attacks (it walks to its target) has the
+        // move clip too: `action` is `Move` exactly when the clip is the move clip.
+        if action == RigAction::Move
             && let Some(stride) = settings.and_then(|s| s.stride)
         {
             rig.distance_loops += distance / stride;
@@ -632,9 +632,7 @@ pub fn animate_units(
             active.resume().set_speed(0.);
             if visible
                 && rig.pending_time >= cadence
-                && moving
-                && !rig.dead
-                && !attacking
+                && action == RigAction::Move
                 && settings.and_then(|s| s.stride).is_some()
             {
                 active.seek_to(part_start + ((rig.phase + rig.distance_loops) % 1.) * part_len);
@@ -1209,6 +1207,23 @@ mod tests {
             "1 unit a second, stride 0.5, 2 s: {slow}"
         );
         assert!((fast - 2. * slow).abs() < 0.001, "twice the speed: {fast}");
+    }
+    /// A unit that walks to its target (its activity is `Attacking` while it moves) has the move clip, so the
+    /// distance must drive it too: 3 units at stride 0.5 are 6 cycles. Red when the loops count only for
+    /// `Moving` (the feet then slide while a unit closes in on an enemy).
+    #[test]
+    fn a_unit_that_walks_to_its_target_plays_the_move_clip_by_distance() {
+        let (mut app, root, _) = fixture();
+        for frame in 1..=300 {
+            step(&mut app, frame as f32 * 0.01, 1. / 60., Activity::Attacking);
+        }
+        let rig = app.world().get::<UnitAnimation>(root).unwrap();
+        assert_eq!(rig.current.as_deref(), Some("Walk"));
+        assert!(
+            (rig.distance_loops - 6.).abs() < 0.0001,
+            "{}",
+            rig.distance_loops
+        );
     }
     /// A move clip with no `stride` is not driven by the distance: `distance_loops` stays 0 and the
     /// clip runs on the frame time as before. Red when an absent `stride` is read as a default.
