@@ -4,8 +4,14 @@
 //! effective rows at the start of tick T + 1 (`begin_tick`). The audit derives those rows again from
 //! the audited state at the end of tick T: the live completed port units with their amounts of the
 //! carried resource, the conducting segments of each slot, and the join radius. It does not call the
-//! simulation. A mobile port unit that moved in the last movement of the tick, with no operation after
-//! it, is seen at its earlier position (the audited state has no movement that is not yet consumed).
+//! simulation.
+//!
+//! A port unit never moves, so the state at the end of the tick holds the position that the pass of the
+//! engine used. The packer refuses a port unit type that has `movement` (`turts_mod_runtime/src/utilities.rs`,
+//! "a port needs a unit type that cannot move"), and the audit bounds the move of a unit type with no speed
+//! to zero (`validate_movement_transition`). The tests `a_port_unit_type_that_can_move_is_refused_by_the_packer`
+//! and `a_port_unit_that_moves_in_the_log_is_refused` (`turts_server/tests/engine_audit.rs`) keep both facts.
+//! (Before 2026-11-29 this header said that a mobile port could be seen at its old place. No such port exists.)
 
 use std::collections::{BTreeMap, BTreeSet};
 

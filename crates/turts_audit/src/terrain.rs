@@ -844,6 +844,45 @@ fn step(operation: &OperationAudit, credits: &mut Credits) -> Result<bool, Strin
 
     Ok(true)
 }
+/// The flat-stream rule for one record (no terrain component, no terrain event). The stream
+/// validator runs it on each record of a log whose `Initial` has no terrain.
+pub(crate) fn validate_flat_record(record: &EconomyLogRecord) -> Result<(), String> {
+    let supplied = match record {
+        EconomyLogRecord::Initial(state) => state.raw_terrain.is_some(),
+        EconomyLogRecord::Operation(operation) => {
+            operation.before.raw_terrain.is_some()
+                || operation.after.raw_terrain.is_some()
+                || operation.events.iter().any(|event| {
+                    matches!(event.kind, EconomyEventKind::TerrainStepCommitted { .. })
+                })
+        }
+        EconomyLogRecord::CommandBoundary(command) => {
+            command.before.raw_terrain.is_some() || command.after.raw_terrain.is_some()
+        }
+        EconomyLogRecord::Tick {
+            before,
+            state,
+            events,
+            ..
+        } => {
+            before.raw_terrain.is_some()
+                || state.raw_terrain.is_some()
+                || events.iter().any(|event| {
+                    matches!(event.kind, EconomyEventKind::TerrainStepCommitted { .. })
+                })
+        }
+        EconomyLogRecord::Admission { before, after, .. } => {
+            before.raw_terrain.is_some() || after.raw_terrain.is_some()
+        }
+        _ => false,
+    };
+    if supplied {
+        Err("terrain appeared in a flat initial-state stream".into())
+    } else {
+        Ok(())
+    }
+}
+
 /// Run before generic operation validation. This provides the proof used by the
 /// generic validator when it reconciles this separately owned state component.
 pub(crate) fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {

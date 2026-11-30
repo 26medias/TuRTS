@@ -214,7 +214,13 @@ fn heal(world: &mut World) {
                 .and_then(|entity| world.get::<Owner>(entity))
                 .map_or(0, |owner| owner.0.0);
             if current > 0 && current < max {
-                rows.push((unit, current.saturating_add(gain).min(max), owner));
+                let healed = current.saturating_add(gain);
+                let healed = if super::faults::on(world, super::faults::Fault::OverRepair) {
+                    healed
+                } else {
+                    healed.min(max)
+                };
+                rows.push((unit, healed, owner));
             }
         }
     }

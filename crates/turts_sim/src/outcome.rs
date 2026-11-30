@@ -349,10 +349,10 @@ fn write_forfeit(world: &mut World, slot: u8, reason: OutcomeReason, own_record:
             tick,
         });
     };
-    // A forfeit of the host is one audited operation (the phase `Outcome`). The forfeit of a
+    // A forfeit of the host is one audited operation (the phase `Forfeit`, before the movement of its tick). The forfeit of a
     // surrender is inside its command, and the audit checks it with the rule of the order.
     if own_record {
-        crate::economy::transaction::capture_outcome_operation(world, write);
+        crate::economy::transaction::capture_forfeit_operation(world, write);
     } else {
         write(world);
     }

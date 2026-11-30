@@ -159,7 +159,8 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
   - `--stats P`: test hook. Rewrites one JSON line of statistics each second and at exit.
   - `--synthetic-units N`: add N units of the first unit type; each gets a new move target
     every 40 ticks. For load runs.
-  - `--run-ticks N`: exit with 0 after N ticks. The tick counter stops when the match is over, so a
+  - `--run-ticks N`: exit with 0 after N ticks.
+  - `--audit`: check the economy audit while the match runs (a validator thread); exit with 1 at the first violation. The tick counter stops when the match is over, so a
     value above the end tick of the match never ends the server (use `--exit-at-match-end`).
   - `--exit-at-match-end`: exit with 0 after the match is over, 2 seconds after the end (0 seconds with
     `--max-speed`), so that connected clients receive the final snapshot first. It writes the final

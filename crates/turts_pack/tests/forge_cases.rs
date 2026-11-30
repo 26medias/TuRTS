@@ -268,6 +268,7 @@ fn shot_fails_when_event_ammo_zero() {
             ammo: 0,
             damage: 10,
             applied: 10,
+            armour: None,
         },
     };
     let op = OperationAudit {
@@ -322,6 +323,7 @@ fn dmg_fails_on_wrong_damage() {
             ammo: 1,
             damage: 9,
             applied: 9,
+            armour: None,
         },
     };
     let op = OperationAudit {

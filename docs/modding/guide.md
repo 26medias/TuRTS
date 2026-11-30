@@ -296,9 +296,8 @@ of a `Construct` recipe:
   recipe. The field `recipes[n].placement` needs `engine_api` `^0.2.29`.
 - *Open sites.* `open_sites_per_slot` in `match.ron` is the most unfinished building sites that a slot may have at one time (a
   `Construct` order over it is refused). A constructor with fewer `concurrent_sites` holds the extra order until a site finishes.
-  The computer never keeps a second order for the same goal, so a held order is not a problem for it. (The economy audit does not yet
-  model the hold when it ends in the same tick as a movement: give a constructor as many `concurrent_sites` as the site cap if you
-  audit a match.)
+  The computer never keeps a second order for the same goal, so a held order is not a problem for it. (The economy audit models the
+  hold since the audit of 2026-11-29: the placement of a held order is the operation phase `Construction`, which runs before the movement of its tick.)
 
 #### Conditions on a goal
 
@@ -457,7 +456,7 @@ To watch a match with no browser, start two bots (set `start_when: MatchRunning`
 
 `--tick-log` writes `tick,wall_ns,unit_id,x,y` for each unit and tick. When a match ends, the host stops the tick
 (the last tick in the log is the end). A unit id that stops appearing is a unit that died. Without `--max-speed` the match runs
-at the clock rate of `tick_hz`. Do not use `--economy-log` for long runs: it wrote 1.1 GB for one 86 second match at 20 ticks each second.
+at the clock rate of `tick_hz`. Do not use `--economy-log` for long runs: it wrote 1.1 GB for one 86 second match at 20 ticks each second. Use `--audit` instead (see "Check a match with the audit"): it checks in the host process and writes no file.
 Do not use `--run-ticks` to stop a match that has a result: the tick counter stops at the end of the match, so a `--run-ticks` above the end tick never ends the server.
 
 ## 9. Run many matches fast
@@ -545,6 +544,23 @@ holds the commands of every player: it is private test evidence. A package with 
 The replay refuses a record of another package (hash) or another tick rate.
 
 ### Check a match with the audit
+
+**Check a match while it runs: `--audit`.** `turts_server server.ron --bot ... --max-speed --exit-at-match-end --audit` checks the match in the
+host process. A second thread runs the validator of `turts_audit` (`StreamValidator`, the same rules as the file audit) on each record, so a
+match of any length needs no log file. At the first record that breaks a rule the host prints `turts_server: AUDIT FAILED: record N (in the tick
+after tick T): <reason>` on stderr and exits with code 1. At the end of the match it prints `turts_server: AUDIT OK: N records, T ticks` and exits
+with its normal code. Full matches of the packages of this repository, on the machine of the audit lane (2026-11-30, release build): `showcase_economy` 10,007 ticks, `showcase_combat` 1,099,
+`showcase_factions` 911, `showcase_bots` 3,305 (cautious) and 3,454 (default), `outpost` 5,277, and `holdfast` 37,645 ticks (1,594,120 records; about 20 minutes of wall time with the audit on, and a file of about 32 GB if it were written): all `AUDIT OK`. With `--economy-log PATH` too the file
+holds the records that the thread checked, and `audit_log` gives the same verdict on the file. Not supported by `--audit`: a package with terrain (use `--economy-log` and the
+file audit, which reads ahead) and a lobby match whose sight inputs are not final at the first record. The records are the same bytes as the file, so it costs about the time of the
+`--economy-log` write; the memory is bounded (64 lines wait for the thread).
+
+**What the audit checks in the combat phase.** The audit does not run a second combat simulation. It checks invariants that no engine choice can change
+(`crates/turts_audit/src/combat_rules.rs`): a weapon never fires while its unit is stunned or has its weapon disabled (`StatusApplied` events) or has no
+source (`powered_by`, `DisableWeapon`); a stunned unit never moves and a slowed unit moves at most its share of the speed; a producer never advances a job while it has no source
+(`powered_by`, `StopProduction`); the damage that a hit applied is the damage of the table (base, bonus, cell, curve, armour, minimum, and the health); a conversion needs its channel time with the target in
+the reach of the converter; a field repair never gives more health than the maximum. A package that uses these mechanisms is checked with no new field. The replay (`--record`, `--replay`) also hashes the
+status effects, the units without a source, the channels of conversions and the survey state, which the audit log does not carry.
 
 `--economy-log PATH` writes the audit log (about 0.85 MB for each tick of a Holdfast match). The audit (`turts_audit`) validates it:
 `cargo run -p turts_audit --example audit_log -- PATH` prints `AUDIT OK` or the first rule that failed. The audit accepts the orders that the
