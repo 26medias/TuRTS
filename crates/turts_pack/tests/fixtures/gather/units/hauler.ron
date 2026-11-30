@@ -1,0 +1,1 @@
+(id: "hauler", name: "Hauler", footprint: Circle(radius: 2.0), movement: Some((speed: 5.7)), inventory: Some((capacity: 12, accepts: ["gather:ore"])), gatherer: Some((items: ["gather:ore"], gather_per_second: 2, unload_per_second: 20, interaction_range: 2.5)), drop_off: None, producer: None)

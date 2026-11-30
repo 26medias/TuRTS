@@ -799,7 +799,7 @@ its gather order (a Move or a Stop) is a body again, and the normal separation p
 
 The place is chosen from the geometry and the arrival order at the target (the nearest gatherer chooses first); the unit id decides
 nothing. Without the field nothing changes: a package that does not write it moves its gatherers exactly as before. In `mods/hvm`
-(measured with 4 and 8 supply trucks, 180 s, `crates/turts_pack/tests/gather_approach.rs`) the field takes the longest trip to the
+(measured with 4 and 8 supply trucks, 180 s, on the fixture package `crates/turts_pack/tests/fixtures/gather` that holds the numbers of the trucks of `mods/hvm`: `crates/turts_pack/tests/gather_approach.rs`) the field takes the longest trip to the
 drop-off from 1.8 times the straight line to 1.07, the largest number of shakes in one trip from 23 to 4, and raises the income by 7 to 24 percent.
 The field needs `engine_api: "^0.2.35"`; the packer refuses an older requirement with
 `engine_api: \`gatherer.pass_own_gatherers\` needs engine api 0.2.35; \`^0.2.34\` admits 0.2.34`.
