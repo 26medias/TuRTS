@@ -13,14 +13,15 @@ You win with an army. The army comes off a production line that you build on the
   machines, and the products to the factories that make units. The player builds the layout; nothing in it is automatic.
 - **Units are made of items.** A tank is not a price in a bank: it is 6 plates and 4 parts that must arrive at the Vehicle
   workshop. A fast line makes tanks fast. A cut belt stops them.
-- **Research is made of items too.** Data packs go into a Lab by arm. Research unlocks units, buildings, logistics parts,
-  upgrades, and more research.
+- **Research takes power and time, not items.** A Lab draws electricity (Humans) or compute (Machines) while it works.
+  Research unlocks units, buildings, logistics parts, upgrades, and more research. (Operator, 2026-11-30: no science packs;
+  that is too close to Factorio.)
 - **It is still an RTS.** Two asymmetric factions, supply, fog, scouting, raids, a match of 20 to 30 minutes, and a
   command centre that you must protect.
 
 | Taken from | What | What we do not take |
 | --- | --- | --- |
-| Factorio | Miners on patches; belts, underground belts, splitters; arms that take behind and drop in front; one machine does one recipe at a time; labs eat science packs; a tree where research unlocks research | Hand crafting, a player character, pollution and biters, trains, fluids, circuit networks, 1,000-hour scale |
+| Factorio | Miners on patches; belts, underground belts, splitters; arms that take behind and drop in front; one machine does one recipe at a time; a tree where research unlocks research | Science packs, hand crafting, a player character, pollution and biters, trains, fluids, circuit networks, 1,000-hour scale |
 | StarCraft | Short matches; two factions that play differently; supply; production buildings with queues and rally points; tech buildings; scouting under fog; harassment of the economy; army control groups | Workers on a mineral line, gas geysers, larva and creep, the unit roster |
 
 The new thing is the join: in Factorio nobody attacks the belts with an army that a person controls; in StarCraft the
@@ -56,12 +57,9 @@ Two raw resources on the map, as **patches** (a group of nodes; a miner binds to
 | Part | Parts press | 2 plates → 1 part | 3 s |
 | Circuit | Recycler | 3 e-waste → 1 circuit | 4 s |
 | Cell (lithium) | Cell plant | 2 e-waste + 1 plate → 1 cell | 6 s |
-| Data pack A | Pack bench A | 1 plate + 1 part → 1 pack | 5 s |
-| Data pack B | Pack bench B | 1 part + 1 circuit → 1 pack | 8 s |
-| Data pack C | Pack bench C | 1 circuit + 1 cell → 1 pack | 12 s |
 
 The asymmetry in items: **Human units eat plates and parts** (ore), **Machine units eat circuits and cells** (e-waste).
-Both need both for research. So the two sides want different ground, and each can starve the other in a different place.
+So the two sides want different ground, and each can starve the other in a different place.
 
 ## 4. Logistics parts (how Factorio solved each, and our form)
 
@@ -74,7 +72,6 @@ Both need both for research. So the two sides want different ground, and each ca
 | **Arm (inserter)** | Takes from the tile behind, drops on the tile in front; 0.83 swings/s; long-handed reaches 2 tiles | Arm: 1 swing/s, 5 plates. Long arm: reach 2, research. Fast arm: 2 swings/s, research | Built (`InserterDef`, `schema.rs:327`; ends: belt or `inventory`, `inserter.rs:240-259`) |
 | **Depot (chest)** | Wooden/iron chest: a buffer between arms | Depot: 200 items, any type. 15 plates | A unit with `inventory`: built |
 | **Machine** | Assembler with a chosen recipe, input and output slots | One building per recipe | Built (`MachineDef`, `schema.rs:353`) |
-| **Lab** | Arms feed science packs; a research step eats packs | Lab with a pack store; technologies cost packs | Station and tree built (`TechnologyDef`, `schema.rs:682`); cost from the station store: **Gap E5** |
 
 Not taken: two-lane belts, filters, stack sizes, belt tiers beyond 2, fluids. One lane keeps the picture readable from an
 RTS camera and the rule teachable in one sentence.
@@ -112,31 +109,39 @@ Both: Miner, Belt, Arm, Depot, Smelter, Parts press, Recycler at the start; the 
 
 ## 6. Research tree
 
-A Lab (Humans: Salvage lab; Machines: Research node) holds packs that arms bring. A technology costs packs and time, and
-has prerequisites (`TechnologyDef.prerequisites`). A recipe names the technology that it needs (`requires`, guide line
-853, built). Three tiers by pack; each tier's first technology unlocks the bench of the next pack.
+A Lab (Humans: Salvage lab; Machines: Research node) researches one technology at a time. **A technology costs time and
+nothing else.** The Lab needs no item and no arm. While it stands, a Lab holds supply: a Human lab draws 4 **Power**
+(from Generators), a Machine node holds 4 **Compute** (army that the player cannot build). With too little power or
+compute the Lab works at 1/4 speed. More Labs research in parallel, and each one costs its supply. So the price of
+research is base space, power, and time that the enemy can see and attack. (StarCraft: research costs a building and
+time. Here the cost in minerals is replaced by supply that the Lab holds.)
+
+A technology has prerequisites (`TechnologyDef.prerequisites`, `crates/turts_mod_api/src/schema.rs:682`). A recipe names
+the technology that it needs (`requires`, guide line 853, built). Three tiers; a tier opens when 3 technologies of the
+tier before are done.
 
 ```
-Tier A (pack A)                     Tier B (packs A + B)                 Tier C (packs A + B + C)
+Tier A (30 s each)                  Tier B (60 s each)                   Tier C (90 s each)
 Logistics 1 ── underground, splitter ─► Logistics 2 ── belt tier 2, long arm ─► Logistics 3 ── fast arm, miner x2
-Electronics ── Pack bench B ──────────► Lithium ── Cell plant, Pack bench C ──► Overclock ── machines +50 %
+Electronics ── Recycler upgrades ─────► Lithium ── Cell plant ───────────────► Overclock ── machines +50 %
 Fortification ── walls, turret +hp ───► Sensors ── turret range, radar ───────► (faction capstone)
-H: Vehicle engineering ── tank ───────► H: Directed energy ── MASER, laser AD ► H: Reactor ── fuel-free vehicles, MASER +
+H: Vehicle engineering ── tank ───────► H: Directed energy ── MASER, laser AD ► H: Reactor ── power x2, MASER +
 H: Pulse weapons ── EMP sapper ───────► H: Hardened rounds / Plating ─────────► H: Orbital uplink (reveal + one strike)
 M: Heavy frames ── Sentient tank ─────► M: Intrusion ── Hacker ───────────────► M: Self-repair everywhere
 M: Flight ── Drone bay, Scan drone ───► M: Swarm logic ── Attack drone ───────► M: Mass fabrication (units -30 % time)
 ```
 
-First costs: tier A 10 packs and 30 s; tier B 15 A + 15 B and 45 s; tier C 20 + 20 + 20 and 60 s. 21 technologies for
-each faction. A match shows about half of the tree: a player must choose. The research effects use `StatModifier`
-(`schema.rs:624`); belt speed, arm speed, miner rate and machine speed are not in `StatKind` today (**Gap E6**).
+21 technologies for each faction. One Lab does about half of the tree in a 25 minute match: a player must choose, or pay
+for a second Lab. The research effects use `StatModifier` (`schema.rs:624`); belt speed, arm speed, miner rate and
+machine speed are not in `StatKind` today (**Gap E6**). A technology with no cost and a station that slows down when a
+supply is short: the station `when_short` rule is NOT TRACED for research stations (question in E0).
 
 ## 7. A match
 
 | Time | What the player does |
 | --- | --- |
 | 0:00 | Start: command centre with 150 plates, one Miner → Smelter → command centre already running (the start set), one Barracks or Assembler, 4 basic units. |
-| 0 to 4 min | Second and third miner. First belt. Parts press. Lab and Pack bench A. Scout. |
+| 0 to 4 min | Second and third miner. First belt. Parts press. Generator and Lab. Scout. |
 | 4 to 10 min | First research. A second ore patch or the first e-waste heap outside the base: a long belt, or a forward Smelter. First raids on far belts. Turrets on the line. |
 | 10 to 20 min | Tier B. Tanks or drones. The centre heaps are contested. Underground belts under the defence line. |
 | 20 to 30 min | Tier C or the kill. The side with the wider, safer line out-produces the other. |
@@ -153,9 +158,8 @@ a piece dies (**Gap E7**). Shipped RTS games script the base plan of the compute
 
 | # | Gap | Why | Until it exists |
 | --- | --- | --- | --- |
-| E0 | Questions, not work: (a) does a build recipe take its cost from the store of the constructor (`CostSource::ProducerInventory` on a construction)? (b) can the HUD top bar show an item count of the command centre store? (c) do items on a belt show in the client? (NOT TRACED by me) | Rule 1 of section 2 | If (a) is no: an "item to balance" sink at the command centre |
+| E0 | Questions, not work: (a) does a build recipe take its cost from the store of the constructor (`CostSource::ProducerInventory` on a construction)? (b) can the HUD top bar show an item count of the command centre store? (c) do items on a belt show in the client? (d) can a research station slow down when a supply is short (`when_short` with `Rate`, as a producer does)? (NOT TRACED by me) | Rule 1 of section 2 | If (a) is no: an "item to balance" sink at the command centre |
 | E3 | A miner drops its item on the belt or the unit in front of it | Factorio drill; saves one arm at each miner | An arm at each miner |
-| E5 | A technology cost from the store of its station | Labs that eat packs | Research costs plates |
 | E1 | Underground belt: entry and exit, up to 4 cells between, units and belts pass over | Crossing lines, belts under walls | No crossings |
 | E2 | Splitter 1:1 | One patch feeds two machines | An arm between two belts |
 | E6 | `StatKind` for belt speed, arm swing time, miner rate, machine recipe time | Logistics research | Tier 2 parts as new unit types |
@@ -168,11 +172,9 @@ costs for units, a tree with plate costs and `requires` unlocks, 8 fighting unit
 
 ## 10. Art (this session makes them; Tripo, same style as the roster)
 
-New models, for each faction: Miner, Smelter, Parts press, Recycler, Cell plant, Pack bench (one model, three colour
-bands), Depot, Arm, Long arm, Belt piece, Underground belt end, Splitter. Machines also: Drone bay. Reused: Salvage lab
+New models, for each faction: Miner, Smelter, Parts press, Recycler, Cell plant, Depot, Arm, Long arm, Belt piece, Underground belt end, Splitter. Machines also: Drone bay. Reused: Salvage lab
 and Research node (labs), `belt_segment` (Machine belt), `lithium_extractor` (Machine Cell plant). Neutral: e-waste
-heap, ore patch variants. Items on the belt (tiny, under 300 triangles): ore, e-waste, plate, part, circuit, cell, packs
-A, B, C. About 30 models. Not used any more: Supply truck and Hauler as gatherers (the Hauler can become a unit that
+heap, ore patch variants. Items on the belt (tiny, under 300 triangles): ore, e-waste, plate, part, circuit, cell. About 26 models. Not used any more: Supply truck and Hauler as gatherers (the Hauler can become a unit that
 carries a Depot load across a gap, later).
 
 ## 12. Consistency rules of the world (operator, 2026-11-30)
