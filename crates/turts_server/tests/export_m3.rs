@@ -160,6 +160,7 @@ fn delta_for_slot1_has_healths_and_removed_only() {
     batch.healths = vec![RawHealthAudit {
         unit: 2,
         current: 0,
+        max: 0,
     }];
     batch.inserters = vec![RawInserterAudit {
         unit: 2,
@@ -211,7 +212,8 @@ fn delta_for_slot1_has_healths_and_removed_only() {
         delta.healths,
         vec![wire::HealthRecord {
             unit: wire::UnitId(2),
-            current: 0
+            current: 0,
+            max: 0,
         }]
     );
     assert_eq!(delta.removed, vec![wire::UnitId(2)]);
@@ -254,13 +256,15 @@ fn killed_unit_delta_has_final_health_zero_and_removed() {
     batch.healths = vec![RawHealthAudit {
         unit: 13,
         current: 0,
+        max: 0,
     }];
     let delta = export::delta_for(&batch, &view, SlotId(0));
     assert_eq!(
         delta.healths,
         vec![wire::HealthRecord {
             unit: wire::UnitId(13),
-            current: 0
+            current: 0,
+            max: 0,
         }]
     );
     assert_eq!(delta.removed, vec![wire::UnitId(13)]);
@@ -565,6 +569,7 @@ fn borrowed_permitted_capture_matches_the_previous_projection_for_every_referenc
         .map(|unit| RawHealthAudit {
             unit: unit.unit_id,
             current: 80,
+            max: 80,
         })
         .collect();
     view.m3.raw_inserters[0].source = Some(80);

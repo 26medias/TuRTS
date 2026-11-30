@@ -1979,6 +1979,7 @@ mod stub_tests {
         previous.healths.push(turts_net_protocol::HealthRecord {
             unit: turts_net_protocol::UnitId(1),
             current: 100,
+            max: 100,
         });
         let mut current = previous.clone();
         current.healths[0].current = 90;

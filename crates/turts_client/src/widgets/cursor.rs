@@ -1587,6 +1587,7 @@ mod repair_cursor_tests {
             healths: vec![HealthRecord {
                 unit: UnitId(2),
                 current: maximum - 1,
+                max: maximum,
             }],
             ..Default::default()
         };

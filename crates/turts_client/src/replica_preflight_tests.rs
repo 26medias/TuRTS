@@ -115,7 +115,11 @@ fn snapshot(content: &ClientContent, tick: u32) -> StateTransactionPayload {
             .collect(),
         healths: ids
             .clone()
-            .map(|unit| HealthRecord { unit, current: 100 })
+            .map(|unit| HealthRecord {
+                unit,
+                current: 100,
+                max: 100,
+            })
             .collect(),
         unit_orders: ids
             .clone()

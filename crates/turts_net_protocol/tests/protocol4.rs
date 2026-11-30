@@ -14,7 +14,7 @@ where
 
 #[test]
 fn protocol_version_is_11_and_version_4_is_old() {
-    assert_eq!(NET_PROTOCOL_VERSION, 15);
+    assert_eq!(NET_PROTOCOL_VERSION, 16);
     let old_hello = Hello {
         player_id: 17,
         protocol_version: 4,
@@ -90,6 +90,7 @@ fn postcard_roundtrip_every_new_record() {
         healths: vec![HealthRecord {
             unit: UnitId(11),
             current: 0,
+            max: 0,
         }],
         research: vec![ResearchRecord {
             armour_order: vec!["forge:hardened_shells".into()],

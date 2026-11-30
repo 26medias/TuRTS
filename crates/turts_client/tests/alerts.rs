@@ -149,6 +149,7 @@ fn foreign_health_changes_do_not_create_own_unit_alerts() {
         replica.healths.push(turts_net_protocol::HealthRecord {
             unit: turts_net_protocol::UnitId(8),
             current: 20,
+            max: 20,
         });
         replica.health_trace.insert(
             8,
@@ -696,6 +697,7 @@ fn own_unit_destroyed_fires_after_a_long_fight_with_a_bounded_trace() {
         healths: vec![HealthRecord {
             unit: UnitId(9),
             current: 100,
+            max: 100,
         }],
         research: vec![],
         unit_orders: vec![],
@@ -742,6 +744,7 @@ fn own_unit_destroyed_fires_after_a_long_fight_with_a_bounded_trace() {
         hit.healths = vec![HealthRecord {
             unit: UnitId(9),
             current: 1 + u64::from(index % 90),
+            max: 1 + u64::from(index % 90),
         }];
         assert_eq!(replica.apply_delta(&hit, now), DeltaOutcome::Applied);
     }
@@ -749,6 +752,7 @@ fn own_unit_destroyed_fires_after_a_long_fight_with_a_bounded_trace() {
     killing.healths = vec![HealthRecord {
         unit: UnitId(9),
         current: 0,
+        max: 0,
     }];
     killing.removed = vec![UnitId(9)];
     assert_eq!(replica.apply_delta(&killing, now), DeltaOutcome::Applied);

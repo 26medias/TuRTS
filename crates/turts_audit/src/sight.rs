@@ -343,14 +343,17 @@ mod tests {
             RawHealthAudit {
                 unit: 1,
                 current: 0,
+                max: 0,
             },
             RawHealthAudit {
                 unit: 2,
                 current: 100,
+                max: 100,
             },
             RawHealthAudit {
                 unit: 1,
                 current: 100,
+                max: 100,
             },
         ];
         assert!(!hidden_bodies(&state, &state, 0).unwrap().contains(&2));

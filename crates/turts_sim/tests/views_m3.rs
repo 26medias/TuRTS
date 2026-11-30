@@ -121,6 +121,7 @@ fn equal_value_write_makes_no_change_record() {
     before.raw_healths.push(RawHealthAudit {
         unit: 5,
         current: 20,
+        max: 20,
     });
     let after = before.clone();
     let changes = m3_changes(&before, &after);

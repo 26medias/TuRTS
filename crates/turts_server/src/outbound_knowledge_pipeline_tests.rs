@@ -260,7 +260,11 @@ fn world_view(tick: u32) -> turts_sim::WorldView {
         })
         .collect();
     view.m3.raw_healths = (1..=1000)
-        .map(|unit| turts_sim::economy::views_m3::RawHealthAudit { unit, current: 100 })
+        .map(|unit| turts_sim::economy::views_m3::RawHealthAudit {
+            unit,
+            current: 100,
+            max: 100,
+        })
         .collect();
     view
 }

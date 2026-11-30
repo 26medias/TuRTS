@@ -3,7 +3,6 @@
 use super::materials::world_units_for_pixels;
 use super::*;
 use crate::{content::ClientContent, present::PresentedUnit, replica::Replica};
-use turts_mod_api::StatKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HealthMode {
@@ -47,6 +46,17 @@ pub(super) fn health_bar_width(
     }
 }
 
+/// The maximum that a health bar divides by. Protocol 16: the server sends the maximum of every unit that
+/// this client sees (own or enemy, research included). 0 means no value (the record of a unit that dies):
+/// the maximum of the type, or the current health when that is more.
+pub(super) fn health_bar_max(type_max: u64, record: &turts_net_protocol::HealthRecord) -> u64 {
+    if record.max > 0 {
+        record.max
+    } else {
+        type_max.max(record.current)
+    }
+}
+
 pub(super) fn health_fraction(current: u64, max: u64) -> Option<f32> {
     (max > 0).then(|| (current as f32 / max as f32).clamp(0.0, 1.0))
 }
@@ -81,7 +91,6 @@ pub(super) fn sync_health_bars(
         camera_transform,
         generation,
         terrain,
-        max_health,
     } = input;
     let (Some(mesh), Some(background), Some(fill)) =
         (&assets.bar, &assets.bar_background, &assets.bar_health)
@@ -101,10 +110,7 @@ pub(super) fn sync_health_bars(
         let Some(max) = def.health.map(|health| health.max).filter(|max| *max > 0) else {
             continue;
         };
-        let max = max_health
-            .get(&health.unit.0)
-            .copied()
-            .unwrap_or_else(|| max.max(health.current));
+        let max = health_bar_max(max, health);
         let is_selected = selected.contains(&health.unit.0);
         if !health_bar_visible(mode, is_selected, health.current, max) {
             continue;
@@ -197,6 +203,8 @@ pub(super) fn collect_health_bars(
             healths.push(turts_net_protocol::HealthRecord {
                 unit: turts_net_protocol::UnitId(unit.unit_id),
                 current: *value,
+                // A unit that dies has no record now: the bar uses the maximum of its type.
+                max: 0,
             });
         }
     }
@@ -207,30 +215,8 @@ pub(super) fn collect_health_bars(
             }
         }
     }
-    // API 0.2.31: research changes the maximum health of the own units of a type.
-    let max_health: HashMap<u32, u64> = replica
-        .own_stats(&content.catalog)
-        .map(|(slot, table)| {
-            replica
-                .units
-                .iter()
-                .filter(|(_, unit)| unit.owner_slot == slot)
-                .filter_map(|(id, unit)| {
-                    let def = ContentId::parse(&unit.content_id)
-                        .ok()
-                        .and_then(|id| content.catalog.units.get(&id))?;
-                    let base = def.health?.max;
-                    Some((
-                        *id,
-                        table.apply_u64(StatKind::MaxHealth, &unit.content_id, None, None, base),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     sync_health_bars(
         HealthBarSync {
-            max_health: &max_health,
             healths: &healths,
             presented: &retained,
             catalog: &content.catalog,

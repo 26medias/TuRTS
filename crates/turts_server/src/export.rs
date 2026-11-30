@@ -922,6 +922,7 @@ fn health_state(row: &RawHealthAudit) -> wire::HealthRecord {
     wire::HealthRecord {
         unit: messages::UnitId(row.unit),
         current: row.current,
+        max: row.max,
     }
 }
 

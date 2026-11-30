@@ -3663,6 +3663,7 @@ mod tests {
                 .contains(&crate::economy::views_m3::RawHealthAudit {
                     unit: 2,
                     current: 0,
+                    max: 0,
                 })
         );
         assert!(!app.world().resource::<Healths>().0.contains_key(&2));

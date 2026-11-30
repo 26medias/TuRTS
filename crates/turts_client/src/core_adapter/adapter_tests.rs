@@ -2870,10 +2870,12 @@ fn repair_adapter_uses_health_completion_relation_and_authored_class_filters() {
                 HealthRecord {
                     unit: UnitId(1),
                     current: 60,
+                    max: 60,
                 },
                 HealthRecord {
                     unit: UnitId(2),
                     current: health,
+                    max: 200,
                 },
             ],
             ..Default::default()

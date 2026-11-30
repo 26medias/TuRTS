@@ -451,6 +451,42 @@ fn a_smaller_maximum_health_cuts_current_health_to_it() {
     assert_eq!(health(&app, rifle), 50);
 }
 
+/// Protocol 16: the view of the sim has the maximum health that research gives to the owner of each unit:
+/// 150 for a Rifleman of the slot that researched +50 %, 100 for the Rifleman of the other slot, and 150
+/// for a unit that is made after the research. Red when the view gives the base maximum for every unit (the
+/// bar of an enemy unit is then wrong) or the maximum of the researching slot for every unit.
+#[test]
+fn the_view_gives_each_unit_the_maximum_health_of_its_owner() {
+    let mut placed = HOME.to_vec();
+    placed.extend([("rifle", 0, 40.0, 10.0), ("rifle", 1, 44.0, 10.0)]);
+    let mut app = start_edited(&placed, &[], false, |root| {
+        replace_in(
+            root,
+            "technologies/thick_hide.ron",
+            "op: Add(20)",
+            "op: Percent(50)",
+        );
+    });
+    let max_of = |app: &App, unit: u32| {
+        completed_world(app.world())
+            .m3
+            .raw_healths
+            .iter()
+            .find(|row| row.unit == unit)
+            .map(|row| (row.current, row.max))
+            .unwrap()
+    };
+    let own = unit(&app, 0, "rifle");
+    let enemy = unit(&app, 1, "rifle");
+    // The two Riflemen fight, so only the maximum is compared.
+    assert_eq!(max_of(&app, own).1, 100);
+    assert_eq!(max_of(&app, enemy).1, 100);
+    research(&mut app, "thick_hide");
+    ticks(&mut app, 2);
+    assert_eq!(max_of(&app, own).1, 150);
+    assert_eq!(max_of(&app, enemy).1, 100, "the other slot has no research");
+}
+
 /// The weapon fires from farther away after `long_barrel` (6.0 + 1.5 of reach, TargetSurface). The Rifleman
 /// walks along a line toward the target and fires on the move: the first hit is at 6.5 with the base range and at
 /// 8.0 with the longer range. Red when the range is read from the definition.

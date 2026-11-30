@@ -54,6 +54,7 @@ fn snapshot(tick: u32) -> Snapshot {
             .map(|(id, current)| HealthRecord {
                 unit: UnitId(id),
                 current,
+                max: current,
             })
             .collect(),
         records: SnapshotRecords {

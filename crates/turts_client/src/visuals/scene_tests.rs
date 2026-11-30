@@ -99,18 +99,22 @@ fn base_app(content: Option<crate::content::ClientContent>, welcome: bool) -> Ap
         HealthRecord {
             unit: UnitId(1),
             current: 50,
+            max: 50,
         },
         HealthRecord {
             unit: UnitId(2),
             current: 25,
+            max: 50,
         },
         HealthRecord {
             unit: UnitId(3),
             current: 20,
+            max: 50,
         },
         HealthRecord {
             unit: UnitId(4),
             current: 50,
+            max: 50,
         },
     ];
     replica.unit_orders.insert(
