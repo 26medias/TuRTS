@@ -507,3 +507,61 @@ L = Lithium.
 
 The computer player lane adds a research recipe kind (G12). Until it is merged, the computer does not research,
 and the balance runs of Stage B run without technologies on both sides.
+
+
+## 8. The lithium chain: Machine industry with belts and arms (game design session, 2026-11-30)
+
+Status: **Proposed** (operator idea of 2026-11-30, made concrete here). It replaces two Stage B rules: "Lithium (Machines)"
+as a balance that Haulers drop at the Lithium extractor, and the map-placed belt line into the Assembler. Every number is a
+first value for play.
+
+**Why.** Factorio and Satisfactory make the factory the game: a chain that the player lays out, that can break, and that the
+enemy can cut. In an RTS this gives the Machines an economy that looks and plays different from the Humans, and gives the
+Humans a target that is not the army: a raid on a belt stops tank production. The Machines are the faction that recycles,
+so the chain fits the setting.
+
+**What the engine has today** (traced on `release/v1`, 4c8c988e):
+- A drop-off can keep items: `DropOffEffect::Store` (`crates/turts_mod_api/src/schema.rs:275`).
+- An arm (`inserter`) takes from the unit behind it and gives to the unit in front of it. An end is a belt piece or any unit
+  with `inventory`; on the take side a unit with `output_inventory` gives from that (`crates/turts_sim/src/economy/inserter.rs:240-259`).
+- A machine runs one recipe from its input items to its output items (`MachineDef`, `schema.rs:353`).
+- A unit recipe can take part of its cost from the items in its producer (`CostSource::ProducerInventory`, `schema.rs:1041`).
+- Players build drills, belts and arms since API 0.2.28: drag a belt, R turns a piece (guide, "Logistics that a player builds").
+  The model-less demos are `mods/forge` (a map-placed line) and `mods/showcase_industry` (a line that the player lays).
+
+**The chain.**
+
+| Step | Unit | Rule |
+| --- | --- | --- |
+| 1 | **E-waste heap** (neutral node) | Item `hvm:e_waste` (broken electronics). 2 heaps near each Machine start, 2 in the contested centre, 3000 items each. |
+| 2 | **Hauler** | Gathers metal ore and e-waste (one item type for each trip). |
+| 3 | **Scrap depot** (Machine building, 100 Metals) | Drop-off: e-waste is stored (`Store`, capacity 200); metal ore is converted to Metals, as at the Core. Built near the heaps. |
+| 4 | **Arm** (15 Metals) and **belt piece** (2 Metals each) | Built by the Core and the Constructor. The arm takes e-waste out of the depot onto a belt. |
+| 5 | **Lithium recycler** (machine, 150 Metals, energy 2) | 5 e-waste in, 1 **lithium cell** out, in 6 s. Output store 20 cells. The model is `lithium_extractor`. |
+| 6 | **Arm** into the **Assembler** (or into a second Scrap depot that buffers cells) | The Assembler stores up to 30 cells. |
+| 7 | **Assembler recipes** | Sentient tank: 230 Metals + 3 cells. Attack drone: 2 cells. Hacker: 4 cells. Humanoid robot and Robot dog need no cells. |
+
+A short chain is depot, arm, 6 to 10 belt pieces, arm, recycler, arm, Assembler. A player can also put the recycler next to
+the Assembler and run one long belt from a far depot. Each part has its own health, so a raid can cut the chain at any point.
+
+**Start.** The Machine start set places a working minimum: Core, Assembler, Scrap depot on a heap, and depot → arm → recycler →
+arm → Assembler with no belt (the parts touch). The first tank needs no layout work. A longer chain to a second heap is the
+player's choice. The computer uses this start chain; the stock bot does not build belts or arms (no stock controller does).
+
+**Humans.** No chain. The Humans keep the classic economy (trucks, farms, one fuel refinery): the asymmetry is the point. Their
+answer is the raid: EMP sappers turn off arms and recyclers (`DisableWeapon` does not apply; this needs an "EMP stops a
+machine" rule, see the engine list), and any unit can destroy a belt piece.
+
+**Changes to other rules.** The battery drain script (Stage B) and the Research node's Lithium cost used a Lithium balance. With
+cells as items: the battery drain is cut; the Research node takes cells from its own store through an arm if the engine lets a
+technology cost come from a producer inventory, else research costs Metals and Compute only.
+
+**Engine questions** (to REQUESTS.md):
+1. A gatherer that drops at a `Store` drop-off fills the same `inventory` that an arm reads (NOT TRACED).
+2. The HUD shows the items in a selected building's store and in a recipe cost from the producer inventory.
+3. A machine that an EMP hits stops for the stun time (today `Stun` acts on units that move or fire).
+4. A technology cost from a producer inventory (`CostSource::ProducerInventory` for research).
+5. Bot support later: a controller that rebuilds a destroyed piece of a map-placed line.
+
+**Art** (this session): E-waste heap (node), Scrap depot, Arm, and a lithium cell and an e-waste item that ride on the belt.
+The belt piece and the recycler (`lithium_extractor`) models exist.

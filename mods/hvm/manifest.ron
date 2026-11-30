@@ -3,7 +3,7 @@
     title: "Humans against Machines (working title)",
     version: "0.1.0",
     kind: Game,
-    engine_api: "^0.2.34",
+    engine_api: "^0.2.35",
     dependencies: {},
     exports: (
         units: ["units/rifle_infantry.ron", "units/maser_trooper.ron", "units/emp_sapper.ron", "units/surveyor.ron", "units/survey_scanner.ron", "units/engineer_truck.ron", "units/supply_truck.ron", "units/battle_tank.ron", "units/laser_air_defence.ron", "units/field_hq.ron", "units/barracks.ron", "units/vehicle_workshop.ron", "units/farm.ron", "units/fuel_refinery.ron", "units/reactor.ron", "units/salvage_lab.ron", "units/gun_turret.ron", "units/humanoid_robot.ron", "units/robot_dog.ron", "units/scan_drone.ron", "units/attack_drone.ron", "units/constructor.ron", "units/hauler.ron", "units/sentient_tank.ron", "units/hacker.ron", "units/compute_core.ron", "units/assembler.ron", "units/belt_segment.ron", "units/pylon.ron", "units/power_plant.ron", "units/lithium_extractor.ron", "units/research_node.ron", "units/beam_turret.ron", "units/feral_machine.ron", "units/wild_boar.ron"],
@@ -13,7 +13,7 @@
         resources: ["resources/metals.ron", "resources/metal_ore.ron", "resources/food.ron", "resources/compute.ron", "resources/energy.ron"],
         nodes: ["nodes/metal_ore_node.ron", "nodes/deposit_marker.ron"],
         production: ["production/build_assembler.ron", "production/build_barracks.ron", "production/build_beam_turret.ron", "production/build_farm.ron", "production/build_gun_turret.ron", "production/build_power_plant.ron", "production/build_pylon.ron", "production/build_vehicle_workshop.ron", "production/train_battle_tank.ron", "production/train_emp_sapper.ron", "production/train_hauler.ron", "production/train_humanoid_robot.ron", "production/train_rifle_infantry.ron", "production/train_robot_dog.ron", "production/train_sentient_tank.ron", "production/train_supply_truck.ron"],
-        orders: ["orders/rally.ron", "orders/rally_node.ron", "orders/move.ron", "orders/stop.ron", "orders/attack.ron", "orders/gather.ron", "orders/produce.ron", "orders/construct.ron", "orders/cancel.ron", "orders/surrender.ron", "orders/rules.ron"],
+        orders: ["orders/rally.ron", "orders/rally_node.ron", "orders/move.ron", "orders/stop.ron", "orders/attack.ron", "orders/gather.ron", "orders/produce.ron", "orders/construct.ron", "orders/cancel.ron", "orders/cancel_site.ron", "orders/surrender.ron", "orders/rules.ron"],
         interface: ["interface/hud.ron"],
         input: ["input/bindings.ron"],
         assets: ["assets/assets.ron"],

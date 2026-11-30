@@ -6,7 +6,7 @@
  (id: "fire_beam", layers: [(kind: Flash(radius: 0.6), colour: "#7fe9ff", ms: 120)], cost: Small, sound: Some("shot_beam")),
  (id: "fire_turret", layers: [(kind: Flash(radius: 0.55), colour: "#ffe2a8", ms: 80), (kind: Sparks(count: 6, speed: 4.0, spread_deg: 40.0, gravity: 9.0), colour: "#ffd27a", size: 0.2, ms: 250)], cost: Small, sound: Some("shot_turret")),
  (id: "fire_tank", layers: [(kind: Flash(radius: 1.0), colour: "#ffe2a8", ms: 110), (kind: Sparks(count: 12, speed: 6.0, spread_deg: 35.0, gravity: 9.0), colour: "#ffc861", size: 0.3, ms: 350)], cost: Medium, sound: Some("shot_tank")),
- (id: "fire_bite", layers: [(kind: Flash(radius: 0.25), colour: "#ffffff", ms: 60)], cost: Small, sound: Some("bite")),
+ (id: "fire_shock", layers: [(kind: Flash(radius: 0.3), colour: "#8fd8ff", ms: 60)], cost: Small, sound: Some("bite")),
  (id: "bolt_bullet", layers: [(kind: Projectile(speed: 90.0, arc_height: 0.0, trail: Some("hvm:trail_bullet")), colour: "#ffd27a", size: 0.22, ms: 300)], cost: Small),
  (id: "bolt_shell", layers: [(kind: Projectile(speed: 70.0, arc_height: 0.05, trail: Some("hvm:trail_bullet")), colour: "#ffb347", size: 0.4, ms: 400)], cost: Small),
  (id: "bolt_energy", layers: [(kind: Projectile(speed: 80.0, arc_height: 0.0, trail: Some("hvm:trail_energy")), colour: "#7fe9ff", size: 0.3, ms: 300)], cost: Small),
