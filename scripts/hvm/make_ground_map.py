@@ -3,6 +3,7 @@
 
     python3 -I -B scripts/hvm/make_ground_map.py            rewrite the block in mods/hvm/maps/front.ron
     python3 -I -B scripts/hvm/make_ground_map.py --check    exit 1 when the block in the file is not what this script writes
+    python3 -I -B scripts/hvm/make_ground_map.py --variant layers|decoration    the map text with one part only, to stdout
 
 The block is the text between the two marker lines `// ground:begin` and `// ground:end`. It is presentation only: the
 simulation never reads it. The layout of the map (start places and ore fields) is read from the same file, so the tracks
@@ -91,7 +92,7 @@ def toward(a, b, distance):
     return (a[0] + (b[0] - a[0]) * distance / length, a[1] + (b[1] - a[1]) * distance / length)
 
 
-def build(text):
+def build(text, variant="both"):
     size, margin, starts, nodes = read_layout(text)
     rng = random.Random(20261130)
     width, depth = size
@@ -173,12 +174,13 @@ def build(text):
         ("hvm:ground_road", 12.0, "#ffffff", tracks),
     )
     out = ["ground: Some((base_colour: \"hvm:ground_wasteland\", normal: None, tile_size: 16.0,"]
-    out.append("    layers: Some((base_tint: \"#ffffff\", variation: (macro_strength: 0.24, macro_scale: 44.0, break_tiling: true), layers: [")
-    for image, tile, tint, shapes in layers:
-        out.append("        (base_colour: \"%s\", tile_size: %s, tint: \"%s\", shapes: [" % (image, f(tile), tint))
-        out.extend("            %s," % s for s in shapes)
-        out.append("        ]),")
-    out.append("    ])),")
+    if variant != "decoration":
+        out.append("    layers: Some((base_tint: \"#ffffff\", variation: (macro_strength: 0.24, macro_scale: 44.0, break_tiling: false), layers: [")
+        for image, tile, tint, shapes in layers:
+            out.append("        (base_colour: \"%s\", tile_size: %s, tint: \"%s\", shapes: [" % (image, f(tile), tint))
+            out.extend("            %s," % s for s in shapes)
+            out.append("        ]),")
+        out.append("    ])),")
     # Decoration.
     mx, my = margin * 0.5, margin * 0.5
     whole_area = rect(centre, (width + 2 * mx, depth + 2 * my), 14.0)
@@ -191,22 +193,23 @@ def build(text):
         return '(asset: "hvm:%s_glb"%s%s)' % (name, ", weight: %s" % f(weight) if weight != 1.0 else "", ", scale: %s" % f(scale) if scale != 1.0 else "")
 
     entries = [
-        ("rocks_small", [model("decor_rock_small")], 1100, 11, (0.7, 1.5), 1.3, whole_area, exclusions, 0.0, False),
+        ("rocks_small", [model("decor_rock_small")], 800, 11, (0.7, 1.5), 1.3, whole_area, exclusions, 0.0, False),
         ("rocks_medium", [model("decor_rock_medium")], 260, 12, (0.8, 1.4), 4.0, whole_area, exclusions, 0.0, False),
         ("boulders", [model("decor_rock_large")], 34, 13, (0.8, 1.5), 14.0, whole_area, ", ".join([inner] + exclude_paths + apron_exclude), 0.0, True),
-        ("scrap", [model("decor_scrap_pile", 1.0), model("decor_scrap_plate", 2.0)], 150, 14, (0.8, 1.4), 5.0, whole_area, exclusions, 0.0, False),
+        ("scrap", [model("decor_scrap_pile", 1.0), model("decor_scrap_plate", 2.0)], 110, 14, (0.7, 1.2), 5.0, whole_area, exclusions, 0.0, False),
         ("shrubs", [model("decor_shrub_dead")], 260, 15, (0.7, 1.4), 3.0, whole_area, exclusions, 0.0, False),
         ("craters", [model("decor_crater")], 30, 16, (0.6, 1.7), 11.0, whole_area, exclusions, 0.0, False),
         ("landmarks", [model("decor_ruin_wall", 1.0), model("decor_wreck_hull", 1.0)], 12, 17, (0.9, 1.35), 26.0,
          rect(centre, (width + 2 * mx - 6.0, depth + 2 * my - 6.0), 6.0), ", ".join([rect(centre, (width - 6.0, depth - 6.0), 6.0)] + exclude_paths), 0.0, True),
     ]
-    out.append("    decoration: [")
-    for ident, models, count, seed, scale, spacing, area, exclude, sink, shadow in entries:
-        out.append("        (id: \"%s\", models: [%s], count: %d, seed: %d, scale_range: (%s, %s), min_spacing: %s," % (ident, ", ".join(models), count, seed, f(scale[0]), f(scale[1]), f(spacing)))
-        out.append("            area: [%s]," % area)
-        out.append("            exclude: [%s]," % exclude)
-        out.append("            %s%s)," % (keep, ", shadow: true" if shadow else ""))
-    out.append("    ],")
+    if variant != "layers":
+        out.append("    decoration: [")
+        for ident, models, count, seed, scale, spacing, area, exclude, sink, shadow in entries:
+            out.append("        (id: \"%s\", models: [%s], count: %d, seed: %d, scale_range: (%s, %s), min_spacing: %s," % (ident, ", ".join(models), count, seed, f(scale[0]), f(scale[1]), f(spacing)))
+            out.append("            area: [%s]," % area)
+            out.append("            exclude: [%s]," % exclude)
+            out.append("            %s%s)," % (keep, ", shadow: true" if shadow else ""))
+        out.append("    ],")
     out.append(")),")
     return "\n".join(out)
 
@@ -221,6 +224,10 @@ def main():
     text = open(MAP).read()
     if BEGIN not in text:
         sys.exit("the map has no %s marker" % BEGIN)
+    # --variant layers|decoration writes the map text with only one of the two parts to stdout (for the frame-time comparison).
+    if "--variant" in sys.argv:
+        sys.stdout.write(splice(text, build(text, sys.argv[sys.argv.index("--variant") + 1])))
+        return
     new = splice(text, build(text))
     if "--check" in sys.argv:
         sys.exit(0 if new == text else "the ground block of %s is not what this script writes" % MAP)

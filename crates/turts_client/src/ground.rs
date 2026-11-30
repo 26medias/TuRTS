@@ -101,6 +101,17 @@ pub struct GroundExtension {
     pub splat_mask: Option<Handle<Image>>,
 }
 impl GroundExtension {
+    /// The material of a decoration object (API 0.2.34): the ground material with the fog of war, and the
+    /// flag that the shader reads to leave the object out on ground that nobody has explored.
+    pub(crate) fn decoration() -> Self {
+        let mut extension = Self::default();
+        extension.layer.settings.w = 1.0;
+        extension
+    }
+    /// True for the material of a decoration object.
+    pub fn hides_when_unexplored(&self) -> bool {
+        self.layer.settings.w > 0.5
+    }
     /// Point this material at the ground layers of the map.
     pub(crate) fn set_splat(&mut self, splat: &crate::ground_splat::SplatGround) {
         self.splat = splat.uniform;

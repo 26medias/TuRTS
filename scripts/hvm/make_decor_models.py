@@ -246,7 +246,8 @@ def write_glb(path, mesh):
 
 
 STONE = [np.array(c, dtype=np.float64) for c in ((118, 108, 98), (104, 96, 88), (128, 116, 102), (96, 90, 84))]
-RUST = [np.array(c, dtype=np.float64) for c in ((112, 84, 64), (96, 74, 58), (124, 96, 72), (86, 80, 76))]
+# Muted on purpose: the ore fields are orange, and no decoration may look like one.
+RUST = [np.array(c, dtype=np.float64) for c in ((96, 84, 74), (84, 74, 66), (106, 94, 82), (78, 76, 74))]
 STEEL = np.array((92, 94, 96), dtype=np.float64)
 CONCRETE = np.array((126, 120, 110), dtype=np.float64)
 WOOD = np.array((84, 70, 56), dtype=np.float64)

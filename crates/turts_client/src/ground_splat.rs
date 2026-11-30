@@ -105,37 +105,38 @@ pub fn layer_array(sources: &[image::RgbaImage], side: u32) -> Image {
             }
         }
     }
-    let mut result = Image::default();
-    result.data = Some(data);
-    result.texture_descriptor = TextureDescriptor {
-        label: Some("ground layers"),
-        size: Extent3d {
-            width: side,
-            height: side,
-            depth_or_array_layers: sources.len() as u32,
+    Image {
+        data: Some(data),
+        texture_descriptor: TextureDescriptor {
+            label: Some("ground layers"),
+            size: Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: sources.len() as u32,
+            },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
         },
-        mip_level_count: levels,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba8UnormSrgb,
-        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-        view_formats: &[],
-    };
-    result.texture_view_descriptor = Some(TextureViewDescriptor {
-        dimension: Some(TextureViewDimension::D2Array),
+        texture_view_descriptor: Some(TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::D2Array),
+            ..default()
+        }),
+        sampler: ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::Repeat,
+            address_mode_v: ImageAddressMode::Repeat,
+            mag_filter: ImageFilterMode::Linear,
+            min_filter: ImageFilterMode::Linear,
+            mipmap_filter: ImageFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..default()
+        }),
+        asset_usage: RenderAssetUsages::RENDER_WORLD,
         ..default()
-    });
-    result.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 8,
-        ..default()
-    });
-    result.asset_usage = RenderAssetUsages::RENDER_WORLD;
-    result
+    }
 }
 
 /// The mask as an image: bilinear, clamped at the edge, no mip levels.
@@ -221,8 +222,10 @@ pub fn build_splat(
         .min(quality.texture_limit());
     let mask = images.add(mask_image(rasterise_mask(definition, origin, extent)));
     let layers = images.add(layer_array(&sources, side));
-    let mut uniform = Splat::default();
-    uniform.area = Vec4::new(origin.x, origin.y, 1.0 / extent.x, 1.0 / extent.y);
+    let mut uniform = Splat {
+        area: Vec4::new(origin.x, origin.y, 1.0 / extent.x, 1.0 / extent.y),
+        ..Splat::default()
+    };
     let base_tint = linear_tint(&definition.base_tint);
     uniform.info[0] = Vec4::new(ground.tile_size, base_tint.x, base_tint.y, base_tint.z);
     for (slot, layer) in definition.layers.iter().enumerate() {

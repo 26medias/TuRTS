@@ -56,7 +56,7 @@ pub struct GroundLayerDef {
     pub shapes: Vec<GroundShapeDef>,
 }
 
-/// How the engine hides the repeat of a tiled image. Default: both on.
+/// How the engine hides the repeat of a tiled image. The slow change of brightness is on by default.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroundVariationDef {
@@ -66,9 +66,10 @@ pub struct GroundVariationDef {
     /// The distance, in metres, over which the slow change repeats. Default: 40.
     #[serde(default = "default_macro_scale")]
     pub macro_scale: f32,
-    /// Blend each image with a second copy at another scale and angle. It costs one more texture
-    /// read for each layer. Default: true.
-    #[serde(default = "default_true")]
+    /// Blend each image with a second copy at another scale and angle, so that no repeat shows. It costs
+    /// a second texture read and a noise for each layer on each pixel: in the browser test of
+    /// `docs/measurements/ground-layers.md` it doubled the frame time of the `hvm` ground. Default: false.
+    #[serde(default)]
     pub break_tiling: bool,
 }
 impl Default for GroundVariationDef {
@@ -76,7 +77,7 @@ impl Default for GroundVariationDef {
         Self {
             macro_strength: default_macro_strength(),
             macro_scale: default_macro_scale(),
-            break_tiling: true,
+            break_tiling: false,
         }
     }
 }
@@ -199,9 +200,6 @@ fn white() -> String {
 }
 fn default_one() -> f32 {
     1.0
-}
-fn default_true() -> bool {
-    true
 }
 fn default_macro_strength() -> f32 {
     0.22

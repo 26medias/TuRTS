@@ -269,7 +269,7 @@ pub fn sync_decor(
                     }
                     ground_materials.add(GroundMaterial {
                         base,
-                        extension: GroundExtension::default(),
+                        extension: GroundExtension::decoration(),
                     })
                 })
                 .clone();
@@ -352,6 +352,14 @@ mod tests {
             .map(|handle| handle.0.id())
             .collect();
         assert_eq!(handles.len(), 1, "one material for one model");
+        // The fog: the material makes the shader leave the object out on ground that nobody has explored.
+        let materials = world.resource::<Assets<GroundMaterial>>();
+        assert!(materials.iter().count() == 1);
+        assert!(
+            materials
+                .iter()
+                .all(|(_, m)| m.extension.hides_when_unexplored())
+        );
         let units = world
             .query_filtered::<(), (With<Decor>, With<crate::render::PresentedUnit>)>()
             .iter(world)

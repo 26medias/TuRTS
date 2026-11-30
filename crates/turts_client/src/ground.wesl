@@ -176,13 +176,25 @@ fn fragment(
     // generate a PbrInput struct from the StandardMaterial bindings
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
+    // The fog of war: red is observed, green is explored (fog_field above). A ground with no fog has all seen.
+    var seen = vec2<f32>(1.0, 1.0);
+    if fog_grid.w > 0.5 {
+        seen = fog_field(in.world_position.xz);
+    }
+    // Decoration (layer.settings.w is 1) is not drawn on ground that nobody has explored: an unexplored
+    // place must not show a rock, whatever the fog level is.
+    if layer.settings.w > 0.5 && seen.y < 0.1 {
+        discard;
+    }
+
     if splat.params.x > 0.5 {
         let world = in.world_position.xz;
         let dx = dpdx(world);
         let dy = dpdy(world);
         let count = u32(splat.params.x);
         let m = textureSampleLevel(splat_mask, splat_mask_sampler, (world - splat.area.xy) * splat.area.zw, 0.0);
-        var c = sample_layer(0u, world, dx, dy);
+        let flat_ground = sample_layer(0u, world, dx, dy);
+        var c = flat_ground;
         if count > 1u && m.r > 0.002 {
             c = mix(c, sample_layer(1u, world, dx, dy), m.r);
         }
@@ -199,6 +211,9 @@ fn fragment(
         let wide = value_noise(world / splat.params.z) * 2.0 - 1.0;
         let fine = value_noise(world / (splat.params.z * 0.29) + vec2<f32>(5.2, 1.3)) * 2.0 - 1.0;
         c = c * (1.0 + splat.params.y * (0.7 * wide + 0.3 * fine));
+        // The painted detail (tracks, aprons, patches) fades out on ground that nobody has explored, so that
+        // the layers do not show where the map leads through the fog.
+        c = mix(flat_ground, c, smoothstep(0.0, 0.4, seen.y));
         pbr_input.material.base_color = vec4<f32>(c, pbr_input.material.base_color.a);
     }
 
@@ -211,7 +226,6 @@ fn fragment(
 
     if fog_grid.w > 0.5 {
         // Same formula as fog_field::ground_level. Remembered ground also loses half its colour.
-        let seen = fog_field(in.world_position.xz);
         let before = mix(0.0627, 0.3529, seen.y);
         let level = before + (1.0 - before) * seen.x;
         let rgb = pbr_input.material.base_color.rgb;

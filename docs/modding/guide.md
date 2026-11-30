@@ -1031,7 +1031,7 @@ optional `tint` (`#RRGGBB`, multiplies the image) and a list of `shapes` that sa
 ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0,
     layers: Some((
         base_tint: "#ffffff",
-        variation: (macro_strength: 0.24, macro_scale: 44.0, break_tiling: true),
+        variation: (macro_strength: 0.24, macro_scale: 44.0, break_tiling: false),
         layers: [
             (base_colour: "hvm:ground_cracked", tile_size: 14.0, tint: "#ffffff", shapes: [
                 (shape: Circle(centre: (x: 150.0, y: 40.0), radius: 22.0), feather: 9.0, wobble: 4.5, opacity: 0.9),
@@ -1049,8 +1049,10 @@ ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0
   when the match starts (a texel is 0.5 m; a ground larger than 1024 m has larger texels, so the mask never has more than 2048 texels on a side). A package does not need to ship a mask picture.
 - *Soft edge.* The coverage is 0 at the edge, grows over `feather` metres inside the edge, and stays at `opacity` (default 1). `feather` is at least 0.00001 and at most half the width of the shape.
   `wobble` (metres, default 0) moves the edge with smooth noise, over `wobble_scale` metres (default 8), so that a patch does not look drawn with a compass. Where shapes of one layer overlap, the strongest counts.
-- *No repeat shows.* `variation` is on by default. `macro_strength` (0 to 1, default 0.22) and `macro_scale` (metres, default 40) change the brightness slowly over the ground, in two scales of noise.
-  `break_tiling` (default true) blends each image with a second copy at another scale and angle, so that no tile repeats. It costs one more texture read in the places where the second copy shows. `base_tint` multiplies the base ground.
+- *No repeat shows.* `variation` has two tools. The first is always on: `macro_strength` (0 to 1, default 0.22) and `macro_scale` (metres, default 40) change the brightness slowly over the ground, in two
+  scales of noise, so that no two tiles look the same. It costs a little arithmetic and no texture read. The second is `break_tiling` (default false): it blends each image with a second copy at another scale and angle.
+  It costs one more texture read and one noise for each layer on each pixel. In the browser test of `docs/measurements/ground-layers.md` it doubled the frame time of the `hvm` ground, so turn it on only for a layer
+  whose repeat you can see (a structured image such as cracked earth, in a large patch). `base_tint` multiplies the base ground.
 - *Images.* The layer images and the base image are resampled to one square size: the largest of the images, at most 512 on Low, 1024 on Medium and 4096 on High. Use square images of one size. The layers have no normal map in this edition; the base `normal` still works.
 - *Checks.* The packer refuses 0 or more than 4 layers, more than 512 shapes in a list, a path or a polygon with too few points (1 for a path, 3 for a polygon) or more than 512, a colour that is not `#RRGGBB`,
   a `tile_size` that is not finite and positive, a `feather` out of range, an unknown image, and a number that is not finite (every coordinate is within 10000 world units). The old `ground.overlay` still works and paints over the layers.
@@ -1073,7 +1075,7 @@ decoration: [
   object of the entry (`min_spacing`, metres) is dropped, and it stops after 40 tries for each object. `scale_range` is the smallest and the largest random factor (default (0.8, 1.25)). Each object also turns by a random angle.
 - `area` and `exclude` are lists of shapes (the same shapes as the layers). The coverage of a shape is the chance to place an object (or to refuse it), so a soft edge thins the objects out. An empty `area` is the whole map.
   Use a big `Rect` in `area` and a smaller `Rect` in `exclude` to get a ring around the edge of the map (the landmarks of `mods/hvm`).
-- `keep_out` (metres, default 0): the distance to the start places (`visibility.start_locations`), to the resource nodes and to the placed units of the map. A unit or a building that a player makes later is not known at the start,
+- `keep_out` (metres, default 0): the distance to the start places (`visibility.start_locations`; a map with no `visibility` has none), to the resource nodes and to the placed units of the map. A unit or a building that a player makes later is not known at the start,
   so a decoration object can stand under it: keep the objects small or away from the play area.
 - `shadow` (default false): the objects cast a shadow. An object with no shadow costs less.
 - *What a decoration object is not:* it is not simulated, is not on the wire, blocks nothing (no collision, no placement rule, no line of sight), cannot be selected or clicked, and has no unit id. It darkens under the fog of war as the ground does.
