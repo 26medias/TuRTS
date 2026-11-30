@@ -1,0 +1,1 @@
+(id: "train_robot_dog", name: "Robot dog", output_unit: "hvm_rules:robot_dog", duration_ms: 7000, costs: [(resource: "hvm_rules:metals", amount: 40, source: SlotBalance)], payment: ChargeOnQueue, hotkey: Some("key_train_robot_dog"), cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)))

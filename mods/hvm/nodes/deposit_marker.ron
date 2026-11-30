@@ -1,1 +1,1 @@
-(id: "deposit_marker", name: "Deposit marker", item: "hvm:metal", radius: 1.2)
+(id: "deposit_marker", name: "Deposit marker", item: "hvm:metal_ore", radius: 1.2)

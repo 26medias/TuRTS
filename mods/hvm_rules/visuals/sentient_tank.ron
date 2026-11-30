@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:sentient_tank"), shape: Cuboid(x: 4.39, y: 6.06, z: 2.93))

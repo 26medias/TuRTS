@@ -1,0 +1,39 @@
+// Each player picks a faction in the lobby. One map serves the four pairings (mirror matches are legal).
+// A start set: the command centre at the start place of the slot, and three gatherers at the offsets
+// (20, 0), (14, 9), (14, -9) toward the middle of the map (x is mirrored for slot 1). 400 Metals.
+(
+    open_sites_per_slot: Some(4),
+    victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["hvm_rules:field_hq", "hvm_rules:compute_core"]), DisconnectedFor(secs: 60)])),
+    options: [
+        (key: "faction", label: "Faction", choices: [
+            (key: "humans", label: "Humans"),
+            (key: "machines", label: "Machines"),
+        ], default: "humans"),
+    ],
+    start_sets: [
+        (slot: 0, when: (option: "faction", is: "humans"), placements: [
+            (unit: "hvm_rules:field_hq", owner_slot: 0, pos: (x: 32.0, y: 96.0), contents: []),
+            (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 52.0, y: 96.0), contents: []),
+            (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 46.0, y: 105.0), contents: []),
+            (unit: "hvm_rules:supply_truck", owner_slot: 0, pos: (x: 46.0, y: 87.0), contents: []),
+        ], balances: [(balance: "hvm_rules:metals", amount: 400)]),
+        (slot: 0, when: (option: "faction", is: "machines"), placements: [
+            (unit: "hvm_rules:compute_core", owner_slot: 0, pos: (x: 32.0, y: 96.0), contents: []),
+            (unit: "hvm_rules:hauler", owner_slot: 0, pos: (x: 52.0, y: 96.0), contents: []),
+            (unit: "hvm_rules:hauler", owner_slot: 0, pos: (x: 46.0, y: 105.0), contents: []),
+            (unit: "hvm_rules:hauler", owner_slot: 0, pos: (x: 46.0, y: 87.0), contents: []),
+        ], balances: [(balance: "hvm_rules:metals", amount: 400)]),
+        (slot: 1, when: (option: "faction", is: "humans"), placements: [
+            (unit: "hvm_rules:field_hq", owner_slot: 1, pos: (x: 224.0, y: 96.0), contents: []),
+            (unit: "hvm_rules:supply_truck", owner_slot: 1, pos: (x: 204.0, y: 96.0), contents: []),
+            (unit: "hvm_rules:supply_truck", owner_slot: 1, pos: (x: 210.0, y: 105.0), contents: []),
+            (unit: "hvm_rules:supply_truck", owner_slot: 1, pos: (x: 210.0, y: 87.0), contents: []),
+        ], balances: [(balance: "hvm_rules:metals", amount: 400)]),
+        (slot: 1, when: (option: "faction", is: "machines"), placements: [
+            (unit: "hvm_rules:compute_core", owner_slot: 1, pos: (x: 224.0, y: 96.0), contents: []),
+            (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 204.0, y: 96.0), contents: []),
+            (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 210.0, y: 105.0), contents: []),
+            (unit: "hvm_rules:hauler", owner_slot: 1, pos: (x: 210.0, y: 87.0), contents: []),
+        ], balances: [(balance: "hvm_rules:metals", amount: 400)]),
+    ],
+)

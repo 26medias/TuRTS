@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:vehicle_workshop"), shape: Cuboid(x: 10.00, y: 10.00, z: 6.11))

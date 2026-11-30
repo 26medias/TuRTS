@@ -1,0 +1,1 @@
+(id: "train_battle_tank", name: "Battle tank", output_unit: "hvm:battle_tank", duration_ms: 25000, costs: [(resource: "hvm:metals", amount: 250, source: SlotBalance)], payment: ChargeOnQueue, hotkey: Some("key_train_battle_tank"), cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)))

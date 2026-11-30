@@ -1,0 +1,1 @@
+(id: "build_assembler", name: "Assembler", output_unit: "hvm_rules:assembler", duration_ms: 30000, costs: [(resource: "hvm_rules:metals", amount: 150, source: SlotBalance)], payment: ChargeOnQueue, hotkey: Some("key_build_assembler"), cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)))

@@ -1,1 +1,15 @@
-(id: "pylon", name: "Pylon", vision: Some((radius: 14.0)), footprint: Circle(radius: 1.5), movement: None, inventory: None, gatherer: None, drop_off: None, producer: None, health: Some((max: 500)), armour: Some((class: "hvm:structure", flat: 0)), removal: Some((by_command: true, contents: Destroy)),)
+(id: "pylon", name: "Pylon", vision: Some((radius: 20)), footprint: Circle(radius: 1.5),
+ movement: None,
+ inventory: None,
+ gatherer: None,
+ drop_off: None,
+ producer: None,
+ build_area: Some(18),
+ placement: Some((gap: 5.0, node_clearance: 3.0, in_build_area: true, site_health: (numerator: 1, denominator: 4))),
+ health: Some((max: 200)),
+ armour: Some((class: "hvm:structure", flat: 0, tags: ["hvm:grid"])),
+ removal: Some((by_command: true, contents: Destroy)),
+ field: Some((radius: 19.5, affects: ["hvm:light", "hvm:frame", "hvm:vehicle"], weapon_damage: 3, repair: Some((amount: 1, period_ms: 1000)))),
+ provides: [(resource: "hvm:compute", amount: 2)],
+ consumes: [(resource: "hvm:energy", amount: 1)],
+)

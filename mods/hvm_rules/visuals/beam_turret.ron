@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:beam_turret"), shape: Capsule(radius: 0.80, height: 4.80))

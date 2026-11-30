@@ -1,0 +1,13 @@
+(id: "rifle_infantry", name: "Rifle infantry", vision: Some((radius: 24)), footprint: Circle(radius: 0.95),
+ movement: Some((speed: 3.4)),
+ inventory: None,
+ gatherer: None,
+ drop_off: None,
+ producer: None,
+ health: Some((max: 100)),
+ weapon: Some((range: 12, range_mode: TargetSurface, cooldown_ms: 800, damage: 12, damage_type: Some("hvm_rules:bullet"), ammo: None, targets: (slots: Enemy))),
+ acquire: Some((range: 24, leash: 32)),
+ armour: Some((class: "hvm_rules:infantry", flat: 0)),
+ removal: Some((by_command: true, contents: Destroy)),
+ consumes: [(resource: "hvm_rules:food", amount: 1)],
+)

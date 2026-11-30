@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:rifle_infantry"), shape: Capsule(radius: 0.45, height: 2.08))

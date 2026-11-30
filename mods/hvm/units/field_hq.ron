@@ -1,1 +1,12 @@
-(id: "field_hq", name: "Field headquarters", vision: Some((radius: 24.0)), footprint: Circle(radius: 6.0), movement: None, inventory: None, gatherer: None, drop_off: None, producer: None, health: Some((max: 2000)), armour: Some((class: "hvm:structure", flat: 0)), removal: Some((by_command: true, contents: Destroy)),)
+(id: "field_hq", name: "Field headquarters", vision: Some((radius: 52)), footprint: Circle(radius: 6.0),
+ movement: None,
+ inventory: None,
+ gatherer: None,
+ drop_off: Some((rules: [(item: "hvm:metal_ore", effect: Convert(balance: "hvm:metals", per_item: 1))])),
+ producer: Some((recipes: ["hvm:train_supply_truck"], queue_capacity: 5, spawn_offsets: [(x: 8.5, y: 0.0), (x: 0.0, y: 8.5), (x: 0.0, y: -8.5), (x: -8.5, y: 0.0)])),
+ constructor: Some((buildings: ["hvm:build_farm", "hvm:build_barracks", "hvm:build_vehicle_workshop", "hvm:build_gun_turret"], concurrent_sites: 2, queue_capacity: 4)),
+ health: Some((max: 5000)),
+ armour: Some((class: "hvm:structure", flat: 3)),
+ removal: Some((by_command: true, contents: Destroy)),
+ provides: [(resource: "hvm:food", amount: 6)],
+)

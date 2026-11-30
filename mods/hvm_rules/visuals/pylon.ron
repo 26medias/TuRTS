@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:pylon"), shape: Capsule(radius: 0.75, height: 6.43))

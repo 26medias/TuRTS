@@ -1,1 +1,12 @@
-(id: "assembler", name: "Assembler", vision: Some((radius: 20.0)), footprint: Circle(radius: 5.0), movement: None, inventory: None, gatherer: None, drop_off: None, producer: None, health: Some((max: 1200)), armour: Some((class: "hvm:structure", flat: 0)), removal: Some((by_command: true, contents: Destroy)),)
+(id: "assembler", name: "Assembler", vision: Some((radius: 20)), footprint: Circle(radius: 5.0),
+ movement: None,
+ inventory: None,
+ gatherer: None,
+ drop_off: None,
+ producer: Some((recipes: ["hvm:train_humanoid_robot", "hvm:train_robot_dog", "hvm:train_sentient_tank"], queue_capacity: 6, spawn_offsets: [(x: 7.5, y: 0.0), (x: 0.0, y: 7.5), (x: 0.0, y: -7.5), (x: -7.5, y: 0.0)], when_short: [(resource: "hvm:compute", effect: BlockStart), (resource: "hvm:energy", effect: Rate((numerator: 1, denominator: 4)))])),
+ placement: Some((gap: 5.0, node_clearance: 3.0, in_build_area: true, site_health: (numerator: 1, denominator: 4))),
+ health: Some((max: 1000)),
+ armour: Some((class: "hvm:structure", flat: 2)),
+ removal: Some((by_command: true, contents: Destroy)),
+ consumes: [(resource: "hvm:energy", amount: 3)],
+)

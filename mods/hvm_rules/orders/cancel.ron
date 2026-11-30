@@ -1,0 +1,1 @@
+(id: "order_cancel", name: "Cancel", behaviour: CancelProduction, target: Job, fire: None, engage: None, icon: "icon_order_cancel", hotkey: "key_cancel", cursor: None, card: Some((row: 0, column: 1)), units: ["hvm_rules:field_hq", "hvm_rules:barracks", "hvm_rules:vehicle_workshop", "hvm_rules:compute_core", "hvm_rules:assembler"], description: "Cancel training.")

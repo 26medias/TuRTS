@@ -1,0 +1,27 @@
+// Map "front": 256 x 192 m, flat, fog of war. Start places: slot 0 west (32, 96), slot 1 east (224, 96).
+// The start units and balances of each slot come from the faction choice (start_sets in match.ron).
+(
+ id: "front", size: (x: 256.0, y: 192.0),
+    environment: Some((background: "#aeb9bf", ground_margin: 60.0, boundary_colour: None, fog: None, antialiasing: Fxaa)),
+    ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0, overlay: Some((colour: "#ffffff", base_colour: Some("hvm:ground_concrete"), tile_size: 16.0, roughness: 1.0, patches: [(centre: (x: 32.0, y: 96.0), size: (x: 60.0, y: 60.0), feather: 10.0), (centre: (x: 224.0, y: 96.0), size: (x: 60.0, y: 60.0), feather: 10.0)])))),
+ visibility: Some((cell_size: 4.0, sharing: OwnSlot, memory_limit: Some(4096),
+  start_locations: [(slot: 0, pos: (x: 32.0, y: 96.0)), (slot: 1, pos: (x: 224.0, y: 96.0))])),
+ placements: [],
+ nodes: [
+  (node: "hvm:metal_ore_node", pos: (x: 52.0, y: 72.0), remaining: 2000),
+  (node: "hvm:metal_ore_node", pos: (x: 52.0, y: 120.0), remaining: 2000),
+  (node: "hvm:metal_ore_node", pos: (x: 12.0, y: 120.0), remaining: 2000),
+  (node: "hvm:metal_ore_node", pos: (x: 72.0, y: 66.0), remaining: 2500),
+  (node: "hvm:metal_ore_node", pos: (x: 72.0, y: 126.0), remaining: 2500),
+  (node: "hvm:metal_ore_node", pos: (x: 204.0, y: 72.0), remaining: 2000),
+  (node: "hvm:metal_ore_node", pos: (x: 204.0, y: 120.0), remaining: 2000),
+  (node: "hvm:metal_ore_node", pos: (x: 244.0, y: 120.0), remaining: 2000),
+  (node: "hvm:metal_ore_node", pos: (x: 184.0, y: 66.0), remaining: 2500),
+  (node: "hvm:metal_ore_node", pos: (x: 184.0, y: 126.0), remaining: 2500),
+  (node: "hvm:metal_ore_node", pos: (x: 128.0, y: 52.0), remaining: 2500),
+  (node: "hvm:metal_ore_node", pos: (x: 128.0, y: 140.0), remaining: 2500),
+  (node: "hvm:metal_ore_node", pos: (x: 108.0, y: 96.0), remaining: 2500),
+  (node: "hvm:metal_ore_node", pos: (x: 148.0, y: 96.0), remaining: 2500),
+ ],
+ slot_economy: [],
+)

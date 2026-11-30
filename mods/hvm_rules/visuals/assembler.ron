@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:assembler"), shape: Cuboid(x: 9.41, y: 9.41, z: 7.06))

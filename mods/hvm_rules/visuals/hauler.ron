@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:hauler"), shape: Cuboid(x: 3.67, y: 3.67, z: 4.67))

@@ -1,0 +1,1 @@
+(target: Unit("hvm_rules:power_plant"), shape: Cuboid(x: 8.40, y: 8.40, z: 6.00))

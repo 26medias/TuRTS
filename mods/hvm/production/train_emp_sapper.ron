@@ -1,0 +1,1 @@
+(id: "train_emp_sapper", name: "EMP sapper", output_unit: "hvm:emp_sapper", duration_ms: 14000, costs: [(resource: "hvm:metals", amount: 80, source: SlotBalance)], payment: ChargeOnQueue, hotkey: Some("key_train_emp_sapper"), cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)))

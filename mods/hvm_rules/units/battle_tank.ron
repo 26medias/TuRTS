@@ -1,0 +1,13 @@
+(id: "battle_tank", name: "Battle tank", vision: Some((radius: 24)), footprint: Circle(radius: 2.2),
+ movement: Some((speed: 5.1)),
+ inventory: None,
+ gatherer: None,
+ drop_off: None,
+ producer: None,
+ health: Some((max: 480)),
+ weapon: Some((range: 16, range_mode: TargetSurface, cooldown_ms: 2200, damage: 50, damage_type: Some("hvm_rules:shell"), ammo: None, targets: (slots: Enemy))),
+ acquire: Some((range: 24, leash: 32)),
+ armour: Some((class: "hvm_rules:vehicle", flat: 2)),
+ removal: Some((by_command: true, contents: Destroy)),
+ consumes: [(resource: "hvm_rules:food", amount: 3)],
+)
