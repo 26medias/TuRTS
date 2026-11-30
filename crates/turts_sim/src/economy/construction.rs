@@ -472,15 +472,19 @@ fn place(
             turts_rules::Ratio::new(u64::from(ratio.numerator), u64::from(ratio.denominator))
                 .ok_or(RejectReason::ArithmeticOverflow)?;
         // API 0.2.31: a site ramps up to the maximum health that research gives to this slot.
-        let max = super::stats::slot_u64(
-            world,
-            slot.0,
-            turts_mod_api::StatKind::MaxHealth,
-            &output.id.to_string(),
-            None,
-            None,
-            health.max,
-        );
+        let max = if super::faults::on(world, super::faults::Fault::SiteIgnoresMaxHealth) {
+            health.max
+        } else {
+            super::stats::slot_u64(
+                world,
+                slot.0,
+                turts_mod_api::StatKind::MaxHealth,
+                &output.id.to_string(),
+                None,
+                None,
+                health.max,
+            )
+        };
         capability_rows.health = Some(turts_rules::heal::site_health_target(max, ratio, 0, total));
     }
     // A site that pays at placement takes its whole cost in this transaction, which writes no cost
@@ -815,6 +819,9 @@ pub(crate) fn advance_site(world: &mut World, id: u32) {
     };
     // API 0.2.31: the site ramps up to the maximum health that research gives to its owner.
     let health_max = output.health.map(|health| {
+        if super::faults::on(world, super::faults::Fault::SiteIgnoresMaxHealth) {
+            return health.max;
+        }
         super::stats::slot_u64(
             world,
             site.owner_slot,

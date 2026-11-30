@@ -40,10 +40,21 @@ pub enum Fault {
     /// A unit that changes its owner keeps the health and the carry capacity of its old owner
     /// (`stats::retune_owner_change` does nothing).
     ConvertKeepsStats,
+    /// A construction site ramps up to the base maximum health of its type, not to the maximum that
+    /// research gives to its owner (`construction.rs`, at the placement and at each step of work).
+    SiteIgnoresMaxHealth,
+    /// A repairer takes a target that is outside its slot filter and its class filter
+    /// (`repair::eligible_target`): an order on an enemy unit is accepted.
+    RepairIgnoresFilter,
+    /// The approach of a repair counts twice the reach of the capability (`repair::approach`): a repairer
+    /// that is out of reach stops and works.
+    RepairReachDoubled,
+    /// The walk of a repair goes to a point one unit beside the stand-off point (`repair::approach`).
+    RepairGoalOffset,
 }
 
 impl Fault {
-    pub const ALL: [Fault; 22] = [
+    pub const ALL: [Fault; 26] = [
         Fault::StunnedWeaponFires,
         Fault::StunnedUnitMoves,
         Fault::UnpoweredWeaponFires,
@@ -66,6 +77,10 @@ impl Fault {
         Fault::WrongSpawnHealth,
         Fault::WrongSpawnCapacity,
         Fault::ConvertKeepsStats,
+        Fault::SiteIgnoresMaxHealth,
+        Fault::RepairIgnoresFilter,
+        Fault::RepairReachDoubled,
+        Fault::RepairGoalOffset,
     ];
 
     /// The name in `TURTS_ENGINE_FAULT`.
@@ -93,6 +108,10 @@ impl Fault {
             Fault::WrongSpawnHealth => "wrong_spawn_health",
             Fault::WrongSpawnCapacity => "wrong_spawn_capacity",
             Fault::ConvertKeepsStats => "convert_keeps_stats",
+            Fault::SiteIgnoresMaxHealth => "site_ignores_max_health",
+            Fault::RepairIgnoresFilter => "repair_ignores_filter",
+            Fault::RepairReachDoubled => "repair_reach_doubled",
+            Fault::RepairGoalOffset => "repair_goal_offset",
         }
     }
 }

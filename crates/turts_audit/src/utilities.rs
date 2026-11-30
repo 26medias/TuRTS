@@ -13,6 +13,7 @@
 //! and `a_port_unit_that_moves_in_the_log_is_refused` (`turts_server/tests/engine_audit.rs`) keep both facts.
 //! (Before 2026-11-29 this header said that a mobile port could be seen at its old place. No such port exists.)
 
+use crate::ContentText;
 use std::collections::{BTreeMap, BTreeSet};
 
 use turts_mod_api::ContentId;
@@ -68,7 +69,7 @@ pub(crate) fn advance(state: &mut AuditState) {
             let Some((_, dx, dy)) = utility
                 .ports
                 .iter()
-                .find(|(kind, _, _)| kind.to_string() == content)
+                .find(|(kind, _, _)| kind.is_text(content))
             else {
                 continue;
             };
@@ -81,7 +82,7 @@ pub(crate) fn advance(state: &mut AuditState) {
             let (provided, consumed) = catalog
                 .units
                 .iter()
-                .find(|definition| definition.id.to_string() == content)
+                .find(|definition| definition.id.is_text(content))
                 .map_or((0, 0), |definition| {
                     (amount(&definition.provides), amount(&definition.consumes))
                 });

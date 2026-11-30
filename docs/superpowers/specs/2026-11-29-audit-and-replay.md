@@ -186,7 +186,79 @@ Track: Foundation (audit). No wire change, no schema change, no API version chan
 5. **The checks after `App::run`** (`main.rs`): `App::run` empties the app, so `app.world().get_resource::<MatchRecorder>()` and `BotExecution` found nothing and a failed record or a failed bot host gave exit code 0.
    A system of `Last` (`collect_post_run_errors`) now keeps the first error of each in a handle that `main` holds. Tests: `post_run_errors.rs` (`--record /dev/full`) and a unit test in `main.rs`.
 
-Limits (open): the audit does not accept a player `Repair` order (`validate_order_policy`) nor the walk of an automatic repair (the scenario puts the medic next to its target); a construction that was held for lack of
+Limits (open; the first one is closed in section 11): the audit does not accept a player `Repair` order (`validate_order_policy`) nor the walk of an automatic repair (the scenario puts the medic next to its target); a construction that was held for lack of
 room and is placed later (phase `Construction`) is checked for its accounting only, so its time and cost after research are not compared; `MoveSpeed` and `WeaponRange` are upper bounds; a gatherer whose rate
 changes for the first time loses less than one item of carried fraction (the carry counts in items for an authored whole rate and in thousandths for a changed rate; the engine does not convert it, and the audit does the same);
 the streaming audit still refuses terrain (the terrain pass reads the whole log: not small).
+
+## 11. Speed of the streaming audit, repair orders, site health (lane audit5, 2026-11-30)
+
+Track: Foundation (audit). No wire change, no schema change, no API version change. Numbers: `docs/measurements/audit-speed.md`.
+
+### 11.1 Speed (item 1)
+
+Measured on one machine (26 threads), release build, the full match of `mods/hvm` (Humans against Machines, `MatchRunning` in a scratch copy, seeds 1037 and 7053, `--max-speed --exit-at-match-end --audit`):
+32,161 ticks, 979,706 records, `AUDIT OK` in both builds.
+
+| | wall time | ticks each second | tick p50 | tick p99 |
+| --- | --- | --- | --- | --- |
+| before (`9b40d62c`) | 1,087 s | 29.6 | 29.7 ms | 88.4 ms |
+| after | 140.7 s | 228.6 | 4.04 ms | 8.42 ms |
+
+Factor 7.7 on the wall time of the same machine and the same match (the figure of the first report, 44 ms and 20 minutes, is the same code on a loaded machine; against that figure the factor is 10.9 on the p50).
+The run of the "before" build shared the machine with compiles; the run of the "after" build did not. NOT TRACED: a "before" run on an idle machine.
+
+The top three costs, measured with `perf` (sampling of each thread) and with timers in `audit_state`:
+
+1. **The catalog in every state** (about 87 KB of 97 KB of each state in the log; 190 KB for each operation, 419 MB for 300 ticks). `audit_state` built the whole catalog twice for each operation, the sink wrote it,
+   the thread read it and compared it with the first one. Repair: the catalog is one `Arc` (`AuditState::catalog: Option<Arc<CatalogAudit>>`), cached by the change tick of `InstalledCatalog` (`AuditTrail::cached_catalog`; `audit_state` moves the
+   change tick on, so a later write has a new tick); the sink leaves it out of every record after `Initial` when it is the very `Arc` of the first record (`turts_audit::elide_catalog`); the validator puts it back
+   (`StreamValidator::push_owned`, `validate_records`). A record that carries a catalog keeps it, so "operation changed the immutable catalog snapshot" still compares it with the first one (the rule is unchanged: `same_catalog`).
+   A log from before this change (a catalog in every record) validates as before. Effect: 24.8 s to 10.0 s for 2,000 ticks.
+2. **The memory allocator** (the glibc allocator, threads that free what another thread allocated). After the repair above the host thread was busy 100 percent, and about 40 percent of it was in `malloc` and `free`.
+   With `MALLOC_ARENA_MAX=1` the same run took 2.5 times longer. Repair: jemalloc (`tikv-jemallocator` 0.5.4, already in `Cargo.lock`) is the global allocator of `turts_server` on every target but MSVC. Effect: 9.7 s to 4.1 s for 2,000 ticks.
+   **Needs decision** (operator): the allocator is a property of the whole host, not of the audit. Industry practice: game servers and Rust services with several allocating threads use jemalloc or mimalloc. To undo it, remove the dependency line and the `global_allocator` in `main.rs` (the audit is then 2.4 times slower).
+3. **Work on one thread** (the host thread wrote the JSON, one audit thread read it and checked it, and a rule looked up the definition of each unit with `id.to_string() == text`: a `String` for each unit, each state and each rule, 10 percent of the thread).
+   Repair: the host moves the records into a queue; up to 6 coder threads write each record as a JSON line and read it back (the validator still sees what a file audit sees: the bytes of the file; with `--economy-log` the validator thread writes the same bytes in order);
+   the validator thread takes them in order (`next_in_order`; a missing record is an error, "the audit coders lost a record"). `ContentText::is_text` compares an id with its text and makes no `String`.
+   The same stage also frees the records, so the host does not. Also: `audit_state` made the M3 rows twice (once for the state and once inside `world_view`): one pass now; the maximum health of a unit type of a slot is worked out once for each pass (`stats::max_health_memo`).
+
+After these, the host thread is the limit (about 80 percent of it is `audit_state`: two states for each operation, 30 operations in a tick of the late game; `world_view` is 55 percent of a state). What would give another factor (NOT built): a state that is built once for
+two operations when nothing changed between them (needs a way to know it; 87 percent of the `before` states equal the `after` of the operation before), or a state that shares the parts that did not change (the catalog is the first such part; `unit_types`, `compiled_durations`
+and `raw_sight` are 25 percent of what is left), or a log of the changes of each field between states.
+
+The existing red tests of the audit stay red: `engine_audit_stream` (`each_dropped_combat_rule_stops_the_stream`, `the_stream_and_the_file_give_the_same_verdict`), `engine_audit_research` (`each_wrong_stat_stops_the_stream`, the conversion tests).
+
+### 11.2 Site health (item 2)
+
+The audit already derived the maximum health of a construction site from its own table (`replay.rs` Construct: `Tables::of(before)`; `paid.rs` `validate_site_health`). The first report was out of date on that point.
+A real gap: the ramp of a site that is **not paid over time** (`ChargeOnQueue`, `ReserveThenCharge`) had no check at all (only a funded site is a "paid job"); the fault `site_ignores_max_health` (the engine ramps a site to the base maximum) passed the audit for such a site.
+Rule now (`paid.rs` `validate_unfunded_site_health`): a step of the work of such a site moves its health by the same ramp, with the maximum of the owner at that operation. Tests (`engine_audit_research.rs`):
+`a_site_ramps_up_to_the_maximum_that_a_technology_gives` (green: the technology finishes in tick 22 while a site works, and before a second site; both payments) and
+`a_site_that_ignores_the_technology_stops_the_stream` (red with the fault, in the two places: the step "paid site health differs from scaled progress gain" and the placement "Construct"; both payments).
+
+### 11.3 Repair orders and the walk of a repairer (item 3)
+
+Module `crates/turts_audit/src/repair_rules.rs` (the table of rules is in its text). Industry practice: in the shipped RTS games a repair order sends the unit to the target and works only in reach (Age of Empires 2 villager repair, Warcraft 3 peasant repair);
+the audit takes the same facts from the state of each operation, never from the engine.
+- Admission: a repair order is refused (`MissingCapability`, `UnknownUnit`, `TargetGone`, `TargetInvalid`) for a unit that cannot repair, a target that is not there, not completed, outside the slot filter or the class filter, dead, or whole; else accepted and placed like terrain work (replaces, or waits in the queue).
+  Under restricted sight a target that does not exist is `TargetInvalid` (the engine asks first whether the slot sees it).
+- Each tick of a current repair order is one approach (exact: out of reach the unit walks to the stand-off point of the reach and the two radii; in reach it stops; a whole or ineligible target ends the order; the next queued order starts). A queued repair order starts with one approach.
+- The walk of an automatic repair: the new move target is the stand-off point of an eligible target within the auto range; its end needs an automatic action.
+- A new or changed repair action names an eligible target, is `Working` only in reach, counts its clock from 0.
+- The heal itself (in reach, at the rate of the research table, paid as the package says) is the rule of `paid.rs` and is unchanged.
+- Repair of the old code: the player hook and the audit dropped the empty row of a repairer after `order_changed`; the engine keeps it. Found by the scenario (an order that takes a medic from an automatic repair), fixed in the audit.
+Faults (`faults.rs`): `repair_ignores_filter` (an order on an enemy unit is accepted), `repair_reach_doubled` (a unit out of reach starts to work), `repair_goal_offset` (the walk goes one unit beside the stand-off point).
+Tests (`engine_audit_research.rs`): `a_repair_order_and_an_automatic_repair_that_walk_validate` (a walk of 5.5 units, the heal until the target is whole, the end of the order; an automatic walk; an order that takes over a walking automatic repair),
+`a_repair_order_is_refused_for_an_enemy_a_whole_unit_and_a_rifle` (+ red `repair_ignores_filter`), `each_wrong_repair_walk_stops_the_stream` (three red runs).
+Limits (open): which of several eligible targets an automatic repair chooses is not checked (the engine ranks them by distance and position); the sight of the slot is not read for the target of a repair order (like the other orders in `replay.rs`: a refusal for a hidden target is flagged).
+
+### 11.4 Terrain under `--audit` (item 4): not built; what it needs
+
+`StreamValidator::new` refuses a log with terrain (`raw_terrain` in `Initial`). Measured on `mods/showcase_industry`: `raw_terrain` is 695 KB of the 697 KB of each state (a tick record is 1.2 MB; 36 MB for 30 ticks with idle bots), so a stream with terrain needs the terrain shared between states
+before it can run at all. A streaming form needs three parts, about two days of work with tests (more than the limit of one day):
+1. An incremental terrain pass (`terrain.rs` `validate_records`). It reads ahead only for `reset_spans` (the operation ids that an accepted Replace or Stop order resets); the sink writes a command boundary before its operations, so the spans can be built as the commands arrive and dropped after their last operation.
+   `Credits` and the "previous" state are state of the validator (the previous state must be owned: a clone for each record, or an `Arc`).
+2. `raw_terrain` as `Option<Arc<TerrainAudit>>` cached by the change tick of the terrain resource, left out of a record when it is the same `Arc` (like the catalog), and a record of the columns that changed when a work step changes it (else every step writes 695 KB twice).
+3. Tests: a full match of `showcase_industry` that is green under `--audit` and gives the same verdict as the file audit; red runs by engine faults of the terrain (none exists in `faults.rs`: over-credit of a step, a wrong excavated volume). The rule `reconcile_verified` copies `raw_terrain` from the next state, so the order matters:
+   the terrain check of a record must run before the generic step.

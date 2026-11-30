@@ -44,6 +44,8 @@ pub struct AuditTrail {
     next_operation_id: u64,
     capture_depth: u32,
     tick_before: Option<AuditState>,
+    /// The catalog snapshot of the last `audit_state` and the change tick of its resource.
+    catalog_cache: Option<(u32, std::sync::Arc<crate::economy::views::CatalogAudit>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -108,6 +110,24 @@ pub struct TickAudit {
 }
 
 impl AuditTrail {
+    pub(crate) fn cached_catalog(
+        &self,
+        tick: u32,
+    ) -> Option<std::sync::Arc<crate::economy::views::CatalogAudit>> {
+        self.catalog_cache
+            .as_ref()
+            .filter(|(cached, _)| *cached == tick)
+            .map(|(_, catalog)| std::sync::Arc::clone(catalog))
+    }
+
+    pub(crate) fn cache_catalog(
+        &mut self,
+        tick: u32,
+        catalog: std::sync::Arc<crate::economy::views::CatalogAudit>,
+    ) {
+        self.catalog_cache = Some((tick, catalog));
+    }
+
     pub fn enable(&mut self) {
         self.enabled = true;
         self.valid = true;

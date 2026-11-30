@@ -26,6 +26,22 @@ mod world_pos_bits {
         })
     }
 }
+mod optional_catalog {
+    use super::CatalogAudit;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::sync::Arc;
+    pub fn serialize<S: Serializer>(
+        c: &Option<Arc<CatalogAudit>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        c.as_deref().serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Arc<CatalogAudit>>, D::Error> {
+        Ok(Option::<CatalogAudit>::deserialize(d)?.map(Arc::new))
+    }
+}
 mod optional_world_pos_bits {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use turts_mod_api::WorldPos;
@@ -637,6 +653,13 @@ fn operating_view(world: &World) -> Option<OperatingView> {
     })
 }
 
+impl AuditState {
+    /// The catalog for a write (a test that changes one definition). It copies the shared snapshot.
+    pub fn catalog_mut(&mut self) -> Option<&mut CatalogAudit> {
+        self.catalog.as_mut().map(std::sync::Arc::make_mut)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuditState {
     /// The constant inputs of restricted sight. Absent means AllVisible; a log from before
@@ -708,7 +731,10 @@ pub struct AuditState {
     pub compiled_durations: Vec<DurationAudit>,
     pub next_event_ordinal: Option<u64>,
     pub pending_events: Vec<super::events::EconomyEvent>,
-    pub catalog: Option<CatalogAudit>,
+    /// The catalog of the match. It does not change, so every state shares one `Arc` (the sink of
+    /// the host writes it in the first record only; `Initial`: a later record has `None` here).
+    #[serde(default, with = "optional_catalog")]
+    pub catalog: Option<std::sync::Arc<CatalogAudit>>,
     pub ledger_claims: Vec<ReservationClaimView>,
     pub unit_types: Vec<UnitTypeView>,
     pub units: Vec<UnitView>,
@@ -880,6 +906,12 @@ impl std::ops::DerefMut for WorldView {
 }
 
 pub fn world_view(world: &mut World) -> WorldView {
+    let m3 = super::views_m3::m3_world_view(world);
+    world_view_with_m3(world, m3)
+}
+
+/// `world_view` with the M3 view of the world already built (`views_m3::live_m3_view`).
+pub fn world_view_with_m3(world: &mut World, m3: super::views_m3::M3AuditState) -> WorldView {
     let economy = world
         .get_resource::<EconomyLedger>()
         .cloned()
@@ -1028,7 +1060,6 @@ pub fn world_view(world: &mut World) -> WorldView {
         })
         .collect();
     unit_orders.sort_by_key(|record| record.unit_id);
-    let m3 = super::views_m3::m3_world_view(world);
     let mut view = WorldView {
         terrain: crate::terrain::phase(world, turts_mod_api::ObservationPhase::Completed)
             .filter(|phase| phase.tick() == tick),
@@ -1363,7 +1394,9 @@ pub fn audit_state(world: &mut World) -> AuditState {
                 })
                 .collect()
         });
-    let mut economy = world_view(world);
+    // One M3 pass: the audit rows are the state, the view of the world is the same rows of the live units.
+    let m3 = super::views_m3::m3_audit_state(world);
+    let mut economy = world_view_with_m3(world, super::views_m3::live_m3_view(world, m3.clone()));
     economy.unit_orders.clear();
     let allocators = *world
         .get_resource::<IdAllocators>()
@@ -1416,295 +1449,324 @@ pub fn audit_state(world: &mut World) -> AuditState {
                 .collect()
         });
     let catalog_present = world.contains_resource::<crate::bootstrap::InstalledCatalog>();
-    let catalog = world
-        .get_resource::<crate::bootstrap::InstalledCatalog>()
-        .map(|installed| {
-            let c = &installed.0;
-            // API 0.2.31: the audit needs more base values when some technology changes a stat.
-            let stat_rows = c.technologies.values().any(|technology| {
-                technology.effects.iter().any(|effect| {
-                    matches!(effect, turts_mod_api::ResolvedEffect::StatModifier { .. })
-                })
-            });
-            CatalogAudit {
-                terrain_materials: c
-                    .terrain_materials
-                    .values()
-                    .map(|row| turts_mod_api::TerrainMaterialDef {
-                        id: row.id.to_string(),
-                        name: row.name.clone(),
-                        surface_color: row.surface_color.clone(),
-                        hardness: row.hardness,
-                        work_per_world_cube: row.work_per_world_cube,
-                        natural_outputs: row
-                            .natural_outputs
-                            .iter()
-                            .map(|rate| turts_mod_api::TerrainResourceRate {
-                                resource: rate.resource.to_string(),
-                                per_world_cube: rate.per_world_cube,
-                            })
-                            .collect(),
-                        fill_inputs: row
-                            .fill_inputs
-                            .iter()
-                            .map(|rate| turts_mod_api::TerrainResourceRate {
-                                resource: rate.resource.to_string(),
-                                per_world_cube: rate.per_world_cube,
-                            })
-                            .collect(),
-                        placed_removal: row.placed_removal,
-                        survey_marker: row.survey_marker.clone(),
+    // The catalog does not change in a match: one snapshot, shared by every state (a rebuild in each
+    // state cost about 87 KB of strings twice in each operation). The key is the change tick of the
+    // resource; `audit_state` moves the tick on, so a later write has a new tick.
+    let catalog_tick = world
+        .get_resource_ref::<crate::bootstrap::InstalledCatalog>()
+        .map(|installed| installed.last_changed().get());
+    let cached_catalog = catalog_tick.and_then(|tick| {
+        world
+            .get_resource::<super::transaction::AuditTrail>()
+            .and_then(|trail| trail.cached_catalog(tick))
+    });
+    world.increment_change_tick();
+    let catalog_fresh = cached_catalog.is_none();
+    let catalog = cached_catalog.or_else(|| {
+        world
+            .get_resource::<crate::bootstrap::InstalledCatalog>()
+            .map(|installed| {
+                let c = &installed.0;
+                // API 0.2.31: the audit needs more base values when some technology changes a stat.
+                let stat_rows = c.technologies.values().any(|technology| {
+                    technology.effects.iter().any(|effect| {
+                        matches!(effect, turts_mod_api::ResolvedEffect::StatModifier { .. })
                     })
-                    .collect(),
-                terrain_tools: c
-                    .terrain_tools
-                    .values()
-                    .map(|row| turts_mod_api::TerrainToolDef {
-                        id: row.id.to_string(),
-                        name: row.name.clone(),
-                        operation: match &row.operation {
-                            turts_mod_api::ResolvedTerrainOperation::Excavate => {
-                                turts_mod_api::TerrainOperation::Excavate
-                            }
-                            turts_mod_api::ResolvedTerrainOperation::Fill { material } => {
-                                turts_mod_api::TerrainOperation::Fill {
-                                    material: material.to_string(),
+                });
+                CatalogAudit {
+                    terrain_materials: c
+                        .terrain_materials
+                        .values()
+                        .map(|row| turts_mod_api::TerrainMaterialDef {
+                            id: row.id.to_string(),
+                            name: row.name.clone(),
+                            surface_color: row.surface_color.clone(),
+                            hardness: row.hardness,
+                            work_per_world_cube: row.work_per_world_cube,
+                            natural_outputs: row
+                                .natural_outputs
+                                .iter()
+                                .map(|rate| turts_mod_api::TerrainResourceRate {
+                                    resource: rate.resource.to_string(),
+                                    per_world_cube: rate.per_world_cube,
+                                })
+                                .collect(),
+                            fill_inputs: row
+                                .fill_inputs
+                                .iter()
+                                .map(|rate| turts_mod_api::TerrainResourceRate {
+                                    resource: rate.resource.to_string(),
+                                    per_world_cube: rate.per_world_cube,
+                                })
+                                .collect(),
+                            placed_removal: row.placed_removal,
+                            survey_marker: row.survey_marker.clone(),
+                        })
+                        .collect(),
+                    terrain_tools: c
+                        .terrain_tools
+                        .values()
+                        .map(|row| turts_mod_api::TerrainToolDef {
+                            id: row.id.to_string(),
+                            name: row.name.clone(),
+                            operation: match &row.operation {
+                                turts_mod_api::ResolvedTerrainOperation::Excavate => {
+                                    turts_mod_api::TerrainOperation::Excavate
                                 }
-                            }
-                        },
-                        work_per_second: row.work_per_second,
-                        reach: row.reach,
-                        allowed_materials: row
-                            .allowed_materials
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect(),
-                        max_hardness: row.max_hardness,
-                        output_destination: row.output_destination,
-                    })
-                    .collect(),
-                terrain_movement_classes: c
-                    .terrain_movement_classes
-                    .values()
-                    .map(|row| turts_mod_api::TerrainMovementClassDef {
-                        id: row.id.to_string(),
-                        name: row.name.clone(),
-                        max_step: row.max_step,
-                        max_grade: row.max_grade,
-                    })
-                    .collect(),
-                combat: c.combat.clone(),
-                resource_kinds: c
-                    .resources
-                    .iter()
-                    .map(|(id, d)| (id.clone(), d.kind))
-                    .collect(),
-                nodes: c
-                    .nodes
-                    .iter()
-                    .map(|(id, d)| CatalogNodeAudit {
-                        id: id.clone(),
-                        item: d.item.clone(),
-                        radius: d.radius,
-                    })
-                    .collect(),
-                units: c
-                    .units
-                    .iter()
-                    .map(|(id, d)| CatalogUnitAudit {
-                        directed: d.inserter.is_some() || d.conveyor.is_some(),
-                        extractor_reach: d.extractor.as_ref().map(|e| e.interaction_range),
-                        terrain_tools: d.terrain_tools.clone(),
-                        terrain_cargo: d.terrain_cargo,
-                        terrain_class: d.terrain_class.clone(),
-                        terrain_foundation: d.terrain_foundation,
-                        health_max: (stat_rows
-                            || c.units.values().any(|unit| {
-                                unit.repairer.is_some()
-                                    || unit.constructor.is_some()
-                                    || unit.placement.is_some()
-                            })
-                            || c.production.values().any(|production| {
-                                production.payment == turts_mod_api::PaymentPolicy::ChargeOverTime
-                            }))
-                        .then(|| d.health.as_ref().map(|health| health.max))
-                        .flatten(),
-                        repairer: d.repairer.clone(),
-                        provides: d.provides.clone(),
-                        consumes: d.consumes.clone(),
-                        income: d.income.clone(),
-                        upkeep: d.upkeep.clone(),
-                        producer_when_short: d
-                            .producer
-                            .as_ref()
-                            .map_or_else(Vec::new, |producer| producer.when_short.clone()),
-                        weapon_when_short: d
-                            .weapon
-                            .as_ref()
-                            .map_or_else(Vec::new, |weapon| weapon.when_short.clone()),
-                        armour: d.armour.clone(),
-                        acquire: d.acquire,
-                        powered_by: d.powered_by.clone(),
-                        weapon_convert: d.weapon.as_ref().and_then(|weapon| weapon.convert.clone()),
-                        max_health: c
-                            .units
-                            .values()
-                            .any(|unit| unit.field.is_some())
+                                turts_mod_api::ResolvedTerrainOperation::Fill { material } => {
+                                    turts_mod_api::TerrainOperation::Fill {
+                                        material: material.to_string(),
+                                    }
+                                }
+                            },
+                            work_per_second: row.work_per_second,
+                            reach: row.reach,
+                            allowed_materials: row
+                                .allowed_materials
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect(),
+                            max_hardness: row.max_hardness,
+                            output_destination: row.output_destination,
+                        })
+                        .collect(),
+                    terrain_movement_classes: c
+                        .terrain_movement_classes
+                        .values()
+                        .map(|row| turts_mod_api::TerrainMovementClassDef {
+                            id: row.id.to_string(),
+                            name: row.name.clone(),
+                            max_step: row.max_step,
+                            max_grade: row.max_grade,
+                        })
+                        .collect(),
+                    combat: c.combat.clone(),
+                    resource_kinds: c
+                        .resources
+                        .iter()
+                        .map(|(id, d)| (id.clone(), d.kind))
+                        .collect(),
+                    nodes: c
+                        .nodes
+                        .iter()
+                        .map(|(id, d)| CatalogNodeAudit {
+                            id: id.clone(),
+                            item: d.item.clone(),
+                            radius: d.radius,
+                        })
+                        .collect(),
+                    units: c
+                        .units
+                        .iter()
+                        .map(|(id, d)| CatalogUnitAudit {
+                            directed: d.inserter.is_some() || d.conveyor.is_some(),
+                            extractor_reach: d.extractor.as_ref().map(|e| e.interaction_range),
+                            terrain_tools: d.terrain_tools.clone(),
+                            terrain_cargo: d.terrain_cargo,
+                            terrain_class: d.terrain_class.clone(),
+                            terrain_foundation: d.terrain_foundation,
+                            health_max: (stat_rows
+                                || c.units.values().any(|unit| {
+                                    unit.repairer.is_some()
+                                        || unit.constructor.is_some()
+                                        || unit.placement.is_some()
+                                })
+                                || c.production.values().any(|production| {
+                                    production.payment
+                                        == turts_mod_api::PaymentPolicy::ChargeOverTime
+                                }))
                             .then(|| d.health.as_ref().map(|health| health.max))
                             .flatten(),
-                        weapon_cooldown_ms: stat_rows
-                            .then(|| d.weapon.as_ref().map(|weapon| weapon.cooldown_ms))
-                            .flatten(),
-                        weapon_damage_type: d
-                            .weapon
-                            .as_ref()
-                            .and_then(|weapon| weapon.damage_type.clone()),
-                        weapon_bonus: d
-                            .weapon
-                            .as_ref()
-                            .map_or_else(Vec::new, |weapon| weapon.bonus.clone()),
-                        constructor: d.constructor.clone(),
-                        placement: d.placement,
-                        build_area: d.build_area,
-                        id: id.clone(),
-                        radius: match d.footprint {
-                            turts_mod_api::Footprint::Circle { radius } => radius,
-                        },
-                        movement_speed: d.movement.as_ref().map(|m| m.speed),
-                        weapon_range: d.weapon.as_ref().map(|weapon| weapon.range),
-                        weapon_range_mode: d
-                            .weapon
-                            .as_ref()
-                            .map_or(turts_mod_api::WeaponRangeMode::Centre, |weapon| {
-                                weapon.range_mode
+                            repairer: d.repairer.clone(),
+                            provides: d.provides.clone(),
+                            consumes: d.consumes.clone(),
+                            income: d.income.clone(),
+                            upkeep: d.upkeep.clone(),
+                            producer_when_short: d
+                                .producer
+                                .as_ref()
+                                .map_or_else(Vec::new, |producer| producer.when_short.clone()),
+                            weapon_when_short: d
+                                .weapon
+                                .as_ref()
+                                .map_or_else(Vec::new, |weapon| weapon.when_short.clone()),
+                            armour: d.armour.clone(),
+                            acquire: d.acquire,
+                            powered_by: d.powered_by.clone(),
+                            weapon_convert: d
+                                .weapon
+                                .as_ref()
+                                .and_then(|weapon| weapon.convert.clone()),
+                            max_health: c
+                                .units
+                                .values()
+                                .any(|unit| unit.field.is_some())
+                                .then(|| d.health.as_ref().map(|health| health.max))
+                                .flatten(),
+                            weapon_cooldown_ms: stat_rows
+                                .then(|| d.weapon.as_ref().map(|weapon| weapon.cooldown_ms))
+                                .flatten(),
+                            weapon_damage_type: d
+                                .weapon
+                                .as_ref()
+                                .and_then(|weapon| weapon.damage_type.clone()),
+                            weapon_bonus: d
+                                .weapon
+                                .as_ref()
+                                .map_or_else(Vec::new, |weapon| weapon.bonus.clone()),
+                            constructor: d.constructor.clone(),
+                            placement: d.placement,
+                            build_area: d.build_area,
+                            id: id.clone(),
+                            radius: match d.footprint {
+                                turts_mod_api::Footprint::Circle { radius } => radius,
+                            },
+                            movement_speed: d.movement.as_ref().map(|m| m.speed),
+                            weapon_range: d.weapon.as_ref().map(|weapon| weapon.range),
+                            weapon_range_mode: d
+                                .weapon
+                                .as_ref()
+                                .map_or(turts_mod_api::WeaponRangeMode::Centre, |weapon| {
+                                    weapon.range_mode
+                                }),
+                            weapon_targets: d.weapon.as_ref().map(|weapon| weapon.targets.slots),
+                            weapon_layers: d
+                                .weapon
+                                .as_ref()
+                                .map_or_else(Default::default, |weapon| weapon.targets.layers),
+                            air: d
+                                .movement
+                                .as_ref()
+                                .is_some_and(turts_mod_api::MovementDef::is_air),
+                            removal: d.removal,
+                            machine_recipe: d
+                                .machine
+                                .as_ref()
+                                .map(|machine| machine.recipe.clone()),
+                            inventory: d
+                                .inventory
+                                .as_ref()
+                                .map(|i| (i.capacity, i.accepts.clone())),
+                            gatherer: d.gatherer.as_ref().map(|g| CatalogGathererAudit {
+                                items: g.items.clone(),
+                                gather_per_second: g.gather_per_second,
+                                gather_per_second_milli: g.gather_per_second_milli,
+                                unload_per_second: g.unload_per_second,
+                                interaction_range: g.interaction_range,
                             }),
-                        weapon_targets: d.weapon.as_ref().map(|weapon| weapon.targets.slots),
-                        weapon_layers: d
-                            .weapon
-                            .as_ref()
-                            .map_or_else(Default::default, |weapon| weapon.targets.layers),
-                        air: d
-                            .movement
-                            .as_ref()
-                            .is_some_and(turts_mod_api::MovementDef::is_air),
-                        removal: d.removal,
-                        machine_recipe: d.machine.as_ref().map(|machine| machine.recipe.clone()),
-                        inventory: d
-                            .inventory
-                            .as_ref()
-                            .map(|i| (i.capacity, i.accepts.clone())),
-                        gatherer: d.gatherer.as_ref().map(|g| CatalogGathererAudit {
-                            items: g.items.clone(),
-                            gather_per_second: g.gather_per_second,
-                            gather_per_second_milli: g.gather_per_second_milli,
-                            unload_per_second: g.unload_per_second,
-                            interaction_range: g.interaction_range,
-                        }),
-                        drop_off: d.drop_off.as_ref().map_or_else(Vec::new, |d| {
-                            d.rules
-                                .iter()
-                                .map(|r| CatalogDropOffAudit {
-                                    item: r.item.clone(),
-                                    effect: match &r.effect {
-                                        turts_mod_api::ResolvedDropOffEffect::Store => {
-                                            CatalogDropOffEffectAudit::Store
-                                        }
-                                        turts_mod_api::ResolvedDropOffEffect::Convert {
-                                            balance,
-                                            per_item,
-                                        } => CatalogDropOffEffectAudit::Convert {
-                                            balance: balance.clone(),
-                                            per_item: *per_item,
+                            drop_off: d.drop_off.as_ref().map_or_else(Vec::new, |d| {
+                                d.rules
+                                    .iter()
+                                    .map(|r| CatalogDropOffAudit {
+                                        item: r.item.clone(),
+                                        effect: match &r.effect {
+                                            turts_mod_api::ResolvedDropOffEffect::Store => {
+                                                CatalogDropOffEffectAudit::Store
+                                            }
+                                            turts_mod_api::ResolvedDropOffEffect::Convert {
+                                                balance,
+                                                per_item,
+                                            } => CatalogDropOffEffectAudit::Convert {
+                                                balance: balance.clone(),
+                                                per_item: *per_item,
+                                            },
                                         },
-                                    },
+                                    })
+                                    .collect()
+                            }),
+                            producer: d.producer.as_ref().map(|p| {
+                                (p.recipes.clone(), p.queue_capacity, p.spawn_offsets.clone())
+                            }),
+                            research: d.research.as_ref().map(|research| {
+                                (research.technologies.clone(), research.queue_capacity)
+                            }),
+                        })
+                        .collect(),
+                    technologies: super::views_m3::catalog_technology_audits(c),
+                    item_recipes: super::views_m3::catalog_item_recipe_audits(c),
+                    utilities: c
+                        .utilities
+                        .values()
+                        .map(|utility| CatalogUtilityAudit {
+                            id: utility.id.clone(),
+                            carries: utility.carries.clone(),
+                            ports: utility
+                                .ports
+                                .iter()
+                                .map(|(unit, offset)| (unit.clone(), offset.x, offset.y))
+                                .collect(),
+                            auto_join: utility.auto_join,
+                        })
+                        .collect(),
+                    recipes: c
+                        .production
+                        .iter()
+                        .map(|(id, r)| CatalogRecipeAudit {
+                            id: id.clone(),
+                            output_unit: r.output_unit.clone(),
+                            duration_ms: r.duration_ms,
+                            costs: r
+                                .costs
+                                .iter()
+                                .map(|c| CostView {
+                                    source: c.source,
+                                    resource: c.resource.clone(),
+                                    amount: c.amount,
                                 })
-                                .collect()
-                        }),
-                        producer: d.producer.as_ref().map(|p| {
-                            (p.recipes.clone(), p.queue_capacity, p.spawn_offsets.clone())
-                        }),
-                        research: d.research.as_ref().map(|research| {
-                            (research.technologies.clone(), research.queue_capacity)
-                        }),
-                    })
-                    .collect(),
-                technologies: super::views_m3::catalog_technology_audits(c),
-                item_recipes: super::views_m3::catalog_item_recipe_audits(c),
-                utilities: c
-                    .utilities
-                    .values()
-                    .map(|utility| CatalogUtilityAudit {
-                        id: utility.id.clone(),
-                        carries: utility.carries.clone(),
-                        ports: utility
-                            .ports
-                            .iter()
-                            .map(|(unit, offset)| (unit.clone(), offset.x, offset.y))
-                            .collect(),
-                        auto_join: utility.auto_join,
-                    })
-                    .collect(),
-                recipes: c
-                    .production
-                    .iter()
-                    .map(|(id, r)| CatalogRecipeAudit {
-                        id: id.clone(),
-                        output_unit: r.output_unit.clone(),
-                        duration_ms: r.duration_ms,
-                        costs: r
-                            .costs
-                            .iter()
-                            .map(|c| CostView {
-                                source: c.source,
-                                resource: c.resource.clone(),
-                                amount: c.amount,
-                            })
-                            .collect(),
-                        payment: r.payment,
-                        refunds: r.cancel_refunds,
-                        requires: r.requires.clone(),
-                    })
-                    .collect(),
-                order_definitions: c
-                    .orders
-                    .iter()
-                    .map(|(id, definition)| CatalogOrderAudit {
-                        id: id.clone(),
-                        behaviour: definition.behaviour,
-                        target: definition.target,
-                        fire: definition.fire,
-                        engage: definition.engage,
-                        units: definition.units.clone(),
-                        queue_depth: c
-                            .order_queue_depths
-                            .get(&id.package)
-                            .copied()
-                            .unwrap_or(turts_mod_api::DEFAULT_QUEUE_DEPTH),
-                        unit_capabilities: c
-                            .units
-                            .iter()
-                            .map(
-                                |(unit_id, unit)| crate::orders::OrderUnitCapabilitiesAudit {
-                                    unit: unit_id.to_string(),
-                                    terrain_worker: !unit.terrain_tools.is_empty(),
-                                    cargo_unloader: unit.terrain_cargo.is_some(),
-                                    movement: unit.movement.is_some(),
-                                    weapon: unit.weapon.is_some(),
-                                    gatherer: unit.gatherer.is_some(),
-                                    producer: unit.producer.is_some(),
-                                    research: unit.research.is_some(),
-                                    removable: unit
-                                        .removal
-                                        .as_ref()
-                                        .is_some_and(|policy| policy.by_command),
-                                    toggleable: crate::orders::unit_toggleable(unit),
-                                },
-                            )
-                            .collect(),
-                    })
-                    .collect(),
-            }
-        });
+                                .collect(),
+                            payment: r.payment,
+                            refunds: r.cancel_refunds,
+                            requires: r.requires.clone(),
+                        })
+                        .collect(),
+                    order_definitions: c
+                        .orders
+                        .iter()
+                        .map(|(id, definition)| CatalogOrderAudit {
+                            id: id.clone(),
+                            behaviour: definition.behaviour,
+                            target: definition.target,
+                            fire: definition.fire,
+                            engage: definition.engage,
+                            units: definition.units.clone(),
+                            queue_depth: c
+                                .order_queue_depths
+                                .get(&id.package)
+                                .copied()
+                                .unwrap_or(turts_mod_api::DEFAULT_QUEUE_DEPTH),
+                            unit_capabilities: c
+                                .units
+                                .iter()
+                                .map(
+                                    |(unit_id, unit)| crate::orders::OrderUnitCapabilitiesAudit {
+                                        unit: unit_id.to_string(),
+                                        terrain_worker: !unit.terrain_tools.is_empty(),
+                                        cargo_unloader: unit.terrain_cargo.is_some(),
+                                        movement: unit.movement.is_some(),
+                                        weapon: unit.weapon.is_some(),
+                                        gatherer: unit.gatherer.is_some(),
+                                        producer: unit.producer.is_some(),
+                                        research: unit.research.is_some(),
+                                        removable: unit
+                                            .removal
+                                            .as_ref()
+                                            .is_some_and(|policy| policy.by_command),
+                                        toggleable: crate::orders::unit_toggleable(unit),
+                                    },
+                                )
+                                .collect(),
+                        })
+                        .collect(),
+                }
+            })
+            .map(std::sync::Arc::new)
+    });
+    if catalog_fresh
+        && let (Some(tick), Some(catalog)) = (catalog_tick, &catalog)
+        && let Some(mut trail) = world.get_resource_mut::<super::transaction::AuditTrail>()
+    {
+        trail.cache_catalog(tick, std::sync::Arc::clone(catalog));
+    }
     let mut raw_units = Vec::new();
     let mut raw_query =
         world.query::<(&UnitId, &UnitType, &Owner, &Position, Option<&MoveTarget>)>();
@@ -1830,7 +1892,6 @@ pub fn audit_state(world: &mut World) -> AuditState {
         pending_events: world.contains_resource::<super::events::PendingEconomyEvents>(),
         event_ordinal: world.contains_resource::<super::events::NextEventOrdinal>(),
     };
-    let m3 = super::views_m3::m3_audit_state(world);
     AuditState {
         raw_sight: crate::visibility::audit(world),
         raw_terrain: crate::terrain::privileged_audit(world),

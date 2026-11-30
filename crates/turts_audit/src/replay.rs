@@ -1,3 +1,4 @@
+use crate::ContentText;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{BufRead, BufReader};
 
@@ -71,6 +72,80 @@ fn accepted_plain_candidate_context(
         .collect()
 }
 
+pub type Catalog = Option<std::sync::Arc<turts_sim::economy::views::CatalogAudit>>;
+
+/// Two catalog snapshots are the same: one `Arc` (the usual case, no walk of 87 KB), or equal values.
+fn same_catalog(left: &Catalog, right: &Catalog) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => std::sync::Arc::ptr_eq(left, right) || left == right,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// A record after `Initial` may leave the catalog out: it does not change in a match, and the sink of
+/// the host writes it once (about 90 percent of the bytes of a record). The state says it: its
+/// resource presence has the catalog, the field is empty. The catalog of the `Initial` record fills it.
+/// A record that has a catalog keeps it, so `operation changed the immutable catalog snapshot` still
+/// compares it with the first one.
+fn catalog_elided(state: &AuditState, initial: &AuditState) -> bool {
+    state.catalog.is_none() && state.resources.catalog && initial.catalog.is_some()
+}
+
+fn record_states_mut(record: &mut EconomyLogRecord) -> Vec<&mut AuditState> {
+    match record {
+        EconomyLogRecord::Initial(_)
+        | EconomyLogRecord::Actor(_)
+        | EconomyLogRecord::Claim { .. } => Vec::new(),
+        EconomyLogRecord::CommandBoundary(command) => vec![&mut command.before, &mut command.after],
+        EconomyLogRecord::Operation(operation) => vec![&mut operation.before, &mut operation.after],
+        EconomyLogRecord::Tick { before, state, .. } => vec![before, state],
+        EconomyLogRecord::Admission { before, after, .. } => vec![before, after],
+    }
+}
+
+/// What the sink of the host does before it writes a record: a state whose catalog is the very `Arc`
+/// of the first record leaves the catalog out (`catalog_elided`). A state with another catalog keeps
+/// its own, so the rule `operation changed the immutable catalog snapshot` still sees a change.
+pub fn elide_catalog(record: &mut EconomyLogRecord, initial: &Catalog) {
+    let Some(initial) = initial else {
+        return;
+    };
+    for state in record_states_mut(record) {
+        if state
+            .catalog
+            .as_ref()
+            .is_some_and(|catalog| std::sync::Arc::ptr_eq(catalog, initial))
+        {
+            state.catalog = None;
+        }
+    }
+}
+
+fn has_elided_catalog(record: &EconomyLogRecord, initial: &AuditState) -> bool {
+    let states: Vec<&AuditState> = match record {
+        EconomyLogRecord::Initial(_)
+        | EconomyLogRecord::Actor(_)
+        | EconomyLogRecord::Claim { .. } => Vec::new(),
+        EconomyLogRecord::CommandBoundary(command) => vec![&command.before, &command.after],
+        EconomyLogRecord::Operation(operation) => vec![&operation.before, &operation.after],
+        EconomyLogRecord::Tick { before, state, .. } => vec![before, state],
+        EconomyLogRecord::Admission { before, after, .. } => vec![before, after],
+    };
+    states
+        .into_iter()
+        .any(|state| catalog_elided(state, initial))
+}
+
+/// Put the catalog of `initial` into each state of `record` that has none (see `catalog_elided`).
+fn restore_catalog(record: &mut EconomyLogRecord, initial: &AuditState) {
+    for state in record_states_mut(record) {
+        if catalog_elided(state, initial) {
+            state.catalog.clone_from(&initial.catalog);
+        }
+    }
+}
+
 pub fn read_jsonl<R: BufRead>(input: R) -> Result<Vec<EconomyLogRecord>, String> {
     let mut records = Vec::new();
     for (index, line) in input.lines().enumerate() {
@@ -82,8 +157,21 @@ pub fn read_jsonl<R: BufRead>(input: R) -> Result<Vec<EconomyLogRecord>, String>
             .map_err(|error| format!("decode JSONL line {}: {error}", index + 1))?;
         records.push(record);
     }
+    restore_catalogs(&mut records);
     validate_records(&records)?;
     Ok(records)
+}
+
+/// Put the catalog of the `Initial` record back into every state that the sink left it out of (`elide_catalog`),
+/// so that a reader of a log sees whole states (the replay of a match compares them with the live ones).
+pub fn restore_catalogs(records: &mut [EconomyLogRecord]) {
+    let Some(EconomyLogRecord::Initial(initial)) = records.first() else {
+        return;
+    };
+    let initial = initial.clone();
+    for record in records.iter_mut().skip(1) {
+        restore_catalog(record, &initial);
+    }
 }
 
 #[allow(dead_code)]
@@ -166,6 +254,17 @@ pub fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
         return Err("economy log contains more than one Initial record".into());
     }
 
+    if records
+        .iter()
+        .skip(1)
+        .any(|record| has_elided_catalog(record, initial))
+    {
+        let mut restored = records.to_vec();
+        for record in restored.iter_mut().skip(1) {
+            restore_catalog(record, initial);
+        }
+        return validate_records(&restored);
+    }
     if let Some(finalized) = crate::sight::finalized_at_start(records, initial)? {
         return validate_records(&finalized);
     }
@@ -255,8 +354,22 @@ impl StreamValidator {
         })
     }
 
-    /// Check one record against the state that the earlier records left.
+    /// Check one record against the state that the earlier records left. A record that leaves the
+    /// catalog out gets it from the first record: this copies the record (use `push_owned`).
     pub fn push(&mut self, record: &EconomyLogRecord) -> Result<(), String> {
+        if has_elided_catalog(record, &self.initial) {
+            return self.push_owned(record.clone());
+        }
+        self.push_checked(record)
+    }
+
+    /// `push` for a record that the caller does not need again: no copy.
+    pub fn push_owned(&mut self, mut record: EconomyLogRecord) -> Result<(), String> {
+        restore_catalog(&mut record, &self.initial);
+        self.push_checked(&record)
+    }
+
+    fn push_checked(&mut self, record: &EconomyLogRecord) -> Result<(), String> {
         if matches!(record, EconomyLogRecord::Initial(_)) {
             return Err("economy log contains more than one Initial record".into());
         }
@@ -449,8 +562,8 @@ impl StreamValidator {
                 {
                     return Err("operation changed the immutable construction limit".into());
                 }
-                if operation.before.catalog != initial.catalog
-                    || operation.after.catalog != initial.catalog
+                if !same_catalog(&operation.before.catalog, &initial.catalog)
+                    || !same_catalog(&operation.after.catalog, &initial.catalog)
                 {
                     return Err(format!(
                         "operation {} changed the immutable catalog snapshot",
@@ -2235,7 +2348,7 @@ fn expected_order_refusal(
                     catalog
                         .units
                         .iter()
-                        .any(|unit| unit.id.to_string() == content && unit.machine_recipe.is_some())
+                        .any(|unit| unit.id.is_text(content) && unit.machine_recipe.is_some())
                 })
         }
         turts_mod_api::Behaviour::Remove => capability.is_some_and(|entry| entry.removable),
@@ -2248,8 +2361,8 @@ fn expected_order_refusal(
         turts_mod_api::Behaviour::UnloadCargo => {
             crate::terrain::has_capability(before, unit_id, true)
         }
+        turts_mod_api::Behaviour::Repair => crate::paid::has_repairer(before, unit_id),
         turts_mod_api::Behaviour::CancelConstruction
-        | turts_mod_api::Behaviour::Repair
         | turts_mod_api::Behaviour::Surrender
         | turts_mod_api::Behaviour::UtilityRoute => false,
     };
@@ -2258,6 +2371,7 @@ fn expected_order_refusal(
             turts_mod_api::Behaviour::Gather
             | turts_mod_api::Behaviour::Produce
             | turts_mod_api::Behaviour::CancelProduction
+            | turts_mod_api::Behaviour::Repair
             | turts_mod_api::Behaviour::Construct => R::MissingCapability,
             turts_mod_api::Behaviour::Remove => R::NotRemovable,
             turts_mod_api::Behaviour::SetEnabled(_) => R::NotToggleable,
@@ -2366,6 +2480,9 @@ fn expected_order_refusal(
         {
             return Ok(Some(R::TargetGone));
         }
+        (turts_mod_api::Behaviour::Repair, turts_sim::OrderTargetSim::Unit(target)) => {
+            return Ok(crate::repair_rules::refusal(before, unit_id, *target));
+        }
         (turts_mod_api::Behaviour::Gather, turts_sim::OrderTargetSim::Node(node))
             if !before.nodes.iter().any(|entry| entry.id == *node) =>
         {
@@ -2396,7 +2513,7 @@ fn expected_order_refusal(
                         catalog
                             .units
                             .iter()
-                            .find(|definition| definition.id.to_string() == content)
+                            .find(|definition| definition.id.is_text(content))
                     })
                     .and_then(|definition| definition.gatherer.as_ref())
                 else {
@@ -2414,12 +2531,8 @@ fn expected_order_refusal(
             let Some(catalog) = &before.catalog else {
                 return Ok(Some(R::UnknownRecipe));
             };
-            let unit_definition = content_id.and_then(|content| {
-                catalog
-                    .units
-                    .iter()
-                    .find(|unit| unit.id.to_string() == content)
-            });
+            let unit_definition = content_id
+                .and_then(|content| catalog.units.iter().find(|unit| unit.id.is_text(content)));
             let Some(unit_definition) = unit_definition else {
                 return Ok(Some(R::MissingCapability));
             };
@@ -2457,7 +2570,7 @@ fn expected_order_refusal(
                         before.unit_types.iter().any(|ty| {
                             ty.type_id == raw.unit_type
                                 && catalog.units.iter().any(|unit| {
-                                    unit.id.to_string() == ty.content_id
+                                    unit.id.is_text(&ty.content_id)
                                         && unit
                                             .research
                                             .as_ref()
@@ -2719,7 +2832,7 @@ fn expected_cancel_refusal(
                 catalog
                     .units
                     .iter()
-                    .find(|unit| unit.id.to_string() == kind.content_id)
+                    .find(|unit| unit.id.is_text(&kind.content_id))
             })
         })
         .is_some_and(|unit| unit.machine_recipe.is_some());
@@ -2971,7 +3084,7 @@ fn construct_actor_definition(
             catalog
                 .units
                 .iter()
-                .find(|row| row.id.to_string() == kind.content_id)
+                .find(|row| row.id.is_text(&kind.content_id))
         })
         .ok_or_else(|| "Construct actor definition missing".into())
 }
@@ -3558,7 +3671,7 @@ fn construct_capability_rate(
         before.raw_operating.as_ref().is_some_and(|operating| {
             operating.effects.iter().any(|row| {
                 row.slot == owner
-                    && row.resource.to_string() == rule.resource
+                    && row.resource.is_text(&rule.resource)
                     && row.consumed > row.provided
             })
         })
@@ -3580,7 +3693,7 @@ fn unit_capability_rate(
             catalog
                 .utilities
                 .iter()
-                .any(|utility| utility.carries.to_string() == resource)
+                .any(|utility| utility.carries.is_text(resource))
         })
     };
     capability_rate_with(rules, |rule| {
@@ -3588,7 +3701,7 @@ fn unit_capability_rate(
             let row = state.economy.utilities.as_ref().and_then(|shared| {
                 shared.0.unit_short.get(&unit).and_then(|rows| {
                     rows.iter()
-                        .find(|(resource, _)| resource.to_string() == rule.resource)
+                        .find(|(resource, _)| resource.is_text(&rule.resource))
                 })
             });
             match row {
@@ -3609,7 +3722,7 @@ fn unit_capability_rate(
             state.raw_operating.as_ref().is_some_and(|operating| {
                 operating.effects.iter().any(|row| {
                     row.slot == owner
-                        && row.resource.to_string() == rule.resource
+                        && row.resource.is_text(&rule.resource)
                         && row.consumed > row.provided
                 })
             })
@@ -3697,10 +3810,7 @@ fn validate_order_policy(command: &CommandAudit) -> Result<(), String> {
             else {
                 continue;
             };
-            let Some(loaded_unit) = catalog
-                .units
-                .iter()
-                .find(|unit| unit.id.to_string() == content)
+            let Some(loaded_unit) = catalog.units.iter().find(|unit| unit.id.is_text(content))
             else {
                 continue;
             };
@@ -3788,9 +3898,10 @@ fn validate_order_policy(command: &CommandAudit) -> Result<(), String> {
         turts_mod_api::Behaviour::UnloadCargo => policy.target == turts_mod_api::TargetKind::Unit,
         // A surrender lists no unit and has no target.
         turts_mod_api::Behaviour::Surrender => policy.target == turts_mod_api::TargetKind::None,
-        turts_mod_api::Behaviour::CancelConstruction
-        | turts_mod_api::Behaviour::Repair
-        | turts_mod_api::Behaviour::UtilityRoute => false,
+        turts_mod_api::Behaviour::Repair => policy.target == turts_mod_api::TargetKind::Unit,
+        turts_mod_api::Behaviour::CancelConstruction | turts_mod_api::Behaviour::UtilityRoute => {
+            false
+        }
     };
     if !target_allowed {
         return Err(format!(
@@ -4177,7 +4288,11 @@ fn validate_order_operation(
         turts_mod_api::Behaviour::Construct => {
             unreachable!("Construct uses its complete independent state model")
         }
-        turts_mod_api::Behaviour::TerrainWork | turts_mod_api::Behaviour::UnloadCargo => {
+        // A repair order takes the same place in the orders as terrain work: it replaces the work of the
+        // unit, or waits in the queue behind it (`apply.rs`, `Behaviour::Repair | TerrainWork | UnloadCargo`).
+        turts_mod_api::Behaviour::TerrainWork
+        | turts_mod_api::Behaviour::UnloadCargo
+        | turts_mod_api::Behaviour::Repair => {
             let active = before_orders.current.is_some()
                 || before_target.is_some()
                 || operation
@@ -4210,7 +4325,6 @@ fn validate_order_operation(
             }
         }
         turts_mod_api::Behaviour::CancelConstruction
-        | turts_mod_api::Behaviour::Repair
         | turts_mod_api::Behaviour::Surrender
         | turts_mod_api::Behaviour::UtilityRoute => {
             return Err(format!(
@@ -4551,6 +4665,21 @@ fn validate_automatic_order_operation(
         && let Some(result) = validate_acquire_transition(operation, unit_id)
     {
         return result;
+    }
+
+    // A repairer: its current repair order (an approach each tick), or the walk of an automatic repair.
+    if operation.phase == turts_sim::economy::transaction::AuditPhase::Orders {
+        if let Some(order) = current
+            .as_ref()
+            .filter(|order| order.behaviour == turts_mod_api::Behaviour::Repair)
+            && let Some(result) =
+                crate::repair_rules::validate_order_operation(operation, unit_id, order)
+        {
+            return result;
+        }
+        if let Some(result) = crate::repair_rules::validate_walk_operation(operation, unit_id) {
+            return result;
+        }
     }
 
     if operation.phase == turts_sim::economy::transaction::AuditPhase::PostMovementOrders
@@ -6965,7 +7094,7 @@ fn spread_obstacles(
                     .as_ref()?
                     .units
                     .iter()
-                    .find(|unit| unit.id.to_string() == kind.content_id)
+                    .find(|unit| unit.id.is_text(&kind.content_id))
             })
             .is_some_and(|unit| unit.air)
     };
@@ -7438,6 +7567,22 @@ fn start_next_audited_order(
                 set_audit_move_target(state, unit_id, None)?;
                 return Ok(());
             }
+            (turts_mod_api::Behaviour::Repair, turts_sim::OrderTargetSim::Unit(_)) => {
+                // The start of a queued repair order is one approach (`queue.rs`): a failure ends the
+                // order at once, the next queued order starts.
+                match crate::repair_rules::run_order_approach(state, unit_id, &next)? {
+                    crate::repair_rules::Progress::Failed(reason) => {
+                        orders.current = None;
+                        orders.last_failure = Some(turts_sim::OrderFailure {
+                            order: next.order,
+                            reason,
+                            tick: state.economy.tick,
+                        });
+                        continue;
+                    }
+                    _ => return Ok(()),
+                }
+            }
             (turts_mod_api::Behaviour::Gather, turts_sim::OrderTargetSim::Node(node)) => {
                 let failure = audited_gather_start_failure(state, actor, *node);
                 if let Some(reason) = failure {
@@ -7536,12 +7681,8 @@ fn audited_gather_start_failure(
         .iter()
         .find(|entry| entry.type_id == actor.unit_type)
         .map(|entry| entry.content_id.as_str());
-    let gatherer = unit_content.and_then(|content| {
-        catalog
-            .units
-            .iter()
-            .find(|unit| unit.id.to_string() == content)
-    });
+    let gatherer =
+        unit_content.and_then(|content| catalog.units.iter().find(|unit| unit.id.is_text(content)));
     let Some(gatherer) = gatherer.and_then(|unit| unit.gatherer.as_ref()) else {
         return Some(R::MissingCapability);
     };
@@ -7987,7 +8128,7 @@ fn validate_remove_order(
             catalog
                 .units
                 .iter()
-                .find(|unit| unit.id.to_string() == content_id)
+                .find(|unit| unit.id.is_text(content_id))
         })
         .ok_or("Remove actor is absent from immutable catalog")?;
     if !unit_policy
@@ -8505,7 +8646,7 @@ fn captured_order_job_policy(
     let unit = catalog
         .units
         .iter()
-        .find(|unit| unit.id.to_string() == unit_type.content_id)
+        .find(|unit| unit.id.is_text(&unit_type.content_id))
         .ok_or("order job producer definition is absent")?;
     if unit.research.is_some() {
         let technology = catalog
@@ -9659,7 +9800,7 @@ fn order_record(order: &turts_sim::OrderCommand) -> turts_sim::Order {
     }
 }
 
-fn unit_orders_for(state: &AuditState, unit_id: u32) -> turts_sim::UnitOrders {
+pub(super) fn unit_orders_for(state: &AuditState, unit_id: u32) -> turts_sim::UnitOrders {
     state
         .unit_orders
         .iter()
@@ -9667,7 +9808,7 @@ fn unit_orders_for(state: &AuditState, unit_id: u32) -> turts_sim::UnitOrders {
         .map_or_else(Default::default, |entry| entry.orders.clone())
 }
 
-fn raw_move_target(state: &AuditState, unit_id: u32) -> Option<turts_mod_api::WorldPos> {
+pub(super) fn raw_move_target(state: &AuditState, unit_id: u32) -> Option<turts_mod_api::WorldPos> {
     state
         .raw_units
         .iter()
@@ -9675,7 +9816,7 @@ fn raw_move_target(state: &AuditState, unit_id: u32) -> Option<turts_mod_api::Wo
         .and_then(|unit| unit.move_target)
 }
 
-fn audit_unit_radius(state: &AuditState, unit_id: u32) -> f32 {
+pub(super) fn audit_unit_radius(state: &AuditState, unit_id: u32) -> f32 {
     let type_id = state
         .raw_units
         .iter()
@@ -9709,7 +9850,7 @@ fn audit_attack_goal(
             catalog
                 .units
                 .iter()
-                .find(|unit| unit.id.to_string() == unit_type.content_id)
+                .find(|unit| unit.id.is_text(&unit_type.content_id))
         })
         .ok_or_else(|| {
             format!("Attack target calculation lacks catalog unit for unit {unit_id}")
@@ -9731,30 +9872,42 @@ fn audit_attack_goal(
     );
     let origin = bevy::math::Vec2::new(actor.pos.x, actor.pos.y);
     let delta = target_position - origin;
-    Ok((delta.length_squared() > range * range).then(|| {
-        // Reconstruct the bounded approach rule independently. Rounding can put
-        // the initial ring point just outside firing reach, including on an axis.
-        let mut point = target_position + (origin - target_position).normalize_or_zero() * range;
-        for _ in 0..64 {
-            if point.distance_squared(target_position) <= range * range {
-                break;
-            }
-            for axis in 0..2 {
-                let gap = target_position[axis] - point[axis];
-                let magnitude = point[axis].abs().max(target_position[axis].abs());
-                let step = magnitude.next_up() - magnitude;
-                point[axis] = if gap.abs() <= step {
-                    target_position[axis]
-                } else {
-                    point[axis] + step.copysign(gap)
-                };
-            }
+    Ok((delta.length_squared() > range * range)
+        .then(|| audit_stand_off(state, unit_id, origin, target_position, range)))
+}
+
+/// The point from which a unit at `origin` is within `range` of `target_position`: the ring point on the
+/// line from the target to the unit, moved toward the target while rounding keeps it outside, then clamped
+/// to the map for the radius of the unit. The engine's `weapon_stand_off` (a weapon goal and a repair goal).
+pub(super) fn audit_stand_off(
+    state: &AuditState,
+    unit_id: u32,
+    origin: bevy::math::Vec2,
+    target_position: bevy::math::Vec2,
+    range: f32,
+) -> turts_mod_api::WorldPos {
+    // Reconstruct the bounded approach rule independently. Rounding can put
+    // the initial ring point just outside firing reach, including on an axis.
+    let mut point = target_position + (origin - target_position).normalize_or_zero() * range;
+    for _ in 0..64 {
+        if point.distance_squared(target_position) <= range * range {
+            break;
         }
-        if point.distance_squared(target_position) > range * range {
-            point = target_position;
+        for axis in 0..2 {
+            let gap = target_position[axis] - point[axis];
+            let magnitude = point[axis].abs().max(target_position[axis].abs());
+            let step = magnitude.next_up() - magnitude;
+            point[axis] = if gap.abs() <= step {
+                target_position[axis]
+            } else {
+                point[axis] + step.copysign(gap)
+            };
         }
-        clamped_audit_point(state, point, audit_unit_radius(state, unit_id))
-    }))
+    }
+    if point.distance_squared(target_position) > range * range {
+        point = target_position;
+    }
+    clamped_audit_point(state, point, audit_unit_radius(state, unit_id))
 }
 
 fn audit_attack_point_target_in_range(state: &AuditState, unit_id: u32) -> Result<bool, String> {
@@ -9775,7 +9928,7 @@ fn audit_attack_point_target_in_range(state: &AuditState, unit_id: u32) -> Resul
             catalog
                 .units
                 .iter()
-                .find(|unit| unit.id.to_string() == unit_type.content_id)
+                .find(|unit| unit.id.is_text(&unit_type.content_id))
         })
         .ok_or_else(|| format!("Attack-move target check lacks catalog unit for unit {unit_id}"))?;
     let (Some(range), Some(targets)) = (weapon.weapon_range, weapon.weapon_targets) else {
@@ -9801,7 +9954,7 @@ fn audit_attack_point_target_in_range(state: &AuditState, unit_id: u32) -> Resul
                     .as_ref()?
                     .units
                     .iter()
-                    .find(|unit| unit.id.to_string() == kind.content_id)
+                    .find(|unit| unit.id.is_text(&kind.content_id))
             })
             .is_some_and(|unit| unit.air);
         if !weapon.weapon_layers.hits(candidate_air) {
@@ -9960,7 +10113,7 @@ fn refresh_operating_rates(state: &mut AuditState) {
         let Some(definition) = catalog
             .units
             .iter()
-            .find(|definition| definition.id.to_string() == unit.content_id)
+            .find(|definition| definition.id.is_text(&unit.content_id))
         else {
             continue;
         };
@@ -10062,7 +10215,7 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
                 catalog
                     .units
                     .iter()
-                    .find(|definition| definition.id.to_string() == kind.content_id)
+                    .find(|definition| definition.id.is_text(&kind.content_id))
             })
             .ok_or("operating unit has no catalog definition")?;
         let mut rows = BTreeMap::<ContentId, (u64, u64)>::new();
@@ -10722,7 +10875,7 @@ fn validate_movement_transition(previous: &AuditState, current: &AuditState) -> 
         .tick_hz
         .filter(|hz| *hz > 0)
         .ok_or("movement transition has no valid tick rate")?;
-    if current.tick_hz != previous.tick_hz || current.catalog != previous.catalog {
+    if current.tick_hz != previous.tick_hz || !same_catalog(&current.catalog, &previous.catalog) {
         return Err("movement transition changed clock or catalog".into());
     }
 
@@ -11046,15 +11199,20 @@ fn validate_repair_player_hook(
             row.action = None;
             row.hold = None;
         }
-        expected
-            .raw_repairs
-            .retain(|row| row.action.is_some() || row.hold.is_some() || !row.remainders.is_empty());
+        // The row stays, empty or not (`repair::order_changed`).
         expected.economy.repairs.retain(|row| row.repairer != unit);
     }
     if !operation.events.is_empty() || expected != operation.after {
-        return Err(
-            "accepted repair player hook changed state outside its exact latch/action delta".into(),
-        );
+        return Err(format!(
+            "accepted repair player hook changed state outside its exact latch/action delta (differing paths {})",
+            match (
+                serde_json::to_value(&expected),
+                serde_json::to_value(&operation.after)
+            ) {
+                (Ok(left), Ok(right)) => format!("{:?}", audit_differences(&left, &right, "")),
+                _ => String::from("the states cannot be encoded"),
+            }
+        ));
     }
     Ok(())
 }
@@ -11248,23 +11406,22 @@ mod tests {
                     unit_capabilities: policy.unit_capabilities.clone(),
                 })
                 .expect("test Order commands carry their catalog definition");
-            let catalog =
-                before
-                    .catalog
-                    .get_or_insert_with(|| turts_sim::economy::views::CatalogAudit {
-                        terrain_materials: Vec::new(),
-                        terrain_tools: Vec::new(),
-                        terrain_movement_classes: Vec::new(),
-                        combat: None,
-                        resource_kinds: vec![],
-                        nodes: vec![],
-                        units: vec![],
-                        recipes: vec![],
-                        order_definitions: vec![],
-                        technologies: vec![],
-                        item_recipes: vec![],
-                        utilities: vec![],
-                    });
+            let catalog = std::sync::Arc::make_mut(before.catalog.get_or_insert_with(|| {
+                std::sync::Arc::new(turts_sim::economy::views::CatalogAudit {
+                    terrain_materials: Vec::new(),
+                    terrain_tools: Vec::new(),
+                    terrain_movement_classes: Vec::new(),
+                    combat: None,
+                    resource_kinds: vec![],
+                    nodes: vec![],
+                    units: vec![],
+                    recipes: vec![],
+                    order_definitions: vec![],
+                    technologies: vec![],
+                    item_recipes: vec![],
+                    utilities: vec![],
+                })
+            }));
             if !catalog
                 .order_definitions
                 .iter()
@@ -12291,7 +12448,7 @@ mod tests {
         let mut state = one_moving_unit_state();
         state.unit_types[0].content_id = producer_id.to_string();
         state.units[0].content_id = producer_id.to_string();
-        state.catalog = Some(CatalogAudit {
+        state.catalog = Some(std::sync::Arc::new(CatalogAudit {
             terrain_materials: Vec::new(),
             terrain_tools: Vec::new(),
             terrain_movement_classes: Vec::new(),
@@ -12368,7 +12525,7 @@ mod tests {
             technologies: vec![],
             item_recipes: vec![],
             utilities: vec![],
-        });
+        }));
         state.compiled_durations = vec![DurationAudit {
             recipe: recipe_id.clone(),
             ticks: 20,
@@ -14135,40 +14292,42 @@ mod tests {
     fn validator_rejects_a_forged_automatic_orders_completion() {
         let order_id = turts_mod_api::ContentId::parse("fixture:move").unwrap();
         let mut before = one_moving_unit_state();
-        before.catalog = Some(turts_sim::economy::views::CatalogAudit {
-            terrain_materials: Vec::new(),
-            terrain_tools: Vec::new(),
-            terrain_movement_classes: Vec::new(),
-            combat: None,
-            resource_kinds: vec![],
-            nodes: vec![],
-            units: vec![],
-            recipes: vec![],
-            order_definitions: vec![turts_sim::economy::views::CatalogOrderAudit {
-                id: order_id.clone(),
-                behaviour: turts_mod_api::Behaviour::Move,
-                target: turts_mod_api::TargetKind::Point,
-                fire: None,
-                engage: None,
+        before.catalog = Some(std::sync::Arc::new(
+            turts_sim::economy::views::CatalogAudit {
+                terrain_materials: Vec::new(),
+                terrain_tools: Vec::new(),
+                terrain_movement_classes: Vec::new(),
+                combat: None,
+                resource_kinds: vec![],
+                nodes: vec![],
                 units: vec![],
-                queue_depth: 16,
-                unit_capabilities: vec![turts_sim::OrderUnitCapabilitiesAudit {
-                    terrain_worker: false,
-                    cargo_unloader: false,
-                    unit: "fixture:walker".into(),
-                    movement: true,
-                    weapon: false,
-                    gatherer: false,
-                    producer: false,
-                    research: false,
-                    removable: false,
-                    toggleable: false,
+                recipes: vec![],
+                order_definitions: vec![turts_sim::economy::views::CatalogOrderAudit {
+                    id: order_id.clone(),
+                    behaviour: turts_mod_api::Behaviour::Move,
+                    target: turts_mod_api::TargetKind::Point,
+                    fire: None,
+                    engage: None,
+                    units: vec![],
+                    queue_depth: 16,
+                    unit_capabilities: vec![turts_sim::OrderUnitCapabilitiesAudit {
+                        terrain_worker: false,
+                        cargo_unloader: false,
+                        unit: "fixture:walker".into(),
+                        movement: true,
+                        weapon: false,
+                        gatherer: false,
+                        producer: false,
+                        research: false,
+                        removable: false,
+                        toggleable: false,
+                    }],
                 }],
-            }],
-            technologies: vec![],
-            item_recipes: vec![],
-            utilities: vec![],
-        });
+                technologies: vec![],
+                item_recipes: vec![],
+                utilities: vec![],
+            },
+        ));
         before.unit_orders = vec![turts_sim::economy::views::RawUnitOrdersAudit {
             unit_id: 1,
             orders: turts_sim::UnitOrders {
@@ -14233,7 +14392,7 @@ mod tests {
         let node_content = turts_mod_api::ContentId::parse("fixture:node").unwrap();
         let item = turts_mod_api::ContentId::parse("fixture:item").unwrap();
         let mut before = one_moving_unit_state();
-        before.catalog = Some(CatalogAudit {
+        before.catalog = Some(std::sync::Arc::new(CatalogAudit {
             terrain_materials: Vec::new(),
             terrain_tools: Vec::new(),
             terrain_movement_classes: Vec::new(),
@@ -14318,7 +14477,7 @@ mod tests {
             technologies: vec![],
             item_recipes: vec![],
             utilities: vec![],
-        });
+        }));
         before.nodes = vec![NodeView {
             id: node_id,
             content_id: node_content,
@@ -18577,14 +18736,14 @@ mod tests {
         for record in &mut records {
             match record {
                 EconomyLogRecord::Initial(state) => {
-                    let definition = &mut state.catalog.as_mut().unwrap().order_definitions[0];
+                    let definition = &mut state.catalog_mut().unwrap().order_definitions[0];
                     definition
                         .units
                         .extend([duplicate_unit.clone(), duplicate_unit.clone()]);
                 }
                 EconomyLogRecord::CommandBoundary(command) => {
                     for state in [&mut command.before, &mut command.after] {
-                        let definition = &mut state.catalog.as_mut().unwrap().order_definitions[0];
+                        let definition = &mut state.catalog_mut().unwrap().order_definitions[0];
                         definition
                             .units
                             .extend([duplicate_unit.clone(), duplicate_unit.clone()]);
@@ -18598,7 +18757,7 @@ mod tests {
                 }
                 EconomyLogRecord::Operation(operation) => {
                     for state in [&mut operation.before, &mut operation.after] {
-                        let definition = &mut state.catalog.as_mut().unwrap().order_definitions[0];
+                        let definition = &mut state.catalog_mut().unwrap().order_definitions[0];
                         definition
                             .units
                             .extend([duplicate_unit.clone(), duplicate_unit.clone()]);
@@ -18668,12 +18827,12 @@ mod tests {
         for record in &mut forged_capability {
             match record {
                 EconomyLogRecord::Initial(state) => {
-                    state.catalog.as_mut().unwrap().order_definitions[0].unit_capabilities[0]
+                    state.catalog_mut().unwrap().order_definitions[0].unit_capabilities[0]
                         .removable = false;
                 }
                 EconomyLogRecord::CommandBoundary(command) => {
                     for state in [&mut command.before, &mut command.after] {
-                        state.catalog.as_mut().unwrap().order_definitions[0].unit_capabilities[0]
+                        state.catalog_mut().unwrap().order_definitions[0].unit_capabilities[0]
                             .removable = false;
                     }
                     if let turts_sim::CommandKind::Order(order) = &mut command.input.kind {
@@ -18682,7 +18841,7 @@ mod tests {
                 }
                 EconomyLogRecord::Operation(operation) => {
                     for state in [&mut operation.before, &mut operation.after] {
-                        state.catalog.as_mut().unwrap().order_definitions[0].unit_capabilities[0]
+                        state.catalog_mut().unwrap().order_definitions[0].unit_capabilities[0]
                             .removable = false;
                     }
                 }
@@ -18817,7 +18976,7 @@ mod tests {
                 air: false,
                 weapon_layers: turts_mod_api::TargetLayers::Ground,
             };
-            let catalog = state.catalog.as_mut().unwrap();
+            let catalog = state.catalog_mut().unwrap();
             catalog.units.push(catalog_unit);
             catalog.units.sort_by(|left, right| left.id.cmp(&right.id));
             state.units.push(UnitView {
@@ -19359,14 +19518,12 @@ mod tests {
             let (mut before, _recipe) = producer_order_state(true);
             let other_balance = turts_mod_api::ContentId::parse("fixture:other_credit").unwrap();
             before
-                .catalog
-                .as_mut()
+                .catalog_mut()
                 .unwrap()
                 .resource_kinds
                 .push((other_balance.clone(), turts_mod_api::ResourceKind::Balance));
             before
-                .catalog
-                .as_mut()
+                .catalog_mut()
                 .unwrap()
                 .resource_kinds
                 .sort_by(|left, right| left.0.cmp(&right.0));
@@ -19387,12 +19544,11 @@ mod tests {
             .unwrap();
             let (source, endpoint, reason) = if inventory_full {
                 before
-                    .catalog
-                    .as_mut()
+                    .catalog_mut()
                     .unwrap()
                     .resource_kinds
                     .push((resource.clone(), turts_mod_api::ResourceKind::Item));
-                before.catalog.as_mut().unwrap().units[0].inventory =
+                before.catalog_mut().unwrap().units[0].inventory =
                     Some((4, vec![resource.clone()]));
                 before.raw_inventories.push(RawInventoryAudit {
                     unit: 1,
@@ -19416,8 +19572,7 @@ mod tests {
                 )
             } else {
                 before
-                    .catalog
-                    .as_mut()
+                    .catalog_mut()
                     .unwrap()
                     .resource_kinds
                     .push((resource.clone(), turts_mod_api::ResourceKind::Balance));
@@ -19438,7 +19593,7 @@ mod tests {
                 resource: resource.clone(),
                 amount: 1,
             };
-            let catalog = before.catalog.as_mut().unwrap();
+            let catalog = before.catalog_mut().unwrap();
             catalog.recipes[0].costs = vec![turts_sim::CostView {
                 source,
                 resource: resource.clone(),
@@ -19536,7 +19691,7 @@ mod tests {
     #[test]
     fn validator_rejects_missing_or_duplicate_catalog_order_definitions() {
         fn alter_catalog(state: &mut AuditState, duplicate: bool) {
-            let definitions = &mut state.catalog.as_mut().unwrap().order_definitions;
+            let definitions = &mut state.catalog_mut().unwrap().order_definitions;
             if duplicate {
                 definitions.push(definitions[0].clone());
             } else {
@@ -19622,10 +19777,10 @@ mod tests {
             "unmodified catalog-backed order must validate"
         );
         if let EconomyLogRecord::Operation(operation) = &mut records[2] {
-            operation.after.catalog.as_mut().unwrap().order_definitions[0].queue_depth = 17;
+            operation.after.catalog_mut().unwrap().order_definitions[0].queue_depth = 17;
         }
         if let EconomyLogRecord::CommandBoundary(command) = &mut records[1] {
-            command.after.catalog.as_mut().unwrap().order_definitions[0].queue_depth = 17;
+            command.after.catalog_mut().unwrap().order_definitions[0].queue_depth = 17;
         }
         let error = validate_records(&records).unwrap_err();
         assert!(
@@ -19723,7 +19878,7 @@ mod tests {
         app.world_mut()
             .insert_resource(turts_sim::bootstrap::InstalledCatalog(catalog));
         let audit = turts_sim::audit_state(app.world_mut());
-        let captured = audit.catalog.unwrap().order_definitions;
+        let captured = audit.catalog.unwrap().order_definitions.clone();
         assert_eq!(captured.len(), 1);
         assert_eq!(captured[0].id, order_id);
         assert_eq!(captured[0].behaviour, turts_mod_api::Behaviour::Move);
@@ -19790,72 +19945,74 @@ mod tests {
         let mut gather_before = one_moving_unit_state();
         let node_content = turts_mod_api::ContentId::parse("fixture:node").unwrap();
         let item = turts_mod_api::ContentId::parse("fixture:item").unwrap();
-        gather_before.catalog = Some(turts_sim::economy::views::CatalogAudit {
-            terrain_materials: Vec::new(),
-            terrain_tools: Vec::new(),
-            terrain_movement_classes: Vec::new(),
-            combat: None,
-            resource_kinds: vec![],
-            nodes: vec![turts_sim::economy::views::CatalogNodeAudit {
-                id: node_content.clone(),
-                item: item.clone(),
-                radius: 2.0,
-            }],
-            units: vec![turts_sim::economy::views::CatalogUnitAudit {
-                directed: false,
-                extractor_reach: None,
+        gather_before.catalog = Some(std::sync::Arc::new(
+            turts_sim::economy::views::CatalogAudit {
+                terrain_materials: Vec::new(),
                 terrain_tools: Vec::new(),
-                terrain_cargo: None,
-                terrain_class: None,
-                terrain_foundation: None,
-                health_max: None,
-                repairer: None,
+                terrain_movement_classes: Vec::new(),
+                combat: None,
+                resource_kinds: vec![],
+                nodes: vec![turts_sim::economy::views::CatalogNodeAudit {
+                    id: node_content.clone(),
+                    item: item.clone(),
+                    radius: 2.0,
+                }],
+                units: vec![turts_sim::economy::views::CatalogUnitAudit {
+                    directed: false,
+                    extractor_reach: None,
+                    terrain_tools: Vec::new(),
+                    terrain_cargo: None,
+                    terrain_class: None,
+                    terrain_foundation: None,
+                    health_max: None,
+                    repairer: None,
 
-                provides: Vec::new(),
-                consumes: Vec::new(),
-                income: None,
-                upkeep: Vec::new(),
-                producer_when_short: Vec::new(),
-                weapon_when_short: Vec::new(),
-                powered_by: None,
-                weapon_convert: None,
-                max_health: None,
-                acquire: None,
-                armour: None,
-                weapon_bonus: Vec::new(),
-                weapon_cooldown_ms: None,
-                weapon_damage_type: None,
-                constructor: None,
-                placement: None,
-                build_area: None,
-                id: turts_mod_api::ContentId::parse("fixture:walker").unwrap(),
-                radius: 0.5,
-                movement_speed: Some(3.0),
-                weapon_range: None,
-                weapon_range_mode: turts_mod_api::WeaponRangeMode::Centre,
-                weapon_targets: None,
-                removal: None,
-                machine_recipe: None,
-                inventory: None,
-                gatherer: Some(turts_sim::economy::views::CatalogGathererAudit {
-                    items: vec![item],
-                    gather_per_second: 1,
-                    gather_per_second_milli: None,
-                    unload_per_second: 1,
-                    interaction_range: 1.0,
-                }),
-                drop_off: vec![],
-                producer: None,
-                research: None,
-                air: false,
-                weapon_layers: turts_mod_api::TargetLayers::Ground,
-            }],
-            recipes: vec![],
-            order_definitions: vec![],
-            technologies: vec![],
-            item_recipes: vec![],
-            utilities: vec![],
-        });
+                    provides: Vec::new(),
+                    consumes: Vec::new(),
+                    income: None,
+                    upkeep: Vec::new(),
+                    producer_when_short: Vec::new(),
+                    weapon_when_short: Vec::new(),
+                    powered_by: None,
+                    weapon_convert: None,
+                    max_health: None,
+                    acquire: None,
+                    armour: None,
+                    weapon_bonus: Vec::new(),
+                    weapon_cooldown_ms: None,
+                    weapon_damage_type: None,
+                    constructor: None,
+                    placement: None,
+                    build_area: None,
+                    id: turts_mod_api::ContentId::parse("fixture:walker").unwrap(),
+                    radius: 0.5,
+                    movement_speed: Some(3.0),
+                    weapon_range: None,
+                    weapon_range_mode: turts_mod_api::WeaponRangeMode::Centre,
+                    weapon_targets: None,
+                    removal: None,
+                    machine_recipe: None,
+                    inventory: None,
+                    gatherer: Some(turts_sim::economy::views::CatalogGathererAudit {
+                        items: vec![item],
+                        gather_per_second: 1,
+                        gather_per_second_milli: None,
+                        unload_per_second: 1,
+                        interaction_range: 1.0,
+                    }),
+                    drop_off: vec![],
+                    producer: None,
+                    research: None,
+                    air: false,
+                    weapon_layers: turts_mod_api::TargetLayers::Ground,
+                }],
+                recipes: vec![],
+                order_definitions: vec![],
+                technologies: vec![],
+                item_recipes: vec![],
+                utilities: vec![],
+            },
+        ));
         gather_before
             .nodes
             .push(turts_sim::economy::views::NodeView {
@@ -20027,12 +20184,11 @@ mod tests {
             amount: 5,
         };
         costed_before
-            .catalog
-            .as_mut()
+            .catalog_mut()
             .unwrap()
             .resource_kinds
             .push((resource.clone(), turts_mod_api::ResourceKind::Balance));
-        costed_before.catalog.as_mut().unwrap().recipes[0].costs = vec![cost.clone()];
+        costed_before.catalog_mut().unwrap().recipes[0].costs = vec![cost.clone()];
         costed_before.economy.balances.push(turts_sim::BalanceView {
             slot: 0,
             resource: resource.clone(),
@@ -20235,12 +20391,11 @@ mod tests {
             amount: 5,
         };
         costed_cancel_before
-            .catalog
-            .as_mut()
+            .catalog_mut()
             .unwrap()
             .resource_kinds
             .push((resource.clone(), turts_mod_api::ResourceKind::Balance));
-        costed_cancel_before.catalog.as_mut().unwrap().recipes[0].costs = vec![cost.clone()];
+        costed_cancel_before.catalog_mut().unwrap().recipes[0].costs = vec![cost.clone()];
         costed_cancel_before
             .economy
             .balances
@@ -20426,7 +20581,7 @@ mod tests {
     #[test]
     fn validator_accepts_zero_cost_reserve_then_charge_produce_and_cancel() {
         let (mut before, recipe) = producer_order_state(false);
-        before.catalog.as_mut().unwrap().recipes[0].payment =
+        before.catalog_mut().unwrap().recipes[0].payment =
             turts_mod_api::PaymentPolicy::ReserveThenCharge;
         let job_id = before.allocators.next_values().2;
         let queued_event = super::event_for_order(
@@ -20978,5 +21133,64 @@ mod tests {
                 .unwrap_err()
                 .contains("ordinary witness")
         );
+    }
+
+    /// The sink leaves the catalog out of a state when it is the very `Arc` of the first record, and only
+    /// then: a catalog that is equal but another `Arc`, or different, stays in the record, so the rule "an
+    /// operation changed the immutable catalog snapshot" still compares it. The reader puts the catalog back
+    /// (`restore_catalogs`, `StreamValidator::push_owned`). Red when `elide_catalog` drops a catalog that
+    /// is not the first one (a changed catalog then passes as unchanged), or when the reader does not put
+    /// the catalog back (a replay of the file then differs from the live match).
+    #[test]
+    fn an_elided_catalog_comes_back_and_a_different_one_stays() {
+        let (mut initial, _) = producer_order_state(false);
+        initial.resources.catalog = true;
+        let first = initial.catalog.clone();
+        let shared = initial.clone();
+        let mut equal = initial.clone();
+        equal.catalog = Some(std::sync::Arc::new((**first.as_ref().unwrap()).clone()));
+        let mut other = initial.clone();
+        other.catalog_mut().unwrap().resource_kinds.push((
+            turts_mod_api::ContentId::parse("fixture:extra").unwrap(),
+            turts_mod_api::ResourceKind::Balance,
+        ));
+        let tick = |tick: u32, before: &AuditState, state: &AuditState| EconomyLogRecord::Tick {
+            tick,
+            before: before.clone(),
+            state: state.clone(),
+            events: Vec::new(),
+        };
+        let whole = vec![
+            EconomyLogRecord::Initial(initial.clone()),
+            tick(1, &shared, &equal),
+            tick(2, &other, &shared),
+        ];
+        let mut written = whole.clone();
+        for record in written.iter_mut() {
+            crate::replay::elide_catalog(record, &first);
+        }
+        let EconomyLogRecord::Tick { before, state, .. } = &written[1] else {
+            panic!("tick")
+        };
+        assert!(before.catalog.is_none(), "the very Arc is left out");
+        assert!(
+            state.catalog.is_some(),
+            "an equal catalog of another Arc stays"
+        );
+        let EconomyLogRecord::Tick { before, state, .. } = &written[2] else {
+            panic!("tick")
+        };
+        assert!(before.catalog.is_some(), "a different catalog stays");
+        assert!(state.catalog.is_none());
+        let mut read: Vec<EconomyLogRecord> = written
+            .iter()
+            .map(|record| serde_json::from_str(&serde_json::to_string(record).unwrap()).unwrap())
+            .collect();
+        crate::replay::restore_catalogs(&mut read);
+        assert_eq!(read, whole, "the reader gives back the whole states");
+        let EconomyLogRecord::Tick { before, .. } = &read[2] else {
+            panic!("tick")
+        };
+        assert!(!crate::replay::same_catalog(&before.catalog, &first));
     }
 }

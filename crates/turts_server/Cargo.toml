@@ -28,6 +28,11 @@ tower-http = { workspace = true }
 postcard = { workspace = true }
 getrandom = "=0.4.3"
 
+# The host and the audit coders allocate and free on different threads; the glibc allocator costs 2.4 times
+# the time of an audited match (docs/measurements/audit-speed.md). jemalloc does not build for MSVC.
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+tikv-jemallocator = "=0.5.4"
+
 [dev-dependencies]
 # `test-probes`: the engine faults of the audit tests (`turts_sim::economy::faults`) and the status probe.
 turts_sim = { path = "../turts_sim", features = ["test-probes"] }

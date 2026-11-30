@@ -197,8 +197,8 @@ fn record_flow(
 fn compare_operation_batches(
     left: &[OperationAudit],
     right: &[OperationAudit],
-    left_catalog: &Option<turts_sim::economy::views::CatalogAudit>,
-    right_catalog: &Option<turts_sim::economy::views::CatalogAudit>,
+    left_catalog: &Option<std::sync::Arc<turts_sim::economy::views::CatalogAudit>>,
+    right_catalog: &Option<std::sync::Arc<turts_sim::economy::views::CatalogAudit>>,
     label: &str,
     compared_operations: &mut usize,
 ) {

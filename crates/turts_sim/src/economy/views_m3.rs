@@ -531,13 +531,14 @@ pub fn m3_audit_state(world: &World) -> M3AuditState {
             .collect();
     }
     if let Some(rows) = world.get_resource::<Healths>() {
+        let mut memo = std::collections::BTreeMap::new();
         state.raw_healths = rows
             .0
             .iter()
             .map(|(unit, hp)| RawHealthAudit {
                 unit: *unit,
                 current: *hp,
-                max: crate::economy::stats::max_health_of(world, *unit, *hp),
+                max: crate::economy::stats::max_health_memo(world, &mut memo, *unit, *hp),
             })
             .collect();
     }
@@ -566,7 +567,12 @@ pub fn m3_audit_state(world: &World) -> M3AuditState {
 /// Project M3 state for a live WorldView. Audit state keeps every health-table row so the
 /// independent oracle can detect dangling records; the live view includes only existing units.
 pub fn m3_world_view(world: &World) -> M3AuditState {
-    let mut state = m3_audit_state(world);
+    live_m3_view(world, m3_audit_state(world))
+}
+
+/// The live view of an M3 audit state that the caller already holds (`audit_state` builds it once and
+/// derives the view of the world from it).
+pub fn live_m3_view(world: &World, mut state: M3AuditState) -> M3AuditState {
     let live: std::collections::BTreeSet<_> = world
         .iter_entities()
         .filter_map(|entity| entity.get::<UnitId>().map(|unit| unit.0))

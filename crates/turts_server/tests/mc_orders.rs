@@ -485,9 +485,10 @@ fn queued_attack_activates_against_its_captured_policy() {
         .catalog
         .unwrap()
         .order_definitions
-        .into_iter()
+        .iter()
         .find(|definition| definition.id.to_string() == "muster:rush")
-        .unwrap();
+        .unwrap()
+        .clone();
     assert_eq!(rush.engage, Some(turts_mod_api::EngagePolicy::StopAndFire));
 
     let replacement = PlayerCommand {
