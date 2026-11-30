@@ -1,0 +1,1 @@
+(id: "build_barracks", name: "Barracks", output_unit: "hvm:barracks", duration_ms: 30000, costs: [(resource: "hvm:metals", amount: 150, source: SlotBalance)], payment: ChargeOnQueue, hotkey: Some("key_build_barracks"), cancel_refunds: (queued: (numerator: 1, denominator: 1), running: (numerator: 1, denominator: 2), output_blocked: (numerator: 1, denominator: 2)))

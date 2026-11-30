@@ -1,1 +1,11 @@
-(id: "barracks", name: "Barracks", vision: Some((radius: 18.0)), footprint: Circle(radius: 4.5), movement: None, inventory: None, gatherer: None, drop_off: None, producer: None, health: Some((max: 1200)), armour: Some((class: "hvm:structure", flat: 0)), removal: Some((by_command: true, contents: Destroy)),)
+(id: "barracks", name: "Barracks", vision: Some((radius: 20)), footprint: Circle(radius: 4.5),
+ movement: None,
+ inventory: None,
+ gatherer: None,
+ drop_off: None,
+ producer: Some((recipes: ["hvm:train_rifle_infantry", "hvm:train_emp_sapper"], queue_capacity: 6, spawn_offsets: [(x: 7.0, y: 0.0), (x: 0.0, y: 7.0), (x: 0.0, y: -7.0), (x: -7.0, y: 0.0)], when_short: [(resource: "hvm:food", effect: BlockStart)])),
+ placement: Some((gap: 5.0, node_clearance: 3.0, in_build_area: false, site_health: (numerator: 1, denominator: 4))),
+ health: Some((max: 900)),
+ armour: Some((class: "hvm:structure", flat: 2)),
+ removal: Some((by_command: true, contents: Destroy)),
+)

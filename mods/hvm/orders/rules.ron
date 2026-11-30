@@ -1,5 +1,8 @@
 (queue_depth: 16, smart: [
-    (target: Ground, needs: Movement, order: "hvm:order_move"),
-    (target: ForeignUnitWeaponTarget, needs: Weapon, order: "hvm:order_attack"),
-    (target: Node, needs: Movement, order: "hvm:order_move"),
-])
+ (target: Ground, needs: Producer, order: "hvm:order_rally"),
+ (target: Node, needs: Producer, order: "hvm:order_rally_node"),
+ (target: Ground, needs: Movement, order: "hvm:order_move"),
+ (target: ForeignUnitWeaponTarget, needs: Weapon, order: "hvm:order_attack"),
+ (target: ResourceNodeAccepted, needs: Gatherer, order: "hvm:order_gather"),
+ (target: Node, needs: Movement, order: "hvm:order_move"),
+ (target: Content, needs: Producer, order: "hvm:order_produce")])

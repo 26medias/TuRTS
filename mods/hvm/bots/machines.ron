@@ -1,0 +1,88 @@
+// Machines computer (Stage A). Uses the stock controllers of API 0.2.29: placement rules (a grid of pylons, a forward pylon
+// toward the next ore field), supply with pending work, counters from what was seen, retreat and the patience of a squad.
+(
+ id: "machines", name: "Machines computer", decision_ms: 1000, start_when: MatchRunning,
+ for_option: Some((option: "faction", is: "machines")),
+ variation: (start_delay_ms: 20000, squad_size_percent: 20, choose_ties: true),
+ controllers: [
+  (key: "opening", factory: "engine:opening", config: Null, quota: (queries: 4, candidates: 512, rows: 128, proposals: 4)),
+  (key: "economy", factory: "engine:economy", config: Null, quota: (queries: 12, candidates: 1536, rows: 384, proposals: 12)),
+  (key: "production", factory: "engine:production", config: Null, quota: (queries: 8, candidates: 1024, rows: 256, proposals: 2)),
+  (key: "squads", factory: "engine:squads", config: Null, quota: (queries: 8, candidates: 1024, rows: 256, proposals: 8)),
+ ],
+ knowledge: (
+  roles: [
+   (key: "home", units: ["hvm:compute_core"]),
+   (key: "grid", units: ["hvm:compute_core", "hvm:pylon"]),
+   (key: "workers", units: ["hvm:hauler"], requires: [Gatherer]),
+   (key: "builders", units: ["hvm:compute_core"], requires: [Constructor]),
+   (key: "worker_trainers", units: ["hvm:compute_core"], requires: [Producer]),
+   (key: "army_trainers", units: ["hvm:assembler"], requires: [Producer]),
+   (key: "pylons", units: ["hvm:pylon"]),
+   (key: "power_plants", units: ["hvm:power_plant"]),
+   (key: "assemblers", units: ["hvm:assembler"]),
+   (key: "defenses", units: ["hvm:beam_turret"]),
+   (key: "humanoids", units: ["hvm:humanoid_robot"]),
+   (key: "dogs", units: ["hvm:robot_dog"]),
+   (key: "tanks", units: ["hvm:sentient_tank"]),
+   (key: "army", units: ["hvm:humanoid_robot", "hvm:robot_dog", "hvm:sentient_tank"], requires: [Movement, Weapon]),
+   // what the Machines learn about the Humans (the enemy units that the slot has seen)
+   (key: "h_trucks", units: ["hvm:supply_truck"]),
+   (key: "h_infantry", units: ["hvm:rifle_infantry", "hvm:emp_sapper"]),
+  ],
+  orders: [
+   (key: "worker_train", order: "hvm:order_produce", actor_role: "worker_trainers"),
+   (key: "army_train", order: "hvm:order_produce", actor_role: "army_trainers"),
+   (key: "build", order: "hvm:order_construct", actor_role: "builders"),
+   (key: "gather", order: "hvm:order_gather", actor_role: "workers"),
+   (key: "attack", order: "hvm:order_attack", actor_role: "army"),
+   (key: "move", order: "hvm:order_move", actor_role: "army"),
+  ],
+  recipes: [
+   (key: "worker", recipe: "hvm:train_hauler", actor_role: "worker_trainers", order: "worker_train", kind: Produce),
+   // a Pylon inside the grid (the points lie in the build area of the core and the pylons)
+   (key: "pylon", recipe: "hvm:build_pylon", actor_role: "builders", order: "build", kind: Construct,
+    placement: (around: Role(role: "home", reach: 40.0), avoid_nodes: 10.0, keep_apart: [(role: "pylons", distance: 8.0), (role: "workers", distance: 4.0)])),
+   // a forward Pylon: the points nearest to the next ore field that no grid unit covers
+   (key: "pylon_forward", recipe: "hvm:build_pylon", actor_role: "builders", order: "build", kind: Construct,
+    placement: (around: Role(role: "grid", reach: 16.0), toward: Field(resources: ["hvm:metal_ore"], covered_by: "grid", radius: 30.0), avoid_nodes: 3.0, keep_apart: [(role: "pylons", distance: 8.0), (role: "workers", distance: 4.0)])),
+   (key: "power_plant", recipe: "hvm:build_power_plant", actor_role: "builders", order: "build", kind: Construct,
+    placement: (around: Role(role: "home", reach: 20.0), avoid_nodes: 4.0)),
+   (key: "assembler", recipe: "hvm:build_assembler", actor_role: "builders", order: "build", kind: Construct,
+    placement: (around: Role(role: "home", reach: 20.0), toward: Enemy, avoid_nodes: 4.0)),
+   (key: "turret", recipe: "hvm:build_beam_turret", actor_role: "builders", order: "build", kind: Construct,
+    placement: (around: Role(role: "grid", reach: 12.0), toward: Enemy, keep_apart: [(role: "defenses", distance: 6.0)])),
+   (key: "humanoid", recipe: "hvm:train_humanoid_robot", actor_role: "army_trainers", order: "army_train", kind: Produce),
+   (key: "dog", recipe: "hvm:train_robot_dog", actor_role: "army_trainers", order: "army_train", kind: Produce),
+   (key: "tank", recipe: "hvm:train_sentient_tank", actor_role: "army_trainers", order: "army_train", kind: Produce),
+  ],
+  opening: [
+   (key: "build_assembler", priority: 80, action: EnsureUnits(role: "assemblers", count: 1, recipe: "assembler")),
+   (key: "energy", priority: 75, action: EnsureSupply(resource: "hvm:energy", amount: 3, provider_role: "power_plants", recipe: "power_plant", include_pending: true)),
+   (key: "compute", priority: 70, action: EnsureSupply(resource: "hvm:compute", amount: 3, provider_role: "pylons", recipe: "pylon", include_pending: true)),
+   (key: "forward_pylons", priority: 62, action: EnsureUnits(role: "pylons", count: 3, recipe: "pylon_forward"),
+    when: [RoleAtLeast(role: "workers", count: 5)]),
+   (key: "expand_workers", priority: 60, action: EnsureUnits(role: "workers", count: 7, recipe: "worker")),
+   (key: "build_defenses", priority: 20, action: EnsureUnits(role: "defenses", count: 1, recipe: "turret")),
+  ],
+  recovery: [
+   (key: "recover_worker", priority: 100, action: EnsureUnits(role: "workers", count: 1, recipe: "worker")),
+   (key: "harvest", priority: 90, action: Gather(role: "workers", resource: "hvm:metal_ore", order: "gather")),
+  ],
+  production: [
+   (key: "dog_a", role: "dogs", count: 2, recipe: "dog", priority: 70),
+   (key: "humanoid_a", role: "humanoids", count: 3, recipe: "humanoid", priority: 65),
+   (key: "tank_a", role: "tanks", count: 2, recipe: "tank", priority: 62),
+   (key: "humanoid_b", role: "humanoids", count: 8, recipe: "humanoid", priority: 50),
+   (key: "dog_b", role: "dogs", count: 4, recipe: "dog", priority: 45),
+   (key: "tank_b", role: "tanks", count: 5, recipe: "tank", priority: 52),
+  ],
+  counters: [
+   // more robot dogs when the slot has seen Supply trucks; more tanks when it has seen infantry
+   (key: "vs_trucks", seen_roles: ["h_trucks"], per: 2, target: "dog_b", add: 1, max_add: 4),
+   (key: "vs_infantry", seen_roles: ["h_infantry"], per: 4, target: "tank_b", add: 1, max_add: 3),
+  ],
+  squads: [(key: "main_army", role: "army", min_units: 20, anchor_role: "home", attack_order: "attack", move_order: "move", defend_radius: 36.0, assemble_radius: 20.0, priority: 50, search_starts: true,
+   patience_secs: 420, patience_min_units: 6, retreat: Some((enemy_radius: 24.0, strength_percent: 60, regroup_secs: 40)))],
+ ),
+)

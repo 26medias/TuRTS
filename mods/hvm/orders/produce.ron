@@ -1,0 +1,1 @@
+(id: "order_produce", name: "Train units", behaviour: Produce, target: Content, fire: None, engage: None, icon: "icon_order_build", hotkey: "key_produce", cursor: None, card: None, units: ["hvm:field_hq", "hvm:barracks", "hvm:vehicle_workshop", "hvm:compute_core", "hvm:assembler"], description: "Train units.")

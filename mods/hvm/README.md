@@ -255,3 +255,26 @@ One line for each need. "Engine" says that the engine must also change; the rest
 - A team-colour part: a second material (or vertex colour) on the parts that should take the colour of the owner (a flag, a panel, a visor), named `team`; then `team_material` replaces the ground ring.
 - Every building: a build-site model (foundation, scaffold) and a wreck model (the engine has no state for it today).
 - humanoid_robot: remove the box on the back (it is not in the reference image); research_node: the crystal is a cone; power_plant: the two side coils have a plain grey back (the operator accepted these three).
+
+
+## Rules (game design)
+
+Stage A of the game is playable: 18 unit types, one map (**front**, 256 by 192 m, fog of war, start places west and east), a faction choice in the lobby (Humans or Machines; a mirror match is legal), and a computer opponent for each faction. The other unit types of this package (Stage B) stay as the art lane made them, with no recipe: a player cannot build them. The rules come from `mods/hvm_rules` (design: `docs/superpowers/specs/2026-11-29-humans-against-machines-design.md`, sections 1 to 4) with the engine features of API 0.2.30 in place of the fallbacks. Footprints are the footprints of the models (`movement.speed` is the value of `hvm_rules`).
+
+Files that the game design lane owns: `units/*.ron` (every field except `footprint`), `production/`, `resources/`, `nodes/`, `combat.ron`, `orders/`, `bots/`, `match.ron`, `input/bindings.ron`, `interface/hud.ron` (the images, portraits, pointers, light, camera values and the owner marker are the art lane's and stay), `maps/front.ron`, `manifest.ron`. `scripts/hvm/make_package.py` writes `units/`, `manifest.ron` and others from a table: do not run it over these files. The gallery map is `scripts/hvm/variants/gallery/maps/gallery.ron`.
+
+| Rule | How it is done |
+| --- | --- |
+| Food (Humans) and Compute (Machines) are a hard limit | Barracks, Vehicle workshop and Assembler have `when_short: BlockStart`. The Field HQ and the Compute core have none, so a truck or a hauler always starts (see below). |
+| Machines build only inside the grid | `placement.in_build_area: true`; the Compute core (`build_area` 28) and each Pylon (`build_area` 18) are build sources. The ring of the build area is the radius of the field. |
+| The grid repairs and strengthens Machine units | `field` on the Compute core (radius 34) and on the Pylon (radius 19.5): 1 health each second and +3 damage for own light, frame and vehicle units. The radius is the footprint plus `build_area`, the gold ring that a player sees. A unit takes one source of each type, so a unit in both circles gets both. Outside the grid a Machine weapon is 3 less. There is no script. |
+| EMP sapper | `on_hit`: Stun 1.5 s on frame and vehicle, DisableWeapon 2 s on structure. EMP damage against frame is 1 (it was 3/2). `bonus` +40 against the tag `grid` (Pylon). |
+| Prerequisites | `requires`: Gun turret needs a Barracks, Beam turret needs an Assembler. The Battle tank needs the Vehicle workshop, which is the only producer of it. |
+| Last command centre wins | `match.ron`: `KeyUnitsLost` of `field_hq` and `compute_core`. |
+
+Numbers that differ from `hvm_rules` (balance runs, 10 seed pairs for each of the four pairings): Machine weapons are 3/4 of the value (humanoid 9, robot dog 6, sentient tank 42) plus the +3 of the grid; field repair 1 (not 2) for each source; humanoid robot costs 40 (55); sentient tank costs 230 (260). The Machine computer waits for 20 units before it attacks (8) and keeps more tanks (see `bots/machines.ron`). The two computer profiles use the stock controllers of API 0.2.29: placement rules, supply with the work in progress, counters, retreat and `patience_secs`.
+
+Run one match of two computers (the packer writes the archive; never pack inside `mods/`):
+
+    cp -r mods/hvm /tmp/hvm_pack && turts-pack /tmp/hvm_pack
+    turts_server server.ron --bot 0,hvm:humans,1037 --bot 1,hvm:machines,7053 --slot-option 0,faction,humans --slot-option 1,faction,machines --max-speed --exit-at-match-end --stats stats.json

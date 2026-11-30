@@ -1,1 +1,13 @@
-(id: "robot_dog", name: "Robot dog", vision: Some((radius: 14.0)), footprint: Circle(radius: 0.9), movement: Some((speed: 9.0)), inventory: None, gatherer: None, drop_off: None, producer: None, health: Some((max: 100)), weapon: Some((range: 3.0, range_mode: TargetSurface, cooldown_ms: 500, damage: 6, damage_type: Some("hvm:bullet"), ammo: None, targets: (slots: Enemy))), acquire: Some((range: 3.0, leash: 7.0)), armour: Some((class: "hvm:light", flat: 0)), removal: Some((by_command: true, contents: Destroy)),)
+(id: "robot_dog", name: "Robot dog", vision: Some((radius: 32)), footprint: Circle(radius: 0.9),
+ movement: Some((speed: 5.6)),
+ inventory: None,
+ gatherer: None,
+ drop_off: None,
+ producer: None,
+ health: Some((max: 75)),
+ weapon: Some((range: 0.6, range_mode: Surface, cooldown_ms: 600, damage: 6, damage_type: Some("hvm:bite"), ammo: None, targets: (slots: Enemy))),
+ acquire: Some((range: 24, leash: 36)),
+ armour: Some((class: "hvm:frame", flat: 0)),
+ removal: Some((by_command: true, contents: Destroy)),
+ consumes: [(resource: "hvm:compute", amount: 1)],
+)
