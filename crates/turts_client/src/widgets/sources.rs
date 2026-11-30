@@ -2294,6 +2294,7 @@ mod tests {
             ui_sounds: None,
             notice_secs: None,
             alert_row_secs: None,
+            guide_open_at_start: None,
         };
         let selection = [7, 8, 9];
         let groups = BTreeMap::new();

@@ -125,8 +125,23 @@ impl Plugin for WidgetsPlugin {
     }
 }
 
-fn observe_guide_phase(phase: Res<Phase>, mut guide: ResMut<guide::GuideOpen>) {
-    guide::observe_phase(&phase, &mut guide);
+fn observe_guide_phase(
+    phase: Res<Phase>,
+    acquired: Option<Res<crate::join::AcquiredPackages>>,
+    mut guide: ResMut<guide::GuideOpen>,
+) {
+    // API 0.2.33: a package can start with the guide closed. With no interface the guide opens, as before.
+    let open_at_start = acquired
+        .and_then(|acquired| {
+            acquired
+                .0
+                .presentation
+                .interface
+                .as_ref()
+                .map(|i| i.guide_opens_at_start())
+        })
+        .unwrap_or(true);
+    guide::observe_phase_with(&phase, &mut guide, open_at_start);
 }
 
 fn consume_shell_actions(

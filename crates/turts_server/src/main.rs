@@ -198,6 +198,16 @@ fn run() -> Result<(), String> {
         );
     }
     app.insert_resource(orders::ServerCatalog(server_catalog));
+    // The names of the slots on the result screen: the computer slots and the text of each lobby choice.
+    app.insert_resource(match_result::ResultNames::new(
+        &booted
+            .archive
+            .match_defs()
+            .map_err(|error| error.to_string())?
+            .first()
+            .map_or_else(Vec::new, |(_, definition)| definition.options.clone()),
+        bot_configuration.iter().map(|bot| bot.slot),
+    ));
     app.insert_resource(stats::generate_match_id());
     install_script(&mut app, &booted, &cfg, &cli)?;
     let policy = cfg.start_policy.unwrap_or_else(|| {

@@ -1384,12 +1384,17 @@ Likely mistakes and the real messages:
 while every predicate holds. With `SlotOption(option: "style", is: "army")` each lobby choice gets its own first steps. An empty list (the default) shows the page always. See
 `mods/showcase_research/interface/hud.ron` and the option `style` in its `match.ron`.
 
+**A guide panel that starts closed (API 0.2.33).** The engine opens the guide panel once, at the first join. A package can start with it closed: write
+`guide_open_at_start: Some(false),` in the interface file (next to `guide`). The player opens the panel with the key of the action `toggle_guide` (F1 in the default map), and a
+later join (a reconnect) never opens it. Absent, or `Some(true)`: the guide opens at the first join, as before. The field needs `engine_api: "^0.2.33"`; the packer refuses an older
+requirement with `engine_api: \`guide_open_at_start\` needs engine api 0.2.33`. The package `mods/showcase_factions` sets it.
+
 ## interface/
 
 What it is for: the screen. One file with the widget list `root` and the settings around it.
 
 Fields: `id`, `root` (widgets), `tooltip_style`, `cursors`, `camera`, `light`, `slot_colours`, `world`, `alerts`, `reasons`, `units`,
-`selection_priority`, `guide`, `hints` and `hint_fallback` (see "Hints" below). The fields of sound and music (`music`, `ui_sounds`, `effects_voices`, `audible_range`,
+`selection_priority`, `guide`, `guide_open_at_start` (API 0.2.33), `hints` and `hint_fallback` (see "Hints" below). The fields of sound and music (`music`, `ui_sounds`, `effects_voices`, `audible_range`,
 `alert_sound_gap_secs`, and the `responses` of a unit) are in the section "Sound and music" below. A widget has `id`, `at` (anchor and offset), `size`, `visible` (conditions such as `PrimaryOwned`,
 `PrimaryHas(Weapon)`, `SelectionSingle`, `MatchOver`), and `widget`: `Box`, `Image`, `Text`, `Bar`, `Button`, `List`, `Grid`, `Tooltip`, `Cursor`, or `MinimapView`.
 The template HUD has three parts that the game needs for play. The packer warns about the first two (see below). It does not check the third:
@@ -1405,7 +1410,8 @@ credited, a cost paid) and sends the numbers of ALL slots once, after the end ti
 of any slot: the values below read `null` and the list has no rows until the match is over.
 
 - `List(source: MatchSlots, ...)` (API 0.2.24) has one row for each slot that has a result, in slot order. A row has the label of the slot
-  ("Player 1") in `Name`, the outcome (`Victory`, `Defeat`, `Draw`) in `State`, the reason in `Body`, and the slot number from 1 in `Count`.
+  in `Name` ("Player 1"; a slot that a bot plays reads "Computer"; when the match has lobby options, the choices of the slot follow in brackets, for example
+  "Computer (Machines)" or "Player 1 (Humans)"; the client shows its own slot as "You (Humans)"), the outcome (`Victory`, `Defeat`, `Draw`) in `State`, the reason in `Body`, and the slot number from 1 in `Count`.
 - `MatchStats(field)` is a number. Outside a list row it is the statistic of your own slot. Inside a row of `MatchSlots` it is the statistic
   of the slot of that row, so one row layout shows every player. The fields are `UnitsTrained` (a production job that finished with a
   unit that moves; the units of the map do not count), `UnitsLost` and `StructuresLost` (destroyed by damage; a removal by a script or a
@@ -1810,6 +1816,8 @@ Ready, as a colour change does). In a match against the computer, the host picks
 - `turts_server server.ron --computer-slot 1 --slot-option 0,faction,machines --slot-option 1,faction,humans` (slot, option key, choice key; a slot
   or an option that you do not name keeps its default; with a `distinct` option the second slot takes the other choice).
 - `turts_client --solo pack.tar --slot-option 0,faction,machines`, and the menu of the client (it shows "You" and "Computer" buttons for each option).
+  The menu and the landing page of the match host start the computer on the other choice when an option has exactly two choices, and the computer follows the choice of the
+  player until a person sets the choice of the computer. With more than two choices both start on the default.
 - The match host (`scripts/host`): `POST /api/match` takes `"options": {"you": {"faction": "machines"}, "computer": {"faction": "humans"}}`. The
   landing page shows the choices for a match against the computer. A match with a friend has no options in the call: each friend picks in the lobby.
 
