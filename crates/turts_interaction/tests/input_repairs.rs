@@ -231,7 +231,7 @@ fn bound_menu_world(menu: Vec<Binding>) -> TestWorld {
 }
 
 fn escape(core: &mut Core, world: &TestWorld) -> Vec<Effect> {
-    let effects = core.step(
+    core.step(
         &[
             InputEvent::KeyDown {
                 code: "Escape".into(),
@@ -244,8 +244,7 @@ fn escape(core: &mut Core, world: &TestWorld) -> Vec<Effect> {
         world,
         &VIEW,
         50,
-    );
-    effects
+    )
 }
 
 fn opens_menu(effects: &[Effect]) -> bool {
@@ -363,25 +362,27 @@ fn click_on(core: &mut Core, world: &dyn WorldView, px: Vec2, now_ms: u64) {
 }
 
 fn building_in_front_of_infantry() -> Shaped {
-    let mut inner = TestWorld::default();
-    inner.units = vec![
-        // The building stands nearer to the camera; the infantry stands behind it.
-        unit(10, "forge:drill", OWN, vec2(0.0, 0.0), &[]),
-        unit(
-            11,
-            "forge:drone",
-            OWN,
-            vec2(0.0, -3.0),
-            &[Capability::Movement, Capability::Weapon],
-        ),
-        unit(
-            12,
-            "muster:trooper",
-            OTHER,
-            vec2(20.0, 0.0),
-            &[Capability::Movement],
-        ),
-    ];
+    let inner = TestWorld {
+        units: vec![
+            // The building stands nearer to the camera; the infantry stands behind it.
+            unit(10, "forge:drill", OWN, vec2(0.0, 0.0), &[]),
+            unit(
+                11,
+                "forge:drone",
+                OWN,
+                vec2(0.0, -3.0),
+                &[Capability::Movement, Capability::Weapon],
+            ),
+            unit(
+                12,
+                "muster:trooper",
+                OTHER,
+                vec2(20.0, 0.0),
+                &[Capability::Movement],
+            ),
+        ],
+        ..Default::default()
+    };
     Shaped {
         inner,
         box_shape: Shape::Cuboid {
@@ -409,4 +410,82 @@ fn a_click_on_a_unit_behind_a_building_selects_the_unit() {
     let wall = core.project_world_to_screen(vec2(0.0, 2.0), &VIEW) + vec2(0.0, -20.0);
     click_on(&mut core, &world, wall, 900);
     assert_eq!(ids(&core), vec![UnitId(10)]);
+}
+
+/// Red when a box that starts on the world and ends over a widget (the HUD bar) selects nothing (the QA
+/// defect "a drag selects nothing"; reproduced in the browser with a drag that ends over the bottom bar).
+#[test]
+fn a_box_that_ends_over_a_widget_still_selects() {
+    let world = TestWorld::default();
+    let mut core = Core::default();
+    let from = core.project_world_to_screen(vec2(-2.0, -2.0), &VIEW);
+    let to = core.project_world_to_screen(vec2(8.0, 2.0), &VIEW);
+    core.step(
+        &[
+            InputEvent::PointerDown {
+                button: Button::Left,
+                px: to,
+                over_widget: false,
+            },
+            InputEvent::PointerMove {
+                px: from,
+                over_widget: true,
+            },
+            InputEvent::PointerUp {
+                button: Button::Left,
+                px: from,
+                over_widget: true,
+            },
+        ],
+        &world,
+        &VIEW,
+        5,
+    );
+    assert_eq!(ids(&core), vec![UnitId(1), UnitId(2)]);
+    // A click (no drag) that ends over a widget does nothing, as before.
+    let mut core = Core::default();
+    let px = core.project_world_to_screen(vec2(0.0, 0.0), &VIEW);
+    core.step(
+        &[
+            InputEvent::PointerDown {
+                button: Button::Left,
+                px,
+                over_widget: false,
+            },
+            InputEvent::PointerUp {
+                button: Button::Left,
+                px,
+                over_widget: true,
+            },
+        ],
+        &world,
+        &VIEW,
+        5,
+    );
+    assert!(ids(&core).is_empty());
+}
+
+/// Red when the hotkey of an order that no selected unit can give arms the cursor and drops the click
+/// with no word (trucks and the attack key).
+#[test]
+fn an_order_that_no_selected_unit_can_give_is_not_armed_and_says_so() {
+    let world = TestWorld::default();
+    let mut core = Core::default();
+    // The drill (unit 3) is selected; the attack order lists only drones and gatherers.
+    let px = core.project_world_to_screen(vec2(0.0, 6.0), &VIEW);
+    click_on(&mut core, &world, px, 5);
+    assert_eq!(ids(&core), vec![UnitId(3)]);
+    let effects = core.step(
+        &[InputEvent::UiAction {
+            name: "key_order_attack".into(),
+        }],
+        &world,
+        &VIEW,
+        10,
+    );
+    assert_eq!(
+        notice_keys(&effects),
+        vec!["no_applicable_order".to_owned()]
+    );
+    assert_eq!(core.pending_order_id(), None);
 }

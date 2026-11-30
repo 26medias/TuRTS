@@ -60,11 +60,7 @@ impl Core {
             .filter(|id| {
                 world.units().iter().any(|unit| {
                     unit.id == *id
-                        && (order.units.is_empty()
-                            || order
-                                .units
-                                .iter()
-                                .any(|allowed| *allowed == unit.content_id))
+                        && (order.units.is_empty() || order.units.contains(&unit.content_id))
                 })
             })
             .collect();
