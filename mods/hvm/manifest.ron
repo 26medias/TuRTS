@@ -3,7 +3,7 @@
     title: "Humans against Machines (working title)",
     version: "0.1.0",
     kind: Game,
-    engine_api: "^0.2.32",
+    engine_api: "^0.2.33",
     dependencies: {},
     exports: (
         units: ["units/rifle_infantry.ron", "units/maser_trooper.ron", "units/emp_sapper.ron", "units/surveyor.ron", "units/survey_scanner.ron", "units/engineer_truck.ron", "units/supply_truck.ron", "units/battle_tank.ron", "units/laser_air_defence.ron", "units/field_hq.ron", "units/barracks.ron", "units/vehicle_workshop.ron", "units/farm.ron", "units/fuel_refinery.ron", "units/reactor.ron", "units/salvage_lab.ron", "units/gun_turret.ron", "units/humanoid_robot.ron", "units/robot_dog.ron", "units/scan_drone.ron", "units/attack_drone.ron", "units/constructor.ron", "units/hauler.ron", "units/sentient_tank.ron", "units/hacker.ron", "units/compute_core.ron", "units/assembler.ron", "units/belt_segment.ron", "units/pylon.ron", "units/power_plant.ron", "units/lithium_extractor.ron", "units/research_node.ron", "units/beam_turret.ron", "units/feral_machine.ron", "units/wild_boar.ron"],
