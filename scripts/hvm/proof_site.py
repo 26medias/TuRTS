@@ -4,8 +4,8 @@
     python3 -I scripts/hvm/proof_site.py DEST          # DEST must not exist
 
 The copy has the id hvm_site. Its barracks is the barracks model of mods/hvm, with the build site model and the wreck model of the Humans (the
-numbers come from the same rule as scripts/hvm/make_package.py). A barracks of the first slot stands near the castle with 100 health, and a
-crossbowman of the second slot walks to it at 1 m/s (it arrives after 70 s and the barracks dies: a wreck). The castle can build a barracks (200
+numbers come from the same rule as scripts/hvm/make_package.py). A barracks of the first slot stands near the castle (every barracks has 100 health here), and a
+crossbowman of the second slot walks to it at 1.5 m/s (it arrives after 40 s and the barracks dies: a wreck). The castle can build a barracks (200
 credits at the start, 150 for a barracks): the site shows while it builds. The recipe takes 60 s, so that 30 percent and 80 percent are 18 s and 48 s.
 """
 import math, os, re, shutil, sys
@@ -63,7 +63,7 @@ def main(dest):
     text = open(recipe).read().replace("duration_ms: 30000", "duration_ms: 60000")
     open(recipe, "w").write(text)
     unit = os.path.join(dest, "units", "soldier.ron")
-    text = open(unit).read().replace("movement: Some((speed: 4))", "movement: Some((speed: 1))")
+    text = open(unit).read().replace("movement: Some((speed: 4))", "movement: Some((speed: 1.5))")
     open(unit, "w").write(text)
     hud = os.path.join(dest, "interface", "hud.ron")
     text = open(hud).read().replace("light: None,", 'light: Some((direction: (-0.45, -1.0, -0.6), colour: "#fff0dc", illuminance: 5200.0, ambient: 100.0)),')
@@ -71,13 +71,13 @@ def main(dest):
     field = os.path.join(dest, "maps", "field.ron")
     text = open(field).read()
     marker = "placements: ["
-    extra = ('(unit: "hvm_site:barracks", owner_slot: 0, pos: (x: 36.0, y: 66.0), contents: []), '
-             '(unit: "hvm_site:soldier", owner_slot: 1, pos: (x: 112.0, y: 66.0), contents: [], start_order: Some((order: "hvm_site:order_move", target: Point((x: 44.0, y: 66.0))))), ')
+    extra = ('(unit: "hvm_site:barracks", owner_slot: 0, pos: (x: 34.0, y: 56.0), contents: []), '
+             '(unit: "hvm_site:soldier", owner_slot: 1, pos: (x: 100.0, y: 56.0), contents: [], start_order: Some((order: "hvm_site:order_move", target: Point((x: 41.0, y: 56.0))))), ')
     text = text.replace(marker, marker + extra, 1)
     open(field, "w").write(text)
     # The barracks that stands from the start dies fast: it needs 100 health. The built barracks keeps 900 (the recipe).
     barracks = os.path.join(dest, "units", "barracks.ron")
-    text = open(barracks).read()
+    text = open(barracks).read().replace("health: Some((max: 900))", "health: Some((max: 100))")
     open(barracks, "w").write(text)
 
 if __name__ == "__main__":

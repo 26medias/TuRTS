@@ -42,7 +42,8 @@ struct Wreck {
 pub(super) struct PropState {
     entities: HashMap<PropKey, (Entity, Vec3)>,
     wrecks: Vec<Wreck>,
-    last_seen: HashMap<u32, (String, Vec2, f32)>,
+    /// The content, the place, the ground height and the time (seconds) at which each unit was last shown.
+    last_seen: HashMap<u32, (String, Vec2, f32, f64)>,
     processed_deaths: HashSet<u32>,
     next_wreck: u64,
 }
@@ -70,6 +71,18 @@ fn centre(prop: &PropDef, at: Vec2, ground: f32, rise: f32) -> (Vec3, Vec3) {
 /// The key of the model of a site in `PropModelWants`: the unit id. The key of a wreck model has the bit 40.
 fn wreck_model_key(id: u64) -> u64 {
     (1 << 40) | id
+}
+
+/// How long the last place of a unit that is no longer shown stays known, in seconds: the death of a unit
+/// can reach the wreck code a few frames after the unit left the list of shown units (API 0.2.32).
+const LAST_SEEN_HOLD_SECS: f64 = 5.0;
+
+fn retain_last_seen(
+    last_seen: &mut HashMap<u32, (String, Vec2, f32, f64)>,
+    seen_now: &HashSet<u32>,
+    now: f64,
+) {
+    last_seen.retain(|id, row| seen_now.contains(id) || now - row.3 <= LAST_SEEN_HOLD_SECS);
 }
 
 /// How far a site model has sunk at a progress: it stays whole until 85 percent, then goes down by its own
@@ -178,7 +191,7 @@ pub(super) fn sync_props(
         if !site {
             props
                 .last_seen
-                .insert(unit.unit_id, (unit.content_id.clone(), at, ground));
+                .insert(unit.unit_id, (unit.content_id.clone(), at, ground, now));
         }
         let Some(unit_props) = package.props.get(&unit.content_id) else {
             continue;
@@ -286,7 +299,7 @@ pub(super) fn sync_props(
             .collect();
         for id in dead {
             props.processed_deaths.insert(id);
-            let Some((content, at, ground)) = props.last_seen.get(&id).cloned() else {
+            let Some((content, at, ground, _)) = props.last_seen.get(&id).cloned() else {
                 continue;
             };
             if let Some(wreck) = package
@@ -307,7 +320,7 @@ pub(super) fn sync_props(
             }
         }
     }
-    props.last_seen.retain(|id, _| seen_now.contains(id));
+    retain_last_seen(&mut props.last_seen, &seen_now, now);
     props.wrecks.retain(|wreck| wreck.until > now);
     for wreck in &props.wrecks {
         if let Some(model) = wreck.model.as_ref().filter(|model| ready(&model.asset)) {
@@ -403,6 +416,27 @@ mod tests {
             );
             assert_eq!((translation.x, translation.z), (10.0, 20.0));
         }
+    }
+
+    /// API 0.2.32. The wreck of a unit needs its last place after the unit left the list of shown units: the
+    /// death can come a frame later. Red when the place is dropped in the frame the unit leaves (the wreck of
+    /// a building was never drawn in the browser), or kept for ever.
+    #[test]
+    fn the_last_place_of_a_unit_stays_for_a_few_seconds() {
+        let mut map = HashMap::from([(
+            7,
+            ("t:barracks".to_string(), Vec2::new(3.0, 4.0), 0.0, 10.0),
+        )]);
+        let none = HashSet::new();
+        retain_last_seen(&mut map, &none, 10.0);
+        assert!(map.contains_key(&7), "the frame in which the unit left");
+        retain_last_seen(&mut map, &none, 12.0);
+        assert!(map.contains_key(&7), "two seconds later");
+        retain_last_seen(&mut map, &none, 16.0);
+        assert!(!map.contains_key(&7), "after the hold time it is gone");
+        let mut shown = HashMap::from([(8, ("t:x".to_string(), Vec2::ZERO, 0.0, 0.0))]);
+        retain_last_seen(&mut shown, &HashSet::from([8]), 500.0);
+        assert!(shown.contains_key(&8), "a unit that is shown stays");
     }
 
     /// API 0.2.32. A stage or a wreck on a hill stood on the plane y = 0 and sank into the ground.

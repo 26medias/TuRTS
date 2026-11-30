@@ -214,7 +214,10 @@ impl Plugin for VisualsPlugin {
             .init_resource::<crate::models::PropModelWants>()
             .add_systems(
                 Update,
-                props::sync_props.after(crate::present::update_presented),
+                // After `update_combat`: the death of a unit and the wreck of a unit come in the same frame.
+                props::sync_props
+                    .after(crate::present::update_presented)
+                    .after(crate::fx::update_combat),
             )
             // API 0.2.32: the models of sites and wrecks that `sync_props` wants.
             .add_systems(
