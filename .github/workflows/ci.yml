@@ -228,4 +228,6 @@ jobs:
       - name: Public match host (the launcher with a fake match server; no browser)
         run: python3 -B tests/host/test_turts_host.py
       - name: Humans against Machines package script
-        run: python3 -I -B scripts/hvm/test_make_package.py
+        run: |
+          python3 -m pip install --quiet numpy
+          python3 -I -B scripts/hvm/test_make_package.py
