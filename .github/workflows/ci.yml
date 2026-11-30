@@ -227,3 +227,5 @@ jobs:
           python3 tests/qa/test_web_compression_edges.py
       - name: Public match host (the launcher with a fake match server; no browser)
         run: python3 -B tests/host/test_turts_host.py
+      - name: Humans against Machines package script
+        run: python3 -I -B scripts/hvm/test_make_package.py
