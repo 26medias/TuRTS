@@ -1557,8 +1557,9 @@ Orange: in the `placement.gap` of a building (`site_near_building`, the margin r
 ghost for the centre of each cell (one metre), so it cannot disagree with the colour of the ghost or with the server. A mobile unit is not painted: it moves away.
 It is one quad and one texture, written again at most four times a second and only when the buildings, the build areas, the fields or the observed cells change.
 While the ghost is refused, a line of text by the pointer gives the cause: `reasons["site_near_building"]` and the other keys of the refusal. Write `{name}` in such a text and the engine puts the name of the
-building that is in the way there ("Too close to the {name}." becomes "Too close to the Barracks."). With no text in `reasons`, the engine words are used
-("Too close to the Barracks", "The Pylon is in the way", "Too far from your base"). A held order of the own slot counts as a building for the check.
+building that is in the way there ("Too close to the {name}." becomes "Too close to the Barracks."). A text of `site_blocked` or `site_near_building` with no `{name}`
+gets the name at its end ("Too close to another building. (Barracks)"). With no text in `reasons`, the engine words are used
+("Too close to the Barracks", "The Pylon is in the way", "Too far from your base"). The text hangs left of the pointer in the right part of the window. A held order of the own slot counts as a building for the check.
 StarCraft II and Age of Empires II paint the ground that refuses a building while the player places it.
 
 A `visible: [Placing]` widget shows only while the ghost follows the pointer (use it for a one-line help). A click on a refused spot shows the

@@ -182,6 +182,13 @@ pub(super) fn sync_overlay(
         overlay.computed_at = now;
         overlay.maps_made += 1;
         overlay.last_map_ms = started.elapsed().as_secs_f32() * 1000.0;
+        bevy::log::debug!(
+            "placement overlay: map {} made in {:.2} ms ({} x {} cells)",
+            overlay.maps_made,
+            overlay.last_map_ms,
+            size.width,
+            size.height
+        );
     }
     for mut visibility in &mut quads {
         if *visibility != Visibility::Visible {
@@ -203,16 +210,23 @@ fn hide(
 }
 
 /// The text of a refusal at the pointer. The `reasons` map of the package gives the words; a text
-/// with `{name}` gets the name of the building that is in the way. With no text in the package the
-/// engine words are used, and the cause that names a building names it ("Too close to the Barracks").
+/// with `{name}` gets the name of the building that is in the way there. A text of the causes that
+/// name a building (`site_blocked`, `site_near_building`) with no `{name}` gets the name at its end, in
+/// brackets, so that the player learns which building it is. With no text in the package the engine words
+/// are used, and they name the building ("Too close to the Barracks").
 pub(crate) fn reason_text(
     interface: Option<&turts_mod_api::InterfaceDef>,
     key: &str,
     name: Option<&str>,
 ) -> String {
-    let named = name.unwrap_or("building");
     if let Some(text) = interface.and_then(|interface| interface.reasons.get(key)) {
-        return text.replace("{name}", named);
+        return match name {
+            Some(name) if text.contains("{name}") => text.replace("{name}", name),
+            Some(name) if matches!(key, "site_blocked" | "site_near_building") => {
+                format!("{text} ({name})")
+            }
+            _ => text.replace("{name}", "building"),
+        };
     }
     match (key, name) {
         ("site_near_building", Some(name)) => format!("Too close to the {name}"),
@@ -264,14 +278,14 @@ pub(super) fn sync_hint(
         }
         return;
     };
+    let width = windows.iter().next().map_or(f32::MAX, Window::width);
     let mut found = false;
     for (_, mut node, mut label) in &mut hints {
         found = true;
         if label.0 != text {
             *label = Text::new(text.clone());
         }
-        node.left = px(cursor.x + 18.0);
-        node.top = px(cursor.y + 22.0);
+        hint_corner(&mut node, cursor, width);
     }
     if !found {
         let font = assets
@@ -289,15 +303,30 @@ pub(super) fn sync_hint(
             },
             TextColor(assets.placement_style.invalid()),
             BackgroundColor(assets.tooltip_background.with_alpha(0.92)),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(cursor.x + 18.0),
-                top: px(cursor.y + 22.0),
-                padding: UiRect::axes(px(6), px(3)),
-                ..default()
+            {
+                let mut node = Node {
+                    position_type: PositionType::Absolute,
+                    padding: UiRect::axes(px(6), px(3)),
+                    ..default()
+                };
+                hint_corner(&mut node, cursor, width);
+                node
             },
             bevy::picking::Pickable::IGNORE,
         ));
+    }
+}
+
+/// Put the text by the pointer: below and to the right of it, and, in the right part of the window,
+/// to the left of it, so that the text never runs off the edge (the width of the text is not known).
+fn hint_corner(node: &mut Node, cursor: Vec2, window_width: f32) {
+    node.top = px(cursor.y + 22.0);
+    if cursor.x > window_width * 0.55 {
+        node.left = Val::Auto;
+        node.right = px(window_width - cursor.x + 6.0);
+    } else {
+        node.left = px(cursor.x + 18.0);
+        node.right = Val::Auto;
     }
 }
 
@@ -348,12 +377,35 @@ mod tests {
             reason_text(None, "site_out_of_area", None),
             "Too far from your base"
         );
-        // A text with no `{name}` stays as the package wrote it.
-        let plain = interface(&[("site_blocked", "Something is in the way.")]);
+        // A text with no `{name}` gets the name at its end for the two causes that name a building,
+        // and stays as the package wrote it for any other cause.
+        let plain = interface(&[
+            ("site_blocked", "Something is in the way."),
+            ("site_out_of_area", "Too far from your base."),
+        ]);
         assert_eq!(
             reason_text(Some(&plain), "site_blocked", Some("Pylon")),
+            "Something is in the way. (Pylon)"
+        );
+        assert_eq!(
+            reason_text(Some(&plain), "site_blocked", None),
             "Something is in the way."
         );
+        assert_eq!(
+            reason_text(Some(&plain), "site_out_of_area", Some("Pylon")),
+            "Too far from your base."
+        );
+    }
+
+    /// Red when the text can run off the right edge: in the right part of the window it hangs left of the pointer.
+    #[test]
+    fn the_text_at_the_pointer_stays_inside_the_window() {
+        let mut node = Node::default();
+        hint_corner(&mut node, Vec2::new(200.0, 100.0), 1280.0);
+        assert_eq!((node.left, node.right), (px(218.0), Val::Auto));
+        hint_corner(&mut node, Vec2::new(1200.0, 100.0), 1280.0);
+        assert_eq!((node.left, node.right), (Val::Auto, px(86.0)));
+        assert_eq!(node.top, px(122.0));
     }
 
     /// Red when the classes get one colour, or when the unseen ground is not hatched.

@@ -443,3 +443,98 @@ fn the_ghost_names_the_building_that_blocks_or_holds_it() {
     assert!(free.valid);
     assert_eq!(free.blocker, None);
 }
+
+/// The cost of the map on a field the size of `hvm` (256 x 192 metres, 4 metre sight cells, 60 buildings, 14
+/// fields): it is printed (run with `--nocapture`) and bounded loosely, so that a change that makes the map a
+/// hundred times slower goes red. The map is made at most four times a second and only when the facts change.
+#[test]
+fn the_map_of_a_large_field_is_made_in_a_few_milliseconds() {
+    use std::sync::Arc;
+    use turts_interaction::placement::ground_map;
+    use turts_mod_api::{
+        ContentId, KnowledgeBasis, KnowledgeSnapshot, ObservationPhase, VisibilityGrid, WorldPos,
+    };
+    let mut world = world();
+    world.placement.obstacles.clear();
+    world.placement.build_sources.clear();
+    world
+        .placement
+        .recipes
+        .get_mut("forge:tower_recipe")
+        .unwrap()
+        .in_build_area = false;
+    for index in 0..60u32 {
+        world.placement.obstacles.push(Obstacle {
+            id: index + 1,
+            footprint: Circle {
+                centre: Point {
+                    x: 10.0 + (index % 12) as f32 * 20.0,
+                    y: 10.0 + (index / 12) as f32 * 36.0,
+                },
+                radius: 4.5,
+            },
+            kind: ObstacleKind::Static { gap: 5.0 },
+        });
+    }
+    for index in 0..14u32 {
+        world.placement.nodes.push(Circle {
+            centre: Point {
+                x: 20.0 + index as f32 * 17.0,
+                y: 60.0 + (index % 3) as f32 * 40.0,
+            },
+            radius: 3.0,
+        });
+    }
+    // Two thirds of the cells are observed.
+    let columns = 64usize;
+    let rows = 48usize;
+    let mut observed = vec![0u8; (columns * rows).div_ceil(8)];
+    for cell in 0..columns * rows {
+        if cell % columns < columns * 2 / 3 {
+            observed[cell / 8] |= 1 << (cell % 8);
+        }
+    }
+    world.placement.knowledge = Some(Arc::new(KnowledgeSnapshot {
+        basis: KnowledgeBasis {
+            match_id: 1,
+            map: ContentId::parse("fixture:field").unwrap(),
+            tick: 1,
+            phase: ObservationPhase::Completed,
+        },
+        viewer: 0,
+        grid: VisibilityGrid {
+            size: WorldPos { x: 256., y: 192. },
+            cell_size: 4.,
+            columns: columns as u32,
+            rows: rows as u32,
+        },
+        observed,
+        explored: vec![255; (columns * rows).div_ceil(8)],
+        remembered_units: vec![],
+        remembered_nodes: vec![],
+        retention_truncated: false,
+    }));
+    world.placement.public_maxima = turts_rules::visibility_advice::PublicPlacementMaxima {
+        unit_radius: 8.0,
+        static_gap: 5.0,
+        node_radius: 3.0,
+    };
+    let started = std::time::Instant::now();
+    let map = ground_map(
+        &world.placement,
+        "forge:tower_recipe",
+        0,
+        vec2(256.0, 192.0),
+        65_536,
+    )
+    .expect("a map");
+    let elapsed = started.elapsed();
+    println!(
+        "ground_map: {} x {} cells in {:.2} ms",
+        map.columns,
+        map.rows,
+        elapsed.as_secs_f64() * 1000.0
+    );
+    assert_eq!((map.columns, map.rows), (256, 192));
+    assert!(elapsed.as_millis() < 1500, "{elapsed:?}");
+}
