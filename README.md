@@ -13,9 +13,9 @@ server runs. The browser client is the primary product.
 
 **Release 1** (CEO, 2026-11-28, [decision](vault/Decisions/2026-11-28%20Finish%20line%20-%20one%20browser%20game%2C%20moddable%2C%20Steam%20later.md)):
 one browser game at a public URL, moddable by data packages (and now by scripts), and compatible with a later Steam
-release. Today the game, the match host and the modding path are built. The public address is **not deployed**. The
-art and the sound of the game are **placeholders**: the CEO plans to make the final 3D assets with a 3D asset
-generator later.
+release. Today the game, the match host and the modding path are built. The release game is **Humans against
+Machines** (`mods/hvm`, working title): two factions with their own 3D models, against the computer or another
+person. The public address is **not deployed**. A person has not signed off the player check yet.
 
 [Install](#install) · [Build](#build) · [Play](#play) · [The games](#the-games) · [Make a game](#make-your-own-game) · [Status](#status) · [Not built](#not-built) · [Check](#check)
 
@@ -191,17 +191,17 @@ target/release/turts_client --server http://127.0.0.1:7000 --ws ws://127.0.0.1:7
 
 | Package | Role | What it is |
 | --- | --- | --- |
-| `holdfast` | **The release game** | A short castle skirmish for one person against the computer, or two people. Build up, hold the first attack, destroy the enemy castle. Fog of war. About 8 to 15 minutes. [Guide](mods/holdfast/README.md) |
+| `hvm` | **The release game** (working title: Humans against Machines) | Two factions, Humans and Machines, picked on the landing page. Gather metals, build, train infantry and vehicles, destroy the enemy command centre. 41 models with turrets that turn, weapons in the hands, walk clips, build sites and wrecks; portraits, HUD images, sounds. The computer plays both factions. The rules are in the package: [guide](mods/hvm/README.md), [design](docs/superpowers/specs/2026-11-29-humans-against-machines-design.md). `hvm_rules` is the earlier rules-only form of it. |
+| `holdfast` | The first release game; now a test and demo game | A short castle skirmish for one person against the computer, or two people. Build up, hold the first attack, destroy the enemy castle. Fog of war. About 8 to 15 minutes. [Guide](mods/holdfast/README.md) |
 | `outpost` | The scripted proof game | Made from the template by following the modding guide. Two resources, three fighting units in a triangle, two key buildings, and a script: hold the hill in the middle for 180 seconds to win. [Guide](mods/outpost/README.md) |
 | `template` | The start for modders | The smallest complete game, with a small script. Copy it. [Guide](mods/template/README.md) |
 | `skirmish` | Older package; test and demo | The first playable skirmish. It stays as a test fixture. [Guide](mods/skirmish/README.md) |
 | `quarry_ridge`, `terrain_stockyard_ridge`, `quarry`, `terrain_stockyard`, `utility_yard` | Demo packages | Terrain work, and underground power lines (press U). [quarry](mods/quarry/README.md), [terrain_stockyard](mods/terrain_stockyard/README.md), [utility_yard](mods/utility_yard/README.md) |
 | `forge`, `base`, `stockyard`, `muster` | Demo packages | A factory with belts and a press; a harvester economy; timber only, for the public bot interface ([guide](mods/stockyard/README.md)); a larger development scene with an in-game guide (F1) |
-| `hvm` | Art package (working title: Humans against Machines) | The 41 models of the art session, with portraits, HUD images, cursors and ground textures. The unit stats are placeholders: a later lane writes the rules. It shows the engine fields of API 0.2.30 (model `yaw_deg`, `lift` and `attachments`, the clip `range`, the owner marker). [Guide](mods/hvm/README.md) |
-| `showcase_bots`, `showcase_combat`, `showcase_economy`, `showcase_factions`, `showcase_industry` | Showcase packages | One small package for each feature group of the API (bots, combat, economy, factions, industry). |
+| `showcase_bots`, `showcase_combat`, `showcase_economy`, `showcase_factions`, `showcase_industry`, `showcase_research` | Showcase packages | One small package for each feature group of the API (bots, combat, economy, factions, industry, research effects). |
 | `acme`, `cedar`, `haul`, `visibility_probe` | Test packages | Used by the tests. |
 
-All 23 packages pack with the current `turts-pack`.
+All 25 packages pack with the current `turts-pack`.
 
 In the menu client the result screen, the failure screen and the lost-connection screen have a "Back to menu" button. It
 stops the local server and shows the menu again in the same window and process, so you can start another game.
@@ -229,7 +229,11 @@ Release 1 is the aim. The full project specification is the larger target:
 
 | Part of release 1 | State | What is in the code |
 | --- | --- | --- |
-| The release game (Holdfast) | Built | Standard RTS screen: minimap, selection panel and command grid in a bottom band. Villagers gather timber, a Castle trains and builds, a Barracks trains three soldier types in a damage triangle. Fog of war. The computer plays it. Browser probes on 2026-11-29: first-click probes pass at 1280x720 and 1024x768; the buttons probe **fails** (F8s: the start overlay takes the first click on three buttons), see [measurements](docs/measurements/script-runtime.md). |
+| The release game (Humans against Machines) | Built; **not played by a person yet** | Two factions through a lobby option, start sets for each faction, a script that gives an emergency reserve when a side has no gatherer, two computer profiles. On 2026-11-30: browser probes first-click and buttons pass; an agent played one match as each faction with mouse and keys (weapons in hands, turrets, shots, health bars, sites, wrecks and the result screen seen; it lost both); 40 computer matches all end with a winner (Humans 11, Machines 9 in the mixed pairings). Drones have no recipe yet. |
+| Models and animation | Built | A model has a yaw, a lift, a clip range, a stride (the walk clip follows the real speed), attachments on bones with a socket for each action, a turret node that turns to the target, a muzzle node, nodes that spin, a site model and a wreck model (API 0.2.30 and 0.2.32). |
+| Research effects | Built | A technology changes 12 unit values for its slot (`StatModifier`, API 0.2.31); existing units change too; the health bar of an enemy knows its real maximum (wire protocol 16). |
+| Match audit | Built | `turts_server --audit` checks every tick of a match against the rules of the package while it runs, with research, conversions, repair and terrain; a full match of the release game under it takes about one minute. A second mode proves the shared audit states (`scripts/qa/audit_verify_reuse.sh`). [Design](docs/superpowers/specs/2026-11-29-audit-and-replay.md), [speed](docs/measurements/audit-speed.md). |
+| The first game (Holdfast) | Built | Standard RTS screen: minimap, selection panel and command grid in a bottom band. Villagers gather timber, a Castle trains and builds, a Barracks trains three soldier types in a damage triangle. Fog of war. The computer plays it. Browser probes on 2026-11-29: first-click probes pass at 1280x720 and 1024x768; the buttons probe **fails** (F8s: the start overlay takes the first click on three buttons), see [measurements](docs/measurements/script-runtime.md). |
 | Computer opponent | Built | Public bot profiles build, gather, train, and attack in waves. With fog, a squad that sees no enemy walks to the start locations of the map that it has not explored (`search_starts`); no package needs a unit with a huge sight radius. |
 | Match flow | Built | Start policies `Immediate`, `AllSeated` and `AllSeatedReady` (a ready lobby). A result for each slot: Victory, Defeat or Draw, with a reason. A surrender order and a menu row. A human who is away for more than 45 seconds (`disconnect_grace_secs`) in a match of two humans is Defeated, and a reload inside the time keeps the slot. The server can exit at the end of a match. The host page shows "Play again" and "Back to games". |
 | HUD | Built | Hotkey for each build and train button, hint lines for a first match, placement ghost with build-area and gap rings, alerts (idle gatherer, finished building, not enough credits, attack), notice lines, objective and message lines from scripts, control groups, F1 guide, F10 settings menu. Reports: [fog](docs/measurements/fog-smooth.md). |
@@ -274,9 +278,12 @@ These rows keep the evidence of earlier work. Each report states its own API and
   inside one server, spectators, replays as a product, saves (no save exists in the engine), a package registry and index
   (M8 to M11), the scale milestones (M7 and M12), and the compiled asset pipeline (M13). Discovery by geology (the rest of
   M5) is cut except where the skirmish needs it.
-- **Art and sound are placeholders.** The models of Holdfast are third-party CC0 models
+- **A person has not played the release game to its end.** The player check of Humans against Machines by a
+  person is open. Known gaps in it: no attack-move order in the package, drones cannot be built, the selection
+  ring of a unit behind a building is hidden.
+- **Holdfast art and sound are placeholders.** The models of Holdfast are third-party CC0 models
   ([credits](mods/holdfast/assets/CREDITS.md)); its music, stingers, click and voice lines are placeholders. The fog look and the HUD skin are
-  placeholders too. Final 3D assets will come from a 3D asset generator that the CEO subscribes to later.
+  placeholders too. The release game uses the validated models of the art session (owned by the CEO); its sound set is a first mapping.
 - A browser solo form with no server (the native client has solo play).
 - Scripts in the browser, and script features that are out of scope for version 1: the `reveal` operation, hot reload,
   scripts shared by libraries, and a script for each unit.
