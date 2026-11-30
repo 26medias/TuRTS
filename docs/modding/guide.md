@@ -551,12 +551,16 @@ match of any length needs no log file. At the first record that breaks a rule th
 after tick T): <reason>` on stderr and exits with code 1. At the end of the match it prints `turts_server: AUDIT OK: N records, T ticks, K technologies, C conversions` and exits
 with its normal code (`K` counts the `ResearchCompleted` events and `C` the `UnitConverted` events that the audit checked). Full matches of the packages of this repository, on the machine of the audit lane (2026-11-30, release build): `showcase_economy` 10,007 ticks, `showcase_combat` 1,099,
 `showcase_factions` 911, `showcase_bots` 3,305 (cautious) and 3,454 (default), `outpost` 5,277, and `holdfast` 37,645 ticks (1,594,120 records; 164 s of wall time with the audit on since 2026-11-30, about 20 minutes before, and a file of about 32 GB if it were written): all `AUDIT OK`. With `--economy-log PATH` too the file
-holds the records that the thread checked, and `audit_log` gives the same verdict on the file. Not supported by `--audit`: a package with terrain (use `--economy-log` and the
-file audit, which reads ahead) and a lobby match whose sight inputs are not final at the first record. The validator sees the same bytes as the file: the host only builds the records and moves them into a queue, up to 6 coder threads write each record as a JSON line and read it back,
+holds the records that the thread checked, and `audit_log` gives the same verdict on the file. A package with terrain is checked too (since 2026-11-30, lane audit6): the columns of the
+map are in the first record, and a later record has them only as the list of the columns that a step changed (`mods/showcase_industry` and `mods/quarry` play under `--audit`; the file of a match is
+small; a log from before, with the columns in every state, validates as before). Not supported by `--audit`: a lobby match whose sight inputs are not final at the first record. A state that two records
+share (the engine hands the state that an operation ends in to the operation that starts next, and a command and its operation hold the same two) is in the text once, as `"same_as_state": place`
+(`turts_audit::LogElider`), and the audit builds a new state of the world only when the world was written. `TURTS_AUDIT_VERIFY_REUSE=1` builds a new state at each reuse too and stops the host when they differ
+(slow; use it to check an engine change). The validator sees the same bytes as the file: the host only builds the records and moves them into a queue, up to 6 coder threads write each record as a JSON line and read it back,
 and the validator thread takes the records in order (with `--economy-log` it also writes those bytes). The memory is bounded (64 records wait for a coder). The catalog of the package is in the first record only
 (`turts_audit::read_jsonl` puts it back in the other records; an older log that has it in each record validates as before). `turts_server` uses the jemalloc allocator
 (`tikv-jemallocator`), because the host and the coders allocate and free on different threads. The full match of `mods/hvm` (32,161 ticks, 979,706 records) took 1,087 s before this and 140.7 s now
-(`docs/measurements/audit-speed.md`).
+(`docs/measurements/audit-speed.md`); with the shared states of lane audit6 the match of `mods/hvm` (humans against machines, 26,087 ticks, 891,434 records) took 136.8 s on the machine of the lane before and 53 to 67 s after on the same machine with a load of 10.
 
 **Repair in the audit.** A `Behaviour::Repair` order and an automatic repair (`repairer.auto_range`) are checked: the audit refuses or accepts a repair order for the unit, the target and
 the filters by itself, follows each approach (the unit walks to the stand-off point of the reach and stops in reach), and checks that the repair works only in reach (`crates/turts_audit/src/repair_rules.rs`;

@@ -35,3 +35,44 @@ Where the time went (`perf record -e cpu-clock`, by thread):
 
 Time of `audit_state` (timers, 9,000 ticks, before the last two changes): 64 us for each state; `world_view` 35 us (the clone of the ledger 1.3, owners and snapshot 3.0, the rows of the orders 10.5, `m3_world_view` 12.9, the rest 7.7), `m3_audit_state` 10.5 us.
 Allocation: `heaptrack`, 300 ticks: 8.4 million calls. With the glibc allocator and `GLIBC_TUNABLES=glibc.malloc.arena_max=1` the 2,000 ticks took 25.0 s (9.7 s with the default); with `glibc.malloc.tcache_count=65000` 12.6 s.
+
+## Lane audit6, 2026-11-30: shared states, terrain, and where the host thread goes now
+
+Recorded, not judged. Same machine and package as above (the hvm copy with `start_when: MatchRunning`, seeds `--bot 0,hvm:humans,1037 --bot 1,hvm:machines,1044`, `--slot-option 0,faction,humans --slot-option 1,faction,machines`).
+**The machine was not idle.** The exclusive lock `/tmp/turts-quiet-performance.lock` was taken once (the base run, load average 16.5 when it was taken); the other lanes then held the shared lock without a gap, and
+three more tries (a blocking wait of 20 minutes, two loops of non-blocking tries of 9 and 9.5 minutes) did not get it. The runs below without the lock had a load average of about 10 (26 hardware threads).
+
+Full match (891,434 records, 26,087 ticks, `AUDIT OK` in every run, the same numbers as before the change):
+
+| build | lock | wall | user CPU |
+| --- | --- | --- | --- |
+| `6b96b82d` (before) | exclusive | 136.8 s | 601 s |
+| `6b96b82d` (before) | none, load 10 | 170.9 s | 680 s |
+| this lane, final (two runs of the same code; the second is the build of the commit, the first one is the build before a `cargo fmt` and two clippy rewrites) | none, load 10 | 53.4 s | 202 s |
+| this lane, final | none, load 10 | 67.3 s | 226 s |
+
+Same load, before and after: 2.5 times (170.9 s and 67.3 s, one after the other). Two runs of the same code differ by 14 s with the load of the machine. **The target of the lane (under 60 s) is met in one run of the two that were made, not in the other; an idle run was NOT RUN.**
+
+Steps (6,000 ticks of the same match, `--audit`, process CPU seconds and wall seconds, the shared machine; `perf`, 499 Hz):
+
+| step | user CPU | wall | host thread | coders | validator |
+| --- | --- | --- | --- | --- | --- |
+| before | 109.8 | 24.8 | 26.0 | 68.8 | 17.0 |
+| a state is a handle; the `before` state is the `after` of the operation before (a reuse that tested "no system ran": wrong, see the spec section 12.2) | 57.3 | 17.2 | 16.8 | 31.7 | 8.9 |
+| the reuse by the change ticks of the world (sound; `TURTS_AUDIT_VERIFY_REUSE` finds no difference) | 56.8 | 18.5 | 17.4 | 30.5 | 8.9 |
+| no rows of unit orders in the world view | 53.2 | 15.6 | 15.2 | 30.8 | 6.9 |
+| writes that change nothing no longer move a change tick (ledger, weapons, health), the resources of Bevy and of the host are not asked about | 35.1 | 12.4 | 12.1 | 17.7 | 5.2 |
+| the log writes a state once, ring of 64, freed by a coder | 35.0 | 11.8 | 11.9 | 18.1 | 5.1 |
+| the unit types, the durations and the sight rows are kept | 35.7 | 12.6 | 11.3 | 19.0 | 5.2 |
+| the catalog is copied once for the tick in the gather system | | | 9.3 | 18.6 | 5.1 |
+
+States of the first 3,000 ticks before the last two steps: 107,732 states asked for, 47,774 reused (the world was not written), 59,958 built; 19,022 of the built states were equal to the state before (a write that changed
+nothing: `Weapons` and `EconomyLedger` in 7,849, a `MoveTarget` column in 4,953, once in each tick the clocks and the plumbing of the host). The first two kinds are gone; the `MoveTarget` writes stay
+(`orders/writer.rs` reads `Changed<MoveTarget>`, so an insert of an equal value is not changed to a no-op here).
+
+Size of the log (`--economy-log`): `showcase_industry` scripted match, 2,810 records: 55.6 MB (it was 92.6 MB with the columns shared and the states not, and about 3.9 GB with the columns in each state).
+`quarry` 400 ticks: 5.6 MB (191.5 MB before).
+
+The next cost: the host thread is still the limit (9.3 CPU seconds of the 6,000 ticks; the coders have 18.6 over 6 threads, the validator 5.1). About 40 percent of the host thread is `audit_state` (the world view 14 percent of the host,
+the M3 rows 9 percent), 35 percent the simulation itself, 8 percent the question of the change ticks and the ring. What would give the next factor: the rows that follow the units (a state built from rows that the systems keep up to date,
+not from a pass over every entity), and a stop of the inserts of equal values (`MoveTarget`) with a check that the writer of the orders does not need them.
