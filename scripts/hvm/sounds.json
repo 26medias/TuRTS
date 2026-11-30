@@ -1,0 +1,466 @@
+{
+ "sounds": [
+  {
+   "id": "bite",
+   "file": "assets/sounds/fx/bite.ogg",
+   "kind": "fx",
+   "seconds": 0.12,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "robot dog bite"
+  },
+  {
+   "id": "build_complete",
+   "file": "assets/sounds/fx/build_complete.ogg",
+   "kind": "fx",
+   "seconds": 0.33,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "construction finished chime"
+  },
+  {
+   "id": "explosion_large",
+   "file": "assets/sounds/fx/explosion_large.ogg",
+   "kind": "fx",
+   "seconds": 2.4,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "building destroyed"
+  },
+  {
+   "id": "explosion_small",
+   "file": "assets/sounds/fx/explosion_small.ogg",
+   "kind": "fx",
+   "seconds": 1.1,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "unit destroyed"
+  },
+  {
+   "id": "impact_metal",
+   "file": "assets/sounds/fx/impact_metal.ogg",
+   "kind": "fx",
+   "seconds": 0.18,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "hit on armour"
+  },
+  {
+   "id": "shot_beam",
+   "file": "assets/sounds/fx/shot_beam.ogg",
+   "kind": "fx",
+   "seconds": 0.45,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "beam weapon (machine)"
+  },
+  {
+   "id": "shot_emp",
+   "file": "assets/sounds/fx/shot_emp.ogg",
+   "kind": "fx",
+   "seconds": 0.55,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "EMP pulse (falling sweep)"
+  },
+  {
+   "id": "shot_laser",
+   "file": "assets/sounds/fx/shot_laser.ogg",
+   "kind": "fx",
+   "seconds": 0.3,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "laser shot"
+  },
+  {
+   "id": "shot_maser",
+   "file": "assets/sounds/fx/shot_maser.ogg",
+   "kind": "fx",
+   "seconds": 0.5,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "MASER hum burst"
+  },
+  {
+   "id": "shot_rifle",
+   "file": "assets/sounds/fx/shot_rifle.ogg",
+   "kind": "fx",
+   "seconds": 0.22,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "rifle shot"
+  },
+  {
+   "id": "shot_tank",
+   "file": "assets/sounds/fx/shot_tank.ogg",
+   "kind": "fx",
+   "seconds": 0.9,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "tank gun shot"
+  },
+  {
+   "id": "shot_turret",
+   "file": "assets/sounds/fx/shot_turret.ogg",
+   "kind": "fx",
+   "seconds": 0.35,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "gun turret shot"
+  },
+  {
+   "id": "button_click",
+   "file": "assets/sounds/ui/button_click.ogg",
+   "kind": "ui",
+   "seconds": 0.05,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "button click"
+  },
+  {
+   "id": "error",
+   "file": "assets/sounds/ui/error.ogg",
+   "kind": "ui",
+   "seconds": 0.16,
+   "unit": "",
+   "group": "",
+   "text": "",
+   "purpose": "refused order"
+  },
+  {
+   "id": "emp_sapper_order_a",
+   "file": "assets/sounds/voice/emp_sapper_order_a.ogg",
+   "kind": "voice",
+   "seconds": 1.3,
+   "unit": "emp_sapper",
+   "group": "order",
+   "text": "I'll shut them down.",
+   "purpose": ""
+  },
+  {
+   "id": "emp_sapper_order_b",
+   "file": "assets/sounds/voice/emp_sapper_order_b.ogg",
+   "kind": "voice",
+   "seconds": 0.88,
+   "unit": "emp_sapper",
+   "group": "order",
+   "text": "On my way.",
+   "purpose": ""
+  },
+  {
+   "id": "emp_sapper_order_c",
+   "file": "assets/sounds/voice/emp_sapper_order_c.ogg",
+   "kind": "voice",
+   "seconds": 1.28,
+   "unit": "emp_sapper",
+   "group": "order",
+   "text": "Consider it done.",
+   "purpose": ""
+  },
+  {
+   "id": "emp_sapper_select_a",
+   "file": "assets/sounds/voice/emp_sapper_select_a.ogg",
+   "kind": "voice",
+   "seconds": 0.97,
+   "unit": "emp_sapper",
+   "group": "select",
+   "text": "Sapper here.",
+   "purpose": ""
+  },
+  {
+   "id": "emp_sapper_select_b",
+   "file": "assets/sounds/voice/emp_sapper_select_b.ogg",
+   "kind": "voice",
+   "seconds": 0.98,
+   "unit": "emp_sapper",
+   "group": "select",
+   "text": "E M P ready.",
+   "purpose": ""
+  },
+  {
+   "id": "human_alert",
+   "file": "assets/sounds/voice/human_alert.ogg",
+   "kind": "voice",
+   "seconds": 1.3,
+   "unit": "human_alert",
+   "group": "alert",
+   "text": "We are under attack!",
+   "purpose": ""
+  },
+  {
+   "id": "humanoid_robot_order_a",
+   "file": "assets/sounds/voice/humanoid_robot_order_a.ogg",
+   "kind": "voice",
+   "seconds": 1.07,
+   "unit": "humanoid_robot",
+   "group": "order",
+   "text": "Directive accepted.",
+   "purpose": ""
+  },
+  {
+   "id": "humanoid_robot_order_b",
+   "file": "assets/sounds/voice/humanoid_robot_order_b.ogg",
+   "kind": "voice",
+   "seconds": 0.79,
+   "unit": "humanoid_robot",
+   "group": "order",
+   "text": "Executing.",
+   "purpose": ""
+  },
+  {
+   "id": "humanoid_robot_order_c",
+   "file": "assets/sounds/voice/humanoid_robot_order_c.ogg",
+   "kind": "voice",
+   "seconds": 0.96,
+   "unit": "humanoid_robot",
+   "group": "order",
+   "text": "Path computed.",
+   "purpose": ""
+  },
+  {
+   "id": "humanoid_robot_select_a",
+   "file": "assets/sounds/voice/humanoid_robot_select_a.ogg",
+   "kind": "voice",
+   "seconds": 1.06,
+   "unit": "humanoid_robot",
+   "group": "select",
+   "text": "Unit online.",
+   "purpose": ""
+  },
+  {
+   "id": "humanoid_robot_select_b",
+   "file": "assets/sounds/voice/humanoid_robot_select_b.ogg",
+   "kind": "voice",
+   "seconds": 1.16,
+   "unit": "humanoid_robot",
+   "group": "select",
+   "text": "Awaiting directive.",
+   "purpose": ""
+  },
+  {
+   "id": "humanoid_robot_select_c",
+   "file": "assets/sounds/voice/humanoid_robot_select_c.ogg",
+   "kind": "voice",
+   "seconds": 0.71,
+   "unit": "humanoid_robot",
+   "group": "select",
+   "text": "Listening.",
+   "purpose": ""
+  },
+  {
+   "id": "machine_alert",
+   "file": "assets/sounds/voice/machine_alert.ogg",
+   "kind": "voice",
+   "seconds": 1.06,
+   "unit": "machine_alert",
+   "group": "alert",
+   "text": "The grid is under attack.",
+   "purpose": ""
+  },
+  {
+   "id": "maser_trooper_order_a",
+   "file": "assets/sounds/voice/maser_trooper_order_a.ogg",
+   "kind": "voice",
+   "seconds": 0.68,
+   "unit": "maser_trooper",
+   "group": "order",
+   "text": "Cooking them.",
+   "purpose": ""
+  },
+  {
+   "id": "maser_trooper_order_b",
+   "file": "assets/sounds/voice/maser_trooper_order_b.ogg",
+   "kind": "voice",
+   "seconds": 0.71,
+   "unit": "maser_trooper",
+   "group": "order",
+   "text": "Moving.",
+   "purpose": ""
+  },
+  {
+   "id": "maser_trooper_order_c",
+   "file": "assets/sounds/voice/maser_trooper_order_c.ogg",
+   "kind": "voice",
+   "seconds": 0.8,
+   "unit": "maser_trooper",
+   "group": "order",
+   "text": "Understood.",
+   "purpose": ""
+  },
+  {
+   "id": "maser_trooper_select_a",
+   "file": "assets/sounds/voice/maser_trooper_select_a.ogg",
+   "kind": "voice",
+   "seconds": 1.45,
+   "unit": "maser_trooper",
+   "group": "select",
+   "text": "MASER charged.",
+   "purpose": ""
+  },
+  {
+   "id": "maser_trooper_select_b",
+   "file": "assets/sounds/voice/maser_trooper_select_b.ogg",
+   "kind": "voice",
+   "seconds": 1.06,
+   "unit": "maser_trooper",
+   "group": "select",
+   "text": "Coils are hot.",
+   "purpose": ""
+  },
+  {
+   "id": "rifle_infantry_order_a",
+   "file": "assets/sounds/voice/rifle_infantry_order_a.ogg",
+   "kind": "voice",
+   "seconds": 0.93,
+   "unit": "rifle_infantry",
+   "group": "order",
+   "text": "Moving out.",
+   "purpose": ""
+  },
+  {
+   "id": "rifle_infantry_order_b",
+   "file": "assets/sounds/voice/rifle_infantry_order_b.ogg",
+   "kind": "voice",
+   "seconds": 0.74,
+   "unit": "rifle_infantry",
+   "group": "order",
+   "text": "Copy that.",
+   "purpose": ""
+  },
+  {
+   "id": "rifle_infantry_order_c",
+   "file": "assets/sounds/voice/rifle_infantry_order_c.ogg",
+   "kind": "voice",
+   "seconds": 0.46,
+   "unit": "rifle_infantry",
+   "group": "order",
+   "text": "On it.",
+   "purpose": ""
+  },
+  {
+   "id": "rifle_infantry_select_a",
+   "file": "assets/sounds/voice/rifle_infantry_select_a.ogg",
+   "kind": "voice",
+   "seconds": 1.18,
+   "unit": "rifle_infantry",
+   "group": "select",
+   "text": "Rifle team, ready.",
+   "purpose": ""
+  },
+  {
+   "id": "rifle_infantry_select_b",
+   "file": "assets/sounds/voice/rifle_infantry_select_b.ogg",
+   "kind": "voice",
+   "seconds": 1.14,
+   "unit": "rifle_infantry",
+   "group": "select",
+   "text": "Awaiting orders.",
+   "purpose": ""
+  },
+  {
+   "id": "rifle_infantry_select_c",
+   "file": "assets/sounds/voice/rifle_infantry_select_c.ogg",
+   "kind": "voice",
+   "seconds": 0.88,
+   "unit": "rifle_infantry",
+   "group": "select",
+   "text": "Go ahead.",
+   "purpose": ""
+  },
+  {
+   "id": "surveyor_order_a",
+   "file": "assets/sounds/voice/surveyor_order_a.ogg",
+   "kind": "voice",
+   "seconds": 0.83,
+   "unit": "surveyor",
+   "group": "order",
+   "text": "Heading out.",
+   "purpose": ""
+  },
+  {
+   "id": "surveyor_order_b",
+   "file": "assets/sounds/voice/surveyor_order_b.ogg",
+   "kind": "voice",
+   "seconds": 1.12,
+   "unit": "surveyor",
+   "group": "order",
+   "text": "I'll take a look.",
+   "purpose": ""
+  },
+  {
+   "id": "surveyor_order_c",
+   "file": "assets/sounds/voice/surveyor_order_c.ogg",
+   "kind": "voice",
+   "seconds": 0.8,
+   "unit": "surveyor",
+   "group": "order",
+   "text": "Right away.",
+   "purpose": ""
+  },
+  {
+   "id": "surveyor_select_a",
+   "file": "assets/sounds/voice/surveyor_select_a.ogg",
+   "kind": "voice",
+   "seconds": 0.81,
+   "unit": "surveyor",
+   "group": "select",
+   "text": "Surveyor.",
+   "purpose": ""
+  },
+  {
+   "id": "surveyor_select_b",
+   "file": "assets/sounds/voice/surveyor_select_b.ogg",
+   "kind": "voice",
+   "seconds": 1.06,
+   "unit": "surveyor",
+   "group": "select",
+   "text": "Scanner's packed.",
+   "purpose": ""
+  }
+ ],
+ "music": [
+  {
+   "id": "stinger_defeat",
+   "file": "assets/music/stinger_defeat.ogg",
+   "seconds": 12.07,
+   "purpose": "result stinger: defeat"
+  },
+  {
+   "id": "stinger_victory",
+   "file": "assets/music/stinger_victory.ogg",
+   "seconds": 12.02,
+   "purpose": "result stinger: victory"
+  },
+  {
+   "id": "theme_battle",
+   "file": "assets/music/theme_battle.ogg",
+   "seconds": 150.05,
+   "purpose": "playlist track"
+  },
+  {
+   "id": "theme_machines",
+   "file": "assets/music/theme_machines.ogg",
+   "seconds": 170.06,
+   "purpose": "playlist track"
+  },
+  {
+   "id": "theme_wasteland",
+   "file": "assets/music/theme_wasteland.ogg",
+   "seconds": 170.0,
+   "purpose": "playlist track"
+  }
+ ]
+}

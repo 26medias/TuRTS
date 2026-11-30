@@ -1,1 +1,1 @@
-(target: Unit("hvm:supply_truck"), shape: Cuboid(x: 4.0, y: 4.0, z: 2.4), model: Some((asset: "hvm:supply_truck_glb", scale: 4.2423, yaw_deg: -90.0, lift: 1.371)))
+(target: Unit("hvm:supply_truck"), shape: Cuboid(x: 4.0, y: 4.0, z: 2.4), model: Some((asset: "hvm:supply_truck_glb", scale: 4.2423, yaw_deg: -90.0, lift: 1.371)), effects: Some((hit: Some("hvm:hit"), death: Some("hvm:death_unit"))), wreck: Some((prop: (shape: Cuboid(x: 3.2, y: 0.5, z: 3.2), colour: "#3a3a3a"), secs: 30, model: Some((asset: "hvm:human_wreck_glb", scale: 3.2591, lift: 0.627)))))

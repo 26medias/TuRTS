@@ -685,3 +685,138 @@ fn a_clip_range_must_be_a_forward_part_of_the_clip() {
         }
     }
 }
+
+/// A model with a body, a turret that carries a muzzle, and a rotor: the nodes of API 0.2.32.
+fn turret_sample() -> (Value, Vec<u8>) {
+    let (mut doc, blob) = sample();
+    doc["nodes"] = json!([
+        {"mesh": 0, "name": "body", "children": [1, 2]},
+        {"name": "turret", "children": [3]},
+        {"name": "rotor_1"},
+        {"name": "muzzle"}
+    ]);
+    (doc, blob)
+}
+
+/// API 0.2.32. Red when the numbers or the node names of the turret and of the spinning nodes are not
+/// checked: a rate that is 0 or too large, a return time that is negative, a rate with no turret node,
+/// a node that the model lacks, a spin of 0, a node that turns two ways, more than 16 nodes.
+#[test]
+fn the_turret_rate_and_the_spinning_nodes_are_checked() {
+    let (doc, blob) = turret_sample();
+    let good = r#"scale: 1.0, turret_node: Some("turret"), muzzle_node: Some("muzzle"), turret_rate_deg: Some(90.0), turret_return_secs: Some(2.0), spin: [(node: "rotor_1", deg_per_sec: -720.0, only_moving: true)]"#;
+    validate(&doc, &blob, Some(("scale: 1.0", good))).expect("a turret and a rotor pack");
+    let many = (0..17)
+        .map(|_| r#"(node: "rotor_1", deg_per_sec: 90.0)"#)
+        .collect::<Vec<_>>()
+        .join(", ");
+    for (edit, expected) in [
+        (r#"scale: 1.0, turret_node: Some("turret"), turret_rate_deg: Some(0.0)"#.to_string(), "model.turret_rate_deg"),
+        (r#"scale: 1.0, turret_node: Some("turret"), turret_rate_deg: Some(5000.0)"#.to_string(), "model.turret_rate_deg"),
+        (r#"scale: 1.0, turret_node: Some("turret"), turret_return_secs: Some(-1.0)"#.to_string(), "model.turret_return_secs"),
+        (r#"scale: 1.0, turret_rate_deg: Some(90.0)"#.to_string(), "need a turret_node"),
+        (r#"scale: 1.0, spin: [(node: "rotor_9", deg_per_sec: 90.0)]"#.to_string(), "unknown name `rotor_9`"),
+        (r#"scale: 1.0, spin: [(node: "rotor_1", deg_per_sec: 0.0)]"#.to_string(), "model.spin.deg_per_sec"),
+        (r#"scale: 1.0, spin: [(node: "rotor_1", deg_per_sec: 90.0), (node: "rotor_1", deg_per_sec: 45.0)]"#.to_string(), "model.spin.node"),
+        (r#"scale: 1.0, turret_node: Some("turret"), spin: [(node: "turret", deg_per_sec: 90.0)]"#.to_string(), "model.spin.node"),
+        (format!("scale: 1.0, spin: [{many}]"), "at most 16"),
+        (
+            r#"scale: 1.0, turret_node: Some("turret"), animations: Some((idle: Some((clip: "Idle"))))"#.to_string(),
+            "static model",
+        ),
+    ] {
+        let error = validate(&doc, &blob, Some(("scale: 1.0", &edit)))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{edit}: {error}");
+    }
+}
+
+/// API 0.2.32. Red when the node of an attachment for an action is not checked against the nodes of
+/// the body, or when the node for an action is refused although the body has it.
+#[test]
+fn the_attachment_node_of_each_action_must_exist() {
+    let (doc, blob) = animated_sample();
+    let clips = r#"animations: Some((idle: Some((clip: "Idle")))"#;
+    let good = format!(
+        r#"scale: 1.0, {clips}), attachments: [(asset: "skirmish:gun", bone: "joint", idle: Some("joint"), move: Some("joint"), attack: Some("joint"), death: Some("joint"))]"#
+    );
+    with_visual(files_with_gun(&doc, &blob), &good).expect("a node for each action packs");
+    let placed = format!(
+        r#"scale: 1.0, {clips}), attachments: [(asset: "skirmish:gun", bone: "joint", idle: Some((node: "joint", offset: (0.0, 0.1, 0.0), rotation_deg: (90.0, 0.0, 0.0))))]"#
+    );
+    with_visual(files_with_gun(&doc, &blob), &placed).expect("a node with its own offset packs");
+    let missing = format!(
+        r#"scale: 1.0, {clips}), attachments: [(asset: "skirmish:gun", bone: "joint", attack: Some((node: "socket_X", offset: (0.0, 0.1, 0.0))))]"#
+    );
+    let error = with_visual(files_with_gun(&doc, &blob), &missing).unwrap_err();
+    assert!(
+        error.contains("model.attachments.attack") && error.contains("socket_X"),
+        "{error}"
+    );
+    for action in ["idle", "move", "attack", "death"] {
+        let edit = format!(
+            r#"scale: 1.0, {clips}), attachments: [(asset: "skirmish:gun", bone: "joint", {action}: Some("socket_X"))]"#
+        );
+        let error = with_visual(files_with_gun(&doc, &blob), &edit).unwrap_err();
+        assert!(
+            error.contains(&format!("model.attachments.{action}"))
+                && error.contains("unknown name `socket_X`"),
+            "{action}: {error}"
+        );
+    }
+}
+
+/// A package with one visual that has a site and a wreck with models, for the checks of API 0.2.32.
+fn with_prop_models(site: &str, wreck: &str) -> Result<Vec<String>, String> {
+    let (doc, blob) = sample();
+    let mut files = files();
+    files.insert("assets/test.glb".into(), bytes(&doc, &blob));
+    let visual = format!(
+        r##"(target: Unit("skirmish:soldier"), shape: Capsule(radius: 0.4, height: 1.6), site: Some((outline: false, model: {site})), wreck: Some((prop: (shape: Cuboid(x: 1.0, y: 1.0, z: 1.0), colour: "#808080"), secs: 5, model: {wreck})))"##
+    );
+    files.insert("visuals/soldier.ron".into(), visual.into_bytes());
+    let archive = PackageArchive::parse(&pack_files(&files).unwrap()).unwrap();
+    validate_models(&archive).map_err(|error| error.to_string())
+}
+
+/// API 0.2.32. Red when the model of a site or of a wreck is not checked like the model of a unit: an
+/// asset that the package lacks, a size that does not fit the footprint, a lowest point off the ground.
+#[test]
+fn the_models_of_a_site_and_a_wreck_are_fitted_to_the_footprint() {
+    let ok = r#"Some((asset: "skirmish:test", scale: 1.0))"#;
+    with_prop_models(ok, ok).expect("a site model and a wreck model pack");
+    for (bad, expected_field) in [
+        (
+            r#"Some((asset: "skirmish:nope", scale: 1.0))"#,
+            "model.asset",
+        ),
+        (
+            r#"Some((asset: "skirmish:test", scale: 20.0))"#,
+            "model.bounds",
+        ),
+        (
+            r#"Some((asset: "skirmish:test", scale: 1.0, lift: 3.0))"#,
+            "model.pivot",
+        ),
+        (
+            r#"Some((asset: "skirmish:test", scale: 0.0))"#,
+            "model.scale",
+        ),
+        (
+            r#"Some((asset: "skirmish:test", scale: 1.0, yaw_deg: 500.0))"#,
+            "model.yaw_deg",
+        ),
+    ] {
+        let site = with_prop_models(bad, ok).unwrap_err();
+        assert!(
+            site.contains(&format!("site.{expected_field}")),
+            "site {bad}: {site}"
+        );
+        let wreck = with_prop_models(ok, bad).unwrap_err();
+        assert!(
+            wreck.contains(&format!("wreck.{expected_field}")),
+            "wreck {bad}: {wreck}"
+        );
+    }
+}

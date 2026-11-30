@@ -953,7 +953,13 @@ never shows a prop for a unit that it may not see.
 
 A building under construction was the finished model with fewer health points. With `site: Some((stage: Some((shape: ..., colour: "#c9b27c")), outline: true))`
 the client draws a stage that rises from 15 percent of its height to the whole as the site progresses, and a ring in the team colour around the footprint.
-The stage and the ring go away when the site completes.
+The stage and the ring go away when the site completes. The stage stands on the ground where the site is, also on a hill (API 0.2.32).
+
+**A model for the site (API 0.2.32).** `site: Some((model: Some((asset: "hvm:human_build_site_glb", scale: 8.0, lift: 1.5))))` shows a model (a foundation with scaffolding)
+in place of the stage. `scale`, `yaw_deg` and `lift` mean what they mean in the model of a unit, and the pack check fits the scaled model to the footprint of the unit
+and wants its lowest point on the ground (`site.model.bounds`, `site.model.pivot`). How shipped games do it: the scaffold stands for the whole build and goes away at the end.
+Here it stands whole until 85 percent, then sinks into the ground by its own height, while the finished model of the unit rises out of the ground as the build goes. The plain
+`stage` shows until the model is loaded.
 
 ### The wreck (`wreck`)
 
@@ -961,8 +967,13 @@ The stage and the ring go away when the site completes.
 seconds (1 to 600) at the place where it died. A wreck has no rule: it does not block a unit, it holds no resource and it is not a unit. The client
 places it when its death presentation releases the death of the unit (the same moment as the `death` effect); the server knows nothing of it.
 
+**A model for the wreck (API 0.2.32).** `wreck: Some((prop: (...), secs: 30, model: Some((asset: "hvm:human_wreck_glb", scale: 4.0, lift: 0.8))))` draws a model in place of the
+plain `prop` when the model is loaded (the `prop` stays the fallback). A wreck stands on the ground where the unit died, also on a hill. The same checks as for the site model.
+
 The packer checks the colours, the shapes (every size positive; a capsule taller than its two caps), `offset` (finite, at most 32) and `secs`. The version
-table names `visual.work_prop`, `visual.site` and `visual.wreck`.
+table names `visual.work_prop`, `visual.site`, `visual.wreck`, `visual.site.model` and `visual.wreck.model` (API 0.2.32).
+
+The owner of a model with `team_material` can change (a unit that the `convert` weapon takes over): the client builds the model again with the new colour (API 0.2.32).
 
 ## orders/
 
@@ -1860,7 +1871,10 @@ A visual can carry a 3D model (`model: Some((...))`, a binary glTF file of `asse
 | `lift` | (API 0.2.30) Move the model up, in metres, after the scale. Default 0. |
 | `animations` | The clips for `idle`, `move`, `attack`, `death`, `work` and `hit`. |
 | `attachments` | (API 0.2.30) Models fixed to bones of this model. |
-| `team_material`, `turret_node`, `muzzle_node`, `lods` | A material that takes the colour of the owner, two named nodes, and lower levels of detail. |
+| `turret_node`, `muzzle_node` | (the turret turn and `muzzle_node`: API 0.2.32) Names of nodes of the file: the part that turns toward the target, and the place where the shot starts. |
+| `turret_rate_deg`, `turret_return_secs` | (API 0.2.32) How fast the turret turns, in degrees a second (default 120), and how long it waits without a target before it turns back to the front (default 1.5). |
+| `spin` | (API 0.2.32) Nodes that spin about their own up axis while the unit lives. |
+| `team_material`, `lods` | A material that takes the colour of the owner, and lower levels of detail. |
 
 The engine looks along +Z: a unit that walks to larger y turns its +Z side to that direction. Many tools write a model with its front along +X.
 Look at the model from above and from the side, find the axis of its front, and write `yaw_deg`: front along +X needs -90, along -X needs 90,
@@ -1891,8 +1905,42 @@ The offset, the rotation (degrees, applied as X, Y, Z) and the scale are in the 
 0.1 is a tenth of the height). The attached model has no clips. The unit shows only when the attached models are loaded. At most 8 attachments.
 The packer refuses a bone that the model does not have and lists the bones.
 
+**A node for each action (API 0.2.32).** `bone` can name any node of the model: a bone, or a socket (an empty node that the artist put in the hand).
+Four more optional fields, `idle`, `move`, `attack` and `death`, name another node for that action; an action with no field uses `bone`. A soldier holds
+its rifle at the hip while it walks and at the shoulder while it shoots: the file has `socket_R_carry` and `socket_R`, and
+
+```ron
+attachments: [(asset: "hvm:weapon_rifle_glb", bone: "socket_R", idle: Some("socket_R_carry"), move: Some("socket_R_carry"), offset: (0.02, 0.0, -0.04), scale: 0.5)]
+```
+
+puts the rifle in the carry socket while the unit idles or moves, and in `socket_R` while it shoots or dies. The offset, the rotation and the scale of the attachment are
+the same for every node, so artists should make the sockets with one rule: the barrel along +X. When the axes of two sockets are not the same (a carry socket and an aim socket
+are made at two poses of the clip), give a node its own offset and rotation: `idle: Some((node: "socket_R_carry", offset: (0.01, 0.04, 0.0), rotation_deg: (0.0, 0.0, 10.0)))`. A node of the attached model with the name `muzzle` is the place where the shot
+starts (the shot effect, the flash and the sound of the fire effect of this unit start there).
+
+**A turret that turns (API 0.2.32).** A model that has `turret_node: Some("turret")` keeps its node tree. The node `turret` (and every node under it: the barrel,
+the node `muzzle`) turns about its own up axis (glTF +Y) toward the target of the unit, at `turret_rate_deg` degrees a second, and turns back to the front of the unit
+when the unit has had no target for `turret_return_secs`. The front of the unit is the rest position of the node. The origin of the node must be on the axis of the
+turret ring. The hull of such a unit keeps the way that it moves: a tank drives forward and shoots to its side. The server does not know the facing of a turret, so the
+client reads what it already has: the attack order of an own unit, the last target of its weapon, and the shot events (also of enemy units). It works for a vehicle and
+for a building. It works on a static model only; the packer refuses `turret_node` or `spin` on a model with `animations`. `muzzle_node: Some("muzzle")` names the node
+where the shot starts; when it is under the turret it turns with it.
+
+```ron
+model: Some((asset: "hvm:battle_tank_glb", scale: 4.48, yaw_deg: -90.0, lift: 1.33, turret_node: Some("turret"), muzzle_node: Some("muzzle"), turret_rate_deg: Some(90.0)))
+```
+
+**Nodes that spin (API 0.2.32).** `spin: [(node: "rotor_1", deg_per_sec: 1200.0), (node: "rotor_2", deg_per_sec: -1200.0, only_moving: true)]` turns each named node about its
+own up axis while the unit is shown (a negative rate turns the other way; `only_moving` spins it only while the unit moves). At most 16 nodes. The origin of the node is
+on the axis. It is presentation only: it does not make the unit fly. A flying unit has `movement.layer: Air(height: H)` (section "Combat mechanisms of API 0.2.26"); a model
+cannot hover by itself, because the pack check wants its lowest point on the ground.
+
 Likely mistakes and the real messages:
 
+    hvm/visuals/battle_tank.ron: model.turret_rate_deg: turret_rate_deg must be finite, above 0 and at most 3600 degrees a second
+    hvm/visuals/attack_drone.ron: model.spin.node: unknown name `rotor_9`; did you mean `rotor_1`?; names: body, rotor_1, rotor_2, rotor_3, rotor_4
+    hvm/visuals/battle_tank.ron: model.turret_node: turret_node and spin work on a static model: a model with `animations` is refused
+    hvm/visuals/rifle_infantry.ron: model.attachments.idle: unknown name `socket_R_carri`; did you mean `socket_R_carry`?; names: ...
     hvm/visuals/battle_tank.ron: model.pivot: LOD 0 lowest scaled point must be within 0.05 of ground; `lift` moves the model up (it is 0)
     hvm/visuals/battle_tank.ron: model.attachments.bone: unknown name `R_Hnad`; did you mean `R_Hand`?; names: ...
     hvm/visuals/rifle_infantry.ron: model.animations.attack.range: range must be two finite seconds, the first at least 0 and below the second

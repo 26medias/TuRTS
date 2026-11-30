@@ -33,6 +33,7 @@ pub mod music;
 pub mod options;
 pub mod pacing;
 pub mod palette;
+pub mod parts;
 pub mod persist;
 pub mod present;
 pub mod press_release;

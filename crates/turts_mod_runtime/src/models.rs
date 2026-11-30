@@ -701,7 +701,23 @@ pub fn validate_models(archive: &PackageArchive) -> Result<Vec<String>, ModError
     let content = archive.content_for_catalog()?;
     let mut warnings = Vec::new();
     for (file, visual) in archive.visuals_unchecked()? {
-        let Some(model) = visual.model else { continue };
+        // API 0.2.32: the model of a site and the model of a wreck are fitted like the model of the unit.
+        let prop_models: Vec<(&str, turts_mod_api::PropModelDef)> = [
+            (
+                "site.model",
+                visual.site.as_ref().and_then(|site| site.model.clone()),
+            ),
+            (
+                "wreck.model",
+                visual.wreck.as_ref().and_then(|wreck| wreck.model.clone()),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(field, model)| model.map(|model| (field, model)))
+        .collect();
+        if visual.model.is_none() && prop_models.is_empty() {
+            continue;
+        }
         let radius = match &visual.target {
             VisualTarget::Unit(id) => content
                 .units
@@ -724,7 +740,31 @@ pub fn validate_models(archive: &PackageArchive) -> Result<Vec<String>, ModError
                 "model target does not exist in this package",
             )
         })?;
-        validate_visual_model(package, &file, &model, radius, &models, &mut warnings)?;
+        for (field, prop) in prop_models {
+            let as_model = ModelDef {
+                lods: Vec::new(),
+                scale: prop.scale,
+                animations: None,
+                asset: prop.asset,
+                team_material: None,
+                turret_node: None,
+                muzzle_node: None,
+                yaw_deg: prop.yaw_deg,
+                lift: prop.lift,
+                attachments: Vec::new(),
+                turret_rate_deg: None,
+                turret_return_secs: None,
+                spin: Vec::new(),
+            };
+            validate_visual_model(package, &file, &as_model, radius, &models, &mut warnings)
+                .map_err(|mut error| {
+                    error.field_path = error.field_path.replacen("model", field, 1);
+                    error
+                })?;
+        }
+        if let Some(model) = visual.model {
+            validate_visual_model(package, &file, &model, radius, &models, &mut warnings)?;
+        }
     }
     for info in models.values() {
         warnings.extend(info.warnings.iter().cloned());
@@ -784,13 +824,47 @@ fn validate_attachments(
                 ),
             ));
         }
+        let body_nodes = body.map(|info| info.nodes.clone()).unwrap_or_default();
         check_name(
             package,
             file,
             "model.attachments.bone",
             &Some(attachment.bone.clone()),
-            &body.map(|info| info.nodes.clone()).unwrap_or_default(),
+            &body_nodes,
         )?;
+        // API 0.2.32: the node for each action.
+        for (action, node) in [
+            ("idle", &attachment.idle),
+            ("move", &attachment.r#move),
+            ("attack", &attachment.attack),
+            ("death", &attachment.death),
+        ] {
+            let Some(node) = node else { continue };
+            check_name(
+                package,
+                file,
+                &format!("model.attachments.{action}"),
+                &Some(node.name().to_owned()),
+                &body_nodes,
+            )?;
+            if let turts_mod_api::AttachmentNode::Placed(placed) = node
+                && [placed.offset.0, placed.offset.1, placed.offset.2]
+                    .into_iter()
+                    .chain([
+                        placed.rotation_deg.0,
+                        placed.rotation_deg.1,
+                        placed.rotation_deg.2,
+                    ])
+                    .any(|v| !v.is_finite())
+            {
+                return Err(error(
+                    package,
+                    file,
+                    &format!("model.attachments.{action}"),
+                    "offset and rotation_deg must be finite",
+                ));
+            }
+        }
         let numbers = [
             attachment.offset.0,
             attachment.offset.1,
@@ -813,6 +887,88 @@ fn validate_attachments(
     }
     Ok(())
 }
+/// API 0.2.32: the turn rate and the return time of the turret, and the spinning nodes.
+fn validate_turret_and_spin(package: &str, file: &str, model: &ModelDef) -> Result<(), ModError> {
+    if model
+        .turret_rate_deg
+        .is_some_and(|rate| !rate.is_finite() || rate <= 0.0 || rate > 3600.0)
+    {
+        return Err(error(
+            package,
+            file,
+            "model.turret_rate_deg",
+            "turret_rate_deg must be finite, above 0 and at most 3600 degrees a second",
+        ));
+    }
+    if model
+        .turret_return_secs
+        .is_some_and(|secs| !secs.is_finite() || !(0.0..=600.0).contains(&secs))
+    {
+        return Err(error(
+            package,
+            file,
+            "model.turret_return_secs",
+            "turret_return_secs must be finite and between 0 and 600 seconds",
+        ));
+    }
+    if (model.turret_rate_deg.is_some() || model.turret_return_secs.is_some())
+        && model.turret_node.is_none()
+    {
+        return Err(error(
+            package,
+            file,
+            "model.turret_node",
+            "turret_rate_deg and turret_return_secs need a turret_node",
+        ));
+    }
+    // The client turns a node of a static model; a rigged model plays clips on its nodes.
+    if (model.turret_node.is_some() || !model.spin.is_empty()) && model.animations.is_some() {
+        return Err(error(
+            package,
+            file,
+            "model.turret_node",
+            "turret_node and spin work on a static model: a model with `animations` is refused",
+        ));
+    }
+    if model.spin.len() > 16 {
+        return Err(error(
+            package,
+            file,
+            "model.spin",
+            "a model has at most 16 spinning nodes",
+        ));
+    }
+    for (index, spin) in model.spin.iter().enumerate() {
+        if !spin.deg_per_sec.is_finite()
+            || spin.deg_per_sec == 0.0
+            || spin.deg_per_sec.abs() > 36000.0
+        {
+            return Err(error(
+                package,
+                file,
+                "model.spin.deg_per_sec",
+                "deg_per_sec must be finite, not 0, and at most 36000 degrees a second either way",
+            ));
+        }
+        if model.turret_node.as_ref() == Some(&spin.node)
+            || model.spin[..index]
+                .iter()
+                .any(|other| other.node == spin.node)
+        {
+            return Err(error(
+                package,
+                file,
+                "model.spin.node",
+                format!(
+                    "node `{}` is the turret or is listed two times; a node has one movement",
+                    spin.node
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_visual_model(
     package: &str,
     file: &str,
@@ -846,6 +1002,7 @@ fn validate_visual_model(
         ));
     }
     validate_attachments(package, file, model, models)?;
+    validate_turret_and_spin(package, file, model)?;
     let mut threshold = 1.0;
     let mut triangles = usize::MAX;
     for (level, asset, below) in std::iter::once((0, model.asset.as_str(), None)).chain(
@@ -905,6 +1062,15 @@ fn validate_visual_model(
             &model.muzzle_node,
             &info.nodes,
         )?;
+        for spin in &model.spin {
+            check_name(
+                package,
+                file,
+                "model.spin.node",
+                &Some(spin.node.clone()),
+                &info.nodes,
+            )?;
+        }
         // A static far LOD has no clips. Animated LODs must honour the same mappings.
         if (level == 0 || !info.clips.is_empty())
             && let Some(animations) = &model.animations

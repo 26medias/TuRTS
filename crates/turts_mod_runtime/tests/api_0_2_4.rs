@@ -1120,10 +1120,10 @@ fn a_package_with_no_new_feature_is_accepted_at_both_requirements() {
 
 /// The current release preserves the historical releases used by feature-floor fixtures.
 #[test]
-fn the_engine_api_retains_historical_releases_and_adds_0_2_31() {
-    assert_eq!(ENGINE_API_VERSION, "0.2.31");
-    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.31"));
-    assert_eq!(RELEASED_ENGINE_APIS.len(), 33);
+fn the_engine_api_retains_historical_releases_and_adds_0_2_32() {
+    assert_eq!(ENGINE_API_VERSION, "0.2.32");
+    assert_eq!(RELEASED_ENGINE_APIS.last(), Some(&"0.2.32"));
+    assert_eq!(RELEASED_ENGINE_APIS.len(), 34);
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
     assert_eq!(RELEASED_ENGINE_APIS[18], "0.2.17");
     assert_eq!(RELEASED_ENGINE_APIS[19], "0.2.18");
@@ -1532,5 +1532,75 @@ fn the_model_placement_and_owner_marker_fields_need_api_0_2_30() {
         );
         load(&archive("^0.2.30", &case))
             .unwrap_or_else(|error| panic!("{feature} at ^0.2.30: {error}"));
+    }
+}
+
+// ---- API 0.2.32: the turret that turns, the spinning nodes, the node of an attachment for each action, the models of a site and a wreck ----
+
+/// Each new field of API 0.2.32 needs it: a package that says `^0.2.30` is refused with the field, the
+/// version and the file, and the package packs at `^0.2.32`. Red when a row of the version table is
+/// missing (the package then packs at `^0.2.30`).
+#[test]
+fn the_turret_spin_node_and_prop_model_fields_need_api_0_2_32() {
+    const MODEL_ANCHOR: &str = "shape:";
+    let cases: [(&str, &str); 9] = [
+        (
+            "model.turret_rate_deg",
+            r#"model: Some((asset: "cedar:x", turret_node: Some("t"), turret_rate_deg: Some(90.0))), shape:"#,
+        ),
+        (
+            "model.turret_return_secs",
+            r#"model: Some((asset: "cedar:x", turret_node: Some("t"), turret_return_secs: Some(2.0))), shape:"#,
+        ),
+        (
+            "model.spin",
+            r#"model: Some((asset: "cedar:x", spin: [])), shape:"#,
+        ),
+        (
+            "model.attachments.idle",
+            r#"model: Some((asset: "cedar:x", attachments: [(asset: "cedar:y", bone: "b", idle: Some("c"))])), shape:"#,
+        ),
+        (
+            "model.attachments.move",
+            r#"model: Some((asset: "cedar:x", attachments: [(asset: "cedar:y", bone: "b", move: Some("c"))])), shape:"#,
+        ),
+        (
+            "model.attachments.attack",
+            r#"model: Some((asset: "cedar:x", attachments: [(asset: "cedar:y", bone: "b", attack: Some("c"))])), shape:"#,
+        ),
+        (
+            "model.attachments.death",
+            r#"model: Some((asset: "cedar:x", attachments: [(asset: "cedar:y", bone: "b", death: Some("c"))])), shape:"#,
+        ),
+        (
+            "visual.site.model",
+            r#"site: Some((outline: false, model: Some((asset: "cedar:x")))), shape:"#,
+        ),
+        (
+            "visual.wreck.model",
+            r##"wreck: Some((prop: (shape: Cuboid(x: 1.0, y: 1.0, z: 1.0), colour: "#808080"), secs: 5, model: Some((asset: "cedar:x")))), shape:"##,
+        ),
+    ];
+    for (feature, new) in cases {
+        let path = feature.strip_prefix("visual.").unwrap_or(feature);
+        let edits: &'static [Edit] = Box::leak(Box::new([(VISUAL, MODEL_ANCHOR, new)]));
+        let case = Case {
+            feature,
+            owner: "",
+            file: VISUAL,
+            path,
+            edits,
+            adds: &[],
+        };
+        let error = refusal(&archive("^0.2.31", &case), feature).to_string();
+        assert_eq!(
+            error,
+            format!(
+                "cedar/manifest.ron: engine_api: `{feature}` needs engine api 0.2.32; `^0.2.31` admits 0.2.31 (written in {VISUAL}: {path})"
+            ),
+            "{feature}"
+        );
+        load(&archive("^0.2.32", &case))
+            .unwrap_or_else(|error| panic!("{feature} at ^0.2.32: {error}"));
     }
 }
