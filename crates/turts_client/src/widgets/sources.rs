@@ -1666,7 +1666,37 @@ pub(crate) fn action_label(content: &crate::content::ClientContent, action: &str
         .orders
         .values()
         .find(|order| order.hotkey == action)
-        .map_or_else(|| humanize_action(action), |order| order.name.clone())
+        .map(|order| order.name.clone())
+        .or_else(|| recipe_action_label(content, action))
+        .unwrap_or_else(|| humanize_action(action))
+}
+
+/// The label of the key of a production recipe (API 0.2.4, row O8). The package names the recipe
+/// (`ProductionDef.name`, "Assembler"): the label keeps the verb of the action id and takes the
+/// name of the package ("key_build_assembler" gives "Build Assembler", "key_train_emp_sapper" gives
+/// "Train EMP sapper"). When the action id does not end with the name, the label is the name.
+fn recipe_action_label(content: &crate::content::ClientContent, action: &str) -> Option<String> {
+    let (recipe, _) = content
+        .recipe_hotkeys
+        .iter()
+        .find(|(_, key)| key.as_str() == action)?;
+    let production = turts_mod_api::ContentId::parse(recipe)
+        .ok()
+        .and_then(|id| content.catalog.production.get(&id))?;
+    let name = production.name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let cleaned = humanize_action(action);
+    let verb: String = if cleaned.to_lowercase().ends_with(&name.to_lowercase()) {
+        cleaned
+            .chars()
+            .take(cleaned.chars().count().saturating_sub(name.chars().count()))
+            .collect()
+    } else {
+        String::new()
+    };
+    Some(format!("{verb}{name}"))
 }
 
 /// The order of the controls lists: the mod actions first, then camera and selection, then the
@@ -1696,6 +1726,8 @@ pub(crate) fn controls_order<'a>(
 }
 
 pub(crate) fn humanize_action(action: &str) -> String {
+    // The `key_` of an action id is a naming habit of the packages, not a word for the player.
+    let action = action.strip_prefix("key_").unwrap_or(action);
     let known = if let Some(group) = action.strip_prefix("group_assign_") {
         format!("Assign group {group}")
     } else if let Some(group) = action.strip_prefix("group_recall_") {
@@ -3809,5 +3841,69 @@ mod repair_toggle_tests {
         }
         unit.repairer = None;
         assert!(!capability_matches(&order, &unit));
+    }
+}
+
+#[cfg(test)]
+mod action_label_tests {
+    use super::*;
+    use turts_mod_api::{ContentId, PaymentPolicy, ResolvedProduction};
+
+    fn content() -> crate::content::ClientContent {
+        let mut content = crate::content::ClientContent::default();
+        let refunds = ron::from_str(
+            "(queued:(numerator:1,denominator:1),running:(numerator:1,denominator:2),output_blocked:(numerator:1,denominator:2))",
+        )
+        .unwrap();
+        for (id, name, action) in [
+            ("hvm:build_assembler", "Assembler", "key_build_assembler"),
+            ("hvm:train_emp_sapper", "EMP sapper", "key_train_emp_sapper"),
+            ("hvm:odd", "Power", "key_special"),
+        ] {
+            let id = ContentId::parse(id).unwrap();
+            content.recipe_hotkeys.insert(id.to_string(), action.into());
+            content.catalog.production.insert(
+                id.clone(),
+                ResolvedProduction {
+                    requires: vec![],
+                    id,
+                    name: name.into(),
+                    output_unit: ContentId::parse("hvm:assembler").unwrap(),
+                    duration_ms: 1000,
+                    costs: vec![],
+                    payment: PaymentPolicy::ChargeOnQueue,
+                    cancel_refunds: refunds,
+                },
+            );
+        }
+        content
+    }
+
+    /// Red when the key list of the menu shows raw ids ("Key build assembler", the QA picture).
+    #[test]
+    fn a_recipe_key_shows_the_name_that_the_package_gives() {
+        let content = content();
+        assert_eq!(
+            action_label(&content, "key_build_assembler"),
+            "Build Assembler"
+        );
+        assert_eq!(
+            action_label(&content, "key_train_emp_sapper"),
+            "Train EMP sapper"
+        );
+        assert_eq!(
+            action_label(&content, "key_special"),
+            "Power",
+            "no verb in the id"
+        );
+    }
+
+    #[test]
+    fn an_action_without_a_name_gets_a_cleaned_form_with_no_key_prefix() {
+        let content = crate::content::ClientContent::default();
+        assert_eq!(action_label(&content, "key_jump_home"), "Jump home");
+        assert_eq!(action_label(&content, "group_assign_3"), "Assign group 3");
+        assert_eq!(action_label(&content, "camera_pan_left"), "Pan camera left");
+        assert_eq!(action_label(&content, "jump_to_alert"), "Jump to alert");
     }
 }

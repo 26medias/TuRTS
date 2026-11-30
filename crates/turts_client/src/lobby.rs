@@ -372,6 +372,99 @@ fn seat_line(
     )
 }
 
+/// The label of a slot on the result screen: "You" for the own slot, "Computer" for a computer
+/// seat, then the faction choices of the seat in brackets ("You (Machines)"). The server sends "Player N"
+/// (a seat label, not an identity); the client replaces it only where it knows the seat (the lobby
+/// state that it already holds) and keeps the server label for another human. Industry: the score
+/// screens of shipped RTS games name the player and the faction, and "You" or "Computer" for a skirmish.
+pub(crate) fn result_slot_label(
+    server_label: &str,
+    seat: Option<&turts_net_protocol::Seat>,
+    own: bool,
+    options: &[turts_mod_api::LobbyOptionDef],
+) -> String {
+    let who = match seat.map(|seat| &seat.occupant) {
+        _ if own => "You".to_owned(),
+        Some(SeatOccupant::Bot { .. }) => "Computer".to_owned(),
+        _ => server_label.to_owned(),
+    };
+    let picks = seat
+        .map(|seat| {
+            options
+                .iter()
+                .zip(&seat.options)
+                .filter_map(|(option, choice)| option.choices.get(usize::from(*choice)))
+                .map(|choice| choice.label.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    if picks.is_empty() {
+        who
+    } else {
+        format!("{who} ({picks})")
+    }
+}
+
+/// Replace the "Player N" labels of the match result with `result_slot_label`. It runs each frame and
+/// writes only when a label changes, so the replica is not marked as changed for nothing.
+pub(crate) fn relabel_result(
+    lobby: Option<Res<ClientLobby>>,
+    acquired: Option<Res<AcquiredPackages>>,
+    state: Option<ResMut<crate::ingest::ReplicaState>>,
+) {
+    let (Some(mut state), Some(acquired)) = (state, acquired) else {
+        return;
+    };
+    let Some(own) = state.welcome.map(|welcome| welcome.slot) else {
+        return;
+    };
+    let seats = lobby
+        .as_deref()
+        .and_then(|lobby| lobby.state.as_ref())
+        .map(|lobby| lobby.seats.as_slice())
+        .unwrap_or_default();
+    let options = &acquired.0.content.lobby_options;
+    let wanted: Vec<String> = match state
+        .replica
+        .as_ref()
+        .and_then(|replica| replica.match_result.as_ref())
+    {
+        Some(result) => result
+            .slots
+            .iter()
+            .map(|slot| {
+                let seat = seats.iter().find(|seat| seat.index == slot.slot.0);
+                result_slot_label(&slot.label, seat, slot.slot.0 == own, options)
+            })
+            .collect(),
+        None => return,
+    };
+    let differs = state
+        .replica
+        .as_ref()
+        .and_then(|replica| replica.match_result.as_ref())
+        .is_some_and(|result| {
+            result
+                .slots
+                .iter()
+                .zip(&wanted)
+                .any(|(slot, label)| &slot.label != label)
+        });
+    if !differs {
+        return;
+    }
+    if let Some(result) = state
+        .replica
+        .as_mut()
+        .and_then(|replica| replica.match_result.as_mut())
+    {
+        for (slot, label) in result.slots.iter_mut().zip(wanted) {
+            slot.label = label;
+        }
+    }
+}
+
 /// True when the lobby option `option` is `distinct` and another seat holds the choice `choice`.
 fn option_taken(
     state: &LobbyState,
@@ -1006,6 +1099,78 @@ mod tests {
             app.world().resource::<ClientLobby>().last_sent,
             Some((2, LobbyActionKind::SetReady(false))),
             "the pending Unready intent must be sent after the in-flight Ready echo"
+        );
+    }
+}
+
+#[cfg(test)]
+mod result_label_tests {
+    use super::*;
+    use turts_net_protocol::Seat;
+
+    fn options() -> Vec<turts_mod_api::LobbyOptionDef> {
+        vec![
+            ron::from_str(
+                r#"(key: "faction", label: "Faction", choices: [(key: "humans", label: "Humans"), (key: "machines", label: "Machines")], default: "humans")"#,
+            )
+            .unwrap(),
+        ]
+    }
+
+    fn seat(index: u8, occupant: SeatOccupant, faction: u8) -> Seat {
+        Seat {
+            index,
+            occupant,
+            ready: true,
+            colour: 0,
+            options: vec![faction],
+        }
+    }
+
+    /// Red when the result screen shows the seat labels "Player 1" and "Player 2" (the QA picture).
+    #[test]
+    fn the_result_names_you_the_computer_and_the_faction() {
+        let options = options();
+        let me = seat(
+            0,
+            SeatOccupant::Human {
+                label: "Player 1".into(),
+            },
+            0,
+        );
+        let bot = seat(
+            1,
+            SeatOccupant::Bot {
+                content: "hvm:bot_standard".into(),
+            },
+            1,
+        );
+        assert_eq!(
+            result_slot_label("Player 1", Some(&me), true, &options),
+            "You (Humans)"
+        );
+        assert_eq!(
+            result_slot_label("Player 2", Some(&bot), false, &options),
+            "Computer (Machines)"
+        );
+    }
+
+    #[test]
+    fn where_the_seat_is_unknown_the_client_keeps_what_it_can_say() {
+        // No lobby state: the own slot is still "You"; another slot keeps the server label.
+        assert_eq!(result_slot_label("Player 1", None, true, &[]), "You");
+        assert_eq!(result_slot_label("Player 2", None, false, &[]), "Player 2");
+        // Another human keeps the server label and shows the faction.
+        let other = seat(
+            1,
+            SeatOccupant::Human {
+                label: "Player 2".into(),
+            },
+            1,
+        );
+        assert_eq!(
+            result_slot_label("Player 2", Some(&other), false, &options()),
+            "Player 2 (Machines)"
         );
     }
 }

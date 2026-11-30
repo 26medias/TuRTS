@@ -162,6 +162,9 @@ pub struct CoreRuntime {
     relative_motion_this_frame: Vec2,
     pointer_over_widget: Option<bool>,
     minimap_pointer: Option<turts_mod_api::Button>,
+    /// The left press on the minimap gave an armed order (the core took the click as an order):
+    /// the moves and the release of that press must not move the camera.
+    minimap_order_press: bool,
     window_focused: Option<bool>,
     last_ui_selection: Option<u32>,
     last_core_primary: Option<u32>,
@@ -1333,6 +1336,7 @@ fn drive_core_adapter(
                         over_widget: over,
                     });
                     if runtime.minimap_pointer == Some(turts_mod_api::Button::Left)
+                        && !runtime.minimap_order_press
                         && let Some(local) = minimap_at(
                             value.position,
                             &input.minimaps,
@@ -1384,13 +1388,18 @@ fn drive_core_adapter(
                         if let Some(local) = minimap {
                             runtime.minimap_pointer = Some(button);
                             if button == turts_mod_api::Button::Left {
+                                runtime.minimap_order_press = runtime
+                                    .core
+                                    .as_ref()
+                                    .is_some_and(|core| core.pending_order_id().is_some());
                                 events.push(InputEvent::Minimap { button, local });
                             }
                             continue;
                         }
                     } else if runtime.minimap_pointer == Some(button) {
                         runtime.minimap_pointer = None;
-                        if let Some(local) = minimap {
+                        let order_press = std::mem::take(&mut runtime.minimap_order_press);
+                        if !order_press && let Some(local) = minimap {
                             events.push(InputEvent::Minimap { button, local });
                         }
                         continue;

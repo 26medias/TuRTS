@@ -57,6 +57,8 @@ pub(super) struct Candidate {
     pub(super) unit: u32,
     pub(super) own: bool,
     pub(super) selected: bool,
+    /// The first unit of the selection (the one that the unit card shows).
+    pub(super) primary: bool,
     pub(super) name: String,
     /// The screen point above the unit, in logical pixels.
     pub(super) screen: Vec2,
@@ -72,10 +74,22 @@ pub(super) fn choose(
     max: usize,
 ) -> Vec<Candidate> {
     let centre = view / 2.0;
+    // A group never shows one label for each unit: the names would lie on each other (the QA
+    // defect). `Selected` shows one label for a selection of several units (the primary unit; the
+    // name of a lone selected unit shows as before). `Always` keeps a label only when its box does not
+    // cover a label that is nearer to the centre. StarCraft II and Warcraft III show one name or one
+    // status line for a group, not one for each member.
+    let selected_count = candidates
+        .iter()
+        .filter(|candidate| candidate.selected)
+        .count();
     let mut chosen: Vec<&Candidate> = candidates
         .iter()
         .filter(|candidate| !look.own_only || candidate.own)
-        .filter(|candidate| look.show == LabelShow::Always || candidate.selected)
+        .filter(|candidate| match look.show {
+            LabelShow::Always => true,
+            LabelShow::Selected => candidate.selected && (selected_count <= 1 || candidate.primary),
+        })
         .filter(|candidate| {
             candidate.screen.x >= 0.0
                 && candidate.screen.y >= 0.0
@@ -88,7 +102,35 @@ pub(super) fn choose(
         let db = b.screen.distance_squared(centre);
         da.total_cmp(&db).then(a.unit.cmp(&b.unit))
     });
-    chosen.into_iter().take(max).cloned().collect()
+    let mut kept: Vec<&Candidate> = Vec::new();
+    for candidate in chosen {
+        if kept.len() >= max {
+            break;
+        }
+        if kept
+            .iter()
+            .any(|other| boxes_overlap(candidate, other, f32::from(look.size)))
+        {
+            continue;
+        }
+        kept.push(candidate);
+    }
+    kept.into_iter().cloned().collect()
+}
+
+/// The box of a label: the text is centred on the screen point, about 0.55 of the size wide for each
+/// character, and 1.3 of the size high. The labels stand above the unit, so the same box height
+/// serves for every label.
+fn label_box(candidate: &Candidate, size: f32) -> (Vec2, Vec2) {
+    let width = candidate.name.chars().count() as f32 * size * 0.55;
+    let half = Vec2::new(width / 2.0, size * 0.65);
+    (candidate.screen - half, candidate.screen + half)
+}
+
+fn boxes_overlap(a: &Candidate, b: &Candidate, size: f32) -> bool {
+    let (a_min, a_max) = label_box(a, size);
+    let (b_min, b_max) = label_box(b, size);
+    a_min.x < b_max.x && b_min.x < a_max.x && a_min.y < b_max.y && b_min.y < a_max.y
 }
 
 #[derive(Component)]
@@ -127,6 +169,7 @@ pub(super) fn draw_unit_labels(
     let Some(view) = camera.logical_viewport_size() else {
         return;
     };
+    let primary = selected.0.first().copied();
     let selected: HashSet<u32> = selected.0.iter().copied().collect();
     let candidates: Vec<Candidate> = presented
         .units
@@ -151,6 +194,7 @@ pub(super) fn draw_unit_labels(
                 unit: shown.unit_id,
                 own: unit.owner_slot == welcome.slot,
                 selected: selected.contains(&shown.unit_id),
+                primary: primary == Some(shown.unit_id),
                 name,
                 screen,
             })
@@ -237,6 +281,7 @@ mod tests {
             unit,
             own,
             selected,
+            primary: selected,
             name: format!("Unit {unit}"),
             screen: Vec2::new(x, y),
         }
@@ -254,10 +299,10 @@ mod tests {
     #[test]
     fn the_look_decides_which_units_get_a_label() {
         let all = [
-            candidate(1, true, false, 500.0, 300.0),
-            candidate(2, false, false, 510.0, 300.0),
-            candidate(3, true, true, 520.0, 300.0),
-            candidate(4, false, true, 530.0, 300.0),
+            candidate(1, true, false, 300.0, 300.0),
+            candidate(2, false, false, 400.0, 300.0),
+            candidate(3, true, true, 500.0, 300.0),
+            candidate(4, false, true, 600.0, 300.0),
             candidate(5, true, true, -5.0, 300.0),
             candidate(6, true, true, 500.0, 601.0),
         ];
@@ -282,18 +327,72 @@ mod tests {
     /// Red when the cap is ignored or when it keeps the far units and drops the near ones.
     #[test]
     fn at_most_max_labels_show_and_the_nearest_to_the_centre_win() {
+        // Twenty rows of ten labels that do not cover each other.
         let all: Vec<Candidate> = (0..200)
-            .map(|unit| candidate(unit, true, false, 5.0 * unit as f32, 300.0))
+            .map(|unit| {
+                candidate(
+                    unit,
+                    true,
+                    false,
+                    50.0 + 90.0 * (unit % 10) as f32,
+                    10.0 + 28.0 * (unit / 10) as f32,
+                )
+            })
             .collect();
         let chosen = choose(&all, &look(LabelShow::Always, false), VIEW, MAX_LABELS);
         assert_eq!(chosen.len(), MAX_LABELS);
-        // The units 60 to 140 stand at x = 300 to 700, the nearest to the centre x = 500.
+        let centre = VIEW / 2.0;
+        let far = chosen
+            .iter()
+            .map(|candidate| candidate.screen.distance(centre))
+            .fold(0.0_f32, f32::max);
         assert!(
-            chosen
-                .iter()
-                .all(|candidate| (60..=140).contains(&candidate.unit))
+            all.iter()
+                .filter(|candidate| !units(&chosen).contains(&candidate.unit))
+                .all(|candidate| candidate.screen.distance(centre) >= far),
+            "every dropped unit is farther from the centre than every chosen one"
         );
-        assert_eq!(chosen[0].unit, 100);
+        assert_eq!(
+            chosen[0].unit, 105,
+            "the unit nearest to the centre of the view comes first"
+        );
+    }
+
+    /// Red when a group of selected units gets one label for each unit (the QA picture: four
+    /// "Rifle infantry" labels on each other), or when a crowd with `Always` is not culled.
+    #[test]
+    fn a_group_shows_one_label_and_labels_never_lie_on_each_other() {
+        let mut group: Vec<Candidate> = (0..4)
+            .map(|unit| candidate(unit, true, true, 500.0 + 6.0 * unit as f32, 300.0))
+            .collect();
+        for (index, candidate) in group.iter_mut().enumerate() {
+            candidate.primary = index == 2;
+        }
+        let chosen = choose(&group, &look(LabelShow::Selected, false), VIEW, 99);
+        assert_eq!(units(&chosen), [2], "the primary unit alone");
+        // One selected unit keeps its own label.
+        let lone = [candidate(9, true, true, 500.0, 300.0)];
+        assert_eq!(
+            units(&choose(&lone, &look(LabelShow::Selected, false), VIEW, 99)),
+            [9]
+        );
+        // With `Always`, four units on one spot give one label.
+        let crowd: Vec<Candidate> = (0..4)
+            .map(|unit| candidate(unit, true, false, 500.0 + 6.0 * unit as f32, 300.0))
+            .collect();
+        assert_eq!(
+            choose(&crowd, &look(LabelShow::Always, false), VIEW, 99).len(),
+            1
+        );
+        // Two units far apart keep two labels.
+        let apart = [
+            candidate(1, true, false, 200.0, 300.0),
+            candidate(2, true, false, 700.0, 300.0),
+        ];
+        assert_eq!(
+            choose(&apart, &look(LabelShow::Always, false), VIEW, 99).len(),
+            2
+        );
     }
 
     /// Red when the look ignores `world.unit_labels`, or does not qualify the font with the package.

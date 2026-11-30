@@ -61,5 +61,9 @@ fn the_hover_prefers_a_mobile_body_over_a_nearer_building() {
     let other = (12, 2.0, Vec2::new(5.0, 0.0), true);
     let mut bodies = [infantry, other, building];
     bodies.sort_by(pick_order);
-    assert_eq!(bodies.map(|body| body.0), [12, 11, 10], "mobile by distance, then the building");
+    assert_eq!(
+        bodies.map(|body| body.0),
+        [12, 11, 10],
+        "mobile by distance, then the building"
+    );
 }

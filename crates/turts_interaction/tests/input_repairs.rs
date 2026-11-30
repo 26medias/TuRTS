@@ -5,12 +5,10 @@
 #[allow(dead_code)]
 mod common;
 
-use common::{OWN, OTHER, TestWorld, VIEW, click, ids, sent, unit};
+use common::{OTHER, OWN, TestWorld, VIEW, click, ids, sent, unit};
 use glam::{Vec2, vec2};
 use std::collections::BTreeMap;
-use turts_interaction::{
-    Core, Effect, InputEvent, UnitView, WorldView, camera::CameraOptions,
-};
+use turts_interaction::{Core, Effect, InputEvent, UnitView, WorldView, camera::CameraOptions};
 use turts_mod_api::{Binding, Button, Capability, EngineOverride, Shape};
 use turts_net_protocol::{OrderTarget, UnitId};
 
@@ -84,7 +82,11 @@ fn a_ground_click_for_a_unit_order_shows_a_notice_and_keeps_the_order_armed() {
     let effects = click(&mut core, &world, Button::Left, ground, vec![], 20);
     assert!(sent(&effects).is_empty());
     assert_eq!(notice_keys(&effects), vec!["target_invalid".to_owned()]);
-    assert_eq!(core.pending_order_id(), Some("forge:order_attack"), "still armed");
+    assert_eq!(
+        core.pending_order_id(),
+        Some("forge:order_attack"),
+        "still armed"
+    );
     // The next click on the enemy unit sends the order.
     let enemy = core.project_world_to_screen(vec2(12.0, 0.0), &VIEW);
     let effects = click(&mut core, &world, Button::Left, enemy, vec![], 30);
@@ -133,7 +135,9 @@ fn an_armed_order_and_a_left_click_on_the_minimap_give_the_order_at_that_map_poi
     );
     let orders = sent(&effects);
     assert_eq!(orders.len(), 1);
-    assert!(matches!(orders[0].target, OrderTarget::Point(p) if (p.x - 32.0).abs() < 1e-3 && (p.y - 32.0).abs() < 1e-3));
+    assert!(
+        matches!(orders[0].target, OrderTarget::Point(p) if (p.x - 32.0).abs() < 1e-3 && (p.y - 32.0).abs() < 1e-3)
+    );
     assert_eq!(core.camera_state(), camera);
 }
 
@@ -189,10 +193,26 @@ fn a_box_drag_selects_in_each_direction() {
         )
     };
     for (name, from, to) in [
-        ("left to right, top to bottom", vec2(-2.0, -2.0), vec2(8.0, 2.0)),
-        ("right to left, bottom to top", vec2(8.0, 2.0), vec2(-2.0, -2.0)),
-        ("right to left, top to bottom", vec2(8.0, -2.0), vec2(-2.0, 2.0)),
-        ("left to right, bottom to top", vec2(-2.0, 2.0), vec2(8.0, -2.0)),
+        (
+            "left to right, top to bottom",
+            vec2(-2.0, -2.0),
+            vec2(8.0, 2.0),
+        ),
+        (
+            "right to left, bottom to top",
+            vec2(8.0, 2.0),
+            vec2(-2.0, -2.0),
+        ),
+        (
+            "right to left, top to bottom",
+            vec2(8.0, -2.0),
+            vec2(-2.0, 2.0),
+        ),
+        (
+            "left to right, bottom to top",
+            vec2(-2.0, 2.0),
+            vec2(8.0, -2.0),
+        ),
     ] {
         let mut core = Core::default();
         let (a, b) = around(from, to, &core);
@@ -354,7 +374,13 @@ fn building_in_front_of_infantry() -> Shaped {
             vec2(0.0, -3.0),
             &[Capability::Movement, Capability::Weapon],
         ),
-        unit(12, "muster:trooper", OTHER, vec2(20.0, 0.0), &[Capability::Movement]),
+        unit(
+            12,
+            "muster:trooper",
+            OTHER,
+            vec2(20.0, 0.0),
+            &[Capability::Movement],
+        ),
     ];
     Shaped {
         inner,

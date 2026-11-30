@@ -38,9 +38,8 @@ pub(super) fn pick_order(
     a: &(u32, f32, Vec2, bool),
     b: &(u32, f32, Vec2, bool),
 ) -> std::cmp::Ordering {
-    b.3.cmp(&a.3).then_with(|| {
-        physical_hit_order(&(a.0, a.1, a.2), &(b.0, b.1, b.2))
-    })
+    b.3.cmp(&a.3)
+        .then_with(|| physical_hit_order(&(a.0, a.1, a.2), &(b.0, b.1, b.2)))
 }
 
 /// The unit under the pointer. It updates the hover state of `visuals`.

@@ -111,6 +111,12 @@ impl Plugin for ClientShellPlugin {
                     .before(UiPresentationSet),
             )
             .add_observer(crate::lobby::activate)
+            .add_systems(
+                Update,
+                crate::lobby::relabel_result
+                    .after(crate::lobby::update_ui)
+                    .before(UiPresentationSet),
+            )
             .init_resource::<ClientSettings>()
             .init_resource::<CorePreferences>()
             .init_resource::<BindingEditorState>()

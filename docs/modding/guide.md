@@ -1519,6 +1519,9 @@ When the player starts a building (a button or the `hotkey` of the recipe), a gh
 - `placement: Some((valid: "#4fd36b", invalid: "#ff5a3c", stripes: true))`: the colour of the ghost ring on a spot that the server accepts, the colour on a spot
   that it refuses, and diagonal stripes in the ring of a refused spot (they help a player who cannot tell the two colours apart). With
   no `placement`, the ghost is a green or a red ring.
+  The ghost also shows the model of the building, translucent, in the same green or red, when the output unit of the recipe has a
+  `model` in its visual (the model of a `ModelDef`; the ring stays). A building with no model shows the ring alone. The model is only a
+  preview: the server decides if the spot is legal. The text of a refusal (`reasons["site_near_building"]`) stays on the screen.
 - `build_area_ring: Some((colour: "#f2d27a", width: 2.0))`: the ring of the build area of each own unit that has `build_area`, drawn while the recipe
   needs one (`placement.in_build_area`). The radius is the footprint of the unit plus `build_area`, as the server checks it.
 - `gap_ring: Some((colour: "#ff9f40", width: 1.0))`: the ghost footprint grown by the `placement.gap` of the recipe.
@@ -1570,6 +1573,8 @@ The `world` block of `interface/hud.ron` also styles what the engine draws on th
 `assets.fonts` (`None`: the engine font, which has the characters U+0020 to U+007E only: write the names of the units in plain ASCII, or ship a font);
 `size` is in pixels. With no `unit_labels`, no label shows. At most 80 labels show at one time, the ones nearest to the centre of the screen, so
 a large army never fills the screen with text. A label stands under the widgets of your HUD: a panel hides the label of a unit that stands behind it.
+A label never lies on another label. With `Selected` a group of selected units shows one label (the first unit of the selection, the one of the
+unit card), and one selected unit shows its own. With `Always` a label that a nearer one would cover is left out.
 `mods/holdfast` shows the name of every unit, so a player can tell a Warrior from a Swordsman at a distance.
 
 ### The owner marker
@@ -1656,6 +1661,15 @@ What it is for: the keys. Each order `hotkey` names an action here.
 Fields: `actions` (each: `name`, `default`: a list of `Key(code, mods)`, `Pointer(button, mods)`, or `Wheel(Up|Down)`)
 and `engine_overrides`. An action can have an empty `default`. Default keys must be unique. `F10` is reserved for the settings menu.
 Key codes are physical codes such as `KeyM`.
+
+The engine action `cancel` (default key `Escape`) first cancels the armed order, the placement, the terrain tool or the route that is open.
+When nothing is open, a key that is bound to `cancel` opens the settings menu only when the same key is also bound to the action `menu`
+(the engine binds `menu` to `F10` and to `Escape`; write `engine_overrides: [(name: "menu", bindings: [Key(code: "F10", mods: [])])]`
+to leave `Escape` with `cancel` alone). An armed order that needs a unit (`target: Unit`, such as the attack order of `mods/hvm`) stays
+armed when the player clicks the ground or the minimap where no unit stands, and the notice `reasons["target_invalid"]` shows. A click on the
+minimap with an armed order gives the order at that map point; with no armed order it moves the camera.
+The settings menu names a key with the `name` of its order, or for the key of a recipe (`hotkey` of a production file) with the `name` of the
+recipe: `key_build_assembler` of the recipe "Assembler" reads "Build Assembler". Another action reads as its id with no `key_`, with spaces.
 
 ```ron
 (actions: [
@@ -2071,6 +2085,9 @@ never starts with the track that ended the round before. When the match ends, th
 (none for a draw). The music then stays off until the next match. When the player turns the sound off, the music stops; with the sound on
 again the same track starts from its start. The player sets the music volume in the F10 menu (the first value is half). The stingers
 are `music` assets too. A list with no tracks and one stinger is allowed. A track shorter than twice `fade_secs` uses half its own length.
+When a track ends long before its length (a file that does not decode, an audio device that takes the sound at once), the next track waits
+2, 4, 8, 16, 32 and then 60 seconds, by the clock of the client; a track that plays to its end starts the count again. The list has no
+peace or battle theme: the order of the list is the only rule.
 
 **Sound of the interface** (API 0.2.19):
 
@@ -2116,6 +2133,8 @@ What it is for: spark, smoke, and flash layers for hits, deaths, and shots. Opti
 
 To add one: write the file, list it in `exports.visual_effects`, and name the effect in a visual's `effects`
 (keys such as `hit`, `fire`, `projectile`, `death`, `hit_reduced`, `site`, `damaged`; see `mods/skirmish/visuals/soldier.ron`).
+The hit tint of a unit (the `hit` of a unit that takes damage) is a short warm tint of about 0.1 s, at most twice a second for one unit; it
+never fills a model with white, so a unit under fire stays readable. The player can turn it off in the F10 menu ("Damage flashes").
 Fields of an effect: `id`, `layers`, `cost` (`Small`, `Medium`, `Large`), `sound`. Fields of a layer: `kind` (`Flash`, `Sparks`,
 `Burst`, `Smoke`, `Fire`, `Debris`, `Tracer`, `Projectile`, ...), `colour`, `size`, `ms`.
 This example was packed with the template (the author added it in a scratch copy and the packer exited with 0):

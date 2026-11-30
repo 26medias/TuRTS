@@ -153,8 +153,8 @@ pub fn flash_models(
                 // A partial tint: the colour moves a little toward warm white and the surface
                 // glows a little, so the shape stays readable (never a white fill).
                 source.base_color = source.base_color.mix(&FLASH_TINT, FLASH_MIX);
-                source.emissive = source.emissive
-                    + LinearRgba::rgb(FLASH_MIX, FLASH_MIX * 0.7, FLASH_MIX * 0.45);
+                source.emissive =
+                    source.emissive + LinearRgba::rgb(FLASH_MIX, FLASH_MIX * 0.7, FLASH_MIX * 0.45);
                 let handle = materials.add(source);
                 cache.white.insert(original.id(), handle.clone());
                 handle

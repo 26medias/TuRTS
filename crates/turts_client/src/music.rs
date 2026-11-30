@@ -25,6 +25,19 @@ use turts_net_protocol::Outcome;
 
 /// The least age of a track before the next one may start after it ended by itself.
 const MIN_TRACK_SECS: f64 = 1.0;
+/// A track that lived less than this long and whose length is not known ended early.
+const EARLY_END_SECS: f64 = 5.0;
+/// The most seconds between two starts when the tracks keep ending early.
+const MAX_BACKOFF_SECS: f64 = 60.0;
+
+/// The wait before the next start after `failures` early ends in a row: 2, 4, 8, 16, 32 and then 60
+/// seconds. The wait counts from the start of the track that ended early, in the seconds of the
+/// frame clock, so a device that ends every track at once (the null audio device of a test browser)
+/// gives a few starts in a minute, not one in each second. Industry practice: a media player that
+/// meets a track it cannot play backs off, and stops after a few tries.
+fn backoff_secs(failures: u32) -> f64 {
+    (MIN_TRACK_SECS * f64::from(2_u32.saturating_pow(failures.min(16)))).min(MAX_BACKOFF_SECS)
+}
 
 /// A track of the plan: the qualified sound id and its length in seconds (`None` when the
 /// header of the file gives none; the player then waits for the track to end).
@@ -129,6 +142,11 @@ pub struct Director {
     order: Vec<usize>,
     cursor: usize,
     rng: u64,
+    /// The tracks in a row that ended early. A track that plays to its end sets it to 0.
+    failures: u32,
+    /// The time of the first frame in which the voice of the playing track was gone. The track is
+    /// early or not by the time that it lived until then, not by the time that this frame comes.
+    dead_at: Option<f64>,
 }
 
 impl Director {
@@ -139,6 +157,8 @@ impl Director {
             order: Vec::new(),
             cursor: 0,
             rng: seed | 1,
+            failures: 0,
+            dead_at: None,
         };
         director.new_round(None);
         director
@@ -202,6 +222,7 @@ impl Director {
             fade_in,
             role: Role::Playlist,
         });
+        self.dead_at = None;
         self.phase = Phase::Playing {
             started: now,
             track,
@@ -269,12 +290,30 @@ impl Director {
             Phase::Idle => self.start_current(input.now, None, &mut actions),
             Phase::Playing { started, track } => {
                 let fade = self.plan.fade_of(&track);
+                if input.current_alive {
+                    self.dead_at = None;
+                }
                 if !input.current_alive {
-                    // The voice ended by itself (a track with no length, a file that does not
-                    // decode, or an audio device that takes the sound very fast). The next track
-                    // waits until the ended one is `MIN_TRACK_SECS` old, so that a failing track
-                    // never makes a new voice in each frame.
-                    if input.now - started >= MIN_TRACK_SECS {
+                    // The voice ended by itself (a file that does not decode, or an audio device
+                    // that takes the sound at once). The report of the sink is not trusted: the
+                    // wall time decides. A track that lived at least most of its length ended in
+                    // the normal way and the next one follows after `MIN_TRACK_SECS`. A track that
+                    // ended early makes the wait longer for each failure in a row, so a device
+                    // that fails never gives a start in each second.
+                    let dead_at = *self.dead_at.get_or_insert(input.now);
+                    let lived = dead_at - started;
+                    let expected = track.secs.map_or(EARLY_END_SECS, |secs| {
+                        (f64::from(secs) - f64::from(fade) - 1.0).max(EARLY_END_SECS)
+                    });
+                    let early = lived < expected;
+                    let failures = if early { self.failures + 1 } else { 0 };
+                    let wait = if early {
+                        backoff_secs(failures)
+                    } else {
+                        MIN_TRACK_SECS
+                    };
+                    if input.now - started >= wait {
+                        self.failures = failures;
                         self.advance();
                         self.start_current(input.now, None, &mut actions);
                     }
@@ -696,14 +735,101 @@ mod tests {
             current_alive: false,
             ..frame(now)
         };
-        for step in 1..10 {
+        for step in 1..20 {
             let now = f64::from(step) * 0.1;
             assert!(
                 director.step(dead(now)).is_empty(),
-                "no new voice before the ended track is one second old (t = {now})"
+                "no new voice before the ended track is two seconds old (t = {now})"
             );
         }
-        assert_eq!(started(&director.step(dead(1.0))), ["p:b"]);
+        assert_eq!(started(&director.step(dead(2.0))), ["p:b"]);
+    }
+
+    /// The restart storm of the QA run (play ids 1 to 35 in 20 s): a sink that ends each track at
+    /// once. Red when the wait between two starts stays at one second.
+    #[test]
+    fn a_sink_that_ends_every_track_at_once_gives_few_starts_by_wall_time() {
+        let mut director = Director::new(plan(false), 1);
+        let mut starts = Vec::new();
+        let mut now = 0.0;
+        while now <= 20.0 {
+            let actions = director.step(Input {
+                current_alive: false,
+                ..frame(now)
+            });
+            starts.extend(actions.iter().filter_map(|action| match action {
+                Action::Start { .. } => Some(now),
+                _ => None,
+            }));
+            now += 0.05;
+        }
+        assert!(starts.len() <= 5, "starts in 20 s: {starts:?}");
+        // The gaps grow: 2, 4, 8 seconds.
+        let gaps: Vec<f64> = starts.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert!(
+            gaps.windows(2).all(|pair| pair[1] >= pair[0] * 1.9),
+            "{gaps:?}"
+        );
+        // Over ten minutes the starts stay rare: the wait ends at a minute.
+        while now <= 600.0 {
+            let actions = director.step(Input {
+                current_alive: false,
+                ..frame(now)
+            });
+            starts.extend(actions.iter().filter_map(|action| match action {
+                Action::Start { .. } => Some(now),
+                _ => None,
+            }));
+            now += 0.5;
+        }
+        assert!(starts.len() <= 16, "starts in 10 minutes: {}", starts.len());
+    }
+
+    /// A track that plays to its end and a voice that ends after that: the next track follows after
+    /// one second and the count of failures starts again (no punishment for a normal end).
+    #[test]
+    fn a_track_that_plays_to_its_end_resets_the_backoff() {
+        let mut director = Director::new(plan(false), 1);
+        director.step(frame(0.0));
+        // Two early ends.
+        assert_eq!(
+            started(&director.step(Input {
+                current_alive: false,
+                ..frame(2.0)
+            })),
+            ["p:b"]
+        );
+        assert_eq!(
+            started(&director.step(Input {
+                current_alive: false,
+                ..frame(6.0)
+            })),
+            ["p:c"]
+        );
+        // The third track plays 9.4 s of its 10 s and ends: a normal end, the next one follows.
+        assert_eq!(
+            started(&director.step(Input {
+                current_alive: false,
+                ..frame(15.4)
+            })),
+            ["p:a"]
+        );
+        // The next one ends at once: the wait is 2 s again, not 8.
+        assert!(
+            director
+                .step(Input {
+                    current_alive: false,
+                    ..frame(17.0)
+                })
+                .is_empty()
+        );
+        assert_eq!(
+            started(&director.step(Input {
+                current_alive: false,
+                ..frame(17.5)
+            })),
+            ["p:b"]
+        );
     }
 
     #[test]

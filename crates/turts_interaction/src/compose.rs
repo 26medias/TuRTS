@@ -69,11 +69,9 @@ impl Core {
         world: &dyn WorldView,
     ) -> Option<OrderTarget> {
         let unit = || super::smart::nearest_unit_at(point, world).map(|unit| unit.id);
-        let at = || {
-            Pos {
-                x: point.x,
-                y: point.y,
-            }
+        let at = || Pos {
+            x: point.x,
+            y: point.y,
         };
         match order.target {
             TargetKind::None => Some(OrderTarget::None),
@@ -82,9 +80,12 @@ impl Core {
             TargetKind::PointOrUnit if order.behaviour == Behaviour::Move => {
                 Some(OrderTarget::Point(at()))
             }
-            TargetKind::PointOrUnit => Some(unit().map_or(OrderTarget::Point(at()), OrderTarget::Unit)),
-            TargetKind::Node => super::smart::nearest_node_at(point, world)
-                .map(|node| OrderTarget::Node(node.id)),
+            TargetKind::PointOrUnit => {
+                Some(unit().map_or(OrderTarget::Point(at()), OrderTarget::Unit))
+            }
+            TargetKind::Node => {
+                super::smart::nearest_node_at(point, world).map(|node| OrderTarget::Node(node.id))
+            }
             _ => None,
         }
     }

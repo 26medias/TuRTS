@@ -219,6 +219,30 @@ pub(super) fn toggle_settings_menu(
             },
             TextColor(Color::WHITE),
         ));
+    });
+    let panel = commands
+        .spawn((
+            Node {
+                width: Val::Percent(100.0),
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_height: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(12.0),
+                overflow: bevy::ui::Overflow {
+                    x: bevy::ui::OverflowAxis::Clip,
+                    y: bevy::ui::OverflowAxis::Scroll,
+                },
+                ..default()
+            },
+            bevy::ui_widgets::ScrollArea,
+        ))
+        .id();
+    commands.entity(frame).add_child(panel);
+    // The binding feedback (the rebind prompt, the conflict text, Swap and Cancel) stands under the
+    // list, in the same place for every row: the rows never move when the text shows or clears,
+    // and the page has no blank band under its title.
+    commands.entity(frame).with_children(|frame| {
         if !action_ids.is_empty() {
             frame
                 .spawn(Node {
@@ -248,25 +272,6 @@ pub(super) fn toggle_settings_menu(
                 });
         }
     });
-    let panel = commands
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                flex_grow: 1.0,
-                flex_basis: Val::Px(0.0),
-                min_height: Val::Px(0.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(12.0),
-                overflow: bevy::ui::Overflow {
-                    x: bevy::ui::OverflowAxis::Clip,
-                    y: bevy::ui::OverflowAxis::Scroll,
-                },
-                ..default()
-            },
-            bevy::ui_widgets::ScrollArea,
-        ))
-        .id();
-    commands.entity(frame).add_child(panel);
     commands.entity(panel).with_children(|panel| {
         // The way out of a running match (the engine action `leave_match`): it opens the question
         // "Surrender?", and only a package with a `Surrender` order has the row.

@@ -219,6 +219,13 @@ impl Plugin for VisualsPlugin {
                     .after(crate::present::update_presented)
                     .after(crate::fx::update_combat),
             )
+            // The model of the placement ghost goes into the same list.
+            .add_systems(
+                Update,
+                placement::sync_ghost_model
+                    .after(props::sync_props)
+                    .before(crate::models::sync_prop_models),
+            )
             // API 0.2.32: the models of sites and wrecks that `sync_props` wants.
             .add_systems(
                 Update,
