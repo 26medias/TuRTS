@@ -153,5 +153,38 @@ Test: `each_dropped_combat_rule_stops_the_stream` runs each row with the fault (
 fields is the one input that the audit takes from the engine; the channel is a necessary condition (the target was in reach for the channel time), because the audit does not choose targets; the upkeep effects are in `replay.rs`.
 The hash of the record (`matchrecord::check_at`) now includes `turts_sim::hashed_extras`: status effects, the units without a source, the conversion channels and the survey state (`a_status_effect_changes_the_hash_of_the_record`, `the_survey_state_is_in_the_hash_of_the_record`).
 
-Known problem, not traced: `Run::new` of `engine_audit.rs` (in-process, `headless_app`) on `mods/showcase_combat` fails the audit at tick 1 ("movement dispatch target for unit 7 differs from its deterministic spread slot"), while the
-same package through the server passes to its end. The server-path tests above do not depend on it.
+The problem that this section listed as not traced (`Run::new` of `engine_audit.rs` on `mods/showcase_combat` fails at tick 1) is traced in section 10, item 4.
+
+## 10. The audit follows research, and four repairs (lane audit4, 2026-11-30)
+
+Track: Foundation (audit). No wire change, no schema change, no API version change. Defect, reproduced on `release/v1` (07f6010d): a bot match of `mods/showcase_research` with
+`--audit` stopped with "unit 41 moved 0.25000046902415873 in one tick; its limit is 0.20020100298321244". The audit read the base speed of the unit type; the slot had researched `swift_boots`.
+
+1. **Research in the audit** (`crates/turts_audit/src/stats.rs`, the table of the rules is in the module text and in the guide). Industry practice: Age of Empires 2 and StarCraft 2 apply the upgrades of a player to the
+   units that the player owns, so a checker must read the stat of the owner at that moment. The audit builds its own table of each slot from the technologies of the catalog record and from a set of finished
+   technologies that it checks itself (it grows only by a `ResearchCompleted` event that the audit checked). It shares with the engine only the pure arithmetic of `StatTable` (`turts_mod_api::stats`: adds, summed
+   percents, one rounding); it adds the constructor `StatTable::from_effects`, because the audit holds effects and not a catalog. The rules that read a base value now read the table of the state before the operation:
+   the speed limit and the slow limit, the sight radius of the Start basis, the maximum health (repair, site, field, heal, new unit, research, change of owner), the weapon range (conversion, approach point of an
+   attack, attack-move test), the supply totals, the build area, the cost and the time of a Produce or Construct (and the refusal for funds), the repair rate. New rules where no rule read the stat: the weapon range and
+   the cooldown of each shot, the gather budget and carry, the capacity of each inventory, the health of a new unit. The catalog record has a new field, `weapon_cooldown_ms`, and `health_max` is present in
+   every catalog that has a `StatModifier` (no other log changes, so the hash of a record of a package that does not use research is the same).
+   Same-tick order: the commands of a tick come before its production, and the research completes in the production, so a job that a command queues in the tick of the completion has the old time and cost; the audit
+   follows the order of the operations, which is the order of the systems.
+2. **A converted unit** (decision, with the engine code). Before: `change_owner_core` changed the owner and nothing else, so the current health and the carry capacity of a converted unit stayed those of the old owner
+   while the speed, the range and every other read followed the new owner. Rule now (`stats::retune_owner_change`): the stats follow the owner, and the two stored values move from the table of the old owner to the table of the new
+   owner with the rule of a change of table (health moves by the change of the maximum, never above the new maximum, never below 1; the capacity becomes the new value, never below what the inventory holds). Industry
+   practice: AoE2 conversion and SC2 Mind Control give the unit to the new player, whose upgrades then apply. The audit checks it for a conversion (`stats.rs`) and for `change_owner` of a script (`script.rs`).
+3. **Engine faults** (`turts_sim::economy::faults`, feature `test-probes`): `wrong_<stat>` for each of the 12 stats (the table of the slot gives 25 percent too much; 25 percent too little for a time, a cooldown and a
+   cost; 50 percent too little for the sight, because the audit sees an order that the engine refuses and not an order that it accepts for a unit that is hidden), `wrong_spawn_health`, `wrong_spawn_capacity`,
+   `convert_keeps_stats`. Test: `crates/turts_server/tests/engine_audit_research.rs`.
+4. **`Run::new` on `showcase_combat`** (open problem of section 9). Traced with logs: the server with no bot fails the same way, so the in-process boot is not the cause. Unit 7 is an air unit with a start order: the
+   engine spreads a group of air units among the air bodies only (`orders::pending::air_spread_context`, API 0.2.26), and the audit spread it among the ground bodies. Repair: `replay.rs` `spread_obstacles`, one rule
+   for the two places that spread (`engine_audit.rs` `the_combat_showcase_validates_in_process_as_on_the_server`). Why the two-bot match of the package did not show it: in the logs of that match the units get their targets in one
+   group operation of tick 1 and not as seven start orders (NOT TRACED further).
+5. **The checks after `App::run`** (`main.rs`): `App::run` empties the app, so `app.world().get_resource::<MatchRecorder>()` and `BotExecution` found nothing and a failed record or a failed bot host gave exit code 0.
+   A system of `Last` (`collect_post_run_errors`) now keeps the first error of each in a handle that `main` holds. Tests: `post_run_errors.rs` (`--record /dev/full`) and a unit test in `main.rs`.
+
+Limits (open): the audit does not accept a player `Repair` order (`validate_order_policy`) nor the walk of an automatic repair (the scenario puts the medic next to its target); a construction that was held for lack of
+room and is placed later (phase `Construction`) is checked for its accounting only, so its time and cost after research are not compared; `MoveSpeed` and `WeaponRange` are upper bounds; a gatherer whose rate
+changes for the first time loses less than one item of carried fraction (the carry counts in items for an authored whole rate and in thousandths for a changed rate; the engine does not convert it, and the audit does the same);
+the streaming audit still refuses terrain (the terrain pass reads the whole log: not small).

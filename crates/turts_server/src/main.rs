@@ -325,6 +325,11 @@ fn run() -> Result<(), String> {
         app.add_systems(Last, exit_at_match_end.before(stats::StatsWrite));
     }
 
+    // `App::run` empties the app and drops its world. A system of the last frame copies the errors of
+    // the match record and of the bot host to a handle that this function keeps.
+    let post_run = PostRunErrors::default();
+    app.insert_resource(post_run.clone());
+    app.add_systems(Last, collect_post_run_errors);
     let result = match app.run() {
         AppExit::Success => Ok(()),
         AppExit::Error(code) => Err(format!("the app stopped with exit code {code}")),
@@ -334,27 +339,52 @@ fn run() -> Result<(), String> {
     if let Some(verdict) = audit_handle.and_then(|handle| handle.verdict()) {
         match verdict {
             Ok(summary) => eprintln!(
-                "turts_server: AUDIT OK: {} records, {} ticks",
-                summary.records, summary.ticks
+                "turts_server: AUDIT OK: {} records, {} ticks, {} technologies, {} conversions",
+                summary.records, summary.ticks, summary.technologies, summary.conversions
             ),
             Err(message) => return Err(format!("AUDIT FAILED: {message}")),
         }
     }
-    if let Some(error) = app
-        .world()
-        .get_resource::<matchrecord::MatchRecorder>()
-        .and_then(|recorder| recorder.error.as_ref())
-    {
+    let (record_error, bot_error) = post_run.errors();
+    if let Some(error) = record_error {
         return Err(format!("match record failed: {error}"));
     }
-    if let Some(error) = app
-        .world()
-        .get_resource::<bots::BotExecution>()
-        .and_then(|execution| execution.error.as_ref())
-    {
+    if let Some(error) = bot_error {
         return Err(format!("public bot host failed: {error}"));
     }
     result
+}
+
+/// The errors that the checks after `App::run` report: the first failure of the match record and
+/// the first failure of the bot host. The world of the app is gone when those checks run, so a system
+/// of the last frame (`collect_post_run_errors`) keeps them here.
+#[derive(Resource, Clone, Default)]
+struct PostRunErrors(std::sync::Arc<std::sync::Mutex<(Option<String>, Option<String>)>>);
+
+impl PostRunErrors {
+    fn errors(&self) -> (Option<String>, Option<String>) {
+        self.0.lock().map_or_else(
+            |poisoned| poisoned.into_inner().clone(),
+            |held| held.clone(),
+        )
+    }
+}
+
+fn collect_post_run_errors(
+    recorder: Option<Res<matchrecord::MatchRecorder>>,
+    execution: Option<Res<bots::BotExecution>>,
+    errors: Res<PostRunErrors>,
+) {
+    let mut held = errors
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if held.0.is_none() {
+        held.0 = recorder.and_then(|recorder| recorder.error.clone());
+    }
+    if held.1.is_none() {
+        held.1 = execution.and_then(|execution| execution.error.clone());
+    }
 }
 
 /// `--run-ticks N`: ask the app to exit once the simulation has run N ticks. The app finishes
@@ -378,6 +408,33 @@ fn exit_at_match_end(
     let delay = exit_at.delay;
     if Instant::now() >= *exit_at.due.get_or_insert_with(|| Instant::now() + delay) {
         exit.write(AppExit::Success);
+    }
+}
+
+/// The errors of the last frame reach the checks after the run. Red when `collect_post_run_errors` keeps
+/// nothing (the checks then read an empty world, as before).
+#[cfg(test)]
+mod post_run_tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::field_reassign_with_default)] // `BotExecution` has a private field.
+    fn a_bot_host_error_reaches_the_checks_after_the_run() {
+        let mut app = App::new();
+        let errors = PostRunErrors::default();
+        app.insert_resource(errors.clone());
+        let mut execution = bots::BotExecution::default();
+        execution.error = Some("the bot host broke".into());
+        app.insert_resource(execution);
+        app.add_systems(Last, collect_post_run_errors);
+        assert_eq!(errors.errors(), (None, None), "nothing before the frame");
+        app.update();
+        let (record, bots) = errors.errors();
+        assert_eq!(record, None);
+        assert_eq!(bots.as_deref(), Some("the bot host broke"));
+        // The world is dropped, as `App::run` does: the handle still holds the error.
+        drop(app);
+        assert_eq!(errors.errors().1.as_deref(), Some("the bot host broke"));
     }
 }
 

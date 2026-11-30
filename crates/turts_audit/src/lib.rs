@@ -5,6 +5,7 @@ mod paid;
 mod replay;
 mod script;
 mod sight;
+mod stats;
 mod terrain;
 mod utilities;
 

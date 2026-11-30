@@ -9,6 +9,7 @@
 //! The faults are listed with their audit rule in `crates/turts_audit/src/combat_rules.rs`.
 
 use bevy_ecs::{prelude::Resource, world::World};
+use turts_mod_api::{ContentCatalog, ResolvedEffect, StatKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fault {
@@ -26,10 +27,23 @@ pub enum Fault {
     EarlyConversion,
     /// A field repair gives health beyond the maximum.
     OverRepair,
+    /// The stat table of a slot is wrong for this stat (API 0.2.31): after the first technology of the
+    /// slot, the engine applies 25 percent more of the stat than the technologies give (25 percent
+    /// less for a time, a cooldown or a cost, so that the wrong value is the one that helps the
+    /// slot; 50 percent less for the sight radius). The table of the engine is skewed in
+    /// `stats::rebuild`; the audit derives its own.
+    WrongStat(StatKind),
+    /// A new unit starts with one health more than the maximum of its owner (`stats::adjust_rows`).
+    WrongSpawnHealth,
+    /// A new unit starts with one carry capacity more than its owner has (`stats::adjust_rows`).
+    WrongSpawnCapacity,
+    /// A unit that changes its owner keeps the health and the carry capacity of its old owner
+    /// (`stats::retune_owner_change` does nothing).
+    ConvertKeepsStats,
 }
 
 impl Fault {
-    pub const ALL: [Fault; 7] = [
+    pub const ALL: [Fault; 22] = [
         Fault::StunnedWeaponFires,
         Fault::StunnedUnitMoves,
         Fault::UnpoweredWeaponFires,
@@ -37,6 +51,21 @@ impl Fault {
         Fault::WrongDamage,
         Fault::EarlyConversion,
         Fault::OverRepair,
+        Fault::WrongStat(StatKind::MoveSpeed),
+        Fault::WrongStat(StatKind::SightRadius),
+        Fault::WrongStat(StatKind::MaxHealth),
+        Fault::WrongStat(StatKind::WeaponRange),
+        Fault::WrongStat(StatKind::WeaponCooldown),
+        Fault::WrongStat(StatKind::ProductionTime),
+        Fault::WrongStat(StatKind::SupplyProvided),
+        Fault::WrongStat(StatKind::BuildRadius),
+        Fault::WrongStat(StatKind::RecipeCost),
+        Fault::WrongStat(StatKind::GatherRate),
+        Fault::WrongStat(StatKind::CarryAmount),
+        Fault::WrongStat(StatKind::RepairRate),
+        Fault::WrongSpawnHealth,
+        Fault::WrongSpawnCapacity,
+        Fault::ConvertKeepsStats,
     ];
 
     /// The name in `TURTS_ENGINE_FAULT`.
@@ -49,6 +78,21 @@ impl Fault {
             Fault::WrongDamage => "wrong_damage",
             Fault::EarlyConversion => "early_conversion",
             Fault::OverRepair => "over_repair",
+            Fault::WrongStat(StatKind::MoveSpeed) => "wrong_move_speed",
+            Fault::WrongStat(StatKind::SightRadius) => "wrong_sight_radius",
+            Fault::WrongStat(StatKind::MaxHealth) => "wrong_max_health",
+            Fault::WrongStat(StatKind::WeaponRange) => "wrong_weapon_range",
+            Fault::WrongStat(StatKind::WeaponCooldown) => "wrong_weapon_cooldown",
+            Fault::WrongStat(StatKind::ProductionTime) => "wrong_production_time",
+            Fault::WrongStat(StatKind::SupplyProvided) => "wrong_supply_provided",
+            Fault::WrongStat(StatKind::BuildRadius) => "wrong_build_radius",
+            Fault::WrongStat(StatKind::RecipeCost) => "wrong_recipe_cost",
+            Fault::WrongStat(StatKind::GatherRate) => "wrong_gather_rate",
+            Fault::WrongStat(StatKind::CarryAmount) => "wrong_carry_amount",
+            Fault::WrongStat(StatKind::RepairRate) => "wrong_repair_rate",
+            Fault::WrongSpawnHealth => "wrong_spawn_health",
+            Fault::WrongSpawnCapacity => "wrong_spawn_capacity",
+            Fault::ConvertKeepsStats => "convert_keeps_stats",
         }
     }
 }
@@ -89,4 +133,42 @@ pub(crate) fn on(world: &World, fault: Fault) -> bool {
 #[inline(always)]
 pub(crate) fn on(_world: &World, _fault: Fault) -> bool {
     false
+}
+
+/// The rows that a `WrongStat` fault adds to the table of a slot: one percent row of every unit type
+/// for each stat that is faulty. Empty in a build without `test-probes`.
+#[cfg(feature = "test-probes")]
+pub(crate) fn skew_effects(world: &World, catalog: &ContentCatalog) -> Vec<ResolvedEffect> {
+    let Some(faults) = world.get_resource::<EngineFaults>() else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for fault in &faults.0 {
+        let Fault::WrongStat(stat) = fault else {
+            continue;
+        };
+        let percent = match stat {
+            StatKind::WeaponCooldown | StatKind::ProductionTime | StatKind::RecipeCost => -25,
+            // The audit sees a sight that is too small (an order on a unit that it should see is
+            // refused), not one that is too large (it does not model the refusal of a hidden target).
+            StatKind::SightRadius => -50,
+            _ => 25,
+        };
+        for unit in catalog.units.keys() {
+            rows.push(ResolvedEffect::StatModifier {
+                stat: *stat,
+                unit: unit.clone(),
+                recipe: None,
+                resource: None,
+                op: turts_mod_api::StatOp::Percent(percent),
+            });
+        }
+    }
+    rows
+}
+
+#[cfg(not(feature = "test-probes"))]
+#[inline(always)]
+pub(crate) fn skew_effects(_world: &World, _catalog: &ContentCatalog) -> Vec<ResolvedEffect> {
+    Vec::new()
 }

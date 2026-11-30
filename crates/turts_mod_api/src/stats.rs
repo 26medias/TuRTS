@@ -112,14 +112,26 @@ impl StatTable {
         catalog: &ContentCatalog,
         completed: impl IntoIterator<Item = &'a ContentId>,
     ) -> Self {
+        Self::from_effects(
+            completed
+                .into_iter()
+                .filter_map(|technology| {
+                    catalog
+                        .technologies
+                        .get(technology)
+                        .map(|definition| definition.effects.iter())
+                })
+                .flatten(),
+        )
+    }
+
+    /// Build the table from the effects themselves (the other effects are skipped). The result
+    /// does not depend on the order of `effects`. The audit uses this form: it has the effects of
+    /// the technologies in its own log record, not the catalog of the engine.
+    pub fn from_effects<'a>(effects: impl IntoIterator<Item = &'a ResolvedEffect>) -> Self {
         let mut table = Self::default();
-        for technology in completed {
-            let Some(definition) = catalog.technologies.get(technology) else {
-                continue;
-            };
-            for effect in &definition.effects {
-                table.add_effect(effect, false);
-            }
+        for effect in effects {
+            table.add_effect(effect, false);
         }
         table
     }

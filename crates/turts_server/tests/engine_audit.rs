@@ -581,6 +581,18 @@ fn spawn(run: &mut Run, unit: &str, owner: u8, pos: [f32; 2]) {
         });
 }
 
+/// The combat showcase, run in process, validates. Open problem of the audit lane: it failed at tick 1 with
+/// "movement dispatch target ... spread slot". Traced: the cause is not the in-process boot (the server with
+/// no bot fails the same way); the start order of an air unit (a group of air units spreads among the air
+/// bodies only, API 0.2.26) was checked against the ground bodies. Red when the audit spreads an air group
+/// among the ground bodies (`replay.rs` `spread_obstacles`).
+#[test]
+fn the_combat_showcase_validates_in_process_as_on_the_server() {
+    let mut run = Run::new(&package("showcase_combat", &[]));
+    run.tick(300);
+    run.audit().unwrap();
+}
+
 /// M1. Two soldiers of two slots stand idle 6 m apart (units that a script spawned have no order).
 /// Each one has an acquire capability, so the engine makes it engage the other: an operation of the
 /// phase PostMovementOrders that writes the acquired target and the move target. The audit knew

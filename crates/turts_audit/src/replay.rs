@@ -266,6 +266,7 @@ impl StreamValidator {
         }
         self.actors.push(record)?;
         self.combat.observe(record, &self.cursor)?;
+        crate::stats::observe(record, &self.cursor)?;
         self.step(record)
     }
 
@@ -2514,9 +2515,12 @@ fn expected_order_refusal(
             if before.allocators.next_values().2.checked_add(1).is_none() {
                 return Ok(Some(R::IdExhausted));
             }
-            if let Some(reason) =
-                expected_job_cost_refusal(before, unit_id, sender_slot, &recipe_definition.costs)
-            {
+            if let Some(reason) = expected_job_cost_refusal(
+                before,
+                unit_id,
+                sender_slot,
+                &crate::stats::job_costs(before, unit_id, recipe_definition),
+            ) {
                 return Ok(Some(reason));
             }
             return Ok(expected_event_ordinal_refusal(before));
@@ -3026,6 +3030,7 @@ fn construct_placement_refusal(
     };
     if placement.in_build_area {
         let mut covered = false;
+        let tables = crate::stats::Tables::of(before);
         for candidate in &before.raw_units {
             if candidate.owner_slot != owner
                 || before
@@ -3038,6 +3043,13 @@ fn construct_placement_refusal(
             }
             let definition = construct_actor_definition(before, candidate.unit_id)?;
             if let Some(area) = definition.build_area {
+                // API 0.2.31: research changes the build radius that a unit type of the slot gives.
+                let area = tables.f32(
+                    owner,
+                    turts_mod_api::StatKind::BuildRadius,
+                    &definition.id.to_string(),
+                    area,
+                );
                 let reach = definition.radius + area;
                 covered |= distance(candidate.pos.x, candidate.pos.y) <= reach * reach;
             }
@@ -3212,7 +3224,12 @@ fn expected_construct_refusal(
         return Ok(Some(R::IdExhausted));
     }
     if recipe.payment != turts_mod_api::PaymentPolicy::ChargeOverTime
-        && let Some(reason) = expected_job_cost_refusal(before, unit, owner, &recipe.costs)
+        && let Some(reason) = expected_job_cost_refusal(
+            before,
+            unit,
+            owner,
+            &crate::stats::job_costs(before, unit, recipe),
+        )
     {
         return Ok(Some(reason));
     }
@@ -3318,12 +3335,14 @@ fn validate_construct_operation(
         let next_job_after = next_job
             .checked_add(1)
             .ok_or("Construct job allocator overflow")?;
-        let total = before
+        let base_ticks = before
             .compiled_durations
             .iter()
             .find(|row| row.recipe == *content)
             .ok_or("Construct duration missing")?
-            .ticks
+            .ticks;
+        // API 0.2.31: research changes the time and the cost that a constructor of the slot has.
+        let total = crate::stats::job_ticks(before, unit, content, base_ticks)
             .checked_mul(
                 before
                     .raw_operating
@@ -3344,8 +3363,7 @@ fn validate_construct_operation(
             .get(&next_unit)
             .ok_or("Construct did not create the next allocated site")?;
         let origin = checked_construct_origin(actual.origin, owner, seq, unit)?;
-        let lines = recipe
-            .costs
+        let lines = crate::stats::job_costs(before, unit, recipe)
             .iter()
             .map(|cost| turts_sim::ReservationLineView {
                 endpoint: match cost.source {
@@ -3410,6 +3428,14 @@ fn validate_construct_operation(
             return Err("Construct health row has no immutable output health maximum".into());
         }
         if let Some(max) = output.health_max {
+            let max = crate::stats::Tables::of(before).u64(
+                owner,
+                turts_mod_api::StatKind::MaxHealth,
+                &output.id.to_string(),
+                None,
+                None,
+                max,
+            );
             let ratio = output
                 .placement
                 .ok_or("Construct output placement missing")?
@@ -6283,9 +6309,7 @@ fn validate_pending_movement_dispatch(
     tick_start: &AuditState,
     expected: &mut AuditState,
 ) -> Result<(), String> {
-    use turts_sim::movement::{
-        MoveProgress, MovementActivity, ReservedFootprint, SpreadMember, StaticFootprint,
-    };
+    use turts_sim::movement::{MoveProgress, MovementActivity, SpreadMember};
 
     let actor = operation
         .before
@@ -6374,30 +6398,7 @@ fn validate_pending_movement_dispatch(
                 })
             })
             .collect::<Result<_, String>>()?;
-        let mut reserved = Vec::new();
-        let mut static_footprints = Vec::new();
-        for raw in &operation.before.raw_units {
-            if moving.contains(&raw.unit_id) {
-                continue;
-            }
-            let kind = operation
-                .before
-                .unit_types
-                .iter()
-                .find(|kind| kind.type_id == raw.unit_type);
-            let radius = kind.map_or(0.5, |kind| kind.radius);
-            if kind.is_some_and(|kind| kind.movement_speed.is_none()) {
-                static_footprints.push(StaticFootprint {
-                    position: bevy::math::Vec2::new(raw.pos.x, raw.pos.y),
-                    radius,
-                });
-            } else {
-                reserved.push(ReservedFootprint {
-                    position: bevy::math::Vec2::new(raw.pos.x, raw.pos.y),
-                    radius,
-                });
-            }
-        }
+        let (reserved, static_footprints) = spread_obstacles(&operation.before, &members, &moving);
         let bounds = operation
             .before
             .bounds
@@ -6938,6 +6939,68 @@ fn validate_pending_target_gone(
     Ok(())
 }
 
+/// The bodies that a group spread avoids (the rule of `orders::pending::dispatch_pending_movement`): a ground
+/// group avoids the ground bodies that stand (the static ones) and the mobile ground bodies; an air group
+/// (API 0.2.26: every member is in the Air layer) avoids only the air bodies. A body that moves in this
+/// envelope, or that the slot may not see, is left out.
+fn spread_obstacles(
+    state: &AuditState,
+    members: &[turts_sim::movement::SpreadMember],
+    moving: &std::collections::BTreeSet<u32>,
+) -> (
+    Vec<turts_sim::movement::ReservedFootprint>,
+    Vec<turts_sim::movement::StaticFootprint>,
+) {
+    use turts_sim::movement::{ReservedFootprint, StaticFootprint};
+    let is_air = |unit_type: u32| {
+        state
+            .unit_types
+            .iter()
+            .find(|kind| kind.type_id == unit_type)
+            .and_then(|kind| {
+                state
+                    .catalog
+                    .as_ref()?
+                    .units
+                    .iter()
+                    .find(|unit| unit.id.to_string() == kind.content_id)
+            })
+            .is_some_and(|unit| unit.air)
+    };
+    let air_group = !members.is_empty()
+        && members.iter().all(|member| {
+            state
+                .raw_units
+                .iter()
+                .find(|unit| unit.unit_id == member.id)
+                .is_some_and(|unit| is_air(unit.unit_type))
+        });
+    let mut reserved = Vec::new();
+    let mut static_footprints = Vec::new();
+    for raw in &state.raw_units {
+        if moving.contains(&raw.unit_id) || is_air(raw.unit_type) != air_group {
+            continue;
+        }
+        let kind = state
+            .unit_types
+            .iter()
+            .find(|kind| kind.type_id == raw.unit_type);
+        let radius = kind.map_or(0.5, |kind| kind.radius);
+        if kind.is_some_and(|kind| kind.movement_speed.is_none()) {
+            static_footprints.push(StaticFootprint {
+                position: bevy::math::Vec2::new(raw.pos.x, raw.pos.y),
+                radius,
+            });
+        } else {
+            reserved.push(ReservedFootprint {
+                position: bevy::math::Vec2::new(raw.pos.x, raw.pos.y),
+                radius,
+            });
+        }
+    }
+    (reserved, static_footprints)
+}
+
 fn validate_pending_movement_failure(
     operation: &OperationAudit,
     unit_id: u32,
@@ -6945,7 +7008,7 @@ fn validate_pending_movement_failure(
     tick_start: &AuditState,
     expected: &mut AuditState,
 ) -> Result<(), String> {
-    use turts_sim::movement::{ReservedFootprint, SpreadMember, StaticFootprint};
+    use turts_sim::movement::SpreadMember;
 
     let slot = request.slot.0;
     let mut moving: std::collections::BTreeSet<_> = request.unit_ids.iter().copied().collect();
@@ -6976,30 +7039,7 @@ fn validate_pending_movement_failure(
             })
         })
         .collect::<Result<_, String>>()?;
-    let mut reserved = Vec::new();
-    let mut static_footprints = Vec::new();
-    for raw in &operation.before.raw_units {
-        if moving.contains(&raw.unit_id) {
-            continue;
-        }
-        let kind = operation
-            .before
-            .unit_types
-            .iter()
-            .find(|kind| kind.type_id == raw.unit_type);
-        let radius = kind.map_or(0.5, |kind| kind.radius);
-        if kind.is_some_and(|kind| kind.movement_speed.is_none()) {
-            static_footprints.push(StaticFootprint {
-                position: bevy::math::Vec2::new(raw.pos.x, raw.pos.y),
-                radius,
-            });
-        } else {
-            reserved.push(ReservedFootprint {
-                position: bevy::math::Vec2::new(raw.pos.x, raw.pos.y),
-                radius,
-            });
-        }
-    }
+    let (reserved, static_footprints) = spread_obstacles(&operation.before, &members, &moving);
     let bounds = operation
         .before
         .bounds
@@ -8297,6 +8337,8 @@ fn validate_produce_order(
         .find(|duration| duration.recipe == *recipe_id)
         .map(|duration| duration.ticks)
         .ok_or("Produce duration is absent from captured catalog")?;
+    // API 0.2.31: research changes the time that a producer of the slot needs.
+    let duration = crate::stats::job_ticks(before, producer, recipe_id, duration);
     let new_job = match job_policy.payment {
         turts_mod_api::PaymentPolicy::ChargeOnQueue => next_raw_job(
             producer,
@@ -8508,7 +8550,8 @@ fn captured_order_job_policy(
             .find(|recipe| recipe.id == *id)
             .ok_or("order job recipe is absent from captured catalog")?;
         Ok(OrderJobPolicy {
-            costs: recipe.costs.clone(),
+            // API 0.2.31: research changes the cost that a producer of the slot pays.
+            costs: crate::stats::job_costs(before, producer, recipe),
             payment: recipe.payment,
             refunds: recipe.refunds,
         })
@@ -9672,6 +9715,13 @@ fn audit_attack_goal(
     let range = unit_content.weapon_range.ok_or_else(|| {
         format!("Attack target calculation lacks weapon range for unit {unit_id}")
     })?;
+    // API 0.2.31: the range that the owner of the unit has now (research).
+    let range = crate::stats::Tables::of(state).f32(
+        actor.owner_slot,
+        turts_mod_api::StatKind::WeaponRange,
+        &unit_type.content_id,
+        range,
+    );
     let range = unit_content.weapon_range_mode.centre_reach(
         range,
         audit_unit_radius(state, unit_id),
@@ -9729,6 +9779,13 @@ fn audit_attack_point_target_in_range(state: &AuditState, unit_id: u32) -> Resul
     let (Some(range), Some(targets)) = (weapon.weapon_range, weapon.weapon_targets) else {
         return Ok(false);
     };
+    // API 0.2.31: the range that the owner of the unit has now (research).
+    let range = crate::stats::Tables::of(state).f32(
+        actor.owner_slot,
+        turts_mod_api::StatKind::WeaponRange,
+        &unit_type.content_id,
+        range,
+    );
     let origin = bevy::math::Vec2::new(actor.pos.x, actor.pos.y);
     Ok(state.raw_units.iter().any(|candidate| {
         // API 0.2.26: the weapon hits only the layers that it declares.
@@ -9972,6 +10029,8 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
                 )
         })
     };
+    // API 0.2.31: research changes what a unit type of a slot provides.
+    let tables = crate::stats::Tables::of(state);
     let mut supply = BTreeMap::<(u8, ContentId), (u64, u64)>::new();
     for slot in 0..state.claims.len() {
         for (resource, kind) in &catalog.resource_kinds {
@@ -10014,7 +10073,14 @@ fn validate_operating_state(state: &AuditState) -> Result<(), String> {
                 }
                 let entry = rows.entry(id).or_default();
                 if provided {
-                    entry.0 = row.amount;
+                    entry.0 = tables.u64(
+                        unit.owner_slot,
+                        turts_mod_api::StatKind::SupplyProvided,
+                        &definition.id.to_string(),
+                        None,
+                        Some(row.resource.as_str()),
+                        row.amount,
+                    );
                 } else {
                     entry.1 = row.amount;
                 }
@@ -10699,6 +10765,8 @@ fn validate_movement_transition(previous: &AuditState, current: &AuditState) -> 
         }
         return Err("movement transition has no map bounds".into());
     };
+    // API 0.2.31: the speed that the owner of a unit has now (research), from the state before.
+    let tables = crate::stats::Tables::of(previous);
     let progress_by_unit: BTreeMap<_, _> = expected
         .movement_progress
         .iter()
@@ -10736,7 +10804,18 @@ fn validate_movement_transition(previous: &AuditState, current: &AuditState) -> 
                     unit_type: unit.unit_type,
                     position: bevy::math::Vec2::new(unit.pos.x, unit.pos.y),
                     radius: kind.map_or(0.5, |kind| kind.radius),
-                    speed: kind.and_then(|kind| kind.movement_speed),
+                    speed: kind.and_then(|kind| {
+                        kind.movement_speed.map(|base| {
+                            tables
+                                .f32(
+                                    unit.owner_slot,
+                                    turts_mod_api::StatKind::MoveSpeed,
+                                    &kind.content_id,
+                                    base,
+                                )
+                                .min(crate::stats::MAX_SPEED)
+                        })
+                    }),
                     target: unit
                         .move_target
                         .as_ref()
@@ -12239,6 +12318,7 @@ mod tests {
                 acquire: None,
                 armour: None,
                 weapon_bonus: Vec::new(),
+                weapon_cooldown_ms: None,
                 weapon_damage_type: None,
                 constructor: None,
                 placement: None,
@@ -14184,6 +14264,7 @@ mod tests {
                 acquire: None,
                 armour: None,
                 weapon_bonus: Vec::new(),
+                weapon_cooldown_ms: None,
                 weapon_damage_type: None,
                 constructor: None,
                 placement: None,
@@ -18713,6 +18794,7 @@ mod tests {
                 acquire: None,
                 armour: None,
                 weapon_bonus: Vec::new(),
+                weapon_cooldown_ms: None,
                 weapon_damage_type: None,
                 constructor: None,
                 placement: None,
@@ -19739,6 +19821,7 @@ mod tests {
                 acquire: None,
                 armour: None,
                 weapon_bonus: Vec::new(),
+                weapon_cooldown_ms: None,
                 weapon_damage_type: None,
                 constructor: None,
                 placement: None,
