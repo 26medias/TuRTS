@@ -257,9 +257,11 @@ pub(crate) fn run_gather(world: &mut World) {
         });
         return;
     }
+    // The catalog does not change in a match: one copy for all the operations of the tick (a copy for each
+    // gatherer was a large part of the time of an audited tick).
+    let catalog = world.resource::<InstalledCatalog>().0.clone();
     for unit in units {
         super::transaction::capture_operation(world, |world| {
-            let catalog = world.resource::<InstalledCatalog>().0.clone();
             process_gatherer(world, unit, &catalog);
         });
     }

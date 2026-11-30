@@ -1095,7 +1095,7 @@ mod operating_tests {
         );
         let audit = views::audit_state(app.world_mut());
         assert_eq!(audit.raw_income_clocks[0].next_due, 42);
-        assert_eq!(audit.raw_operating.unwrap().active.len(), 2);
+        assert_eq!(audit.raw_operating.as_ref().unwrap().active.len(), 2);
     }
 
     #[test]

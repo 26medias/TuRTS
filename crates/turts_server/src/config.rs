@@ -110,8 +110,10 @@ Options:
                   prints one line `turts_server: AUDIT OK: N records, T ticks, K technologies, C conversions` on
                   stderr and exits
                   with its normal code. It can be used with --economy-log: the file then holds
-                  the records that the thread checked. Not supported: a package with terrain, and
-                  a lobby match whose sight inputs are not final at the first record.
+                  the records that the thread checked. A package with terrain is checked too (the
+                  columns of the terrain are in the first record and in a later record only when
+                  they change). Not supported: a lobby match whose sight inputs are not final at
+                  the first record.
   --record PATH   Write the match record: a JSON line for the header, for each tick that had
                   an input (slot claims, forfeits, script operations, the commands of players
                   and bots) and for a check every second, at the end of the match and at the

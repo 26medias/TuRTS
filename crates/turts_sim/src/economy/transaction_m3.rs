@@ -210,13 +210,22 @@ pub(super) fn apply_overlays(world: &mut World, writes: &mut WriteSet) {
         let mut extractors = world.resource_mut::<Extractors>();
         apply_key_overlay(&mut extractors.0, std::mem::take(&mut writes.extractors));
     }
+    // A table is written only when the overlay changes a row. Most weapon operations of a tick stage the state that
+    // the weapon already has (it waits for a target); a write of an equal value still moves the change tick of the
+    // resource, and the audit builds a new state of the world whenever a tick moved (`WorldMark`).
     if !writes.weapons.is_empty() {
+        let overlay = std::mem::take(&mut writes.weapons);
         let mut weapons = world.resource_mut::<Weapons>();
-        apply_key_overlay(&mut weapons.0, std::mem::take(&mut writes.weapons));
+        if overlay_changes(&weapons.0, &overlay) {
+            apply_key_overlay(&mut weapons.0, overlay);
+        }
     }
     if !writes.healths.is_empty() {
+        let overlay = std::mem::take(&mut writes.healths);
         let mut healths = world.resource_mut::<Healths>();
-        apply_key_overlay(&mut healths.0, std::mem::take(&mut writes.healths));
+        if overlay_changes(&healths.0, &overlay) {
+            apply_key_overlay(&mut healths.0, overlay);
+        }
     }
     if !writes.statuses.is_empty() {
         let now = world.resource::<crate::world::Tick>().0;
@@ -267,6 +276,16 @@ pub(super) fn apply_overlays(world: &mut World, writes: &mut WriteSet) {
             }
         }
     }
+}
+
+/// Does the overlay change a row of the table? (A value that is there and equal changes nothing.)
+fn overlay_changes<K: Ord, V: PartialEq>(
+    table: &BTreeMap<K, V>,
+    overlay: &BTreeMap<K, Option<V>>,
+) -> bool {
+    overlay
+        .iter()
+        .any(|(key, value)| table.get(key) != value.as_ref())
 }
 
 fn apply_key_overlay<K: Ord, V>(table: &mut BTreeMap<K, V>, overlay: BTreeMap<K, Option<V>>) {

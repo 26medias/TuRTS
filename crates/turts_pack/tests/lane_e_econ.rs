@@ -601,7 +601,7 @@ fn upkeep_fixture(credits: u64, products: usize) -> Fixture {
     fixture
 }
 fn groups(app: &mut App) -> Vec<turts_sim::economy::views::UpkeepGroupAudit> {
-    audit(app).raw_operating.unwrap().live_upkeep
+    audit(app).raw_operating.clone().unwrap().live_upkeep
 }
 
 /// G13. A group of 5 units pays one sum (5 x 2) in each period, and the engine keeps one group.
@@ -897,7 +897,7 @@ fn a_converted_unit_takes_its_upkeep_and_supply_rows_to_the_new_owner() {
         (2, 1),
         "the upkeep group follows the owner: {rows:?}"
     );
-    let supply = audit(&mut app).raw_operating.unwrap().live_supply;
+    let supply = audit(&mut app).raw_operating.clone().unwrap().live_supply;
     let consumed = |slot: u8| {
         supply
             .iter()

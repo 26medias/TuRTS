@@ -3,6 +3,7 @@ use super::{
     TerrainState,
     step::{self, StepWait},
 };
+use crate::economy::faults::{self, Fault};
 use crate::{
     Owner, Position, RejectReason, SimClock, UnitId, UnitType,
     bootstrap::InstalledCatalog,
@@ -241,6 +242,13 @@ fn selected_cell(world: &World, unit: u32, order: &Order) -> Option<Cell> {
         .terrain_tools
         .get(tool)?
         .operation;
+    // The engine fault `TerrainPassesTarget`: an excavation takes its target one prism lower.
+    let lowered = *target_elevation
+        - i32::from(
+            matches!(operation, turts_mod_api::ResolvedTerrainOperation::Excavate)
+                && faults::on(world, Fault::TerrainPassesTarget),
+        );
+    let target_elevation = &lowered;
     // A paused designation resumes its current prism even if unloading moved the actor
     // closer to another cell. Physical position must not erase earned partial work.
     if let Some(cell) = world
@@ -882,6 +890,20 @@ fn work_one_actor(world: &mut World, unit: u32, cell: Cell, occupancy: &step::Oc
     else {
         return;
     };
+    let lowered = *target_elevation
+        - i32::from(
+            faults::on(world, Fault::TerrainPassesTarget)
+                && world
+                    .get_resource::<InstalledCatalog>()
+                    .and_then(|catalog| catalog.0.terrain_tools.get(tool))
+                    .is_some_and(|tool| {
+                        matches!(
+                            tool.operation,
+                            turts_mod_api::ResolvedTerrainOperation::Excavate
+                        )
+                    }),
+        );
+    let target_elevation = &lowered;
     let earned = u128::from(rate) + u128::from(state.carry);
     let Some(done) = u64::try_from(earned / u128::from(hz))
         .ok()
@@ -891,8 +913,13 @@ fn work_one_actor(world: &mut World, unit: u32, cell: Cell, occupancy: &step::Oc
         store(world, unit, state);
         return;
     };
-    state.done = done;
-    state.carry = (earned % u128::from(hz)) as u64;
+    // Engine faults of the audit tests (cargo feature `test-probes`; both are `false` otherwise).
+    let missed = faults::on(world, Fault::TerrainMissedCredit)
+        && world.resource::<crate::world::Tick>().0.is_multiple_of(5);
+    if !missed {
+        state.done = done + u64::from(faults::on(world, Fault::TerrainOverCredit));
+        state.carry = (earned % u128::from(hz)) as u64;
+    }
     // Bound homogeneous-run batches, not prism count. A batch can consume all earned work
     // within the exposed run. Crossing a material boundary rechecks the new exposure. If
     // the service budget ends, exact unpaid integer work and fractional carry remain banked;
@@ -940,7 +967,8 @@ fn work_one_actor(world: &mut World, unit: u32, cell: Cell, occupancy: &step::Oc
             }
         };
         let before_payment = state.clone();
-        state.done -= plan.required_work;
+        state.done -=
+            plan.required_work - u64::from(faults::on(world, Fault::TerrainStepUndercharged));
         state.banked = true;
         state.source_revision = Some(plan.column.column.revision());
         state.wait = TerrainWorkWait::Working;

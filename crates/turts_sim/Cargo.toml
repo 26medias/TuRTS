@@ -20,7 +20,9 @@ bevy_ecs = { workspace = true }
 bevy_time = { workspace = true }
 bevy_math = { workspace = true, features = ["serialize"] }
 serde = { workspace = true }
+# The empty state that stands for a state that the log leaves out (`economy::views::empty_body`), and the
+# check of `TURTS_AUDIT_VERIFY_REUSE`.
+serde_json = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
 turts_mod_runtime = { path = "../turts_mod_runtime" }

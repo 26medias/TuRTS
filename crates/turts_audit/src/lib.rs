@@ -15,8 +15,9 @@ pub use format::{
     ActorPhase, ActorTask, EconomyLogRecord, actor_profile_hash,
 };
 pub use replay::{
-    Catalog, StreamValidator, elide_catalog, read_jsonl, read_jsonl_file, restore_catalogs,
-    validate_records, validate_records_with_sight, validate_records_with_trusted_sight,
+    Catalog, LogElider, StateRing, StreamValidator, TerrainElider, elide_catalog, read_jsonl,
+    read_jsonl_file, restore_catalogs, validate_records, validate_records_with_sight,
+    validate_records_with_trusted_sight,
 };
 
 /// A comparison of a content id with its text that makes no `String` (`id.to_string() == text` made one

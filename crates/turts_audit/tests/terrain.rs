@@ -270,105 +270,111 @@ fn actual_package_terrain_steps_conserve_resources_depletion_and_failed_fill() {
         .map_or(0, |item| item.on_hand);
     assert_eq!(soil, 0);
 }
+/// The real stream with one coherent forgery in every state (the same in the whole log): kind 0 one soil more
+/// in the inventory of the worker and one more in each yield, kind 1 a depletion cursor two prisms lower, kind 2
+/// a revision that is one too high.
+fn coherent_forgery(records: &[EconomyLogRecord], unit: u32, kind: u32) -> Vec<EconomyLogRecord> {
+    let mut tampered = records.to_vec();
+    for record in &mut tampered {
+        states(record, &mut |state| {
+            let raw = state.raw_terrain.as_mut().unwrap();
+            let index = raw
+                .columns_state
+                .iter()
+                .position(|column| column.cell == rect().min)
+                .unwrap();
+            let column = raw.columns_state.column_mut(index);
+            if column.revision == 0 {
+                return;
+            }
+            match kind {
+                0 => {
+                    if let Some(item) = state
+                        .economy
+                        .inventories
+                        .iter_mut()
+                        .find(|inventory| inventory.unit == unit)
+                        .unwrap()
+                        .items
+                        .iter_mut()
+                        .find(|item| item.resource == id("soil"))
+                    {
+                        item.on_hand += 1;
+                    }
+                }
+                1 => {
+                    column.natural_top = -2;
+                    column.natural = column
+                        .natural
+                        .iter()
+                        .filter_map(|run| {
+                            let top = run.top.min(-2);
+                            (top > run.bottom).then(|| turts_sim::terrain::TerrainIntervalAudit {
+                                bottom: run.bottom,
+                                top,
+                                material: run.material.clone(),
+                            })
+                        })
+                        .collect();
+                    if let Some(first) = column.placed.first_mut() {
+                        first.bottom = -2;
+                    } else {
+                        column
+                            .placed
+                            .push(turts_sim::terrain::TerrainIntervalAudit {
+                                bottom: -2,
+                                top: column.surface,
+                                material: id("soil_layer"),
+                            });
+                    }
+                }
+                _ => {
+                    column.revision += 1;
+                    for work in &mut raw.work {
+                        if work.unit == unit
+                            && work.source_revision.is_some_and(|revision| revision > 0)
+                        {
+                            work.source_revision = work
+                                .source_revision
+                                .and_then(|revision| revision.checked_add(1));
+                        }
+                    }
+                }
+            }
+        });
+        let change_events = |events: &mut Vec<turts_sim::EconomyEvent>| {
+            if kind == 0 {
+                for event in events {
+                    if let EconomyEventKind::TerrainStepCommitted {
+                        placed: false,
+                        outputs,
+                        ..
+                    } = &mut event.kind
+                    {
+                        for output in outputs {
+                            output.amount += 1;
+                        }
+                    }
+                }
+            }
+        };
+        match record {
+            EconomyLogRecord::Operation(operation) => change_events(&mut operation.events),
+            EconomyLogRecord::Tick { events, .. } => change_events(events),
+            _ => {}
+        }
+        states(record, &mut |state| {
+            change_events(&mut state.pending_events)
+        });
+    }
+    tampered
+}
 #[test]
 fn coherent_terrain_account_yield_depletion_and_revision_tampering_is_rejected() {
     let (records, unit) = captured(false);
     validate_records(&records).expect("counterexamples must start from a certified real stream");
     for kind in 0..3 {
-        let mut tampered = records.clone();
-        for record in &mut tampered {
-            states(record, &mut |state| {
-                let raw = state.raw_terrain.as_mut().unwrap();
-                let column = raw
-                    .columns_state
-                    .iter_mut()
-                    .find(|column| column.cell == rect().min)
-                    .unwrap();
-                if column.revision == 0 {
-                    return;
-                }
-                match kind {
-                    0 => {
-                        if let Some(item) = state
-                            .economy
-                            .inventories
-                            .iter_mut()
-                            .find(|inventory| inventory.unit == unit)
-                            .unwrap()
-                            .items
-                            .iter_mut()
-                            .find(|item| item.resource == id("soil"))
-                        {
-                            item.on_hand += 1;
-                        }
-                    }
-                    1 => {
-                        column.natural_top = -2;
-                        column.natural = column
-                            .natural
-                            .iter()
-                            .filter_map(|run| {
-                                let top = run.top.min(-2);
-                                (top > run.bottom).then(|| {
-                                    turts_sim::terrain::TerrainIntervalAudit {
-                                        bottom: run.bottom,
-                                        top,
-                                        material: run.material.clone(),
-                                    }
-                                })
-                            })
-                            .collect();
-                        if let Some(first) = column.placed.first_mut() {
-                            first.bottom = -2;
-                        } else {
-                            column
-                                .placed
-                                .push(turts_sim::terrain::TerrainIntervalAudit {
-                                    bottom: -2,
-                                    top: column.surface,
-                                    material: id("soil_layer"),
-                                });
-                        }
-                    }
-                    _ => {
-                        column.revision += 1;
-                        for work in &mut raw.work {
-                            if work.unit == unit
-                                && work.source_revision.is_some_and(|revision| revision > 0)
-                            {
-                                work.source_revision = work
-                                    .source_revision
-                                    .and_then(|revision| revision.checked_add(1));
-                            }
-                        }
-                    }
-                }
-            });
-            let change_events = |events: &mut Vec<turts_sim::EconomyEvent>| {
-                if kind == 0 {
-                    for event in events {
-                        if let EconomyEventKind::TerrainStepCommitted {
-                            placed: false,
-                            outputs,
-                            ..
-                        } = &mut event.kind
-                        {
-                            for output in outputs {
-                                output.amount += 1;
-                            }
-                        }
-                    }
-                }
-            };
-            match record {
-                EconomyLogRecord::Operation(operation) => change_events(&mut operation.events),
-                EconomyLogRecord::Tick { events, .. } => change_events(events),
-                _ => {}
-            }
-            states(record, &mut |state| {
-                change_events(&mut state.pending_events)
-            });
-        }
+        let tampered = coherent_forgery(&records, unit, kind);
         let error = validate_records(&tampered)
             .expect_err("coherent terrain forgery must fail independent math");
         assert!(error.contains("terrain"), "wrong rejection: {error}");
@@ -531,6 +537,7 @@ fn ordinary_disable_enable_preserves_partial_terrain_work_and_fractional_rate() 
     fixture.tick(&mut records, 10);
     let before = turts_sim::audit_state(fixture.app.world_mut())
         .raw_terrain
+        .clone()
         .unwrap()
         .work
         .into_iter()
@@ -831,4 +838,108 @@ fn renamed_balance_mod_uses_actual_two_cube_prisms_and_never_routes_yield_to_ano
             .unwrap_err()
             .contains("terrain step resource payload")
     );
+}
+
+/// What the sink of the host does with a log and what the validator thread reads back: each record leaves out
+/// the columns that did not change (`TerrainElider`), goes through its text, and goes into a
+/// `StreamValidator`. Returns the verdict and the text of the records after the first.
+fn through_the_sink(records: &[EconomyLogRecord]) -> (Result<(), String>, String) {
+    let EconomyLogRecord::Initial(initial) = &records[0] else {
+        panic!("a log starts with Initial");
+    };
+    let mut elider = turts_audit::TerrainElider::new(initial);
+    let mut validator = match turts_audit::StreamValidator::new(initial.clone()) {
+        Ok(validator) => validator,
+        Err(error) => return (Err(error), String::new()),
+    };
+    let mut text = String::new();
+    for record in &records[1..] {
+        let mut record = record.clone();
+        elider.elide(&mut record);
+        let line = serde_json::to_string(&record).unwrap();
+        text.push_str(&line);
+        text.push('\n');
+        let record: EconomyLogRecord = serde_json::from_str(&line).unwrap();
+        if let Err(error) = validator.push_owned(record) {
+            return (Err(error), text);
+        }
+    }
+    (validator.finish(), text)
+}
+
+/// Red when the stream does not run the terrain rules (the old stream refused a terrain log), when a record
+/// that leaves its columns out is not given them back (the rules then see an empty map), or when the
+/// list of changed columns does not carry a step (the next record would hold the old column).
+#[test]
+fn a_log_that_leaves_out_unchanged_columns_validates_and_is_much_smaller() {
+    let (records, _) = captured(false);
+    let whole: String = records
+        .iter()
+        .map(|record| serde_json::to_string(record).unwrap() + "\n")
+        .collect();
+    let (verdict, text) = through_the_sink(&records);
+    verdict.unwrap_or_else(|error| panic!("the stream refused a valid log: {error}"));
+    assert_eq!(text.matches("\"columns_state\"").count(), 0);
+    assert!(
+        text.matches("\"column_changes\"").count() >= 4,
+        "the steps are not in the log as changed columns"
+    );
+    // The whole log has the columns in each state; the map of this test is small (64 columns).
+    assert!(whole.matches("\"columns_state\"").count() > 100);
+    assert!(
+        text.len() * 2 < whole.len(),
+        "the log is {} bytes, the whole one {}",
+        text.len(),
+        whole.len()
+    );
+}
+
+/// The stream that reads a log with columns left out and the file audit of the whole log give one verdict on
+/// the three coherent forgeries (red when a rule runs in one of them only, or when the columns are put back
+/// wrong: a forged column would then pass).
+#[test]
+fn a_forged_log_gives_the_same_verdict_whole_and_through_the_sink() {
+    let (records, unit) = captured(false);
+    for kind in 0..3 {
+        let tampered = coherent_forgery(&records, unit, kind);
+        let whole = validate_records(&tampered).expect_err("the whole log must fail");
+        let (streamed, _) = through_the_sink(&tampered);
+        let streamed = streamed.expect_err("the stream must fail too");
+        assert_eq!(whole, streamed, "kind {kind}");
+    }
+}
+
+/// A list of changed columns names a place in the table. Red when a change that has no place is dropped (the
+/// state would keep an old column) instead of leaving the state without columns.
+#[test]
+fn a_changed_column_that_has_no_place_in_the_table_is_refused() {
+    let (records, _) = captured(false);
+    let EconomyLogRecord::Initial(initial) = &records[0] else {
+        panic!();
+    };
+    let mut elider = turts_audit::TerrainElider::new(initial);
+    let mut validator = turts_audit::StreamValidator::new(initial.clone()).unwrap();
+    let mut refused = false;
+    for record in &records[1..] {
+        let mut record = record.clone();
+        elider.elide(&mut record);
+        let mut text = serde_json::to_value(&record).unwrap();
+        let changes = text["data"]["after"]["raw_terrain"].get_mut("column_changes");
+        if record_is_operation(&record)
+            && let Some(rows) = changes.and_then(|rows| rows.as_array_mut())
+            && !rows.is_empty()
+        {
+            rows[0]["cell"]["x"] = serde_json::json!(1000);
+            let forged: EconomyLogRecord = serde_json::from_value(text).unwrap();
+            refused = validator.push_owned(forged).is_err();
+            break;
+        }
+        let record: EconomyLogRecord = serde_json::from_value(text).unwrap();
+        validator.push_owned(record).unwrap();
+    }
+    assert!(refused, "a column with no place was accepted");
+}
+
+fn record_is_operation(record: &EconomyLogRecord) -> bool {
+    matches!(record, EconomyLogRecord::Operation(_))
 }

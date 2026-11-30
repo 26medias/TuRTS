@@ -1760,6 +1760,7 @@ fn ut5_a_network_resource_never_enters_slot_supply_and_slot_supply_is_unchanged(
     );
     let audit = views::audit_state(yard.app.world_mut())
         .raw_operating
+        .clone()
         .unwrap();
     assert!(
         audit

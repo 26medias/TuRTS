@@ -911,6 +911,28 @@ fn sight_type_rows(world: &World) -> Vec<SightTypeRow> {
 }
 /// None means explicit AllVisible, as everywhere in this module.
 pub fn audit(world: &World) -> Option<SightAudit> {
+    audit_with_types(world, audit_types(world))
+}
+
+/// The rows of the unit types of `audit`. They follow the unit types and the catalog only, which do not change in a
+/// match: the audit state keeps them (`economy::views::audit_state`).
+pub fn audit_types(world: &World) -> Vec<SightTypeAudit> {
+    sight_type_rows(world)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(type_id, row)| {
+            let (_, vision, has_health) = row?;
+            Some(SightTypeAudit {
+                type_id: type_id as u32,
+                radius: vision.map(|vision| vision.radius),
+                has_health,
+            })
+        })
+        .collect()
+}
+
+/// `audit` with the rows of the unit types already built (`audit_types`).
+pub fn audit_with_types(world: &World, types: Vec<SightTypeAudit>) -> Option<SightAudit> {
     let state = world.get_resource::<VisibilityState>()?;
     Some(SightAudit {
         policy: SightPolicy {
@@ -919,18 +941,7 @@ pub fn audit(world: &World) -> Option<SightAudit> {
             teams: state.teams.clone(),
         },
         finalized: state.context_finalized,
-        types: sight_type_rows(world)
-            .into_iter()
-            .enumerate()
-            .filter_map(|(type_id, row)| {
-                let (_, vision, has_health) = row?;
-                Some(SightTypeAudit {
-                    type_id: type_id as u32,
-                    radius: vision.map(|vision| vision.radius),
-                    has_health,
-                })
-            })
-            .collect(),
+        types,
     })
 }
 

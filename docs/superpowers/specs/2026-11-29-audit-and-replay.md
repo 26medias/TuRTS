@@ -253,7 +253,7 @@ Tests (`engine_audit_research.rs`): `a_repair_order_and_an_automatic_repair_that
 `a_repair_order_is_refused_for_an_enemy_a_whole_unit_and_a_rifle` (+ red `repair_ignores_filter`), `each_wrong_repair_walk_stops_the_stream` (three red runs).
 Limits (open): which of several eligible targets an automatic repair chooses is not checked (the engine ranks them by distance and position); the sight of the slot is not read for the target of a repair order (like the other orders in `replay.rs`: a refusal for a hidden target is flagged).
 
-### 11.4 Terrain under `--audit` (item 4): not built; what it needs
+### 11.4 Terrain under `--audit` (item 4): built in section 12 (lane audit6); the text below is the plan that it followed
 
 `StreamValidator::new` refuses a log with terrain (`raw_terrain` in `Initial`). Measured on `mods/showcase_industry`: `raw_terrain` is 695 KB of the 697 KB of each state (a tick record is 1.2 MB; 36 MB for 30 ticks with idle bots), so a stream with terrain needs the terrain shared between states
 before it can run at all. A streaming form needs three parts, about two days of work with tests (more than the limit of one day):
@@ -262,3 +262,72 @@ before it can run at all. A streaming form needs three parts, about two days of 
 2. `raw_terrain` as `Option<Arc<TerrainAudit>>` cached by the change tick of the terrain resource, left out of a record when it is the same `Arc` (like the catalog), and a record of the columns that changed when a work step changes it (else every step writes 695 KB twice).
 3. Tests: a full match of `showcase_industry` that is green under `--audit` and gives the same verdict as the file audit; red runs by engine faults of the terrain (none exists in `faults.rs`: over-credit of a step, a wrong excavated volume). The rule `reconcile_verified` copies `raw_terrain` from the next state, so the order matters:
    the terrain check of a record must run before the generic step.
+
+## 12. Terrain under `--audit`, shared states and speed (lane audit6, 2026-11-30)
+
+Track: Foundation (audit). No wire change, no package schema change, no API version change. Industry practice: a replay or a demo keeps a state once and writes the later
+ones as the difference (Quake 3 delta snapshots against a baseline; the keyframes of StarCraft 2 and Age of Empires 2 replays); a checker that runs next to the game
+(Factorio's desync check) does not build what it can know is unchanged. The log format gets four additions, all optional fields of a state, so a log from before still validates
+(proof: a log of 191.5 MB with `columns_state` in each of its 931 states, made by the binary of 6b96b82d, gives `AUDIT OK: 466 records` with the new `audit_log`).
+
+### 12.1 Terrain (item 1 of the lane)
+
+The three parts of 11.4:
+
+1. **The terrain pass is a stream** (`crates/turts_audit/src/terrain.rs` `TerrainStream`, one `push` for each record). The reset spans of the orders are built as the command boundaries come (the sink writes the
+   boundaries of a tick before its operations) and dropped after their last operation; the previous terrain, the credits and the columns that the full walk accepted are the state of the stream.
+   `StreamValidator` runs it before the generic step of the same record (the generic step takes the terrain from the next state). The file audit (`validate_records`) is the same loop: one rule set. The refusal
+   "the streaming audit does not support a terrain log" is gone. The full walk of the columns (`walk_columns`) runs again only when the table, the geometry or the catalog changed (a map of 2,048 columns
+   had a walk in every state), and compares material ids with `ContentText::is_text` (no `String`).
+2. **The columns are shared.** `TerrainAudit.columns_state` is `TerrainColumns`: one `Arc` for the table and one for each column (a step copies one column, not the map; `ptr_eq` finds the same table).
+   `audit_state` takes the table from a cache of the trail, keyed by `TerrainState::table_revision` (the one write of a column, `apply_prevalidated`, adds one), and compares the cache with the live columns at the start and at the end of each tick
+   (`terrain::columns_match`, no allocation), so a write that skipped the count shows in the records of that tick (test `the_audit_state_shares_its_columns_until_an_edit_and_the_check_of_the_tick_finds_a_stray_write`).
+   The sink leaves the columns out of a state whose table is the table of the state before (`TerrainElider`) and lists the columns that differ in `column_changes` (when they are less than a fourth of the map; else it keeps all).
+   The reader puts them back (`restore_terrain_state`); a change that has no place in the table leaves the state without columns, which the rules refuse.
+   Size: `showcase_industry` (2,048 columns) 695 KB of each state before; its scripted match is 92.6 MB for 2,810 records now (3.9 GB if the columns were in each state). `quarry` 400 ticks: 5.6 MB now, 191.5 MB before.
+3. **Tests.** Server path, `crates/turts_server/tests/engine_audit_terrain.rs`: `mods/showcase_industry` plays its scripted match (a drill takes ore, belts and arms carry it, a press makes shells, the turret fires and kills the drone, tick 300: 50 `Extracted`,
+   6 `ItemsProduced`, 6 `Fired`) and `mods/quarry` digs, fills and unloads (6 `TerrainStepCommitted`, 4 `Stored`): both `AUDIT OK`, the file audit gives the same verdict, the log is small.
+   `each_dropped_terrain_rule_stops_the_stream`: eleven engine faults (`faults.rs`, `test-probes`), each with its clean twin that passes:
+
+| Fault | The engine defect | The audit stops with |
+| --- | --- | --- |
+| `terrain_over_credit` | a worker earns one work more than its tool gives, each tick | terrain passive work differs from exact one-tick integer accrual |
+| `terrain_missed_credit` | no credit in every fifth tick | ready terrain work omitted its exact tick credit |
+| `terrain_step_undercharged` | a step charges one work less | terrain step differs from exact independent transition (`/raw_terrain/work/0/done`) |
+| `terrain_yield_extra` | an excavation yields one step of material more | terrain step resource payload differs from independent per-prism law |
+| `terrain_fill_free` | a fill takes no input | the same |
+| `terrain_passes_target` | an excavation goes one prism below its target | excavation passes its requested target |
+| `terrain_ignores_reach` | a step from out of the reach of the tool | terrain step is outside authored tool reach |
+| `terrain_edits_under_body` | a step under a unit body | terrain step edits an occupied body/foundation footprint |
+| `terrain_ignores_hardness` | a step on iron with a spade | terrain tool cannot work exposed material |
+| `terrain_edit_outside_step` | a column goes down at tick 30 with no step | terrain column/depletion/revision changed without a committed step |
+| `cargo_over_unload` | an unload moves one item more than its budget | cargo store/carry differs from exact authored timed transfer |
+
+   The other terrain rules (state rules: geometry, column identity, natural and placed runs, inventory, work, claims, pauses; passive rules: owner, banked work, waiting work, disabled work, cargo clocks; step rules: events, owner and ordinal,
+   designation and claim, tool, node footprint, start and size, batch across a run, fill target, material and provenance) keep the tests of `crates/turts_audit/tests/terrain.rs` (three coherent forgeries, the credit of the work, a replaced order, a disabled order, an unload that
+   keeps its clocks, a renamed balance). They run on the same code as the stream. `a_forged_log_gives_the_same_verdict_whole_and_through_the_sink` runs the three forgeries through the sink (elided columns, text, `push_owned`) and requires the
+   error of `validate_records` on the whole log. **NOT RUN: a red run for each of these other rules one by one** (no engine fault drops them; the three forgeries stop the stream at the state rules and the step rule that they break).
+   The red run of the pass itself: with the `Operation` branch of `TerrainStream::push` off, `each_dropped_terrain_rule_stops_the_stream` fails (the clean twins fail: "new terrain order starts with fabricated work").
+
+### 12.2 Speed (item 2 of the lane)
+
+Measured (6,000 ticks of the hvm match, 26 hardware threads, the machine shared with other jobs): 109.8 CPU seconds of the process and 24.8 s of wall time before; 35.0 CPU seconds and 11.8 s after (the host thread 26.0 s before, 9.3 s at the end). The full match with the exclusive lock (load 16 and 15 from jobs outside the lock): 136.8 s before, 53.3 s after (2.6 times); without the lock at a load of 10: 170.9 s before, 67.3 s after. An idle run was NOT RUN. The host thread was 100 percent busy, 80 percent of it `audit_state`.
+What was built (each step proved with the match of `mods/hvm`: 6,000 ticks `AUDIT OK: 173572 records` before and after; full match 891,434 records, 26,087 ticks, as before):
+
+1. **A state is a handle** (`AuditState` is an `Arc` of `AuditBody`; `Deref`, and `DerefMut` copies a shared body). A clone is a count. About 25 places in the tests of other lanes (`turts_pack/tests`, `turts_server/tests`) needed a `.clone()`, `.as_ref()` or one `&mut *state` where they moved a field out of a state or held two fields at once.
+2. **The audit builds a state only when the world was written** (`economy/world_mark.rs`, `transaction::current_state`). After each build the trail keeps the state and a mark of the world: the change tick, the number of resources, the entity count of each table.
+   The question "was anything written since the mark?" asks the change tick of every resource and of every column of every table (no list of what the state reads: a new component is covered; one `unsafe` read of a tick, with its safety text),
+   and over-reports (a write of an equal value says written; that costs a build, never a wrong state). The trail itself and the resources of the engine and of the host (`bevy_`, `turts_server::`) are not asked about.
+   **Soundness check:** `TURTS_AUDIT_VERIFY_REUSE=1` builds a new state at each reuse and stops the process on a difference with the fields. Runs: hvm 2,500 ticks, `showcase_economy` 1,500 ticks and `showcase_combat` (`engine_audit_share.rs`): no difference.
+   Red: the question forced to "unchanged" stops the process in tick 1 ("the reused audit state differs from a new one in tick 1: fields [/economy/tick]").
+   A first version that reused the state when no system had run since the build was wrong (a test log had a write between two operations with no system); the question of the change ticks is the repair.
+3. **The log writes a state once** (`StateRing`, `LogElider`, `AuditState::wire`). The sink keeps the last 64 states, the most recent first; a state of a record that is in the ring is written as `"same_as_state": place` (a body with no rows: about 1 KB, against about 30 KB),
+   and the reader keeps the same list and puts the state back. The sink says what to leave out (the marker, the catalog, the columns) in the handle (`Wire`) and changes no body, so a body that two records hold is never copied. The states that the ring lets go are freed by a coder thread.
+4. **Less work in a state:** the rows of the unit orders of the world view were built and thrown away (`world_view_rows(.., false)`); the gather system copied the catalog for each gatherer and each tick (once for the tick now); a write of the ledger or of the weapons
+   that changes no row no longer moves their change tick (`overlay_changes`, `ledger_changes`: the same values, fewer writes); the unit types, the compiled durations and the sight rows are built again only when their resource has a new change tick (`views::cached_rows`).
+5. **The validator:** `clock_continuous` (no copy of a state when the state is the model state; the message with the diff of two JSON values was built for each probe and thrown away); the state rules (`paid::validate_state`, `validate_operating_state`) run once for a state that two operations share;
+   the coders read the text as `&str` (one UTF-8 check for the line, none for each string).
+
+Numbers and the next cost: `docs/measurements/audit-speed.md`, section "lane audit6".
+
+NOT TRACED: the effect of the change tick of Bevy at 4 billion ticks (the wrap of `Tick`; `is_newer_than` is the function of Bevy for it and the mark is taken after each build).

@@ -88,9 +88,10 @@ pub(crate) struct EconomyLogSink {
     pub(crate) error: Option<String>,
     /// `--audit`: the validator thread that reads the lines of this sink.
     audit: Option<AuditHandle>,
-    /// The catalog of the first record. A later record leaves out a state's catalog when it is this
-    /// very snapshot (about 90 percent of the bytes of a record; `turts_audit::elide_catalog`).
-    catalog: turts_audit::Catalog,
+    /// What a record leaves out of its states (`turts_audit::LogElider`): a state that an earlier record
+    /// had (written as its place), the catalog of the first record (about 90 percent of the bytes of a
+    /// state), the columns of the terrain that did not change.
+    elider: turts_audit::LogElider,
 }
 
 /// What the validator thread reports when the stream ends well.
@@ -157,15 +158,23 @@ type Coded = (u64, Result<(Option<Vec<u8>>, EconomyLogRecord), String>);
 /// (measured 2026-11-30, `docs/measurements/audit-speed.md`), and they need nothing from the records
 /// before them.
 struct Pipeline {
-    sender: std::sync::mpsc::SyncSender<(u64, EconomyLogRecord)>,
+    sender: std::sync::mpsc::SyncSender<Queued>,
     next: u64,
 }
 
+/// A record for a coder, and the states that the ring of the sink let go (the coder frees them after it has
+/// written the record: the rows of a state of 30 KB are about a tenth of the time of the host thread to free).
+type Queued = (u64, EconomyLogRecord, Vec<turts_sim::AuditState>);
+
 impl Pipeline {
-    fn submit(&mut self, record: EconomyLogRecord) -> std::io::Result<()> {
+    fn submit(
+        &mut self,
+        record: EconomyLogRecord,
+        garbage: Vec<turts_sim::AuditState>,
+    ) -> std::io::Result<()> {
         let number = self.next;
         self.next += 1;
-        self.sender.send((number, record)).map_err(|_| {
+        self.sender.send((number, record, garbage)).map_err(|_| {
             std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
                 "the audit validator stopped",
@@ -182,13 +191,13 @@ fn coder_count() -> usize {
 }
 
 fn code_records(
-    records: &std::sync::Mutex<std::sync::mpsc::Receiver<(u64, EconomyLogRecord)>>,
+    records: &std::sync::Mutex<std::sync::mpsc::Receiver<Queued>>,
     coded: &std::sync::mpsc::SyncSender<Coded>,
     keep_lines: bool,
 ) {
     loop {
         // The lock is held while this thread waits for a record: the other coders wait for the lock.
-        let Ok((number, record)) = records
+        let Ok((number, record, garbage)) = records
             .lock()
             .map_or(Err(std::sync::mpsc::RecvError), |records| records.recv())
         else {
@@ -199,12 +208,19 @@ fn code_records(
             .map_err(|error| format!("encode audit record {}: {error}", number + 1))
             .and_then(|()| {
                 line.push(b'\n');
-                serde_json::from_slice(&line)
-                    .map_err(|error| format!("decode audit record {}: {error}", number + 1))
+                // The text is what `to_writer` just wrote, so it is valid UTF-8. One check of the whole line
+                // lets the reader of `&str` skip the check of each string (about a tenth of the work of a coder).
+                std::str::from_utf8(&line)
+                    .map_err(|error| format!("audit record {} is not text: {error}", number + 1))
+                    .and_then(|text| {
+                        serde_json::from_str(text)
+                            .map_err(|error| format!("decode audit record {}: {error}", number + 1))
+                    })
             })
             .map(|decoded| (keep_lines.then_some(line), decoded));
-        // The record that went in is freed here, not in the tick of the host.
+        // The record that went in, and the states that the ring let go, are freed here, not in the tick of the host.
         drop(record);
+        drop(garbage);
         if coded.send((number, result)).is_err() {
             return;
         }
@@ -229,8 +245,7 @@ fn next_in_order(
 }
 
 fn spawn_audit_thread(file: Option<BufWriter<std::fs::File>>) -> (AuditHandle, Pipeline) {
-    let (sender, records) =
-        std::sync::mpsc::sync_channel::<(u64, EconomyLogRecord)>(AUDIT_QUEUE_RECORDS);
+    let (sender, records) = std::sync::mpsc::sync_channel::<Queued>(AUDIT_QUEUE_RECORDS);
     let (coded_sender, receiver) = std::sync::mpsc::sync_channel::<Coded>(AUDIT_QUEUE_RECORDS);
     let records = std::sync::Arc::new(std::sync::Mutex::new(records));
     let keep_lines = file.is_some();
@@ -379,7 +394,7 @@ impl EconomyLogSink {
             pipeline,
             error: None,
             audit,
-            catalog: initial.catalog.clone(),
+            elider: turts_audit::LogElider::new(&initial),
         };
         sink.write_elided(EconomyLogRecord::Initial(initial))?;
         sink.writer.flush()?;
@@ -489,9 +504,9 @@ impl EconomyLogSink {
     }
 
     fn write_elided(&mut self, mut record: EconomyLogRecord) -> Result<(), std::io::Error> {
-        turts_audit::elide_catalog(&mut record, &self.catalog);
+        let garbage = self.elider.elide(&mut record);
         match &mut self.pipeline {
-            Some(pipeline) => pipeline.submit(record),
+            Some(pipeline) => pipeline.submit(record, garbage),
             None => self.writer.write(&record),
         }
     }
