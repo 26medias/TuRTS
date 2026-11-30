@@ -15,8 +15,8 @@ pub use format::{
     ActorPhase, ActorTask, EconomyLogRecord, actor_profile_hash,
 };
 pub use replay::{
-    Catalog, LogElider, StateRing, StreamValidator, TerrainElider, elide_catalog, read_jsonl,
-    read_jsonl_file, restore_catalogs, validate_records, validate_records_with_sight,
+    Catalog, LogElider, LogRestorer, StateRing, StreamValidator, TerrainElider, elide_catalog,
+    read_jsonl, read_jsonl_file, restore_catalogs, validate_records, validate_records_with_sight,
     validate_records_with_trusted_sight,
 };
 

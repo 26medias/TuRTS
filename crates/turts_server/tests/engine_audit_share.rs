@@ -49,6 +49,17 @@ fn pack_running(name: &str, dir: &Path) -> PathBuf {
 }
 
 fn run_audited(dir_name: &str, tar: &Path, args: &[&str], verify: bool) -> Run {
+    run_audited_with(dir_name, tar, args, verify, None)
+}
+
+/// `fault`: a value of `TURTS_ENGINE_FAULT` (the feature `test-probes` of `turts_sim`, on in the test build).
+fn run_audited_with(
+    dir_name: &str,
+    tar: &Path,
+    args: &[&str],
+    verify: bool,
+    fault: Option<&str>,
+) -> Run {
     let dir = support::test_dir(dir_name);
     let http = SocketAddr::from(([127, 0, 0, 1], support::free_port()));
     let ws = SocketAddr::from(([127, 0, 0, 1], support::free_port()));
@@ -70,6 +81,9 @@ fn run_audited(dir_name: &str, tar: &Path, args: &[&str], verify: bool) -> Run {
         .stderr(Stdio::piped());
     if verify {
         command.env("TURTS_AUDIT_VERIFY_REUSE", "1");
+    }
+    if let Some(fault) = fault {
+        command.env("TURTS_ENGINE_FAULT", fault);
     }
     let output = command.spawn().unwrap().wait_with_output().unwrap();
     Run {
@@ -163,5 +177,34 @@ fn the_log_of_a_match_writes_each_state_once_and_the_file_audit_reads_it() {
         text.len() * 2 < whole,
         "the file is {} bytes; the whole log would be {whole}",
         text.len()
+    );
+}
+
+/// The permanent red proof of the verify mode. The engine fault `unstamped_write` adds one to a balance through
+/// `bypass_change_detection` in tick 30: a write with no change tick, which the audit does not see (it reuses the state
+/// from before the write). With `TURTS_AUDIT_VERIFY_REUSE` the host builds a new state at the reuse, finds the
+/// difference and stops. Red when the verify mode does not compare, or when the fault does not write (the clean twin
+/// of the test above passes in both cases, so a red run here is the fault).
+/// The limit, as a fact: WITHOUT the verify mode the same match is not stopped by the reuse (the spec section 12.2).
+#[test]
+fn a_write_behind_the_change_detection_stops_the_verify_mode() {
+    let dir = support::test_dir("audit_share_stray");
+    let tar = pack_running("showcase_economy", &dir);
+    let run = run_audited_with(
+        "audit_share_stray_run",
+        &tar,
+        &ECONOMY,
+        true,
+        Some("unstamped_write"),
+    );
+    assert!(
+        run.code != Some(0)
+            && run
+                .stderr
+                .contains("the reused audit state differs from a new one in tick 30")
+            && run.stderr.contains("/economy/"),
+        "{:?}: {}",
+        run.code,
+        run.stderr
     );
 }

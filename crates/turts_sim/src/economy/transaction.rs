@@ -400,6 +400,8 @@ fn capture_operation_phase<R>(
         after,
         events,
     });
+    // The engine fault `UnstampedWrite` (test-probes): a write after the capture that leaves no change tick.
+    super::faults::stray_write(world);
     result
 }
 

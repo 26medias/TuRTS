@@ -9,13 +9,14 @@
 //! component moves entities between tables), and it needs no list of the things that the state reads: it asks about
 //! every column of the world, so a new component or resource is covered. A write that the question cannot see
 //! (a write behind a cell, `Mut::bypass_change_detection`) would be a defect of the engine; the search found none in
-//! `turts_sim`, and `TURTS_AUDIT_VERIFY_REUSE` builds the state again at each reuse and stops on a difference.
+//! `turts_sim` (`crates/turts_checks/tests/change_ticks.rs` keeps it so), and `TURTS_AUDIT_VERIFY_REUSE` builds the state
+//! again at each reuse and stops on a difference. WITHOUT VERIFY MODE A WRITE WITH NO CHANGE TICK IS NOT SEEN.
 //!
 //! The question over-reports: a write of an equal value, or of a component that the state does not read, says
 //! "written". That costs a build, never a wrong state.
 
 use bevy_ecs::{
-    change_detection::Tick,
+    change_detection::{MAX_CHANGE_AGE, Tick},
     component::{Component, ComponentId},
     world::World,
 };
@@ -52,6 +53,13 @@ pub(crate) fn ignored_resources<R: Component>(
     ignored
 }
 
+/// A mark that is more than `MAX_CHANGE_AGE` world ticks old: Bevy clamps the age of the mark and the age of a write to the
+/// same number, so a write after the mark is not told from the mark. (A mark older than 2^32 ticks wraps and is not
+/// seen here; a mark is built again at the start of every tick of the simulation, about 150 world ticks apart.)
+fn mark_is_too_old(this_run: Tick, since: Tick) -> bool {
+    this_run.get().wrapping_sub(since.get()) > MAX_CHANGE_AGE
+}
+
 impl WorldMark {
     /// The mark of the world now, right after a build. `ignored`: `ignored_resources`.
     pub(crate) fn of(world: &World, ignored: Vec<ComponentId>) -> Self {
@@ -69,8 +77,19 @@ impl WorldMark {
     }
 
     /// Nothing in the world was written, spawned, despawned or moved between tables since the mark.
+    ///
+    /// A mark that is older than the range of the change ticks of Bevy (`MAX_CHANGE_AGE`) cannot tell an old write
+    /// from a new one (the ticks wrap and Bevy clamps them): it says "written", which forces a build.
+    ///
+    /// LIMIT: only a write that leaves a change tick is seen (see the header of this file). A write with no change tick
+    /// (`bypass_change_detection`, a sparse set, a non-send resource, a cell) is not: the scan of
+    /// `crates/turts_checks/tests/change_ticks.rs` keeps these out of `turts_sim`, and `TURTS_AUDIT_VERIFY_REUSE`
+    /// finds the rest at run time.
     pub(crate) fn unchanged(&self, world: &World) -> bool {
         let this_run = world.read_change_tick();
+        if mark_is_too_old(this_run, self.since) {
+            return false;
+        }
         // The resources are not in the tables: ask each one.
         let mut resources = 0;
         for (id, _, _) in world.iter_resources() {
@@ -94,27 +113,32 @@ impl WorldMark {
             if table.entity_count() != *count {
                 return false;
             }
-            if *count == 0 {
+        }
+        // The columns of each table, by component. Every archetype names the components of its table.
+        for archetype in world.archetypes().iter() {
+            let Some(table) = tables.get(archetype.table_id()) else {
+                continue;
+            };
+            if table.entity_count() == 0 {
                 continue;
             }
-            // A resource is not stored in a table here, but a table column that is one of the ignored
-            // components is skipped all the same.
-            for column in table.iter_columns() {
-                if self.ignored.iter().any(|id| {
-                    table
-                        .get_column(*id)
-                        .is_some_and(|ignored| std::ptr::eq(ignored, column))
-                }) {
+            for id in archetype.table_components() {
+                if self.ignored.contains(&id) {
                     continue;
                 }
-                // SAFETY: the change ticks of a column are as many as the entities of its table, which
-                // `count` is. `world` is borrowed for reading, so no write moves the ticks while this reads.
-                let ticks = unsafe { column.get_changed_ticks_slice(*count as usize) };
-                // SAFETY: as above; a tick is a plain number.
-                if ticks
+                let Some(ticks) = table.get_changed_ticks_slice_for(id) else {
+                    continue;
+                };
+                // SAFETY: `get_changed_ticks_slice_for` gives as many ticks as the table has entities (the
+                // contract of `Column::get_changed_ticks_slice`, bevy_ecs 0.20 `storage/table/column.rs`: `len` is
+                // the number of elements; the table passes its own `entity_count()`). A tick is a plain `Copy`
+                // number in an `UnsafeCell`: a read is sound when no write runs at the same time. The only
+                // caller (`transaction::current_state`) holds `&mut World` and lends it as `&World` for this
+                // call, so no system and no other thread writes a tick during the read.
+                let newer = ticks
                     .iter()
-                    .any(|tick| unsafe { *tick.get() }.is_newer_than(self.since, this_run))
-                {
+                    .any(|tick| unsafe { *tick.get() }.is_newer_than(self.since, this_run));
+                if newer {
                     return false;
                 }
             }
@@ -216,6 +240,23 @@ mod tests {
             .0;
         world.entity_mut(entity).remove::<Extra>();
         assert!(!mark.unchanged(&world), "a remove of a component");
+    }
+
+    /// A mark older than the range of the change ticks (`MAX_CHANGE_AGE`) cannot tell a write after it from the mark:
+    /// Bevy clamps both ages to the same number, so a write that is newer than the mark counts as not newer. Such a
+    /// mark must say "written". Red when the age is not checked or the limit is off by one. (The question over a
+    /// whole world cannot show it: the entities of any world have recent ticks that say "written" for their own
+    /// reason, so the limit is tested in the function that decides it; `unchanged` calls it first.)
+    #[test]
+    fn a_mark_older_than_the_range_of_the_change_ticks_is_too_old() {
+        use bevy_ecs::change_detection::{MAX_CHANGE_AGE, Tick};
+        let now = Tick::new(5_000);
+        let at = |age: u32| Tick::new(5_000u32.wrapping_sub(age));
+        assert!(!super::mark_is_too_old(now, at(0)));
+        assert!(!super::mark_is_too_old(now, at(1)));
+        assert!(!super::mark_is_too_old(now, at(MAX_CHANGE_AGE)));
+        assert!(super::mark_is_too_old(now, at(MAX_CHANGE_AGE + 1)));
+        assert!(super::mark_is_too_old(now, at(u32::MAX)));
     }
 
     /// A write that came before the mark does not count, with ticks of systems between.
