@@ -15,7 +15,7 @@ server runs. The browser client is the primary product.
 one browser game at a public URL, moddable by data packages (and now by scripts), and compatible with a later Steam
 release. Today the game, the match host and the modding path are built. The release game is **Humans against
 Machines** (`mods/hvm`, working title): two factions with their own 3D models, against the computer or another
-person. The public address is **not deployed**. A person has not signed off the player check yet.
+person. The public address is **not deployed**. The CEO played it on 2026-11-30 and gave play notes; the engine and the package changes for those notes are in, and the sign-off of the player check is still open.
 
 [Install](#install) · [Build](#build) · [Play](#play) · [The games](#the-games) · [Make a game](#make-your-own-game) · [Status](#status) · [Not built](#not-built) · [Check](#check)
 
@@ -229,9 +229,12 @@ Release 1 is the aim. The full project specification is the larger target:
 
 | Part of release 1 | State | What is in the code |
 | --- | --- | --- |
-| The release game (Humans against Machines) | Built; **not played by a person yet** | Two factions through a lobby option, start sets for each faction, a script that gives an emergency reserve when a side has no gatherer, two computer profiles. On 2026-11-30: browser probes first-click and buttons pass; an agent played one match as each faction with mouse and keys (weapons in hands, turrets, shots, health bars, sites, wrecks and the result screen seen; it lost both); 40 computer matches all end with a winner (Humans 11, Machines 9 in the mixed pairings). Drones have no recipe yet. |
+| The release game (Humans against Machines) | Built; played by the CEO on 2026-11-30, **sign-off open** | Two factions through a lobby option, start sets for each faction, a script that gives an emergency reserve when a side has no gatherer, two computer profiles. On 2026-11-30: browser probes first-click and buttons pass; an agent played one match as each faction with mouse and keys (weapons in hands, turrets, shots, health bars, sites, wrecks and the result screen seen; it lost both); 40 computer matches all end with a winner (Humans 11, Machines 9 in the mixed pairings). Drones have no recipe yet. |
 | Models and animation | Built | A model has a yaw, a lift, a clip range, a stride (the walk clip follows the real speed), attachments on bones with a socket for each action, a turret node that turns to the target, a muzzle node, nodes that spin, a site model and a wreck model (API 0.2.30 and 0.2.32). |
 | Research effects | Built | A technology changes 12 unit values for its slot (`StatModifier`, API 0.2.31); existing units change too; the health bar of an enemy knows its real maximum (wire protocol 16). |
+| Building and placement | Built | A building site takes a rally point and keeps it at completion. A queued building shows as a pale ghost at its spot for its owner. While a placement is armed, an overlay shows the ground that is not legal (unseen ground, gap pads round buildings, ground near ore, the build area) and the reason at the pointer. The placement ghost is the model of the building. From the CEO's play notes of 2026-11-30. |
+| Gatherers | Built | `gatherer.pass_own_gatherers` (API 0.2.35): gatherers of one owner pass through each other on a gather order and each takes its own place round the node and the drop-off. Measured on a fixture: the longest drop trip is 1.07 times the straight line (1.35 to 1.80 before); income with 8 gatherers rises by about 24 %. Limit: more gatherers than places on the ring overlap at work for some seconds. |
+| Ground | Built; first pass | Up to 4 painted ground layers on a map and decoration that the client scatters from a seed (not simulated, no clicks, hidden under fog) (API 0.2.34). The game map has tracks, aprons, rubble and about 1,500 rocks and scrap pieces from generated textures and models. The map is flat; the minimap does not show the layers. [Measurements](docs/measurements/ground-layers.md). |
 | Match audit | Built | `turts_server --audit` checks every tick of a match against the rules of the package while it runs, with research, conversions, repair and terrain; a full match of the release game under it takes about one minute. A second mode proves the shared audit states (`scripts/qa/audit_verify_reuse.sh`). [Design](docs/superpowers/specs/2026-11-29-audit-and-replay.md), [speed](docs/measurements/audit-speed.md). |
 | The first game (Holdfast) | Built | Standard RTS screen: minimap, selection panel and command grid in a bottom band. Villagers gather timber, a Castle trains and builds, a Barracks trains three soldier types in a damage triangle. Fog of war. The computer plays it. Browser probes on 2026-11-29: first-click probes pass at 1280x720 and 1024x768; the buttons probe **fails** (F8s: the start overlay takes the first click on three buttons), see [measurements](docs/measurements/script-runtime.md). |
 | Computer opponent | Built | Public bot profiles build, gather, train, and attack in waves. With fog, a squad that sees no enemy walks to the start locations of the map that it has not explored (`search_starts`); no package needs a unit with a huge sight radius. |
@@ -279,7 +282,7 @@ These rows keep the evidence of earlier work. Each report states its own API and
   (M8 to M11), the scale milestones (M7 and M12), and the compiled asset pipeline (M13). Discovery by geology (the rest of
   M5) is cut except where the skirmish needs it.
 - **A person has not played the release game to its end.** The player check of Humans against Machines by a
-  person is open. Known gaps in it: no attack-move order in the package, drones cannot be built, the selection
+  person is open. Known gaps in it: drones cannot be built, the map has no relief, one computer match in a batch did not end (a stalemate; no rule ends it yet), the selection
   ring of a unit behind a building is hidden.
 - **Holdfast art and sound are placeholders.** The models of Holdfast are third-party CC0 models
   ([credits](mods/holdfast/assets/CREDITS.md)); its music, stingers, click and voice lines are placeholders. The fog look and the HUD skin are
