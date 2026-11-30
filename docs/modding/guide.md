@@ -1892,7 +1892,7 @@ idle clip, not with the pose of the file.
 
 A clip entry is a name, or `(clip: "walk", stride: Some(2.4), fire_at: Some(0.3), hold: Some("idle"), yaw_offset_deg: 0.0, range: Some((3.5, 6.75)))`.
 `stride` is the distance, in metres of ground, that the unit covers in one cycle of the clip: the engine plays the clip by the distance that the
-unit moved, so the feet do not slide. Measure it from the file: the speed of a foot during its contact with the ground, in model units per second, times
+unit moved, so the feet do not slide. This holds at every speed (a `MoveSpeed` technology, a crowd that slows a unit) and also while a unit walks to its target. Measure it from the file: the speed of a foot during its contact with the ground, in model units per second, times
 the length of the clip, times `scale`. `range` (API 0.2.30) plays only the part of the clip from the first second to the second, and loops inside it;
 `fire_at` is then a fraction of the part, and a `hold` clip with the same name as the attack clip uses the same part. Use it for a clip that is
 longer than the action needs (a 9 second shoot clip). `mods/hvm` has the numbers for the six walking figures (rifle infantry, MASER trooper, EMP sapper, surveyor, humanoid robot, robot dog) and for the hacker and the wild boar.
