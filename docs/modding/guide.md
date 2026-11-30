@@ -550,10 +550,17 @@ host process. A second thread runs the validator of `turts_audit` (`StreamValida
 match of any length needs no log file. At the first record that breaks a rule the host prints `turts_server: AUDIT FAILED: record N (in the tick
 after tick T): <reason>` on stderr and exits with code 1. At the end of the match it prints `turts_server: AUDIT OK: N records, T ticks, K technologies, C conversions` and exits
 with its normal code (`K` counts the `ResearchCompleted` events and `C` the `UnitConverted` events that the audit checked). Full matches of the packages of this repository, on the machine of the audit lane (2026-11-30, release build): `showcase_economy` 10,007 ticks, `showcase_combat` 1,099,
-`showcase_factions` 911, `showcase_bots` 3,305 (cautious) and 3,454 (default), `outpost` 5,277, and `holdfast` 37,645 ticks (1,594,120 records; about 20 minutes of wall time with the audit on, and a file of about 32 GB if it were written): all `AUDIT OK`. With `--economy-log PATH` too the file
+`showcase_factions` 911, `showcase_bots` 3,305 (cautious) and 3,454 (default), `outpost` 5,277, and `holdfast` 37,645 ticks (1,594,120 records; 164 s of wall time with the audit on since 2026-11-30, about 20 minutes before, and a file of about 32 GB if it were written): all `AUDIT OK`. With `--economy-log PATH` too the file
 holds the records that the thread checked, and `audit_log` gives the same verdict on the file. Not supported by `--audit`: a package with terrain (use `--economy-log` and the
-file audit, which reads ahead) and a lobby match whose sight inputs are not final at the first record. The records are the same bytes as the file, so it costs about the time of the
-`--economy-log` write; the memory is bounded (64 lines wait for the thread).
+file audit, which reads ahead) and a lobby match whose sight inputs are not final at the first record. The validator sees the same bytes as the file: the host only builds the records and moves them into a queue, up to 6 coder threads write each record as a JSON line and read it back,
+and the validator thread takes the records in order (with `--economy-log` it also writes those bytes). The memory is bounded (64 records wait for a coder). The catalog of the package is in the first record only
+(`turts_audit::read_jsonl` puts it back in the other records; an older log that has it in each record validates as before). `turts_server` uses the jemalloc allocator
+(`tikv-jemallocator`), because the host and the coders allocate and free on different threads. The full match of `mods/hvm` (32,161 ticks, 979,706 records) took 1,087 s before this and 140.7 s now
+(`docs/measurements/audit-speed.md`).
+
+**Repair in the audit.** A `Behaviour::Repair` order and an automatic repair (`repairer.auto_range`) are checked: the audit refuses or accepts a repair order for the unit, the target and
+the filters by itself, follows each approach (the unit walks to the stand-off point of the reach and stops in reach), and checks that the repair works only in reach (`crates/turts_audit/src/repair_rules.rs`;
+the table of the rules is in the module text). Nothing in a package changes. A site that is not paid over time is also checked for its health ramp (the maximum of the owner, after research).
 
 **The audit follows research (API 0.2.31, `crates/turts_audit/src/stats.rs`).** A slot that finished a technology with `StatModifier` effects plays with other
 values than the base values of the package, so each rule of the audit that reads one of the 12 stats reads the value of the slot at that moment. The audit builds its own table of each slot

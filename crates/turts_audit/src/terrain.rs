@@ -3,6 +3,7 @@
 //! separate host/replay input. Sight authorization is tested by the knowledge provider.
 //! Existing movement validation retains exact equality and does not certify an unmatched
 //! terrain detour as flat movement.
+use crate::ContentText;
 use crate::EconomyLogRecord;
 use std::collections::{BTreeMap, BTreeSet};
 use turts_mod_api::{
@@ -58,7 +59,7 @@ fn definition(state: &AuditState, unit: u32) -> Result<&CatalogUnitAudit, String
         .ok_or("terrain catalog missing")?
         .units
         .iter()
-        .find(|row| row.id.to_string() == *content)
+        .find(|row| row.id.is_text(&*content))
         .ok_or_else(|| "terrain actor definition missing".into())
 }
 fn terrain(state: &AuditState) -> Result<&TerrainAudit, String> {
@@ -617,7 +618,7 @@ fn step(operation: &OperationAudit, credits: &mut Credits) -> Result<bool, Strin
     if !definition(&operation.before, *unit)?
         .terrain_tools
         .iter()
-        .any(|id| id.to_string() == tool.id)
+        .any(|id| id.is_text(&tool.id))
     {
         return Err("terrain step tool not installed on actor".into());
     }

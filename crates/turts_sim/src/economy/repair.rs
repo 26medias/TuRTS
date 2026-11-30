@@ -147,11 +147,13 @@ fn eligible_target(
         .ok_or(RejectReason::IntegrityViolation)?
         .0
         .0;
-    if !crate::rules_adapter::holds_own_team(repairer.targets.slots, own, other) {
+    let ignore_filter = super::faults::on(world, super::faults::Fault::RepairIgnoresFilter);
+    if !ignore_filter && !crate::rules_adapter::holds_own_team(repairer.targets.slots, own, other) {
         return Err(RejectReason::TargetInvalid);
     }
     let target_definition = definition(world, target).ok_or(RejectReason::TargetInvalid)?;
-    if !repairer.classes.is_empty()
+    if !ignore_filter
+        && !repairer.classes.is_empty()
         && !target_definition
             .armour
             .as_ref()
@@ -325,7 +327,13 @@ fn approach(
     reach: f32,
 ) -> Result<RepairStatus, RejectReason> {
     let (from, to, radii) = positions(world, source, target).ok_or(RejectReason::TargetGone)?;
-    if super::combat::within_weapon_range(from, to, reach + radii) {
+    // The fault `RepairReachDoubled` (audit tests): a no-op in a build without `test-probes`.
+    let counted = if super::faults::on(world, super::faults::Fault::RepairReachDoubled) {
+        reach * 2.0
+    } else {
+        reach
+    };
+    if super::combat::within_weapon_range(from, to, counted + radii) {
         clear_motion(world, source);
         return Ok(RepairStatus::Working);
     }
@@ -342,6 +350,9 @@ fn approach(
             Vec2::splat(radius),
             (bounds.size - Vec2::splat(radius)).max(Vec2::splat(radius)),
         );
+    }
+    if super::faults::on(world, super::faults::Fault::RepairGoalOffset) {
+        goal.x += 1.0;
     }
     if world
         .get::<MoveTarget>(entity)

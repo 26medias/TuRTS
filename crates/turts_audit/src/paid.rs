@@ -1,5 +1,6 @@
 //! Independent paid-work accounting. This module uses captured definitions and
 //! integer arithmetic. It does not call simulation payment or repair helpers.
+use crate::ContentText;
 use std::collections::BTreeMap;
 use turts_mod_api::{ContentId, CostSource, PaymentPolicy};
 use turts_sim::economy::production::FundingState;
@@ -331,7 +332,7 @@ fn validate_start_allowed(state: &AuditState, producer: u32, job: u64) -> Result
             catalog
                 .units
                 .iter()
-                .find(|unit| unit.id.to_string() == kind.content_id)
+                .find(|unit| unit.id.is_text(&kind.content_id))
         });
     let Some(definition) = definition else {
         return Ok(());
@@ -386,9 +387,52 @@ fn validate_start_allowed(state: &AuditState, producer: u32, job: u64) -> Result
     Ok(())
 }
 
+/// The health of a site that is not paid over time (it has no `funding`; a paid site is a job, see
+/// `validate_operation`): a step of its work moves the health by the same ramp (`validate_site_health`).
+/// The ramp reads the maximum of the owner from the research table of the operation, like the paid one.
+fn validate_unfunded_site_health(operation: &OperationAudit) -> Result<(), String> {
+    for (&unit, previous) in &operation.before.economy.construction.sites {
+        if previous.funding.is_some() {
+            continue;
+        }
+        let next = match operation.after.economy.construction.sites.get(&unit) {
+            Some(next) => next.done,
+            None if operation
+                .after
+                .economy
+                .construction
+                .completed
+                .contains(&unit) =>
+            {
+                previous.total
+            }
+            None => continue,
+        };
+        if next <= previous.done {
+            continue;
+        }
+        let job = Job {
+            unit,
+            job: previous.job.0,
+            owner: previous.owner_slot,
+            recipe: previous.recipe.clone(),
+            done: previous.done,
+            total: previous.total,
+            charged: Vec::new(),
+            funding: FundingState::default(),
+            source: previous.constructor,
+            site: true,
+        };
+        validate_site_health(operation, &job, next)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_operation(operation: &OperationAudit) -> Result<(), String> {
     use turts_sim::EconomyEventKind;
     validate_repair_operation(operation)?;
+    crate::repair_rules::validate_action_changes(operation)?;
+    validate_unfunded_site_health(operation)?;
     validate_released_claims(operation)?;
     let before = jobs(&operation.before)?;
     let after = jobs(&operation.after)?;
@@ -672,7 +716,7 @@ fn unit_definition(
             catalog
                 .units
                 .iter()
-                .find(|row| row.id.to_string() == kind.content_id)
+                .find(|row| row.id.is_text(&kind.content_id))
         })
         .ok_or_else(|| "repair unit definition missing".into())
 }
@@ -1238,7 +1282,7 @@ fn progress_step(state: &AuditState, job: &Job) -> Result<u64, String> {
         let short = state.raw_operating.as_ref().is_some_and(|operating| {
             operating.effects.iter().any(|row| {
                 row.slot == job.owner
-                    && row.resource.to_string() == rule.resource
+                    && row.resource.is_text(&rule.resource)
                     && row.consumed > row.provided
             })
         });

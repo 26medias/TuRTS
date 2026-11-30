@@ -18,6 +18,7 @@
 //! does not know which target the weapon chose). The rule of the supply is derived for `DisableWeapon`
 //! and `StopProduction` of `powered_by`; the upkeep effects are in `replay.rs`.
 
+use crate::ContentText;
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::math::Vec2;
@@ -74,7 +75,7 @@ fn catalog_unit(state: &AuditState, unit: u32) -> Option<&CatalogUnitAudit> {
         .as_ref()?
         .units
         .iter()
-        .find(|definition| definition.id.to_string() == *content)
+        .find(|definition| definition.id.is_text(&*content))
 }
 
 fn position(state: &AuditState, unit: u32) -> Option<Vec2> {
@@ -182,7 +183,7 @@ impl CombatRules {
             if let Some(definition) = catalog
                 .units
                 .iter()
-                .find(|definition| definition.id.to_string() == content)
+                .find(|definition| definition.id.is_text(content))
                 && definition.powered_by.is_some()
             {
                 wanting.push((raw.unit_id, raw.owner_slot, definition, at));

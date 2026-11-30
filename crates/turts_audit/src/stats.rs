@@ -37,6 +37,7 @@
 //! A stat that the audit checks by an upper bound (the speed of a move, the range of a shot) cannot
 //! find an engine that gives less than the table.
 
+use crate::ContentText;
 use std::collections::{BTreeMap, BTreeSet};
 
 use turts_mod_api::{ContentId, PaymentPolicy, ResolvedEffect, StatKind, stats::StatTable};
@@ -217,7 +218,7 @@ pub(crate) fn unit_info(state: &AuditState, unit: u32) -> Option<(u8, &str, &Cat
         .as_ref()?
         .units
         .iter()
-        .find(|definition| definition.id.to_string() == content)?;
+        .find(|definition| definition.id.is_text(content))?;
     Some((raw.owner_slot, content, definition))
 }
 

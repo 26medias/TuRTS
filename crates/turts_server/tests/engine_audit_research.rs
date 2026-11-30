@@ -48,10 +48,13 @@ fn id(name: &str) -> u32 {
     UNITS.iter().position(|unit| unit.0 == name).unwrap() as u32 + 1
 }
 
-fn arena() -> String {
+/// The arena with the medic at `medic` (the default stands next to the rifle r1, so that its repair needs
+/// no walk).
+fn arena_with(medic: (f32, f32)) -> String {
     let placements: String = UNITS
         .iter()
-        .map(|(_, kind, slot, x, y)| {
+        .map(|(name, kind, slot, x, y)| {
+            let (x, y) = if *name == "medic" { medic } else { (*x, *y) };
             format!("        (unit: \"{R}:{kind}\", owner_slot: {slot}, pos: (x: {x:?}, y: {y:?}), contents: []),\n")
         })
         .collect();
@@ -172,6 +175,17 @@ fn files(root: &Path, here: &Path, output: &mut BTreeMap<String, Vec<u8>>) {
 /// The package with the scenario: our arena, technologies of 1 second, rifles that last (400 health, 3
 /// damage), and (`convert`) rifles whose weapon takes control of the enemy rifle after 1 second.
 fn package(dir: &Path, convert: bool, script: Option<&str>) -> PathBuf {
+    package_with(dir, convert, script, &[], (28.6, 32.0))
+}
+
+/// `package` with more edits: (file, from, to).
+fn package_with(
+    dir: &Path,
+    convert: bool,
+    script: Option<&str>,
+    edits: &[(&str, &str, &str)],
+    medic: (f32, f32),
+) -> PathBuf {
     let root = support::mods_dir().join(R);
     let mut source = BTreeMap::new();
     files(&root, &root, &mut source);
@@ -226,7 +240,10 @@ fn package(dir: &Path, convert: bool, script: Option<&str>) -> PathBuf {
         );
         source.insert("scripts/main.rn".into(), script.as_bytes().to_vec());
     }
-    source.insert("maps/arena.ron".into(), arena().into_bytes());
+    for (file, from, to) in edits {
+        edit(&mut source, file, from, to);
+    }
+    source.insert("maps/arena.ron".into(), arena_with(medic).into_bytes());
     let tar = dir.join(format!("{R}.tar"));
     std::fs::write(&tar, pack_files(&source).unwrap()).unwrap();
     tar
@@ -270,9 +287,14 @@ impl Run {
 
 /// One scripted match of `ticks` ticks with `--audit`. `fault` is a value of `TURTS_ENGINE_FAULT`.
 fn run(name: &str, tar: &Path, ticks: u32, fault: Option<&str>) -> Run {
+    run_with(name, tar, ticks, fault, &script())
+}
+
+/// `run` with the commands in `script` (a JSON list of (tick, slot, envelope)).
+fn run_with(name: &str, tar: &Path, ticks: u32, fault: Option<&str>, script: &str) -> Run {
     let dir = support::test_dir(name);
     let script_path = dir.join("commands.json");
-    std::fs::write(&script_path, script()).unwrap();
+    std::fs::write(&script_path, script).unwrap();
     let http = SocketAddr::from(([127, 0, 0, 1], support::free_port()));
     let ws = SocketAddr::from(([127, 0, 0, 1], support::free_port()));
     let config = dir.join("server.ron");
@@ -512,4 +534,314 @@ pub fn on_events(state, game, events) {{
         red.code,
         red.stderr
     );
+}
+
+/// The commands of the two site tests: the lab researches the thick hide (finished in tick 22, now for
+/// the pylon: 200 health, 220 after), the command post places a pylon in tick 3 (its site is under
+/// construction in tick 22) and, when `late`, another one in tick 60 (placed after the technology).
+fn site_script(early: bool, late: bool) -> String {
+    use serde_json::json;
+    let build = |x: f32, y: f32| {
+        json!({ "ContentAtPoint": { "content": format!("{R}:build_pylon"),
+            "point": { "x": x, "y": y }, "facing": null } })
+    };
+    let mut rows = vec![(
+        2,
+        "order_research",
+        vec![id("lab")],
+        json!({ "Content": format!("{R}:thick_hide") }),
+    )];
+    if early {
+        rows.push((3, "order_construct", vec![id("hq0")], build(10.0, 40.0)));
+    }
+    if late {
+        rows.push((60, "order_construct", vec![id("hq0")], build(8.0, 26.0)));
+    }
+    let entries: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|(tick, order, units, target)| {
+            json!({ "tick": tick, "slot": 0, "envelope": {
+                "order": format!("{R}:{order}"), "units": units, "target": target,
+                "queue": "Replace", "group": 0 } })
+        })
+        .collect();
+    serde_json::to_string(&entries).unwrap()
+}
+
+/// The package of the site tests: the thick hide gives the pylon 20 health (200 to 220) and no rifle.
+/// The pylon is paid over time (`payment`), so that the audit checks the step of its site as a paid job.
+fn site_package(dir: &Path, payment: &str) -> PathBuf {
+    package_with(
+        dir,
+        false,
+        None,
+        &[
+            (
+                "technologies/thick_hide.ron",
+                "unit: \"showcase_research:rifle\"",
+                "unit: \"showcase_research:pylon\"",
+            ),
+            (
+                "production/build_pylon.ron",
+                "payment: ChargeOnQueue",
+                &format!("payment: {payment}"),
+            ),
+        ],
+        (28.6, 32.0),
+    )
+}
+
+/// A MaxHealth technology finishes while a construction site is under construction (tick 22) and
+/// before another site is placed (tick 60). The audit derives the maximum of a site from its own table
+/// of the owner (`stats.rs`: `Tables::of(before)`), at the placement (`replay.rs`, Construct) and at each
+/// step of work (`paid.rs`, `validate_site_health`). Green: the engine ramps both sites up to 220.
+/// Red: see the next test.
+#[test]
+fn a_site_ramps_up_to_the_maximum_that_a_technology_gives() {
+    for payment in ["ChargeOverTime", "ChargeOnQueue"] {
+        let dir = support::test_dir(&format!("audit_research_site_ok_{payment}"));
+        let tar = site_package(&dir, payment);
+        let green = run_with(
+            &format!("audit_research_site_ok_run_{payment}"),
+            &tar,
+            200,
+            None,
+            &site_script(true, true),
+        );
+        assert_eq!(
+            green.count("technologies"),
+            1,
+            "{payment}: {}",
+            green.stderr
+        );
+    }
+}
+
+/// The engine ramps a site up to the base maximum (the fault `site_ignores_max_health`). Red when the
+/// audit reads the base maximum of the type too (it then agrees with the engine and passes both runs), or
+/// reads the table of the wrong operation. The first run: the technology finishes in the middle of
+/// the work of the site of tick 3 (the check of the step, `paid.rs`). The second run: the site is placed
+/// in tick 60, after the technology (the check of the placement, `replay.rs`).
+#[test]
+fn a_site_that_ignores_the_technology_stops_the_stream() {
+    // A site that is paid over time is a paid job; a site that is paid at the queue is checked by
+    // `validate_unfunded_site_health` (red before 2026-11-30: that audit had no rule for it).
+    for payment in ["ChargeOverTime", "ChargeOnQueue"] {
+        let dir = support::test_dir(&format!("audit_research_site_red_{payment}"));
+        let tar = site_package(&dir, payment);
+        let during = run_with(
+            &format!("audit_research_site_during_{payment}"),
+            &tar,
+            200,
+            Some("site_ignores_max_health"),
+            &site_script(true, false),
+        );
+        assert!(
+            during.failed_with("paid site health differs from scaled progress gain"),
+            "{payment}: {:?}: {}",
+            during.code,
+            during.stderr
+        );
+        let after = run_with(
+            &format!("audit_research_site_after_{payment}"),
+            &tar,
+            100,
+            Some("site_ignores_max_health"),
+            &site_script(false, true),
+        );
+        assert!(
+            after.failed_with("Construct"),
+            "{payment}: {:?}: {}",
+            after.code,
+            after.stderr
+        );
+    }
+}
+
+/// The commands of the repair tests: (tick, order, units, target) of slot 0. The medic (unit 7) stands next to
+/// the rifle r1 (unit 8) in the default arena; `repair_package` moves it.
+fn repair_script(rows: &[(u32, &str, Vec<u32>, serde_json::Value)]) -> String {
+    use serde_json::json;
+    let entries: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|(tick, order, units, target)| {
+            json!({ "tick": tick, "slot": 0, "envelope": {
+                "order": format!("{R}:{order}"), "units": units, "target": target,
+                "queue": "Replace", "group": 0 } })
+        })
+        .collect();
+    serde_json::to_string(&entries).unwrap()
+}
+
+/// The medic at `medic`. The rifle r1 is hurt by the rifle e1 from tick 1 (3 damage a shot).
+fn repair_package(dir: &Path, medic: (f32, f32)) -> PathBuf {
+    package_with(dir, false, None, &[], medic)
+}
+
+/// The medic is 8 units from the rifle r1: out of its auto range (6), so only an order makes it repair.
+const FAR: (f32, f32) = (22.0, 32.0);
+/// The medic is 5 units from r1: inside its auto range (6), outside its reach (1.5 and the two radii).
+const NEAR: (f32, f32) = (25.0, 32.0);
+
+fn repair_walk_script() -> String {
+    repair_script(&[(
+        3,
+        "order_repair",
+        vec![id("medic")],
+        serde_json::json!({ "Unit": id("r1") }),
+    )])
+}
+
+/// A repair order for a medic that must walk to its target, and an automatic repair that walks (the medic
+/// is within its auto range). The match has 300 ticks: the walk, the repair until r1 is whole again, the end
+/// of the order. Red when the audit refuses an accepted repair order, the walk, or the status of the action
+/// (the audit failed on both before 2026-11-30: no rule for the order, and a walk with no order).
+#[test]
+fn a_repair_order_and_an_automatic_repair_that_walk_validate() {
+    let dir = support::test_dir("audit_repair_ok");
+    let manual = run_with(
+        "audit_repair_manual_ok",
+        &repair_package(&dir, FAR),
+        300,
+        None,
+        &repair_walk_script(),
+    );
+    assert!(
+        manual.ok_line().is_some(),
+        "{:?}: {}",
+        manual.code,
+        manual.stderr
+    );
+    let automatic = run_with(
+        "audit_repair_auto_ok",
+        &repair_package(&dir, NEAR),
+        300,
+        None,
+        "[]",
+    );
+    assert!(
+        automatic.ok_line().is_some(),
+        "{:?}: {}",
+        automatic.code,
+        automatic.stderr
+    );
+    // An order in tick 3 takes the medic from an automatic repair that is already walking (tick 2): the
+    // action changes from automatic to a repair order, the walk goes on. The state of the repairer keeps
+    // its row when the action goes (red before 2026-11-30: the audit dropped the empty row).
+    let takeover = run_with(
+        "audit_repair_takeover_ok",
+        &repair_package(&dir, NEAR),
+        300,
+        None,
+        &repair_walk_script(),
+    );
+    assert!(
+        takeover.ok_line().is_some(),
+        "{:?}: {}",
+        takeover.code,
+        takeover.stderr
+    );
+}
+
+/// The refusals of a repair order: an enemy unit, a whole unit, a unit that is not a repairer. The audit
+/// derives each refusal; the engine must refuse the same ones with the same reason.
+#[test]
+fn a_repair_order_is_refused_for_an_enemy_a_whole_unit_and_a_rifle() {
+    let dir = support::test_dir("audit_repair_refusals");
+    let script = repair_script(&[
+        (
+            3,
+            "order_repair",
+            vec![id("medic")],
+            serde_json::json!({ "Unit": id("e1") }),
+        ),
+        (
+            4,
+            "order_repair",
+            vec![id("medic")],
+            serde_json::json!({ "Unit": id("r2") }),
+        ),
+        (
+            5,
+            "order_repair",
+            vec![id("r3")],
+            serde_json::json!({ "Unit": id("r1") }),
+        ),
+        (
+            6,
+            "order_repair",
+            vec![id("medic")],
+            serde_json::json!({ "Unit": 999 }),
+        ),
+    ]);
+    let green = run_with(
+        "audit_repair_refusals_ok",
+        &repair_package(&dir, FAR),
+        30,
+        None,
+        &script,
+    );
+    assert!(
+        green.ok_line().is_some(),
+        "{:?}: {}",
+        green.code,
+        green.stderr
+    );
+    // Red: the engine takes a target outside the filter of the repairer; the audit derives the refusal.
+    let red = run_with(
+        "audit_repair_refusals_red",
+        &repair_package(&dir, FAR),
+        30,
+        Some("repair_ignores_filter"),
+        &script,
+    );
+    assert!(
+        red.failed_with("TargetInvalid"),
+        "{:?}: {}",
+        red.code,
+        red.stderr
+    );
+}
+
+/// Each engine fault of the repair makes one rule of `repair_rules.rs` red. A fault of the approach (the
+/// reach, the point of the walk) on an order and on an automatic repair; a fault of the filter above.
+#[test]
+fn each_wrong_repair_walk_stops_the_stream() {
+    let dir = support::test_dir("audit_repair_faults");
+    // (fault, medic, commands, a text that the reason holds)
+    let rows: [(&str, (f32, f32), String, &str); 3] = [
+        (
+            "repair_reach_doubled",
+            FAR,
+            repair_walk_script(),
+            "differs from one approach of its order",
+        ),
+        (
+            "repair_goal_offset",
+            FAR,
+            repair_walk_script(),
+            "differs from one approach of its order",
+        ),
+        (
+            "repair_goal_offset",
+            NEAR,
+            "[]".to_string(),
+            "is not the stand-off point of an eligible target",
+        ),
+    ];
+    for (index, (fault, medic, script, fragment)) in rows.iter().enumerate() {
+        let red = run_with(
+            &format!("audit_repair_fault_{index}"),
+            &repair_package(&dir, *medic),
+            300,
+            Some(fault),
+            script,
+        );
+        assert!(
+            red.failed_with(fragment),
+            "fault {fault} must stop the audit with \"{fragment}\": {:?}: {}",
+            red.code,
+            red.stderr
+        );
+    }
 }

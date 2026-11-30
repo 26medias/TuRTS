@@ -9004,6 +9004,7 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+ "tikv-jemallocator",
  "tokio",
  "tower-http",
  "turts_audit",

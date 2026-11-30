@@ -1,6 +1,12 @@
 //! Headless authoritative server: loads the game package, serves HTTP, and runs the fixed-tick
 //! simulation with lightyear sessions.
 
+// The allocator of the host: see `docs/measurements/audit-speed.md` (the audit of a long match is 2.4 times
+// slower with the glibc allocator, because the host and the audit coders free what the other allocated).
+#[cfg(not(target_env = "msvc"))]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 mod actor_accounting;
 mod actors;
 mod boot;

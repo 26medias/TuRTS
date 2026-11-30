@@ -27,6 +27,7 @@ impl<W: Write> EconomyLogWriter<W> {
         self.output.write_all(b"\n")
     }
 
+    #[allow(dead_code)] // The sink writes the first record itself; the standalone tests use this one.
     pub(crate) fn write_initial(
         &mut self,
         trail: &turts_sim::AuditTrail,
@@ -80,10 +81,16 @@ impl<W: Write> EconomyLogWriter<W> {
 #[derive(Resource)]
 #[allow(dead_code)] // Standalone logger tests include this module without the server process sink.
 pub(crate) struct EconomyLogSink {
+    /// The file of `--economy-log` alone. With `--audit` the file is written by the validator thread.
     writer: EconomyLogWriter<Box<dyn Write + Send + Sync>>,
+    /// `--audit`: the queue of the records to the coders and the validator thread.
+    pipeline: Option<Pipeline>,
     pub(crate) error: Option<String>,
     /// `--audit`: the validator thread that reads the lines of this sink.
     audit: Option<AuditHandle>,
+    /// The catalog of the first record. A later record leaves out a state's catalog when it is this
+    /// very snapshot (about 90 percent of the bytes of a record; `turts_audit::elide_catalog`).
+    catalog: turts_audit::Catalog,
 }
 
 /// What the validator thread reports when the stream ends well.
@@ -134,54 +141,108 @@ impl AuditHandle {
     }
 }
 
-/// A writer that sends each complete line to the validator thread.
-struct LineChannel {
-    sender: std::sync::mpsc::SyncSender<Vec<u8>>,
-    line: Vec<u8>,
+/// The records that wait for a coder: a bound of about one tick of records for each slot keeps the
+/// memory of a long match small.
+const AUDIT_QUEUE_RECORDS: usize = 64;
+
+/// A record that a coder has written as a line of the log and read back, with its line (kept only when
+/// the host writes the file too) or the reason that it did not go through.
+type Coded = (u64, Result<(Option<Vec<u8>>, EconomyLogRecord), String>);
+
+/// How the records go from the host to the validator. The tick of the host only builds the records
+/// and moves them into a queue. The coders (several threads) write each record as a JSON line and
+/// read the line back, so the validator sees what a file audit sees (the bytes of the file). The
+/// validator thread takes the records in the order of the queue (`next_in_order`). Writing and reading
+/// the JSON were about 85 percent of the work of the tick of the host and of the audit thread together
+/// (measured 2026-11-30, `docs/measurements/audit-speed.md`), and they need nothing from the records
+/// before them.
+struct Pipeline {
+    sender: std::sync::mpsc::SyncSender<(u64, EconomyLogRecord)>,
+    next: u64,
 }
 
-impl Write for LineChannel {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.line.extend_from_slice(bytes);
-        if self.line.last() == Some(&b'\n') {
-            let line = std::mem::take(&mut self.line);
-            self.sender.send(line).map_err(|_| {
-                std::io::Error::new(
-                    std::io::ErrorKind::BrokenPipe,
-                    "the audit validator stopped",
-                )
-            })?;
+impl Pipeline {
+    fn submit(&mut self, record: EconomyLogRecord) -> std::io::Result<()> {
+        let number = self.next;
+        self.next += 1;
+        self.sender.send((number, record)).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the audit validator stopped",
+            )
+        })
+    }
+}
+
+fn coder_count() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, |count| count.get())
+        .saturating_sub(2)
+        .clamp(1, 6)
+}
+
+fn code_records(
+    records: &std::sync::Mutex<std::sync::mpsc::Receiver<(u64, EconomyLogRecord)>>,
+    coded: &std::sync::mpsc::SyncSender<Coded>,
+    keep_lines: bool,
+) {
+    loop {
+        // The lock is held while this thread waits for a record: the other coders wait for the lock.
+        let Ok((number, record)) = records
+            .lock()
+            .map_or(Err(std::sync::mpsc::RecvError), |records| records.recv())
+        else {
+            return;
+        };
+        let mut line = Vec::with_capacity(16 * 1024);
+        let result = serde_json::to_writer(&mut line, &record)
+            .map_err(|error| format!("encode audit record {}: {error}", number + 1))
+            .and_then(|()| {
+                line.push(b'\n');
+                serde_json::from_slice(&line)
+                    .map_err(|error| format!("decode audit record {}: {error}", number + 1))
+            })
+            .map(|decoded| (keep_lines.then_some(line), decoded));
+        // The record that went in is freed here, not in the tick of the host.
+        drop(record);
+        if coded.send((number, result)).is_err() {
+            return;
         }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
 
-/// The two outputs of a sink that has a file and a validator: each byte goes to both.
-struct Tee<A: Write, B: Write>(A, B);
-
-impl<A: Write, B: Write> Write for Tee<A, B> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.write_all(bytes)?;
-        self.1.write_all(bytes)?;
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()?;
-        self.1.flush()
+/// The next record in the order of the queue. `None` when the stream ends. A record that never comes
+/// (a coder that stopped) leaves later records in `pending`: the caller must refuse that.
+fn next_in_order(
+    receiver: &std::sync::mpsc::Receiver<Coded>,
+    pending: &mut std::collections::BTreeMap<u64, Coded>,
+    wanted: &mut u64,
+) -> Option<Coded> {
+    loop {
+        if let Some(record) = pending.remove(wanted) {
+            *wanted += 1;
+            return Some(record);
+        }
+        let (number, record) = receiver.recv().ok()?;
+        pending.insert(number, (number, record));
     }
 }
 
-/// The lines that wait for the validator: a bound of about one tick of records for each slot
-/// keeps the memory of a long match small.
-const AUDIT_QUEUE_LINES: usize = 64;
-
-fn spawn_audit_thread() -> (AuditHandle, std::sync::mpsc::SyncSender<Vec<u8>>) {
-    let (sender, receiver) = std::sync::mpsc::sync_channel::<Vec<u8>>(AUDIT_QUEUE_LINES);
+fn spawn_audit_thread(file: Option<BufWriter<std::fs::File>>) -> (AuditHandle, Pipeline) {
+    let (sender, records) =
+        std::sync::mpsc::sync_channel::<(u64, EconomyLogRecord)>(AUDIT_QUEUE_RECORDS);
+    let (coded_sender, receiver) = std::sync::mpsc::sync_channel::<Coded>(AUDIT_QUEUE_RECORDS);
+    let records = std::sync::Arc::new(std::sync::Mutex::new(records));
+    let keep_lines = file.is_some();
+    for index in 0..coder_count() {
+        let records = std::sync::Arc::clone(&records);
+        let coded = coded_sender.clone();
+        std::thread::Builder::new()
+            .name(format!("economy-audit-code-{index}"))
+            .spawn(move || code_records(&records, &coded, keep_lines))
+            .expect("the audit coder starts");
+    }
+    drop(coded_sender);
     let shared = std::sync::Arc::new(AuditShared {
         thread: std::sync::Mutex::new(None),
         failure: std::sync::Mutex::new(None),
@@ -190,21 +251,25 @@ fn spawn_audit_thread() -> (AuditHandle, std::sync::mpsc::SyncSender<Vec<u8>>) {
     let thread = std::thread::Builder::new()
         .name("economy-audit".into())
         .spawn(move || {
-            let result = run_audit(&receiver);
-            // The failure is known before the channel closes: a writer that finds the channel
+            let result = run_audit(&receiver, file);
+            // The failure is known before the channels close: a writer that finds the channel
             // closed can tell the end of a failed audit from a broken pipe.
             if let Err(message) = &result {
                 *thread_shared.failure.lock().expect("the failure lock") = Some(message.clone());
             }
+            // The coders stop at their next send; the last one closes the queue of the host.
             drop(receiver);
             result
         })
         .expect("the audit thread starts");
     *shared.thread.lock().expect("the thread lock") = Some(thread);
-    (AuditHandle(shared), sender)
+    (AuditHandle(shared), Pipeline { sender, next: 0 })
 }
 
-fn run_audit(receiver: &std::sync::mpsc::Receiver<Vec<u8>>) -> Result<AuditSummary, String> {
+fn run_audit(
+    receiver: &std::sync::mpsc::Receiver<Coded>,
+    mut file: Option<BufWriter<std::fs::File>>,
+) -> Result<AuditSummary, String> {
     let mut validator = None::<turts_audit::StreamValidator>;
     let mut summary = AuditSummary {
         records: 0,
@@ -212,43 +277,65 @@ fn run_audit(receiver: &std::sync::mpsc::Receiver<Vec<u8>>) -> Result<AuditSumma
         technologies: 0,
         conversions: 0,
     };
-    for (index, line) in receiver.iter().enumerate() {
-        let record: EconomyLogRecord = serde_json::from_slice(&line)
-            .map_err(|error| format!("decode audit record {}: {error}", index + 1))?;
+    let mut pending = std::collections::BTreeMap::new();
+    let mut wanted = 0_u64;
+    let mut index = 0_usize;
+    while let Some((_, coded)) = next_in_order(receiver, &mut pending, &mut wanted) {
+        let (line, record) = coded?;
+        index += 1;
+        if let (Some(file), Some(line)) = (&mut file, &line) {
+            file.write_all(line)
+                .map_err(|error| format!("write economy log: {error}"))?;
+        }
         summary.records += 1;
-        match (&mut validator, &record) {
+        let tick = match &record {
+            EconomyLogRecord::Tick { tick, .. } => Some(*tick),
+            _ => None,
+        };
+        let (technologies, conversions) = match &record {
+            EconomyLogRecord::Operation(operation) => {
+                let count = |wanted: fn(&turts_sim::EconomyEventKind) -> bool| {
+                    operation
+                        .events
+                        .iter()
+                        .filter(|event| wanted(&event.kind))
+                        .count() as u32
+                };
+                (
+                    count(|kind| {
+                        matches!(kind, turts_sim::EconomyEventKind::ResearchCompleted { .. })
+                    }),
+                    count(|kind| matches!(kind, turts_sim::EconomyEventKind::UnitConverted { .. })),
+                )
+            }
+            _ => (0, 0),
+        };
+        match (&mut validator, record) {
             (None, EconomyLogRecord::Initial(initial)) => {
-                validator = Some(turts_audit::StreamValidator::new(initial.clone())?);
+                validator = Some(turts_audit::StreamValidator::new(initial)?);
             }
             (None, _) => return Err("the first economy log record must be Initial".into()),
             (Some(validator), record) => {
-                validator.push(record).map_err(|error| {
+                validator.push_owned(record).map_err(|error| {
                     format!(
                         "record {} (in the tick after tick {}): {error}",
-                        index + 1,
-                        summary.ticks
+                        index, summary.ticks
                     )
                 })?;
-                if let EconomyLogRecord::Tick { tick, .. } = record {
-                    summary.ticks = *tick;
+                if let Some(tick) = tick {
+                    summary.ticks = tick;
                 }
-                if let EconomyLogRecord::Operation(operation) = record {
-                    let count = |wanted: fn(&turts_sim::EconomyEventKind) -> bool| {
-                        operation
-                            .events
-                            .iter()
-                            .filter(|event| wanted(&event.kind))
-                            .count() as u32
-                    };
-                    summary.technologies += count(|kind| {
-                        matches!(kind, turts_sim::EconomyEventKind::ResearchCompleted { .. })
-                    });
-                    summary.conversions += count(|kind| {
-                        matches!(kind, turts_sim::EconomyEventKind::UnitConverted { .. })
-                    });
-                }
+                summary.technologies += technologies;
+                summary.conversions += conversions;
             }
         }
+    }
+    if !pending.is_empty() {
+        return Err("the audit coders lost a record of the stream".into());
+    }
+    if let Some(file) = &mut file {
+        file.flush()
+            .map_err(|error| format!("flush economy log: {error}"))?;
     }
     validator
         .ok_or_else(|| "the audit stream was empty".to_string())?
@@ -277,31 +364,24 @@ impl EconomyLogSink {
         let file = path
             .map(|path| std::fs::File::create(path).map(BufWriter::new))
             .transpose()?;
-        let (audit, output): (Option<AuditHandle>, Box<dyn Write + Send + Sync>) =
-            match (file, audit) {
-                (Some(file), false) => (None, Box::new(file)),
-                (file, true) => {
-                    let (thread, sender) = spawn_audit_thread();
-                    let channel = LineChannel {
-                        sender,
-                        line: Vec::new(),
-                    };
-                    let output: Box<dyn Write + Send + Sync> = match file {
-                        Some(file) => Box::new(Tee(file, channel)),
-                        None => Box::new(channel),
-                    };
-                    (Some(thread), output)
-                }
-                (None, false) => {
-                    return Err(std::io::Error::other("a sink needs a file or an audit"));
-                }
-            };
+        let (audit, pipeline, output): (_, _, Box<dyn Write + Send + Sync>) = match (file, audit) {
+            (Some(file), false) => (None, None, Box::new(file)),
+            (file, true) => {
+                let (handle, pipeline) = spawn_audit_thread(file);
+                (Some(handle), Some(pipeline), Box::new(std::io::sink()))
+            }
+            (None, false) => {
+                return Err(std::io::Error::other("a sink needs a file or an audit"));
+            }
+        };
         let mut sink = Self {
             writer: EconomyLogWriter::new(output),
+            pipeline,
             error: None,
             audit,
+            catalog: initial.catalog.clone(),
         };
-        sink.writer.write_initial(trail, initial)?;
+        sink.write_elided(EconomyLogRecord::Initial(initial))?;
         sink.writer.flush()?;
         Ok(sink)
     }
@@ -386,22 +466,19 @@ impl EconomyLogSink {
             return;
         }
         for command in commands {
-            if let Err(error) = self
-                .writer
-                .write(&EconomyLogRecord::CommandBoundary(command))
-            {
+            if let Err(error) = self.write_elided(EconomyLogRecord::CommandBoundary(command)) {
                 self.fail(format!("write command audit: {error}"));
                 return;
             }
         }
         for operation in operations {
-            if let Err(error) = self.writer.write(&EconomyLogRecord::Operation(operation)) {
+            if let Err(error) = self.write_elided(EconomyLogRecord::Operation(operation)) {
                 self.fail(format!("write operation audit: {error}"));
                 return;
             }
         }
         for tick in ticks {
-            if let Err(error) = self.writer.write(&EconomyLogRecord::from_tick(tick)) {
+            if let Err(error) = self.write_elided(EconomyLogRecord::from_tick(tick)) {
                 self.fail(format!("write tick audit: {error}"));
                 return;
             }
@@ -411,15 +488,19 @@ impl EconomyLogSink {
         }
     }
 
+    fn write_elided(&mut self, mut record: EconomyLogRecord) -> Result<(), std::io::Error> {
+        turts_audit::elide_catalog(&mut record, &self.catalog);
+        match &mut self.pipeline {
+            Some(pipeline) => pipeline.submit(record),
+            None => self.writer.write(&record),
+        }
+    }
+
     fn write_record(&mut self, record: EconomyLogRecord) {
         if self.error.is_some() {
             return;
         }
-        if let Err(error) = self
-            .writer
-            .write(&record)
-            .and_then(|()| self.writer.flush())
-        {
+        if let Err(error) = self.write_elided(record).and_then(|()| self.writer.flush()) {
             self.fail(format!("write economy log: {error}"));
         }
     }
