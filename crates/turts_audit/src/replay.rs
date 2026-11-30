@@ -11256,7 +11256,7 @@ fn audit_gather_interaction_reached(
             + 1.0e-3
 }
 
-/// API 0.2.34: the units that pass through the own gatherers in the movement of the next tick: a
+/// API 0.2.35: the units that pass through the own gatherers in the movement of the next tick: a
 /// unit whose type has `gatherer.pass_own_gatherers` and whose gather cycle is not Idle. It reads
 /// the audited catalog and the audited orders only (the engine reads its own tables).
 fn audit_passing_gatherers(state: &AuditState) -> std::collections::BTreeSet<u32> {

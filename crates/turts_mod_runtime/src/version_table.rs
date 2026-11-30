@@ -1438,11 +1438,11 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Visuals,
         &["wreck", "model"],
     ),
-    // API 0.2.34: gatherers of one owner pass through each other while they are on a gather order.
+    // API 0.2.35: gatherers of one owner pass through each other while they are on a gather order.
     VersionTableRow {
         name: "gatherer.pass_own_gatherers",
         detect: Detect::Parsed(pass_own_gatherers),
-        since_api: "0.2.34",
+        since_api: "0.2.35",
     },
     // API 0.2.33: the guide panel can start closed.
     raw(

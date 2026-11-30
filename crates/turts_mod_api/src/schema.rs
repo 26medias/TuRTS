@@ -269,7 +269,7 @@ pub struct GathererDef {
     pub gather_per_second_milli: Option<u64>,
     pub unload_per_second: u64,
     pub interaction_range: f32,
-    /// API 0.2.34: gatherers of this type pass through the gatherers of the same owner while both
+    /// API 0.2.35: gatherers of this type pass through the gatherers of the same owner while both
     /// are on a gather order (they do not push, steer round or stop each other). They still collide
     /// with every other body. Default false: the gatherers push each other as any own units do.
     /// Each such gatherer also drives to its own place on the ring round its node or drop-off.

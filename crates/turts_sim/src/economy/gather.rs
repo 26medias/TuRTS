@@ -1439,7 +1439,7 @@ fn approach_position(
     target
 }
 
-/// API 0.2.34: the units that pass through the own gatherers in the movement of this tick: a unit
+/// API 0.2.35: the units that pass through the own gatherers in the movement of this tick: a unit
 /// of a type with `gatherer.pass_own_gatherers` whose gather cycle is not Idle. A package that sets
 /// the field nowhere gets an empty set at the cost of one scan of the unit types.
 pub(crate) fn passing_gatherers(world: &World) -> std::collections::BTreeSet<u32> {

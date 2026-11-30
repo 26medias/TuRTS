@@ -20,7 +20,7 @@ pub struct MovementFrameUnit {
     pub plain_progress: Option<PlainMoveProgress>,
     pub physical_escape: Option<PhysicalEscape>,
     /// The unit is a gatherer on a gather order and its type has `gatherer.pass_own_gatherers`
-    /// (API 0.2.34): it passes through such gatherers of its owner.
+    /// (API 0.2.35): it passes through such gatherers of its owner.
     pub gather_pass: bool,
 }
 

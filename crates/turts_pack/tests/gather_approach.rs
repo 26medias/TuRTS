@@ -5,7 +5,7 @@
 //!
 //! Cause (measured with this file): the flock treats two own bodies on the way as bodies. Its
 //! separation, push and stop rules turn a crowd of gatherers at one wall into a queue that shakes.
-//! The repair is `gatherer.pass_own_gatherers` (API 0.2.34): gatherers of one owner on a gather
+//! The repair is `gatherer.pass_own_gatherers` (API 0.2.35): gatherers of one owner on a gather
 //! order pass through each other, and each takes its own place on the ring round its node or drop-off.
 //!
 //! Each test says which defect makes it red.
@@ -91,7 +91,7 @@ fn package(gatherer: &str, count: usize, edits: &[(&str, &str, &str)]) -> Packag
     PackageArchive::parse(&pack_files(&source).unwrap()).unwrap()
 }
 
-/// The edits that set `pass_own_gatherers` on the gatherer type (API 0.2.34). This is the line that
+/// The edits that set `pass_own_gatherers` on the gatherer type (API 0.2.35). This is the line that
 /// the package author writes in `units/supply_truck.ron` and `units/hauler.ron`.
 fn pass_edits(gatherer: &str) -> Vec<(&'static str, &'static str, &'static str)> {
     let unit = if gatherer == "hauler" {
@@ -100,7 +100,7 @@ fn pass_edits(gatherer: &str) -> Vec<(&'static str, &'static str, &'static str)>
         "units/supply_truck.ron"
     };
     vec![
-        ("manifest.ron", "\"^0.2.33\"", "\"^0.2.34\""),
+        ("manifest.ron", "\"^0.2.34\"", "\"^0.2.35\""),
         (
             unit,
             "interaction_range: 2.5)",
@@ -174,7 +174,7 @@ impl Report {
             self.delivered,
         )
     }
-    /// The bounds of a clean trip (API 0.2.34). The list holds each bound that this run breaks.
+    /// The bounds of a clean trip (API 0.2.35). The list holds each bound that this run breaks.
     fn broken_bounds(&self) -> Vec<String> {
         let mut broken = Vec::new();
         let mut check = |name: &str, value: f32, bound: f32| {
@@ -441,7 +441,7 @@ fn trip(leg: Leg, points: &[(f32, f32)], drop: (f32, f32)) -> Trip {
 const FACTIONS: [(&str, &str); 2] = [("supply_truck", "humans"), ("hauler", "machines")];
 
 /// Golden hashes of the default package (no `pass_own_gatherers`) at API 0.2.33, taken on the build
-/// before API 0.2.34. A package that does not set the field must move exactly as before (byte for
+/// before API 0.2.35. A package that does not set the field must move exactly as before (byte for
 /// byte). Red when any code path of the default movement or of the gather cycle changes.
 const GOLDEN_DEFAULT: [(&str, usize, u64); 2] = [
     ("supply_truck", 4, 0x4e86_9de5_fcd8_e398),

@@ -5,7 +5,7 @@
 //! design agent (2026-11-30), who names StarCraft workers and Age of Empires 2 villagers as the
 //! model (the claim is from the request; it is not checked here).
 //!
-//! It runs for the gatherers of a type with `gatherer.pass_own_gatherers` only (API 0.2.34). Those
+//! It runs for the gatherers of a type with `gatherer.pass_own_gatherers` only (API 0.2.35). Those
 //! gatherers do not push each other, so each needs its own place or they would stack on one point.
 //!
 //! The claim is the `MoveTarget` of the gatherer (or the original point of its plain move
@@ -204,7 +204,7 @@ pub(super) fn claim_trips(
     catalog: &turts_mod_api::ContentCatalog,
     auditing: bool,
 ) {
-    // The claims are part of `gatherer.pass_own_gatherers` (API 0.2.34): gatherers that pass through
+    // The claims are part of `gatherer.pass_own_gatherers` (API 0.2.35): gatherers that pass through
     // each other need their own point, or they would stack on one. Gatherers that push each other
     // keep the nearest point of the ring (measured: a point for each pushing gatherer did not make
     // the trip shorter or the final approach calmer, `crates/turts_pack/tests/gather_approach.rs`).
