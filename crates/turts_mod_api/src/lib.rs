@@ -82,18 +82,23 @@ pub use schema::{
 
 pub use written::Written;
 pub mod field;
+pub mod ground_layers;
 
+pub use ground_layers::{
+    DecorKeepOutDef, DecorModelDef, DecorationDef, GroundLayerDef, GroundLayersDef, GroundShapeDef,
+    GroundShapeKind, GroundVariationDef,
+};
 pub use schema::{PropDef, SiteLookDef, WorkActivity, WorkPropDef, WreckDef};
 
 /// Version of the engine API that this crate defines.
-pub const ENGINE_API_VERSION: &str = "0.2.33";
+pub const ENGINE_API_VERSION: &str = "0.2.34";
 
 /// Engine API versions released by the project, in ascending order.
 pub const RELEASED_ENGINE_APIS: &[&str] = &[
     "0.1.0", "0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8",
     "0.2.9", "0.2.10", "0.2.11", "0.2.12", "0.2.13", "0.2.14", "0.2.15", "0.2.16", "0.2.17",
     "0.2.18", "0.2.19", "0.2.20", "0.2.21", "0.2.22", "0.2.23", "0.2.24", "0.2.25", "0.2.26",
-    "0.2.27", "0.2.28", "0.2.29", "0.2.30", "0.2.31", "0.2.32", "0.2.33",
+    "0.2.27", "0.2.28", "0.2.29", "0.2.30", "0.2.31", "0.2.32", "0.2.33", "0.2.34",
 ];
 
 /// The number of player slots of a match, which is the number of seats that the lobby offers
@@ -134,8 +139,8 @@ mod tests {
 
     #[test]
     fn current_release_and_historical_versions_are_stable() {
-        assert_eq!(ENGINE_API_VERSION, "0.2.33");
-        assert_eq!(RELEASED_ENGINE_APIS.len(), 35);
+        assert_eq!(ENGINE_API_VERSION, "0.2.34");
+        assert_eq!(RELEASED_ENGINE_APIS.len(), 36);
         assert_eq!(RELEASED_ENGINE_APIS[4], "0.2.3");
         assert_eq!(RELEASED_ENGINE_APIS[15], "0.2.14");
         assert_eq!(RELEASED_ENGINE_APIS[16], "0.2.15");

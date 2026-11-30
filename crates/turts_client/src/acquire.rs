@@ -52,6 +52,8 @@ pub struct PresentationContent {
     pub props: BTreeMap<String, UnitProps>,
     pub model_bounds: BTreeMap<String, ([f32; 3], [f32; 3])>,
     pub ground: Option<turts_mod_api::GroundDef>,
+    /// API 0.2.34: the places of the selected map that the decoration keeps clear.
+    pub decor_anchors: crate::decor::DecorAnchors,
     /// Selected map needs the ground shader's authoritative visibility mask.
     pub requires_fog: bool,
     pub environment: Option<turts_mod_api::EnvironmentDef>,
@@ -356,6 +358,24 @@ fn presentation_from_archives(
                 .next()
         {
             presentation.requires_fog = map.visibility.is_some();
+            presentation.decor_anchors = crate::decor::DecorAnchors {
+                start_places: map
+                    .visibility
+                    .iter()
+                    .flat_map(|visibility| &visibility.start_locations)
+                    .map(|start| bevy::math::Vec2::new(start.pos.x, start.pos.y))
+                    .collect(),
+                nodes: map
+                    .nodes
+                    .iter()
+                    .map(|node| bevy::math::Vec2::new(node.pos.x, node.pos.y))
+                    .collect(),
+                placements: map
+                    .placements
+                    .iter()
+                    .map(|placement| bevy::math::Vec2::new(placement.pos.x, placement.pos.y))
+                    .collect(),
+            };
             presentation.ground = map.ground;
             presentation.environment = map.environment;
             selected_map = true;

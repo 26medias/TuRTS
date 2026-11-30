@@ -11,3 +11,7 @@ The sound set (`assets/sounds`, `assets/music`) is the first set of the art sess
 the twelve effect sounds made with ffmpeg (placeholders). The ground textures (`assets/ground`) are made with the image model and made seamless.
 
 The models, the design sheets, the reference images and the sounds belong to the operator. The icons `icon_order_move.png` and `icon_order_stop.png` are the 1 by 1 pixel placeholders of `mods/template`.
+
+Ground layers and decoration (API 0.2.34): `assets/ground/ground_cracked.png` and `assets/ground/ground_gravel.png` are made by `scripts/hvm/make_ground_textures.py` (procedural: a Voronoi diagram on a torus and filtered noise, seamless,
+1024 by 1024, a fixed seed). The models `assets/models/decor_*.glb` (three rocks, a scrap pile, a scrap plate, a dead shrub, a crater, a broken wall and a wreck) are made by `scripts/hvm/make_decor_models.py` (procedural low-poly meshes,
+flat faces painted with vertex colours, one 64 by 64 grain texture each, a fixed seed). No image model, no Tripo credit and no outside file is used for them; they belong to the operator with the rest of the package.
