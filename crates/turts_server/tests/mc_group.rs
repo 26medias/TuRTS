@@ -254,7 +254,7 @@ fn gm40_and_post_ring_economy_logs_strictly_replay() {
             .map(|line| serde_json::from_slice(line).expect("parse audit log record"))
             .collect::<Vec<turts_audit::EconomyLogRecord>>();
         // The sink leaves the catalog out of every record after the first.
-        turts_audit::restore_catalogs(&mut records);
+        turts_audit::restore_catalogs(&mut records).expect("the log restores its shared parts");
         assert!(
             records.len() > ticks as usize / 2,
             "{label}: the log covers the run"

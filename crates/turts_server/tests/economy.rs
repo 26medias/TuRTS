@@ -303,7 +303,7 @@ fn live_audit_reader_ignores_only_unterminated_tail_and_waits_for_tick() {
         .split_inclusive(|byte| *byte == b'\n')
         .map(|line| serde_json::from_slice::<EconomyLogRecord>(line).unwrap())
         .collect::<Vec<_>>();
-    turts_audit::restore_catalogs(&mut complete_first);
+    turts_audit::restore_catalogs(&mut complete_first).expect("the log restores its shared parts");
     assert!(
         matches!(
             complete_first.last(),
@@ -3310,7 +3310,7 @@ fn decode_complete_jsonl_lines(
         records.push(record);
     }
     // The sink leaves the catalog out of every record after the first (`turts_audit::elide_catalog`).
-    turts_audit::restore_catalogs(&mut records);
+    turts_audit::restore_catalogs(&mut records).expect("the log restores its shared parts");
     Ok(records)
 }
 
