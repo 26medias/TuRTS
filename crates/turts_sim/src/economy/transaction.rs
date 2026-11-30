@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::world_mark::{WorldMark, ignored_resources};
+
 use bevy_ecs::{entity::Entity, prelude::Resource, world::World};
 use turts_mod_api::ContentId;
 
@@ -46,6 +48,31 @@ pub struct AuditTrail {
     tick_before: Option<AuditState>,
     /// The catalog snapshot of the last `audit_state` and the change tick of its resource.
     catalog_cache: Option<(u32, std::sync::Arc<crate::economy::views::CatalogAudit>)>,
+    /// The columns of the terrain of the last `audit_state` and the edit count of the terrain at that time.
+    terrain_cache: Option<(u64, crate::terrain::TerrainColumns)>,
+    /// Set at the start and at the end of a tick: the next `audit_state` compares the cached columns
+    /// with the live ones before it uses them (`terrain::columns_match`).
+    verify_terrain: bool,
+    /// The state of the last build and the mark of the world right after it. The next capture uses it when the
+    /// world was not written since (`current_state`).
+    last_state: Option<(WorldMark, AuditState)>,
+    /// `TURTS_AUDIT_VERIFY_REUSE`: each reuse of `last_state` builds a new state too and stops the process
+    /// when they differ. The proof that the reuse changes no state; slow.
+    verify_reuse: bool,
+    /// The resources whose type path starts with one of these are not state of the match: a write of one is not a
+    /// reason to build a new audit state (see `WorldMark`). The host adds its own.
+    ignored_prefixes: Vec<&'static str>,
+    /// Rows of a state that follow a resource that does not change in a match (`views::cached_rows`).
+    pub(crate) rows: StaticRows,
+}
+
+/// The rows that `audit_state` builds once and hands on while their resources keep the same change tick: the unit
+/// types, the compiled durations and the sight rows of the unit types (about a seventh of the time of a build).
+#[derive(Debug, Default)]
+pub(crate) struct StaticRows {
+    pub(crate) unit_types: Option<(u64, Vec<crate::economy::views::UnitTypeView>)>,
+    pub(crate) durations: Option<(u64, Vec<crate::economy::views::DurationAudit>)>,
+    pub(crate) sight_types: Option<(u64, Vec<crate::visibility::SightTypeAudit>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,6 +147,27 @@ impl AuditTrail {
             .map(|(_, catalog)| std::sync::Arc::clone(catalog))
     }
 
+    /// The cached columns for this edit count of the terrain. When the flag `verify_terrain` is set, the
+    /// caller must compare them with the live terrain.
+    pub(crate) fn cached_terrain(&self, revision: u64) -> Option<crate::terrain::TerrainColumns> {
+        self.terrain_cache
+            .as_ref()
+            .filter(|(cached, _)| *cached == revision)
+            .map(|(_, columns)| columns.clone())
+    }
+
+    pub(crate) fn cache_terrain(&mut self, revision: u64, columns: crate::terrain::TerrainColumns) {
+        self.terrain_cache = Some((revision, columns));
+    }
+
+    pub(crate) fn take_verify_terrain(&mut self) -> bool {
+        std::mem::take(&mut self.verify_terrain)
+    }
+
+    pub(crate) fn verify_terrain_next(&mut self) {
+        self.verify_terrain = true;
+    }
+
     pub(crate) fn cache_catalog(
         &mut self,
         tick: u32,
@@ -131,6 +179,18 @@ impl AuditTrail {
     pub fn enable(&mut self) {
         self.enabled = true;
         self.valid = true;
+        self.verify_reuse = std::env::var_os("TURTS_AUDIT_VERIFY_REUSE").is_some();
+        if !self.ignored_prefixes.contains(&"bevy_") {
+            self.ignored_prefixes.push("bevy_");
+        }
+    }
+
+    /// A resource whose type path starts with `prefix` is host plumbing, not state of the match
+    /// (`turts_server::`). A write of it is not a reason to build a new audit state.
+    pub fn ignore_resources_named(&mut self, prefix: &'static str) {
+        if !self.ignored_prefixes.contains(&prefix) {
+            self.ignored_prefixes.push(prefix);
+        }
     }
     pub fn disable(&mut self) {
         self.enabled = false;
@@ -144,6 +204,82 @@ impl AuditTrail {
     pub fn drain_ticks(&mut self) -> Vec<TickAudit> {
         std::mem::take(&mut self.ticks)
     }
+}
+
+/// The places where two JSON values differ (at most 8; objects by key, lists by index), for the message of
+/// `TURTS_AUDIT_VERIFY_REUSE`.
+fn differing_paths(
+    left: &serde_json::Value,
+    right: &serde_json::Value,
+    path: String,
+    found: &mut Vec<String>,
+) {
+    use serde_json::Value;
+    if found.len() >= 8 || left == right {
+        return;
+    }
+    match (left, right) {
+        (Value::Object(left), Value::Object(right)) => {
+            for key in left
+                .keys()
+                .chain(right.keys().filter(|key| !left.contains_key(*key)))
+            {
+                differing_paths(
+                    left.get(key).unwrap_or(&Value::Null),
+                    right.get(key).unwrap_or(&Value::Null),
+                    format!("{path}/{key}"),
+                    found,
+                );
+            }
+        }
+        (Value::Array(left), Value::Array(right)) if left.len() == right.len() => {
+            for (index, (left, right)) in left.iter().zip(right).enumerate() {
+                differing_paths(left, right, format!("{path}/{index}"), found);
+            }
+        }
+        _ => found.push(path),
+    }
+}
+
+/// The state of the world now, for the start or the end of a capture. When the world was not written since the
+/// last build (`WorldMark`) the state of that build is the state now: this returns that state (a handle, no rows
+/// are built) and the log writes it once (`turts_audit::StateRing`). Otherwise it builds a new state. With
+/// `TURTS_AUDIT_VERIFY_REUSE` a reuse builds a new state as well and the process stops when the two differ.
+fn current_state(world: &mut World) -> AuditState {
+    let Some(trail) = world.get_resource::<AuditTrail>() else {
+        return crate::economy::views::audit_state(world);
+    };
+    let verify = trail.verify_reuse;
+    let reused = trail
+        .last_state
+        .as_ref()
+        .filter(|(mark, _)| mark.unchanged(world))
+        .map(|(_, state)| state.clone());
+    if let Some(state) = reused {
+        if verify {
+            let fresh = crate::economy::views::audit_state(world);
+            if fresh != state {
+                let (left, right) = (
+                    serde_json::to_value(&state).unwrap_or_default(),
+                    serde_json::to_value(&fresh).unwrap_or_default(),
+                );
+                let mut fields = Vec::new();
+                differing_paths(&left, &right, String::new(), &mut fields);
+                panic!(
+                    "the reused audit state differs from a new one in tick {}: fields {fields:?}",
+                    fresh.economy.tick
+                );
+            }
+        }
+        return state;
+    }
+    let state = crate::economy::views::audit_state(world);
+    let prefixes: Vec<&'static str> = world
+        .get_resource::<AuditTrail>()
+        .map_or_else(Vec::new, |trail| trail.ignored_prefixes.clone());
+    let mark = WorldMark::of(world, ignored_resources::<AuditTrail>(world, &prefixes));
+    world.resource_mut::<AuditTrail>().last_state = Some((mark, state.clone()));
+    state
 }
 
 pub(crate) fn capture_operation<R>(world: &mut World, run: impl FnOnce(&mut World) -> R) -> R {
@@ -238,7 +374,7 @@ fn capture_operation_phase<R>(
         world.resource_mut::<AuditTrail>().valid = false;
         return run(world);
     };
-    let before = crate::economy::views::audit_state(world);
+    let before = current_state(world);
     let event_start = world
         .get_resource::<PendingEconomyEvents>()
         .map_or(0, |events| events.0.len());
@@ -248,7 +384,7 @@ fn capture_operation_phase<R>(
         trail.capture_depth = 1;
     }
     let result = run(world);
-    let after = crate::economy::views::audit_state(world);
+    let after = current_state(world);
     let events = world
         .get_resource::<PendingEconomyEvents>()
         .map_or_else(Vec::new, |events| {
@@ -287,7 +423,7 @@ pub(crate) fn capture_command(
         world.resource_mut::<AuditTrail>().valid = false;
         return run(world);
     };
-    let before = crate::economy::views::audit_state(world);
+    let before = current_state(world);
     let event_start = world
         .get_resource::<PendingEconomyEvents>()
         .map_or(0, |events| events.0.len());
@@ -297,7 +433,7 @@ pub(crate) fn capture_command(
         trail.capture_depth = 1;
     }
     let result = run(world);
-    let after = crate::economy::views::audit_state(world);
+    let after = current_state(world);
     let events = world
         .get_resource::<PendingEconomyEvents>()
         .map_or_else(Vec::new, |events| {
@@ -337,10 +473,10 @@ pub(crate) fn capture_order_command(
     if !enabled || world.resource::<AuditTrail>().capture_depth != 0 {
         return run(world);
     }
-    let before = crate::economy::views::audit_state(world);
+    let before = current_state(world);
     let operation_start = world.resource::<AuditTrail>().operations.len();
     let result = run(world);
-    let after = crate::economy::views::audit_state(world);
+    let after = current_state(world);
     let first_operation = world
         .resource::<AuditTrail>()
         .operations
@@ -403,7 +539,8 @@ pub(crate) fn begin_tick_audit(world: &mut World) {
         .get_resource::<AuditTrail>()
         .is_some_and(|trail| trail.enabled)
     {
-        let before = crate::economy::views::audit_state(world);
+        world.resource_mut::<AuditTrail>().verify_terrain_next();
+        let before = current_state(world);
         world.resource_mut::<AuditTrail>().tick_before = Some(before);
     }
 }
@@ -418,7 +555,8 @@ pub(crate) fn finish_tick_audit(world: &mut World) {
     let Some(before) = world.resource_mut::<AuditTrail>().tick_before.take() else {
         return;
     };
-    let after = crate::economy::views::audit_state(world);
+    world.resource_mut::<AuditTrail>().verify_terrain_next();
+    let after = current_state(world);
     let tick = after.economy.tick;
     let events = world
         .get_resource::<crate::economy::events::CommittedTick>()
@@ -1377,7 +1515,36 @@ impl Transaction<'_> {
         for (unit, rows) in writes.completed_buildings.drain(..) {
             crate::boot_m3::apply_capability_rows(world, unit, rows);
         }
-        {
+        // The ledger is written only when an account, a claim or a removal changes it: an operation that stages
+        // nothing new (a weapon that waits) leaves the change tick of the resource alone (see `WorldMark`).
+        let ledger_changes = {
+            let ledger = world.resource::<EconomyLedger>();
+            !writes.claims.is_empty()
+                || !writes.removed.is_empty()
+                || writes
+                    .accounts
+                    .iter()
+                    .any(|((endpoint, resource), account)| match endpoint {
+                        Endpoint::Slot(slot) => {
+                            ledger.balances.get(&(*slot, resource.clone())) != Some(account)
+                        }
+                        Endpoint::Inventory(unit) => {
+                            ledger
+                                .inventories
+                                .get(unit)
+                                .and_then(|inventory| inventory.items.get(resource))
+                                != Some(account)
+                        }
+                        Endpoint::Output(unit) => {
+                            ledger
+                                .output_inventories
+                                .get(unit)
+                                .and_then(|inventory| inventory.items.get(resource))
+                                != Some(account)
+                        }
+                    })
+        };
+        if ledger_changes {
             let mut ledger = world.resource_mut::<EconomyLedger>();
             for ((endpoint, resource), account) in writes.accounts {
                 match endpoint {
@@ -3802,5 +3969,52 @@ mod operating_transaction_tests {
                     }
                 ))
         );
+    }
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    use super::*;
+    use crate::headless_app;
+
+    fn app_with_trail() -> bevy_app::App {
+        let mut app = headless_app(20);
+        let mut trail = app.world_mut().resource_mut::<AuditTrail>();
+        trail.enable();
+        trail.verify_reuse = true;
+        app
+    }
+
+    /// An operation that changes nothing hands the state on: the next capture of an unchanged world gets the
+    /// very same state (no rows are built), and a write that the world sees gives a new state. Red when the
+    /// capture builds a state at each call (nothing is shared), or when a write is not seen (a stale state).
+    #[test]
+    fn an_unchanged_world_gives_the_same_state_and_a_write_gives_a_new_one() {
+        let mut app = app_with_trail();
+        let world = app.world_mut();
+        let first = current_state(world);
+        let second = current_state(world);
+        assert!(first.ptr_eq(&second), "nothing was written: one state");
+        world.resource_mut::<crate::world::Tick>().0 += 1;
+        let third = current_state(world);
+        assert!(!third.ptr_eq(&first), "a write: a new state");
+        assert_eq!(third.economy.tick, first.economy.tick + 1);
+    }
+
+    /// `TURTS_AUDIT_VERIFY_REUSE` builds a state again at each reuse and stops when they differ. A write that
+    /// leaves no change tick (`bypass_change_detection`: an engine that writes behind the change detection) is
+    /// the defect that the mode is for. Red when the mode does not compare: the stale state would pass.
+    #[test]
+    #[should_panic(expected = "the reused audit state differs from a new one")]
+    fn a_write_behind_the_change_detection_stops_the_verify_mode() {
+        use bevy_ecs::change_detection::DetectChangesMut;
+        let mut app = app_with_trail();
+        let world = app.world_mut();
+        let _ = current_state(world);
+        world
+            .resource_mut::<crate::world::Tick>()
+            .bypass_change_detection()
+            .0 += 5;
+        let _ = current_state(world);
     }
 }

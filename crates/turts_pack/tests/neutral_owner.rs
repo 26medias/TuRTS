@@ -134,7 +134,7 @@ fn the_neutral_list_needs_the_engine_api_that_has_it() {
     let error = bad(
         "old_api_neutral",
         "manifest.ron",
-        "\"^0.2.27\"",
+        "\"^0.2.33\"",
         "\"^0.2.24\"",
     );
     assert!(error.contains("needs engine api 0.2.27"), "{error}");

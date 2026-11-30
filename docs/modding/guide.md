@@ -551,12 +551,16 @@ match of any length needs no log file. At the first record that breaks a rule th
 after tick T): <reason>` on stderr and exits with code 1. At the end of the match it prints `turts_server: AUDIT OK: N records, T ticks, K technologies, C conversions` and exits
 with its normal code (`K` counts the `ResearchCompleted` events and `C` the `UnitConverted` events that the audit checked). Full matches of the packages of this repository, on the machine of the audit lane (2026-11-30, release build): `showcase_economy` 10,007 ticks, `showcase_combat` 1,099,
 `showcase_factions` 911, `showcase_bots` 3,305 (cautious) and 3,454 (default), `outpost` 5,277, and `holdfast` 37,645 ticks (1,594,120 records; 164 s of wall time with the audit on since 2026-11-30, about 20 minutes before, and a file of about 32 GB if it were written): all `AUDIT OK`. With `--economy-log PATH` too the file
-holds the records that the thread checked, and `audit_log` gives the same verdict on the file. Not supported by `--audit`: a package with terrain (use `--economy-log` and the
-file audit, which reads ahead) and a lobby match whose sight inputs are not final at the first record. The validator sees the same bytes as the file: the host only builds the records and moves them into a queue, up to 6 coder threads write each record as a JSON line and read it back,
+holds the records that the thread checked, and `audit_log` gives the same verdict on the file. A package with terrain is checked too (since 2026-11-30, lane audit6): the columns of the
+map are in the first record, and a later record has them only as the list of the columns that a step changed (`mods/showcase_industry` and `mods/quarry` play under `--audit`; the file of a match is
+small; a log from before, with the columns in every state, validates as before). Not supported by `--audit`: a lobby match whose sight inputs are not final at the first record. A state that two records
+share (the engine hands the state that an operation ends in to the operation that starts next, and a command and its operation hold the same two) is in the text once, as `"same_as_state": place`
+(`turts_audit::LogElider`), and the audit builds a new state of the world only when the world was written. `TURTS_AUDIT_VERIFY_REUSE=1` builds a new state at each reuse too and stops the host when they differ
+(slow; use it to check an engine change). The validator sees the same bytes as the file: the host only builds the records and moves them into a queue, up to 6 coder threads write each record as a JSON line and read it back,
 and the validator thread takes the records in order (with `--economy-log` it also writes those bytes). The memory is bounded (64 records wait for a coder). The catalog of the package is in the first record only
 (`turts_audit::read_jsonl` puts it back in the other records; an older log that has it in each record validates as before). `turts_server` uses the jemalloc allocator
 (`tikv-jemallocator`), because the host and the coders allocate and free on different threads. The full match of `mods/hvm` (32,161 ticks, 979,706 records) took 1,087 s before this and 140.7 s now
-(`docs/measurements/audit-speed.md`).
+(`docs/measurements/audit-speed.md`); with the shared states of lane audit6 the match of `mods/hvm` (humans against machines, 26,087 ticks, 891,434 records) took 136.8 s on the machine of the lane before and 53.3 s after (the exclusive lock held, other jobs running; 67 s with a load of 10 and no lock).
 
 **Repair in the audit.** A `Behaviour::Repair` order and an automatic repair (`repairer.auto_range`) are checked: the audit refuses or accepts a repair order for the unit, the target and
 the filters by itself, follows each approach (the unit walks to the stand-off point of the reach and stops in reach), and checks that the repair works only in reach (`crates/turts_audit/src/repair_rules.rs`;
@@ -1380,12 +1384,17 @@ Likely mistakes and the real messages:
 while every predicate holds. With `SlotOption(option: "style", is: "army")` each lobby choice gets its own first steps. An empty list (the default) shows the page always. See
 `mods/showcase_research/interface/hud.ron` and the option `style` in its `match.ron`.
 
+**A guide panel that starts closed (API 0.2.33).** The engine opens the guide panel once, at the first join. A package can start with it closed: write
+`guide_open_at_start: Some(false),` in the interface file (next to `guide`). The player opens the panel with the key of the action `toggle_guide` (F1 in the default map), and a
+later join (a reconnect) never opens it. Absent, or `Some(true)`: the guide opens at the first join, as before. The field needs `engine_api: "^0.2.33"`; the packer refuses an older
+requirement with `engine_api: \`guide_open_at_start\` needs engine api 0.2.33`. The package `mods/showcase_factions` sets it.
+
 ## interface/
 
 What it is for: the screen. One file with the widget list `root` and the settings around it.
 
 Fields: `id`, `root` (widgets), `tooltip_style`, `cursors`, `camera`, `light`, `slot_colours`, `world`, `alerts`, `reasons`, `units`,
-`selection_priority`, `guide`, `hints` and `hint_fallback` (see "Hints" below). The fields of sound and music (`music`, `ui_sounds`, `effects_voices`, `audible_range`,
+`selection_priority`, `guide`, `guide_open_at_start` (API 0.2.33), `hints` and `hint_fallback` (see "Hints" below). The fields of sound and music (`music`, `ui_sounds`, `effects_voices`, `audible_range`,
 `alert_sound_gap_secs`, and the `responses` of a unit) are in the section "Sound and music" below. A widget has `id`, `at` (anchor and offset), `size`, `visible` (conditions such as `PrimaryOwned`,
 `PrimaryHas(Weapon)`, `SelectionSingle`, `MatchOver`), and `widget`: `Box`, `Image`, `Text`, `Bar`, `Button`, `List`, `Grid`, `Tooltip`, `Cursor`, or `MinimapView`.
 The template HUD has three parts that the game needs for play. The packer warns about the first two (see below). It does not check the third:
@@ -1401,7 +1410,8 @@ credited, a cost paid) and sends the numbers of ALL slots once, after the end ti
 of any slot: the values below read `null` and the list has no rows until the match is over.
 
 - `List(source: MatchSlots, ...)` (API 0.2.24) has one row for each slot that has a result, in slot order. A row has the label of the slot
-  ("Player 1") in `Name`, the outcome (`Victory`, `Defeat`, `Draw`) in `State`, the reason in `Body`, and the slot number from 1 in `Count`.
+  in `Name` ("Player 1"; a slot that a bot plays reads "Computer"; when the match has lobby options, the choices of the slot follow in brackets, for example
+  "Computer (Machines)" or "Player 1 (Humans)"; the client shows its own slot as "You (Humans)"), the outcome (`Victory`, `Defeat`, `Draw`) in `State`, the reason in `Body`, and the slot number from 1 in `Count`.
 - `MatchStats(field)` is a number. Outside a list row it is the statistic of your own slot. Inside a row of `MatchSlots` it is the statistic
   of the slot of that row, so one row layout shows every player. The fields are `UnitsTrained` (a production job that finished with a
   unit that moves; the units of the map do not count), `UnitsLost` and `StructuresLost` (destroyed by damage; a removal by a script or a
@@ -1806,6 +1816,8 @@ Ready, as a colour change does). In a match against the computer, the host picks
 - `turts_server server.ron --computer-slot 1 --slot-option 0,faction,machines --slot-option 1,faction,humans` (slot, option key, choice key; a slot
   or an option that you do not name keeps its default; with a `distinct` option the second slot takes the other choice).
 - `turts_client --solo pack.tar --slot-option 0,faction,machines`, and the menu of the client (it shows "You" and "Computer" buttons for each option).
+  The menu and the landing page of the match host start the computer on the other choice when an option has exactly two choices, and the computer follows the choice of the
+  player until a person sets the choice of the computer. With more than two choices both start on the default.
 - The match host (`scripts/host`): `POST /api/match` takes `"options": {"you": {"faction": "machines"}, "computer": {"faction": "humans"}}`. The
   landing page shows the choices for a match against the computer. A match with a friend has no options in the call: each friend picks in the lobby.
 

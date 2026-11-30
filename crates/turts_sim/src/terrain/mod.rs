@@ -16,9 +16,10 @@ pub use navigation::{
 };
 mod state;
 pub use audit::{
-    TerrainAudit, TerrainClaimAudit, TerrainColumnAudit, TerrainIntervalAudit, TerrainWorkAudit,
-    privileged_audit,
+    TerrainAudit, TerrainClaimAudit, TerrainColumnAudit, TerrainColumns, TerrainIntervalAudit,
+    TerrainWorkAudit, privileged_audit,
 };
+pub(crate) use audit::{columns_match, privileged_audit_with};
 pub(crate) mod step;
 pub(crate) mod work;
 pub(crate) use state::{PreparedCellEdit, TerrainState, mix64, prepare};
@@ -150,7 +151,51 @@ pub(crate) fn begin_tick(world: &mut bevy_ecs::world::World) {
         terrain.step_observations.clear();
         terrain.clear_changed_chunks();
     }
+    if crate::economy::faults::on(world, crate::economy::faults::Fault::TerrainEditOutsideStep)
+        && world.resource::<crate::world::Tick>().0 == 30
+    {
+        edit_without_step(world);
+    }
 }
+
+/// The engine fault `TerrainEditOutsideStep`: the surface of the column at (0, 0) goes down by one prism
+/// through the one write of a column (`apply_prevalidated`), with no step of work, no event and no
+/// payment. The audit rule: "terrain column/depletion/revision changed without a committed step".
+#[cfg(feature = "test-probes")]
+fn edit_without_step(world: &mut bevy_ecs::world::World) {
+    use turts_rules::terrain::{Ratio, geometry::Cell, material::StepTerms};
+    let Some(mut terrain) = world.get_resource_mut::<TerrainState>() else {
+        return;
+    };
+    let cell = Cell { x: 0, y: 0 };
+    let Some(index) = terrain.index(cell) else {
+        return;
+    };
+    let terms = StepTerms {
+        material: Ratio {
+            numerator: 0,
+            denominator: 1,
+        },
+        work: Ratio {
+            numerator: 16,
+            denominator: 1,
+        },
+    };
+    let mut column = terrain.columns[index].clone();
+    let prism = terrain.prism;
+    let Ok(step) = column.stage_remove_many(prism, terms, u64::MAX, 1) else {
+        return;
+    };
+    if column.commit(step).is_err() {
+        return;
+    }
+    if let Ok(edit) = terrain.prepare_cell(cell, column) {
+        terrain.apply_prevalidated(edit);
+    }
+}
+
+#[cfg(not(feature = "test-probes"))]
+fn edit_without_step(_world: &mut bevy_ecs::world::World) {}
 
 #[cfg(test)]
 mod tests;

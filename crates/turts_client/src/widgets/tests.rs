@@ -3409,3 +3409,73 @@ fn the_hint_line_follows_the_steps_of_the_holdfast_list_and_goes_away_with_the_l
     replica.economy.queues[0].jobs[0].recipe = "holdfast:train_swordsman".into();
     assert_eq!(shown(&replica, 5.0), None, "the last step is done: no line");
 }
+
+/// API 0.2.33: the guide panel at the join follows `guide_open_at_start` of the interface of the package.
+mod guide_start_tests {
+    use super::*;
+    use crate::acquire::{Acquired, PresentationContent};
+    use crate::content::ClientContent;
+    use crate::join::AcquiredPackages;
+
+    fn hud(package: &str) -> turts_mod_api::InterfaceDef {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../mods")
+            .join(package)
+            .join("interface/hud.ron");
+        ron::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// An app that has joined (phase `Joined`) with the given interface, after one frame.
+    fn joined_guide(interface: Option<turts_mod_api::InterfaceDef>) -> guide::GuideOpen {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<guide::GuideOpen>()
+            .insert_resource(Phase::Joined { slot: 0 })
+            .insert_resource(AcquiredPackages(Acquired {
+                lockfile_hash: "fixture".into(),
+                visuals: Default::default(),
+                map_size: (128.0, 72.0),
+                unit_names: Default::default(),
+                content: ClientContent::default(),
+                presentation: PresentationContent {
+                    interface,
+                    ..Default::default()
+                },
+                verified_root_mod: None,
+            }))
+            .add_systems(Update, observe_guide_phase);
+        app.update();
+        *app.world().resource::<guide::GuideOpen>()
+    }
+
+    /// Red when the guide opens at the join of a package that wrote `guide_open_at_start: Some(false)`
+    /// (the system ignores the field), or stays closed for a package that did not write it.
+    #[test]
+    fn the_guide_opens_at_the_join_unless_the_package_says_no() {
+        assert!(
+            !joined_guide(Some(hud("showcase_factions"))).is_open,
+            "showcase_factions starts with the guide closed"
+        );
+        assert!(
+            joined_guide(Some(hud("holdfast"))).is_open,
+            "a package with no field opens the guide, as before"
+        );
+        assert!(
+            joined_guide(None).is_open,
+            "no interface: the guide opens, as before"
+        );
+    }
+
+    /// Red when a closed start still counts as an unseen join: the guide would open at the next joined phase.
+    #[test]
+    fn a_closed_start_does_not_open_the_guide_at_a_later_joined_phase() {
+        let mut state = guide::GuideOpen::default();
+        guide::observe_phase_with(&Phase::Joined { slot: 0 }, &mut state, false);
+        assert!(!state.is_open);
+        guide::observe_phase_with(&Phase::Joined { slot: 0 }, &mut state, true);
+        assert!(
+            !state.is_open,
+            "the first join was the only one that counts"
+        );
+    }
+}

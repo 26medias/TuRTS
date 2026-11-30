@@ -76,5 +76,6 @@
     reasons: {},
     units: {},
     selection_priority: [],
+    guide_open_at_start: Some(false),
     guide: [],
 )

@@ -438,7 +438,7 @@ fn mixed_completion_case(factory_built: bool, bound: Bound) {
             .any(|hold| hold.unit == site)
     );
     assert_eq!(balance(&audit(&mut app)), balance(&before));
-    let raw = audit(&mut app).raw_operating.unwrap();
+    let raw = audit(&mut app).raw_operating.clone().unwrap();
     match bound {
         Bound::Supply => assert_eq!(
             raw.live_supply

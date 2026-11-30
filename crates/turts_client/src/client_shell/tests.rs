@@ -264,6 +264,131 @@ fn the_existing_menu_action_opens_one_capturing_overlay_with_four_volume_control
     assert!(categories.contains(&VolumeCategory::Effects));
 }
 
+/// An app with the settings menu open (one frame after the menu action).
+fn open_menu_app() -> App {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(menu_action())
+        .insert_resource(VolumeSettings::default())
+        .add_plugins(ClientShellPlugin);
+    app.update();
+    app.world_mut().resource_mut::<CoreEffects>().0.clear();
+    app
+}
+
+fn overlay_count(app: &mut App) -> usize {
+    let world = app.world_mut();
+    world
+        .query_filtered::<Entity, With<SettingsMenuOverlay>>()
+        .iter(world)
+        .count()
+}
+
+fn closers(app: &mut App) -> Vec<Entity> {
+    let world = app.world_mut();
+    world
+        .query_filtered::<Entity, With<SettingsClose>>()
+        .iter(world)
+        .collect()
+}
+
+/// The mouse has a way out of the menu: a Close button, outside the scroll area, and a backdrop
+/// that covers the screen under the panel. Red when the menu has no `SettingsClose` entity, or when
+/// the Close button sits in the scrolling list (it could scroll out of view).
+#[test]
+fn the_settings_menu_has_a_close_button_and_a_backdrop_that_are_not_in_the_scroll_area() {
+    let mut app = open_menu_app();
+    let found = closers(&mut app);
+    assert_eq!(found.len(), 2, "one Close button and one backdrop");
+    let world = app.world_mut();
+    let overlay = world
+        .query_filtered::<Entity, With<SettingsMenuOverlay>>()
+        .single(world)
+        .unwrap();
+    let mut labelled = 0;
+    for entity in found {
+        assert!(
+            world.entity(entity).contains::<UiButton>(),
+            "a close control is an engine button"
+        );
+        let mut at = Some(entity);
+        let mut path = Vec::new();
+        while let Some(current) = at {
+            path.push(current);
+            at = world.get::<ChildOf>(current).map(|parent| parent.parent());
+        }
+        assert!(
+            path.contains(&overlay),
+            "the control is part of the overlay"
+        );
+        assert!(
+            !path.iter().any(|entity| world
+                .entity(*entity)
+                .contains::<bevy::ui_widgets::ScrollArea>()),
+            "the control is not in the scrolling list"
+        );
+        let has_text = world.get::<Children>(entity).is_some_and(|children| {
+            children.iter().any(|child| {
+                world
+                    .get::<Text>(child)
+                    .is_some_and(|text| text.0 == "Close")
+            })
+        });
+        labelled += usize::from(has_text);
+    }
+    assert_eq!(
+        labelled, 1,
+        "the button says Close; the backdrop has no text"
+    );
+}
+
+/// A press on the Close button closes the menu, as Esc does. Red when the button does nothing.
+#[test]
+fn the_close_button_closes_the_settings_menu() {
+    let mut app = open_menu_app();
+    let button = closers(&mut app)
+        .into_iter()
+        .find(|entity| world_has_text(&app, *entity))
+        .expect("the Close button");
+    click_switch(&mut app, button);
+    assert_eq!(overlay_count(&mut app), 0, "the menu is closed");
+}
+
+fn world_has_text(app: &App, entity: Entity) -> bool {
+    app.world().get::<Children>(entity).is_some_and(|children| {
+        children
+            .iter()
+            .any(|child| app.world().get::<Text>(child).is_some())
+    })
+}
+
+/// A press on the backdrop closes the menu (it was swallowed before). A press on another button of
+/// the menu leaves it open. Red when the backdrop does nothing, or when any `Activate` closes the menu.
+#[test]
+fn a_press_on_the_backdrop_closes_the_menu_and_a_press_on_a_toggle_does_not() {
+    let mut app = open_menu_app();
+    let toggle = {
+        let world = app.world_mut();
+        world
+            .query_filtered::<Entity, With<SettingsToggle>>()
+            .iter(world)
+            .next()
+            .expect("a toggle")
+    };
+    click_switch(&mut app, toggle);
+    assert_eq!(overlay_count(&mut app), 1, "a toggle leaves the menu open");
+    let backdrop = closers(&mut app)
+        .into_iter()
+        .find(|entity| !world_has_text(&app, *entity))
+        .expect("the backdrop");
+    click_switch(&mut app, backdrop);
+    assert_eq!(overlay_count(&mut app), 0, "the backdrop closes the menu");
+    // The menu opens again with the menu action (Esc), as before.
+    *app.world_mut().resource_mut::<CoreEffects>() = menu_action();
+    app.update();
+    assert_eq!(overlay_count(&mut app), 1, "Esc still opens it");
+}
+
 #[test]
 fn late_layout_labels_update_the_open_menu_without_rebuilding_capture_or_conflict_state() {
     let mut app = App::new();

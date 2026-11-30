@@ -15,7 +15,9 @@ use turts_sim::economy::{
 };
 use turts_sim::{
     AuditState, EconomyEventKind, OperationAudit, OrderTargetSim,
-    terrain::{TerrainAudit, TerrainColumnAudit, TerrainIntervalAudit, TerrainWorkAudit},
+    terrain::{
+        TerrainAudit, TerrainColumnAudit, TerrainColumns, TerrainIntervalAudit, TerrainWorkAudit,
+    },
 };
 
 type Accounts = BTreeMap<(u8, u32, ContentId), u64>;
@@ -71,6 +73,24 @@ fn terrain(state: &AuditState) -> Result<&TerrainAudit, String> {
 fn point(column: &TerrainColumnAudit) -> (u32, u32) {
     (column.cell.x, column.cell.y)
 }
+/// The place of the column of a cell in the table: row by row. A state that passed `validate_state` has
+/// each column at the place of its own cell, so this is the column that a search by cell finds.
+fn column_index(terrain: &TerrainAudit, cell: turts_mod_api::TerrainCell) -> Option<usize> {
+    let index =
+        usize::try_from(u64::from(cell.y) * u64::from(terrain.columns) + u64::from(cell.x)).ok()?;
+    (cell.x < terrain.columns
+        && terrain
+            .columns_state
+            .get(index)
+            .is_some_and(|column| column.cell == cell))
+    .then_some(index)
+}
+fn column_at(
+    terrain: &TerrainAudit,
+    cell: turts_mod_api::TerrainCell,
+) -> Option<&TerrainColumnAudit> {
+    column_index(terrain, cell).map(|index| &*terrain.columns_state[index])
+}
 fn work_order(state: &AuditState, unit: u32) -> Option<&turts_sim::Order> {
     state
         .unit_orders
@@ -100,22 +120,12 @@ fn one_prism(terrain: &TerrainAudit, ratio: turts_mod_api::Ratio) -> Result<u64,
     }
     u64::try_from(numerator / denominator).map_err(|_| "terrain ratio exceeds account range".into())
 }
-fn validate_state(state: &AuditState) -> Result<(), String> {
-    let Some(terrain) = &state.raw_terrain else {
-        return Ok(());
-    };
-    let catalog = state.catalog.as_ref().ok_or("terrain catalog missing")?;
-
-    if terrain.columns == 0
-        || terrain.rows == 0
-        || terrain.length_scale == 0
-        || terrain.cell_width == 0
-        || terrain.elevation_step == 0
-        || terrain.floor > terrain.ceiling
-        || terrain.columns_state.len() != terrain.columns as usize * terrain.rows as usize
-    {
-        return Err("terrain geometry/column count invalid".into());
-    }
+/// Each column: its place, its natural runs down to the depletion cursor, its placed runs up to the
+/// surface, known materials only.
+fn walk_columns(
+    terrain: &TerrainAudit,
+    catalog: &turts_sim::economy::views::CatalogAudit,
+) -> Result<(), String> {
     for (index, column) in terrain.columns_state.iter().enumerate() {
         if point(column)
             != (
@@ -134,7 +144,7 @@ fn validate_state(state: &AuditState) -> Result<(), String> {
                 || !catalog
                     .terrain_materials
                     .iter()
-                    .any(|material| material.id == interval.material.to_string())
+                    .any(|material| interval.material.is_text(&material.id))
             {
                 return Err("terrain natural coverage/material invalid".into());
             }
@@ -150,7 +160,7 @@ fn validate_state(state: &AuditState) -> Result<(), String> {
                 || !catalog
                     .terrain_materials
                     .iter()
-                    .any(|material| material.id == interval.material.to_string())
+                    .any(|material| interval.material.is_text(&material.id))
             {
                 return Err("terrain placed provenance has gap or unknown material".into());
             }
@@ -159,6 +169,51 @@ fn validate_state(state: &AuditState) -> Result<(), String> {
         if top != column.surface || top > terrain.ceiling {
             return Err("terrain surface differs from retained material runs".into());
         }
+    }
+    Ok(())
+}
+/// What a walk of the columns depends on besides the columns: the geometry and the catalog (the ids of
+/// the materials). A walk that accepted these inputs once need not run again for the same ones.
+struct ColumnsChecked {
+    columns: TerrainColumns,
+    geometry: (u32, u32, i32, i32),
+    catalog: std::sync::Arc<turts_sim::economy::views::CatalogAudit>,
+}
+
+fn validate_state(state: &AuditState, checked: &mut Option<ColumnsChecked>) -> Result<(), String> {
+    let Some(terrain) = &state.raw_terrain else {
+        return Ok(());
+    };
+    let catalog = state.catalog.as_ref().ok_or("terrain catalog missing")?;
+
+    if terrain.columns == 0
+        || terrain.rows == 0
+        || terrain.length_scale == 0
+        || terrain.cell_width == 0
+        || terrain.elevation_step == 0
+        || terrain.floor > terrain.ceiling
+        || terrain.columns_state.len() != terrain.columns as usize * terrain.rows as usize
+    {
+        return Err("terrain geometry/column count invalid".into());
+    }
+    let geometry = (
+        terrain.columns,
+        terrain.rows,
+        terrain.floor,
+        terrain.ceiling,
+    );
+    let walked = checked.as_ref().is_some_and(|checked| {
+        checked.columns.ptr_eq(&terrain.columns_state)
+            && checked.geometry == geometry
+            && std::sync::Arc::ptr_eq(&checked.catalog, catalog)
+    });
+    if !walked {
+        walk_columns(terrain, catalog)?;
+        *checked = Some(ColumnsChecked {
+            columns: terrain.columns_state.clone(),
+            geometry,
+            catalog: std::sync::Arc::clone(catalog),
+        });
     }
     for inventory in &state.economy.inventories {
         let definition = definition(state, inventory.unit)?;
@@ -354,12 +409,12 @@ impl Credits {
     }
     fn passive(
         &mut self,
-        before: &AuditState,
+        old: Option<&TerrainAudit>,
         after: &AuditState,
         reset_cargo: &BTreeSet<u32>,
     ) -> Result<(), String> {
-        let (Some(old), Some(new)) = (&before.raw_terrain, &after.raw_terrain) else {
-            if before.raw_terrain.is_some() != after.raw_terrain.is_some() {
+        let (Some(old), Some(new)) = (old, &after.raw_terrain) else {
+            if old.is_some() != after.raw_terrain.is_some() {
                 return Err("terrain appeared/disappeared without package installation".into());
             }
             return Ok(());
@@ -429,9 +484,7 @@ impl Credits {
                     && (prior.cell != next.cell
                         || next
                             .cell
-                            .and_then(|cell| {
-                                new.columns_state.iter().find(|column| column.cell == cell)
-                            })
+                            .and_then(|cell| column_at(new, cell))
                             .is_some_and(|column| {
                                 next.source_revision == Some(column.revision)
                                     && prior.source_revision != Some(column.revision)
@@ -622,11 +675,7 @@ fn step(operation: &OperationAudit, credits: &mut Credits) -> Result<bool, Strin
     {
         return Err("terrain step tool not installed on actor".into());
     }
-    let index = raw
-        .columns_state
-        .iter()
-        .position(|column| column.cell == *cell)
-        .ok_or("terrain step cell absent")?;
+    let index = column_index(raw, *cell).ok_or("terrain step cell absent")?;
     let actor_definition = definition(&operation.before, *unit)?;
     let width = f64::from(raw.cell_width) / f64::from(raw.length_scale);
     let distance_to_cell = |position: turts_mod_api::WorldPos| {
@@ -774,7 +823,7 @@ fn step(operation: &OperationAudit, credits: &mut Credits) -> Result<bool, Strin
         change_account(&mut expected, row, true)?;
     }
     let next = expected.raw_terrain.as_mut().unwrap();
-    let column = &mut next.columns_state[index];
+    let column = next.columns_state.column_mut(index);
     if filling {
         if let Some(last) = column
             .placed
@@ -884,100 +933,77 @@ pub(crate) fn validate_flat_record(record: &EconomyLogRecord) -> Result<(), Stri
     }
 }
 
-/// Run before generic operation validation. This provides the proof used by the
-/// generic validator when it reconciles this separately owned state component.
-pub(crate) fn validate_records(records: &[EconomyLogRecord]) -> Result<(), String> {
-    let Some(EconomyLogRecord::Initial(initial)) = records.first() else {
-        return Ok(());
+/// The order commands that reset the progress of terrain work, and the operations they cover. A command
+/// resets the work of the units that it accepted for the operations from its first one to its last.
+fn reset_span(command: &turts_sim::CommandAudit) -> Option<(u64, BTreeSet<u32>)> {
+    let turts_sim::CommandKind::Order(order) = &command.input.kind else {
+        return None;
     };
-    if initial.raw_terrain.is_none() {
-        // Keep legacy streams linear. No separately verified terrain component may
-        // appear later and be reconciled into a trusted flat starting state.
-        let supplied = records.iter().any(|record| match record {
-            EconomyLogRecord::Initial(state) => state.raw_terrain.is_some(),
-            EconomyLogRecord::Operation(operation) => {
-                operation.before.raw_terrain.is_some()
-                    || operation.after.raw_terrain.is_some()
-                    || operation.events.iter().any(|event| {
-                        matches!(event.kind, EconomyEventKind::TerrainStepCommitted { .. })
-                    })
-            }
-            EconomyLogRecord::CommandBoundary(command) => {
-                command.before.raw_terrain.is_some() || command.after.raw_terrain.is_some()
-            }
-            EconomyLogRecord::Tick {
-                before,
-                state,
-                events,
-                ..
-            } => {
-                before.raw_terrain.is_some()
-                    || state.raw_terrain.is_some()
-                    || events.iter().any(|event| {
-                        matches!(event.kind, EconomyEventKind::TerrainStepCommitted { .. })
-                    })
-            }
-            EconomyLogRecord::Admission { before, after, .. } => {
-                before.raw_terrain.is_some() || after.raw_terrain.is_some()
-            }
-            _ => false,
-        });
-        return if supplied {
-            Err("terrain appeared in a flat initial-state stream".into())
-        } else {
-            Ok(())
+    (order.behaviour == Behaviour::Stop
+        || (order.queue == turts_sim::QueueMode::Replace
+            && matches!(
+                order.behaviour,
+                Behaviour::Move
+                    | Behaviour::Hold
+                    | Behaviour::Attack
+                    | Behaviour::Gather
+                    | Behaviour::Repair
+                    | Behaviour::TerrainWork
+                    | Behaviour::UnloadCargo
+            )))
+    .then(|| {
+        (
+            command.operation_end_id.unwrap_or(command.operation_id),
+            command.result.units.accepted.iter().copied().collect(),
+        )
+    })
+}
+
+/// The terrain rules as a state machine: `push` takes the records one at a time, in the order of the
+/// log, and runs before the generic rules of the same record (the generic step takes the terrain
+/// from the next state, `reconcile_verified`). It needs no look-ahead: the sink writes the command
+/// boundaries of a tick before the operations of the tick, so the spans of the commands that reset
+/// work (`reset_span`) are known when their operations come. It keeps the terrain of the last state
+/// (its work, claims and pauses; the columns are shared), the credits of the tick, the open spans
+/// (dropped after their last operation), and the columns that the full walk has accepted.
+pub(crate) struct TerrainStream {
+    spans: BTreeMap<u64, (u64, BTreeSet<u32>)>,
+    previous: Option<TerrainAudit>,
+    credits: Credits,
+    checked: Option<ColumnsChecked>,
+}
+
+impl TerrainStream {
+    /// The stream of a log whose first record has terrain. `initial` is the first record.
+    pub(crate) fn new(initial: &AuditState) -> Result<Self, String> {
+        let mut stream = Self {
+            spans: BTreeMap::new(),
+            previous: initial.raw_terrain.clone(),
+            credits: Credits::default(),
+            checked: None,
         };
+        validate_state(initial, &mut stream.checked)?;
+        Ok(stream)
     }
-    validate_state(initial)?;
-    let reset_spans = records
-        .iter()
-        .filter_map(|record| {
-            let EconomyLogRecord::CommandBoundary(command) = record else {
-                return None;
-            };
-            let turts_sim::CommandKind::Order(order) = &command.input.kind else {
-                return None;
-            };
-            if order.behaviour == Behaviour::Stop
-                || (order.queue == turts_sim::QueueMode::Replace
-                    && matches!(
-                        order.behaviour,
-                        Behaviour::Move
-                            | Behaviour::Hold
-                            | Behaviour::Attack
-                            | Behaviour::Gather
-                            | Behaviour::Repair
-                            | Behaviour::TerrainWork
-                            | Behaviour::UnloadCargo
-                    ))
-            {
-                Some((
-                    command.operation_id,
-                    (
-                        command.operation_end_id.unwrap_or(command.operation_id),
-                        command
-                            .result
-                            .units
-                            .accepted
-                            .iter()
-                            .copied()
-                            .collect::<BTreeSet<_>>(),
-                    ),
-                ))
-            } else {
-                None
-            }
-        })
-        .collect::<BTreeMap<_, _>>();
-    let empty = BTreeSet::new();
-    let mut previous = initial;
-    let mut credits = Credits::default();
-    for record in records.iter().skip(1) {
+
+    pub(crate) fn push(&mut self, record: &EconomyLogRecord) -> Result<(), String> {
+        let empty = BTreeSet::new();
         match record {
+            EconomyLogRecord::CommandBoundary(command) => {
+                if let Some(span) = reset_span(command) {
+                    self.spans.insert(command.operation_id, span);
+                }
+            }
             EconomyLogRecord::Operation(operation) => {
-                validate_state(&operation.before)?;
-                credits.passive(previous, &operation.before, &BTreeSet::new())?;
-                let stepped = step(operation, &mut credits)?;
+                self.spans
+                    .retain(|_, (end, _)| *end >= operation.operation_id);
+                validate_state(&operation.before, &mut self.checked)?;
+                self.credits.passive(
+                    self.previous.as_ref(),
+                    &operation.before,
+                    &BTreeSet::new(),
+                )?;
+                let stepped = step(operation, &mut self.credits)?;
                 let unloaded = !stepped && cargo(operation)?;
                 if unloaded
                     && let Some(unit) = operation.unit_id
@@ -986,7 +1012,9 @@ pub(crate) fn validate_records(records: &[EconomyLogRecord]) -> Result<(), Strin
                     && work_order(&operation.before, unit)
                         .is_some_and(|order| order.behaviour == Behaviour::UnloadCargo)
                 {
-                    credits.resumed.insert(unit, operation.after.economy.tick);
+                    self.credits
+                        .resumed
+                        .insert(unit, operation.after.economy.tick);
                 }
                 // API 0.2.28 (G7): a map with terrain can hold a drill, an arm and a belt. Their
                 // operations move items between inventories with no terrain work; the general
@@ -1008,26 +1036,32 @@ pub(crate) fn validate_records(records: &[EconomyLogRecord]) -> Result<(), Strin
                     {
                         return Err("failed/passive terrain operation changed accounts without committed work or funded progress".into());
                     }
-                    let resets = reset_spans
+                    let resets = self
+                        .spans
                         .range(..=operation.operation_id)
                         .next_back()
                         .filter(|(_, (end, _))| *end >= operation.operation_id)
                         .map_or(&empty, |(_, (_, units))| units);
-                    credits.passive(&operation.before, &operation.after, resets)?;
+                    self.credits.passive(
+                        operation.before.raw_terrain.as_ref(),
+                        &operation.after,
+                        resets,
+                    )?;
                 }
-                validate_state(&operation.after)?;
-                previous = &operation.after;
+                validate_state(&operation.after, &mut self.checked)?;
+                self.previous.clone_from(&operation.after.raw_terrain);
             }
             EconomyLogRecord::Tick { state, .. } => {
-                validate_state(state)?;
-                credits.passive(previous, state, &BTreeSet::new())?;
-                credits.finish_tick(state)?;
-                previous = state;
+                validate_state(state, &mut self.checked)?;
+                self.credits
+                    .passive(self.previous.as_ref(), state, &BTreeSet::new())?;
+                self.credits.finish_tick(state)?;
+                self.previous.clone_from(&state.raw_terrain);
             }
             _ => {}
         }
+        Ok(())
     }
-    Ok(())
 }
 /// Only call after validate_records has established this component's transitions.
 pub(crate) fn reconcile_verified(expected: &mut AuditState, current: &AuditState) {
@@ -1061,13 +1095,12 @@ pub(crate) fn order_complete(state: &AuditState, order: &turts_sim::Order) -> Re
         .ok_or("terrain tool missing")?;
     Ok((cells.min.y..cells.max.y).all(|y| {
         (cells.min.x..cells.max.x).all(|x| {
-            raw.columns_state
-                .iter()
-                .find(|row| row.cell.x == x && row.cell.y == y)
-                .is_some_and(|column| match tool.operation {
+            column_at(raw, turts_mod_api::TerrainCell { x, y }).is_some_and(|column| {
+                match tool.operation {
                     TerrainOperation::Excavate => column.surface <= *target_elevation,
                     TerrainOperation::Fill { .. } => column.surface >= *target_elevation,
-                })
+                }
+            })
         })
     }))
 }

@@ -299,10 +299,11 @@ fn live_audit_reader_ignores_only_unterminated_tail_and_waits_for_tick() {
     let open_command_path =
         path.with_file_name(format!("turts-live-audit-open-command-{nonce}.jsonl"));
     std::fs::write(&open_command_path, &open_command).unwrap();
-    let complete_first = first
+    let mut complete_first = first
         .split_inclusive(|byte| *byte == b'\n')
         .map(|line| serde_json::from_slice::<EconomyLogRecord>(line).unwrap())
         .collect::<Vec<_>>();
+    turts_audit::restore_catalogs(&mut complete_first).expect("the log restores its shared parts");
     assert!(
         matches!(
             complete_first.last(),
@@ -3308,6 +3309,8 @@ fn decode_complete_jsonl_lines(
             .map_err(|error| format!("decode complete JSONL line {}: {error}", index + 1))?;
         records.push(record);
     }
+    // The sink leaves the catalog out of every record after the first (`turts_audit::elide_catalog`).
+    turts_audit::restore_catalogs(&mut records).expect("the log restores its shared parts");
     Ok(records)
 }
 
@@ -5160,8 +5163,9 @@ fn run_replay_spawn_window_subcase() {
     let audit_output = audit_state_at(log, output_tick)
         .economy
         .units
-        .into_iter()
+        .iter()
         .find(|unit| unit.unit_id == output_id)
+        .cloned()
         .expect("audited output unit exists at its committed tick");
     let spawn_deltas: Vec<_> = records
         .iter()

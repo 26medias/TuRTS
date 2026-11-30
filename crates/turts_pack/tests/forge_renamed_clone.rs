@@ -400,8 +400,8 @@ fn forge_renamed_clone_same_commands_and_operation_trace() {
     let right_shell = right_catalog.item("clone:x_shell").unwrap();
     let left_research = package_content("forge", "hardened_shells");
     let right_research = package_content("clone", "hardened_shells");
-    let left_static_catalog = audit_state(left.world_mut()).catalog;
-    let right_static_catalog = audit_state(right.world_mut()).catalog;
+    let left_static_catalog = audit_state(left.world_mut()).catalog.clone();
+    let right_static_catalog = audit_state(right.world_mut()).catalog.clone();
     let mut left_catalog_value = serde_json::to_value(&left_static_catalog).unwrap();
     let mut right_catalog_value = serde_json::to_value(&right_static_catalog).unwrap();
     normalize(&mut left_catalog_value);

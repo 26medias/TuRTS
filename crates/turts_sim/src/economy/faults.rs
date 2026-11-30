@@ -51,10 +51,32 @@ pub enum Fault {
     RepairReachDoubled,
     /// The walk of a repair goes to a point one unit beside the stand-off point (`repair::approach`).
     RepairGoalOffset,
+    /// A terrain worker earns one unit of work more than its tool gives in each tick (`terrain::work::work_one_actor`).
+    TerrainOverCredit,
+    /// A terrain worker earns nothing in every fifth tick (`terrain::work::work_one_actor`).
+    TerrainMissedCredit,
+    /// A committed terrain step charges one unit of work less than the step needs (`work_one_actor`).
+    TerrainStepUndercharged,
+    /// An excavation yields one more step of material than it took (`terrain::step::prepare_steps`).
+    TerrainYieldExtra,
+    /// A fill takes no input (`terrain::step::prepare_steps`).
+    TerrainFillFree,
+    /// A step is made from out of the reach of the tool (`prepare_steps`).
+    TerrainIgnoresReach,
+    /// A step edits a cell under a unit body (`prepare_steps`).
+    TerrainEditsUnderBody,
+    /// A step works a material that the tool does not allow, or that is too hard (`prepare_steps`).
+    TerrainIgnoresHardness,
+    /// A batch of excavation goes below the elevation that the order asks for (`work_one_actor`).
+    TerrainPassesTarget,
+    /// At tick 30 the engine lowers a column of the terrain with no step of work (`terrain::begin_tick`).
+    TerrainEditOutsideStep,
+    /// An unload of cargo moves one item more than its budget of the tick (`terrain::cargo`).
+    CargoOverUnload,
 }
 
 impl Fault {
-    pub const ALL: [Fault; 26] = [
+    pub const ALL: [Fault; 37] = [
         Fault::StunnedWeaponFires,
         Fault::StunnedUnitMoves,
         Fault::UnpoweredWeaponFires,
@@ -81,6 +103,17 @@ impl Fault {
         Fault::RepairIgnoresFilter,
         Fault::RepairReachDoubled,
         Fault::RepairGoalOffset,
+        Fault::TerrainOverCredit,
+        Fault::TerrainMissedCredit,
+        Fault::TerrainStepUndercharged,
+        Fault::TerrainYieldExtra,
+        Fault::TerrainFillFree,
+        Fault::TerrainIgnoresReach,
+        Fault::TerrainEditsUnderBody,
+        Fault::TerrainIgnoresHardness,
+        Fault::TerrainPassesTarget,
+        Fault::TerrainEditOutsideStep,
+        Fault::CargoOverUnload,
     ];
 
     /// The name in `TURTS_ENGINE_FAULT`.
@@ -112,6 +145,17 @@ impl Fault {
             Fault::RepairIgnoresFilter => "repair_ignores_filter",
             Fault::RepairReachDoubled => "repair_reach_doubled",
             Fault::RepairGoalOffset => "repair_goal_offset",
+            Fault::TerrainOverCredit => "terrain_over_credit",
+            Fault::TerrainMissedCredit => "terrain_missed_credit",
+            Fault::TerrainStepUndercharged => "terrain_step_undercharged",
+            Fault::TerrainYieldExtra => "terrain_yield_extra",
+            Fault::TerrainFillFree => "terrain_fill_free",
+            Fault::TerrainIgnoresReach => "terrain_ignores_reach",
+            Fault::TerrainEditsUnderBody => "terrain_edits_under_body",
+            Fault::TerrainIgnoresHardness => "terrain_ignores_hardness",
+            Fault::TerrainPassesTarget => "terrain_passes_target",
+            Fault::TerrainEditOutsideStep => "terrain_edit_outside_step",
+            Fault::CargoOverUnload => "cargo_over_unload",
         }
     }
 }

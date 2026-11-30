@@ -541,7 +541,7 @@ fn set_pos(app: &mut App, id: u32, position: Vec2) {
 fn health(app: &mut App, id: u32) -> Option<u64> {
     turts_sim::audit_state(app.world_mut())
         .raw_healths
-        .into_iter()
+        .iter()
         .find(|record| record.unit == id)
         .map(|record| record.current)
 }
@@ -1412,8 +1412,9 @@ fn authored_force_move_never_fires_and_hold_remains_stationary_while_firing() {
         .collect();
     let weapon = turts_sim::audit_state(app.world_mut())
         .raw_weapons
-        .into_iter()
+        .iter()
         .find(|weapon| weapon.unit == actor)
+        .cloned()
         .expect("authored trooper weapon state");
     assert!(
         weapon.enabled && weapon.cooldown == 0 && weapon.effective_damage.is_ok(),

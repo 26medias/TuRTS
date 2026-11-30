@@ -1,5 +1,6 @@
 //! One checked terrain step. Progress/claims call this only after accumulating required work.
 use super::{PreparedCellEdit, TerrainState};
+use crate::economy::faults::{self, Fault};
 use crate::{
     Owner, Position, RejectReason, UnitType,
     bootstrap::InstalledCatalog,
@@ -206,10 +207,10 @@ pub(crate) fn prepare_steps(
     let dx = f64::from(position.x) - nearest_x;
     let dy = f64::from(position.y) - nearest_y;
     let reach = f64::from(tool.reach) + f64::from(entry.radius);
-    if dx * dx + dy * dy > reach * reach {
+    if dx * dx + dy * dy > reach * reach && !faults::on(world, Fault::TerrainIgnoresReach) {
         return Err(StepWait::OutOfReach);
     }
-    if occupancy.blocks(cell) {
+    if occupancy.blocks(cell) && !faults::on(world, Fault::TerrainEditsUnderBody) {
         return Err(StepWait::Blocked);
     }
     let original = &state.columns[index];
@@ -228,7 +229,9 @@ pub(crate) fn prepare_steps(
         .terrain_materials
         .get(material_id)
         .ok_or(StepWait::Invalid)?;
-    if !tool.allowed_materials.contains(material_id) || material.hardness > tool.max_hardness {
+    if (!tool.allowed_materials.contains(material_id) || material.hardness > tool.max_hardness)
+        && !faults::on(world, Fault::TerrainIgnoresHardness)
+    {
         return Err(StepWait::Material);
     }
     let terms = StepTerms {
@@ -265,13 +268,17 @@ pub(crate) fn prepare_steps(
                         steps,
                     )
                     .map_err(|_| StepWait::Invalid)?,
-                material_inputs(material, catalog)?,
+                if faults::on(world, Fault::TerrainFillFree) {
+                    &[][..]
+                } else {
+                    material_inputs(material, catalog)?
+                },
                 &[][..],
             )
         }
     };
     let effect = column.commit(step).map_err(|_| StepWait::Invalid)?;
-    let quantities = |rates: &[turts_mod_api::ResolvedTerrainResourceRate]| {
+    let quantities = |rates: &[turts_mod_api::ResolvedTerrainResourceRate], steps: u32| {
         rates
             .iter()
             .map(|rate| {
@@ -306,8 +313,11 @@ pub(crate) fn prepare_steps(
         column: state
             .prepare_cell(cell, column)
             .map_err(|_| StepWait::Invalid)?,
-        inputs: quantities(input_rates)?,
-        outputs: quantities(output_rates)?,
+        inputs: quantities(input_rates, steps)?,
+        outputs: quantities(
+            output_rates,
+            steps + u32::from(faults::on(world, Fault::TerrainYieldExtra)),
+        )?,
         destination: tool.output_destination,
     })
 }

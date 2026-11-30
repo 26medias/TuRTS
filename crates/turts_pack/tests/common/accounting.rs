@@ -1727,7 +1727,9 @@ impl AccountingOracle {
             return Err("Gather command emitted events".into());
         }
         let mut expected = b.clone();
-        let order = expected
+        // One borrow of the body of the state (a state is a handle: `DerefMut` borrows all of it).
+        let body = &mut *expected;
+        let order = body
             .raw_orders
             .iter_mut()
             .find(|o| o.unit == unit)
@@ -1764,18 +1766,18 @@ impl AccountingOracle {
         } else {
             turts_sim::GatherStage::MovingToNode
         };
-        if let Some(raw) = expected.raw_units.iter_mut().find(|u| u.unit_id == unit) {
+        if let Some(raw) = body.raw_units.iter_mut().find(|u| u.unit_id == unit) {
             raw.move_target = None;
         }
-        if expected.nodes != a.nodes
-            || expected.economy.balances != a.economy.balances
-            || expected.economy.inventories != a.economy.inventories
-            || expected.economy.queues != a.economy.queues
-            || expected.allocators != a.allocators
+        if body.nodes != a.nodes
+            || body.economy.balances != a.economy.balances
+            || body.economy.inventories != a.economy.inventories
+            || body.economy.queues != a.economy.queues
+            || body.allocators != a.allocators
         {
             return Err("Gather command changed economic quantities".into());
         }
-        if let Some(view) = expected.economy.orders.iter_mut().find(|o| o.unit == unit) {
+        if let Some(view) = body.economy.orders.iter_mut().find(|o| o.unit == unit) {
             view.node = Some(node);
             view.receiver = None;
             view.stage = order.stage;
@@ -3126,16 +3128,17 @@ impl AccountingOracle {
             unit.pos = after.pos;
             unit.move_target = after.move_target;
         }
-        for unit in &mut modeled.units {
-            let raw = modeled
+        let body = &mut *modeled;
+        for unit in &mut body.units {
+            let raw = body
                 .raw_units
                 .iter()
                 .find(|x| x.unit_id == unit.unit_id)
                 .ok_or("unit view missing")?;
             unit.pos = raw.pos;
         }
-        for unit in &mut modeled.economy.units {
-            let raw = modeled
+        for unit in &mut body.economy.units {
+            let raw = body
                 .raw_units
                 .iter()
                 .find(|x| x.unit_id == unit.unit_id)

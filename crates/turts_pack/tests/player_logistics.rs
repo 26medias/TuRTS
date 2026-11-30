@@ -288,7 +288,11 @@ fn the_same_orders_give_the_same_state_two_times() {
         settle(&mut app);
         ticks(&mut app, 400);
         let state = state(&mut app);
-        (state.raw_belts, state.raw_inserters, state.raw_extractors)
+        (
+            state.raw_belts.clone(),
+            state.raw_inserters.clone(),
+            state.raw_extractors.clone(),
+        )
     };
     assert_eq!(run(), run());
 }

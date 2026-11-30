@@ -240,7 +240,7 @@ fn nonoverlapping_direct_map_append_preserves_allocator_continuity() {
     .unwrap();
     let mut ids: Vec<_> = audit_state(app.world_mut())
         .units
-        .into_iter()
+        .iter()
         .map(|unit| unit.unit_id)
         .collect();
     ids.sort_unstable();

@@ -1574,3 +1574,75 @@ fn construction_rejects_cliff_straddling_foundation_before_charge_and_allocator_
         1
     );
 }
+
+/// The audit state shares its columns (one table, no rebuild of 4,096 columns for each state) while the terrain
+/// takes no edit, and a write that bypassed the edit count is found at the check of the tick. Red when the
+/// states of two operations in a tick do not share the table, when a step does not give a new table, or when
+/// the check of the tick (`terrain::columns_match`) lets a stale table through.
+#[test]
+fn the_audit_state_shares_its_columns_until_an_edit_and_the_check_of_the_tick_finds_a_stray_write()
+{
+    let mut fixture = Fixture::new(20, 100, 20);
+    fixture
+        .app
+        .world_mut()
+        .resource_mut::<crate::economy::transaction::AuditTrail>()
+        .enable();
+    let columns = |fixture: &mut Fixture| {
+        crate::audit_state(fixture.app.world_mut())
+            .raw_terrain
+            .as_ref()
+            .unwrap()
+            .columns_state
+            .clone()
+    };
+    let first = columns(&mut fixture);
+    let second = columns(&mut fixture);
+    assert!(first.ptr_eq(&second), "no edit: one table");
+    fixture.work("dig", rect(3, 1, 1), 19, QueueMode::Replace);
+    for _ in 0..10 {
+        fixture.tick();
+    }
+    assert_eq!(fixture.height(3, 1), 19);
+    let edited = columns(&mut fixture);
+    assert!(!edited.ptr_eq(&first), "a step gives a new table");
+    // A write that does not add one to the edit count (not the one write of a column): the cached table
+    // is stale, and the check of the tick finds it.
+    {
+        let mut terrain = fixture.app.world_mut().resource_mut::<TerrainState>();
+        let index = terrain
+            .index(turts_rules::terrain::geometry::Cell { x: 0, y: 0 })
+            .unwrap();
+        let terms = turts_rules::terrain::material::StepTerms {
+            material: turts_rules::terrain::Ratio {
+                numerator: 0,
+                denominator: 1,
+            },
+            work: turts_rules::terrain::Ratio {
+                numerator: 1000,
+                denominator: 1,
+            },
+        };
+        let prism = terrain.prism;
+        let mut column = terrain.columns[index].clone();
+        let step = column.stage_remove_many(prism, terms, u64::MAX, 1).unwrap();
+        column.commit(step).unwrap();
+        terrain.columns[index] = column;
+    }
+    let stale = columns(&mut fixture);
+    assert!(
+        stale.ptr_eq(&edited),
+        "the count did not move: the cache is used"
+    );
+    fixture
+        .app
+        .world_mut()
+        .resource_mut::<crate::economy::transaction::AuditTrail>()
+        .verify_terrain_next();
+    let found = columns(&mut fixture);
+    assert!(
+        !found.ptr_eq(&edited),
+        "the check of the tick rebuilt the table"
+    );
+    assert_ne!(found[0].surface, edited[0].surface, "the stray write shows");
+}

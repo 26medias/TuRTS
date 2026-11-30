@@ -260,6 +260,6 @@ fn the_default_of_an_option_is_one_of_its_choices() {
 /// would load on an engine that does not know the field.
 #[test]
 fn the_new_fields_need_the_engine_api_that_has_them() {
-    let error = bad("old_api", "manifest.ron", "\"^0.2.27\"", "\"^0.2.24\"");
+    let error = bad("old_api", "manifest.ron", "\"^0.2.33\"", "\"^0.2.24\"");
     assert!(error.contains("needs engine api 0.2.27"), "{error}");
 }
