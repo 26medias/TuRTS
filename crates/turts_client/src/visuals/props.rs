@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
-use turts_mod_api::{ContentId, PropDef, WorkActivity};
+use turts_mod_api::{ContentId, PropDef, PropModelDef, WorkActivity};
 
 use super::materials::parse_hex;
 use crate::{
@@ -30,7 +30,11 @@ enum PropKey {
 struct Wreck {
     id: u64,
     at: Vec2,
+    /// The height of the ground where the unit died (a hill is not at 0).
+    ground: f32,
     prop: PropDef,
+    /// API 0.2.32: the model of the wreck; the plain `prop` stands in until it is loaded.
+    model: Option<PropModelDef>,
     until: f64,
 }
 
@@ -38,7 +42,7 @@ struct Wreck {
 pub(super) struct PropState {
     entities: HashMap<PropKey, (Entity, Vec3)>,
     wrecks: Vec<Wreck>,
-    last_seen: HashMap<u32, (String, Vec2)>,
+    last_seen: HashMap<u32, (String, Vec2, f32)>,
     processed_deaths: HashSet<u32>,
     next_wreck: u64,
 }
@@ -48,12 +52,32 @@ struct Want {
     key: PropKey,
     prop: PropDef,
     at: Vec2,
+    /// The height of the ground under `at`.
+    ground: f32,
     rise: f32,
 }
 
-fn centre(prop: &PropDef, at: Vec2, rise: f32) -> (Vec3, Vec3) {
+/// Where a plain prop stands and how it is scaled: its base is on the ground at `at`, whatever the height of
+/// the ground there, and it grows upward from its base as `rise` goes from 0 to 1.
+fn centre(prop: &PropDef, at: Vec2, ground: f32, rise: f32) -> (Vec3, Vec3) {
     let lift = mesh_lift(&prop.shape) * rise;
-    (Vec3::new(at.x, lift, at.y), Vec3::new(1.0, rise, 1.0))
+    (
+        Vec3::new(at.x, ground + lift, at.y),
+        Vec3::new(1.0, rise, 1.0),
+    )
+}
+
+/// The key of the model of a site in `PropModelWants`: the unit id. The key of a wreck model has the bit 40.
+fn wreck_model_key(id: u64) -> u64 {
+    (1 << 40) | id
+}
+
+/// How far a site model has sunk at a progress: it stays whole until 85 percent, then goes down by its own
+/// height until the building is done. API 0.2.32. How shipped games do it: a scaffold stands for the whole
+/// build and goes away at the end (Warcraft III, Age of Empires, Command & Conquer); here the finished model
+/// rises out of the ground in the same time (`construction_offset`) and the scaffold sinks as the last part comes out.
+pub(crate) fn site_model_sink(height: f32, progress: f32) -> f32 {
+    height * ((progress - 0.85) / 0.15).clamp(0.0, 1.0)
 }
 
 #[allow(clippy::too_many_arguments)] // a Bevy system: each argument is one system parameter
@@ -65,6 +89,8 @@ pub(super) fn sync_props(
     presented: Res<Presented>,
     palette: Option<Res<SlotMaterials>>,
     combat: Option<Res<CombatPresentation>>,
+    mut prop_models: Option<ResMut<crate::models::PropModelWants>>,
+    model_state: Option<Res<crate::models::ModelState>>,
     time: Res<Time>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -81,6 +107,14 @@ pub(super) fn sync_props(
     let package = &acquired.0.presentation;
     let now = time.elapsed_secs_f64();
     let mut wants: Vec<Want> = Vec::new();
+    if let Some(models) = prop_models.as_mut() {
+        models.0.clear();
+    }
+    let ready = |asset: &str| {
+        model_state
+            .as_deref()
+            .is_some_and(|state| state.has_template(asset))
+    };
 
     // Survey markers of the own slot: a ring and a column for each deposit layer, in the colour of
     // the material, and a faint square for each surveyed cell.
@@ -138,11 +172,13 @@ pub(super) fn sync_props(
     for unit in &presented.units {
         let at = Vec2::new(unit.pos.x, unit.pos.y);
         let site = replica.is_site(unit.unit_id);
+        let ground = crate::terrain::render::live_height(replica.terrain.as_ref(), unit.unit_id)
+            .unwrap_or(0.0);
         seen_now.insert(unit.unit_id);
         if !site {
             props
                 .last_seen
-                .insert(unit.unit_id, (unit.content_id.clone(), at));
+                .insert(unit.unit_id, (unit.content_id.clone(), at, ground));
         }
         let Some(unit_props) = package.props.get(&unit.content_id) else {
             continue;
@@ -171,6 +207,7 @@ pub(super) fn sync_props(
                     key: PropKey::Work(unit.unit_id),
                     prop: work.prop.clone(),
                     at: place + Vec2::new(work.offset, 0.0),
+                    ground,
                     rise: 1.0,
                 });
             }
@@ -183,11 +220,30 @@ pub(super) fn sync_props(
                     (row.done as f32 / row.total as f32).clamp(0.0, 1.0)
                 }
             });
-            if let Some(stage) = &look.stage {
+            // API 0.2.32: a model for the site, once it is loaded; the plain stage stands in until then.
+            let site_model = look.model.as_ref().filter(|model| ready(&model.asset));
+            if let Some(model) = site_model {
+                let height = package
+                    .model_bounds
+                    .get(&model.asset)
+                    .map_or(0.0, |(min, max)| (max[1] - min[1]) * model.scale);
+                if let Some(models) = prop_models.as_mut() {
+                    models.0.push(crate::models::PropModelWant {
+                        key: u64::from(unit.unit_id),
+                        asset: model.asset.clone(),
+                        at: Vec3::new(at.x, ground, at.y),
+                        yaw_deg: model.yaw_deg,
+                        scale: model.scale,
+                        lift: model.lift,
+                        sink: site_model_sink(height, progress),
+                    });
+                }
+            } else if let Some(stage) = &look.stage {
                 wants.push(Want {
                     key: PropKey::Stage(unit.unit_id),
                     prop: stage.clone(),
                     at,
+                    ground,
                     rise: 0.15 + 0.85 * progress,
                 });
             }
@@ -208,7 +264,7 @@ pub(super) fn sync_props(
                 for grow in [0.35, 0.42] {
                     gizmos.circle(
                         Isometry3d::new(
-                            Vec3::new(at.x, 0.08, at.y),
+                            Vec3::new(at.x, ground + 0.08, at.y),
                             Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
                         ),
                         radius + grow,
@@ -230,7 +286,7 @@ pub(super) fn sync_props(
             .collect();
         for id in dead {
             props.processed_deaths.insert(id);
-            let Some((content, at)) = props.last_seen.get(&id).cloned() else {
+            let Some((content, at, ground)) = props.last_seen.get(&id).cloned() else {
                 continue;
             };
             if let Some(wreck) = package
@@ -243,7 +299,9 @@ pub(super) fn sync_props(
                 props.wrecks.push(Wreck {
                     id: wreck_id,
                     at,
+                    ground,
                     prop: wreck.prop.clone(),
+                    model: wreck.model.clone(),
                     until: now + f64::from(wreck.secs),
                 });
             }
@@ -252,10 +310,25 @@ pub(super) fn sync_props(
     props.last_seen.retain(|id, _| seen_now.contains(id));
     props.wrecks.retain(|wreck| wreck.until > now);
     for wreck in &props.wrecks {
+        if let Some(model) = wreck.model.as_ref().filter(|model| ready(&model.asset)) {
+            if let Some(models) = prop_models.as_mut() {
+                models.0.push(crate::models::PropModelWant {
+                    key: wreck_model_key(wreck.id),
+                    asset: model.asset.clone(),
+                    at: Vec3::new(wreck.at.x, wreck.ground, wreck.at.y),
+                    yaw_deg: model.yaw_deg,
+                    scale: model.scale,
+                    lift: model.lift,
+                    sink: 0.0,
+                });
+            }
+            continue;
+        }
         wants.push(Want {
             key: PropKey::Wreck(wreck.id),
             prop: wreck.prop.clone(),
             at: wreck.at,
+            ground: wreck.ground,
             rise: 1.0,
         });
     }
@@ -274,7 +347,7 @@ pub(super) fn sync_props(
         }
     }
     for want in wants {
-        let (translation, scale) = centre(&want.prop, want.at, want.rise);
+        let (translation, scale) = centre(&want.prop, want.at, want.ground, want.rise);
         if let Some((entity, _)) = props.entities.get(&want.key) {
             if let Ok(mut transform) = transforms.get_mut(*entity) {
                 transform.translation = translation;
@@ -321,7 +394,7 @@ mod tests {
             colour: "#888888".into(),
         };
         for rise in [0.15, 0.5, 1.0] {
-            let (translation, scale) = centre(&prop, Vec2::new(10.0, 20.0), rise);
+            let (translation, scale) = centre(&prop, Vec2::new(10.0, 20.0), 0.0, rise);
             let half = 3.0 / 2.0 * scale.y;
             assert!(
                 (translation.y - half).abs() < 1e-6,
@@ -330,5 +403,35 @@ mod tests {
             );
             assert_eq!((translation.x, translation.z), (10.0, 20.0));
         }
+    }
+
+    /// API 0.2.32. A stage or a wreck on a hill stood on the plane y = 0 and sank into the ground.
+    /// Red when the height of the ground is not added: on a hill at 5.0 the base of the prop is at 5.0.
+    #[test]
+    fn a_prop_on_a_hill_stands_on_the_hill() {
+        let prop = PropDef {
+            shape: Shape::Cuboid {
+                x: 2.0,
+                y: 2.0,
+                z: 2.0,
+            },
+            colour: "#888888".into(),
+        };
+        for rise in [0.15, 1.0] {
+            let (translation, scale) = centre(&prop, Vec2::new(1.0, 2.0), 5.0, rise);
+            let base = translation.y - 2.0 / 2.0 * scale.y;
+            assert!((base - 5.0).abs() < 1e-6, "rise {rise}: base at {base}");
+        }
+    }
+
+    /// API 0.2.32. The scaffold of a site model stays whole to 85 percent and is gone under the ground at
+    /// 100 percent. Red when it sinks from the start (no scaffold at 30 percent) or never.
+    #[test]
+    fn a_site_model_sinks_only_in_the_last_part() {
+        assert_eq!(site_model_sink(6.0, 0.0), 0.0);
+        assert_eq!(site_model_sink(6.0, 0.30), 0.0);
+        assert_eq!(site_model_sink(6.0, 0.80), 0.0);
+        assert!((site_model_sink(6.0, 0.925) - 3.0).abs() < 1e-4);
+        assert!((site_model_sink(6.0, 1.0) - 6.0).abs() < 1e-4);
     }
 }

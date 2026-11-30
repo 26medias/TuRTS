@@ -1339,6 +1339,62 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Interface,
         &["world", "owner_marker"],
     ),
+    // API 0.2.32: the turret that turns, the nodes that spin, the node of an attachment for each
+    // action, and the models of a site and of a wreck.
+    raw(
+        "model.turret_rate_deg",
+        "0.2.32",
+        RawGroup::Visuals,
+        &["model", "turret_rate_deg"],
+    ),
+    raw(
+        "model.turret_return_secs",
+        "0.2.32",
+        RawGroup::Visuals,
+        &["model", "turret_return_secs"],
+    ),
+    raw(
+        "model.spin",
+        "0.2.32",
+        RawGroup::Visuals,
+        &["model", "spin"],
+    ),
+    raw(
+        "model.attachments.idle",
+        "0.2.32",
+        RawGroup::Visuals,
+        &["model", "attachments", "idle"],
+    ),
+    raw(
+        "model.attachments.move",
+        "0.2.32",
+        RawGroup::Visuals,
+        &["model", "attachments", "move"],
+    ),
+    raw(
+        "model.attachments.attack",
+        "0.2.32",
+        RawGroup::Visuals,
+        &["model", "attachments", "attack"],
+    ),
+    raw(
+        "model.attachments.death",
+        "0.2.32",
+        RawGroup::Visuals,
+        &["model", "attachments", "death"],
+    ),
+    raw(
+        "visual.site.model",
+        "0.2.32",
+        RawGroup::Visuals,
+        &["site", "model"],
+    ),
+    raw(
+        "visual.wreck.model",
+        "0.2.32",
+        RawGroup::Visuals,
+        &["wreck", "model"],
+    ),
 ];
 
 impl Detect {

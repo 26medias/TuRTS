@@ -1216,6 +1216,26 @@ pub struct SiteLookDef {
     pub stage: Option<PropDef>,
     #[serde(default)]
     pub outline: bool,
+    /// API 0.2.32: a model for the site (a foundation with scaffolding). It stands on the ground at the
+    /// place of the building for the whole time of the construction and sinks away at the end,
+    /// while the finished model of the unit rises out of the ground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<PropModelDef>,
+}
+
+/// API 0.2.32: a model asset for a site or a wreck. `scale`, `yaw_deg` and `lift` have the meaning that
+/// they have in `ModelDef`. The pack check fits the scaled model to the footprint of the unit (0.5 to
+/// 1.5 times) and wants its lowest point on the ground.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PropModelDef {
+    pub asset: ContentRef,
+    #[serde(default = "model_scale")]
+    pub scale: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub yaw_deg: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lift: f32,
 }
 
 /// API 0.2.28: a wreck stays `secs` seconds where a unit of this visual died. It is presentation
@@ -1225,6 +1245,10 @@ pub struct SiteLookDef {
 pub struct WreckDef {
     pub prop: PropDef,
     pub secs: u32,
+    /// API 0.2.32: a model for the wreck. The client draws it in place of `prop` when the model is
+    /// loaded; `prop` stays the plain shape of a client that has not loaded it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<PropModelDef>,
 }
 
 /// API 0.2.4, row V2: a 3D model for a visual. The three names default to `None`.
@@ -1257,6 +1281,28 @@ pub struct ModelDef {
     /// `animations` and a skeleton.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ModelAttachment>,
+    /// API 0.2.32: how fast `turret_node` turns toward the target of the unit, in degrees a second. The
+    /// client turns the node about its own up axis. Absent: 120.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turret_rate_deg: Option<f32>,
+    /// API 0.2.32: the seconds after its last target that `turret_node` waits before it turns back to the
+    /// front of the unit. Absent: 1.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turret_return_secs: Option<f32>,
+    /// API 0.2.32: nodes that spin about their own up axis while the unit lives (the rotors of a drone).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spin: Vec<NodeSpin>,
+}
+
+/// API 0.2.32: a node of the model that spins about its own up axis. A negative rate turns the other way.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeSpin {
+    pub node: String,
+    pub deg_per_sec: f32,
+    /// Spin only while the unit moves. Default: spin while the unit lives.
+    #[serde(default)]
+    pub only_moving: bool,
 }
 
 fn model_scale() -> f32 {
@@ -1276,7 +1322,20 @@ fn attachment_scale() -> f32 {
 #[serde(deny_unknown_fields)]
 pub struct ModelAttachment {
     pub asset: ContentRef,
+    /// The node that carries the model: a bone or a socket (API 0.2.32: any node of the model). The
+    /// model sits in this node in every action that has no node of its own below.
     pub bone: String,
+    /// API 0.2.32: the node that carries the model while the unit idles, moves, attacks or dies.
+    /// Absent: `bone`. A figure holds a weapon in a carry node while it walks and in an aim node
+    /// while it shoots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#move: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attack: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub death: Option<String>,
     #[serde(default)]
     pub offset: (f32, f32, f32),
     #[serde(default)]

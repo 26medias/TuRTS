@@ -104,6 +104,9 @@ pub struct UnitAnimation {
     pub yaw_offset: f32,
     /// `ModelDef.yaw_deg` in radians: the model turn under the unit facing (API 0.2.30).
     pub base_yaw: f32,
+    /// The attached models that change their node with the action (API 0.2.32).
+    pub attachments: Vec<AttachmentSlot>,
+    pub action: RigAction,
     phase: f32,
     pending_time: f32,
 }
@@ -121,13 +124,40 @@ pub type GpuChildren = Vec<(Entity, AssetId<Mesh>, bevy::asset::UntypedAssetId)>
 /// A static model fixed to a bone of a rig (`ModelDef.attachments`, API 0.2.30). `transform` is the
 /// attachment in the space of the bone; each part has its own transform in the attached model.
 pub(crate) struct RigAttachment {
-    pub bone: String,
+    /// The node that carries the model for each action: idle, move, attack, death (API 0.2.32).
+    pub nodes: [String; 4],
+    /// The node `muzzle` of the attached model, in its own space: the shot starts there.
+    pub muzzle: Option<Transform>,
     pub transform: Transform,
     pub parts: Vec<(
         Handle<Mesh>,
         Handle<crate::fx::flash::ModelMaterial>,
         Transform,
     )>,
+}
+
+/// What a rig does now, for the node that carries each attachment (API 0.2.32).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RigAction {
+    #[default]
+    Idle,
+    Move,
+    Attack,
+    Death,
+}
+
+impl RigAction {
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// An attached model on its way between the nodes of a rig: `root` is a child of the node of the current action.
+pub struct AttachmentSlot {
+    pub root: Entity,
+    /// The node entity for each action, in the order of `RigAction`.
+    pub nodes: [Entity; 4],
+    pub current: RigAction,
 }
 
 /// The pose of the model under its unit: the turn about the vertical axis in degrees and the lift in
@@ -234,7 +264,11 @@ pub(crate) fn spawn_rig(
     for node in source.nodes() {
         let data = nodes.get(&gltf.nodes[node.index()])?;
         let entity = entities[&node.index()];
-        if muzzle_node.is_some_and(|name| name == data.name) {
+        if muzzle_node.is_some_and(|name| name == data.name)
+            && !attachments
+                .iter()
+                .any(|attachment| attachment.muzzle.is_some())
+        {
             commands.entity(entity).insert(crate::fx::UnitMuzzle(id));
         }
         let parent = parents.get(&node.index()).map_or(player, |p| entities[p]);
@@ -317,26 +351,50 @@ pub(crate) fn spawn_rig(
             gpu.push((child.id(), primitive.mesh.id(), material.id().untyped()));
         }
     }
-    for attachment in attachments {
-        let Some(bone) = source.nodes().find_map(|node| {
+    let find_node = |name: &str| {
+        source.nodes().find_map(|node| {
             let data = nodes.get(&gltf.nodes[node.index()])?;
-            (data.name == attachment.bone).then(|| entities[&node.index()])
-        }) else {
+            (data.name == name).then(|| entities[&node.index()])
+        })
+    };
+    let mut slots = Vec::new();
+    let mut muzzle_marked = false;
+    for attachment in attachments {
+        // The node of the idle action first: an action whose node is missing uses it.
+        let Some(idle) = find_node(&attachment.nodes[RigAction::Idle.index()]) else {
             continue;
         };
+        let carriers = attachment
+            .nodes
+            .clone()
+            .map(|name| find_node(&name).unwrap_or(idle));
+        let holder = commands
+            .spawn((attachment.transform, Visibility::default(), ChildOf(idle)))
+            .id();
         for (mesh, material, part) in &attachment.parts {
             let mut child = commands.spawn((
                 bevy::mesh::MeshTag::new(0),
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(material.clone()),
-                attachment.transform.mul_transform(*part),
-                ChildOf(bone),
+                *part,
+                ChildOf(holder),
             ));
             if let Some(unit) = flash_unit {
                 child.insert(crate::fx::flash::ModelFlash(unit));
             }
             gpu.push((child.id(), mesh.id(), material.id().untyped()));
         }
+        if let Some(muzzle) = attachment.muzzle
+            && !muzzle_marked
+        {
+            muzzle_marked = true;
+            commands.spawn((muzzle, ChildOf(holder), crate::fx::UnitMuzzle(id)));
+        }
+        slots.push(AttachmentSlot {
+            root: holder,
+            nodes: carriers,
+            current: RigAction::Idle,
+        });
     }
     commands.entity(root).insert(UnitAnimation {
         base_yaw: pose.yaw_deg.to_radians(),
@@ -358,6 +416,8 @@ pub(crate) fn spawn_rig(
         quality: Quality::High,
         visible: true,
         yaw_offset: 0.,
+        attachments: slots,
+        action: RigAction::Idle,
         phase: ((id.wrapping_mul(2654435761) % 1000) as f32) / 1000.,
         pending_time: 0.,
     });
@@ -383,7 +443,9 @@ pub(crate) fn clip_part(
 }
 
 /// Unit movement is inferred from shown displacement, so blocked units do not walk in place.
+#[allow(clippy::too_many_arguments)] // a Bevy system: each argument is one system parameter
 pub fn animate_units(
+    mut commands: Commands,
     time: Res<Time>,
     presented: Res<Presented>,
     replica: Res<ReplicaState>,
@@ -436,6 +498,29 @@ pub fn animate_units(
             });
         if fired {
             rig.shot_left = 0.001;
+        }
+        // The node that carries an attached model follows the action (API 0.2.32). The action is the one
+        // that the clip below follows: death, a shot, a move, then an attack that holds.
+        let action = if rig.dead {
+            RigAction::Death
+        } else if fired || rig.shot_left > 0. || (!moving && attacking) {
+            RigAction::Attack
+        } else if moving {
+            RigAction::Move
+        } else {
+            RigAction::Idle
+        };
+        if rig.action != action {
+            rig.action = action;
+            let slots = &mut rig.attachments;
+            for slot in slots.iter_mut() {
+                if slot.current != action {
+                    slot.current = action;
+                    commands
+                        .entity(slot.root)
+                        .insert(ChildOf(slot.nodes[action.index()]));
+                }
+            }
         }
         let idle = rig.mapping.idle.as_ref();
         let entry: Option<&AnimationClipDef> = if rig.dead {
@@ -645,6 +730,8 @@ mod tests {
                     visible: true,
                     yaw_offset: 0.,
                     base_yaw: 0.,
+                    attachments: Vec::new(),
+                    action: RigAction::Idle,
                     phase: 0.,
                     pending_time: 0.,
                 },
@@ -685,6 +772,57 @@ mod tests {
             );
         app.update();
     }
+    /// API 0.2.32. A weapon sits in a carry node while the unit moves, in an aim node while it attacks, and
+    /// back in the carry node when it idles. Red when the attachment never leaves its first node, or when it
+    /// follows the wrong action.
+    #[test]
+    fn an_attached_weapon_changes_its_node_with_the_action() {
+        let (mut app, root, _) = fixture();
+        let carry = app.world_mut().spawn(Transform::default()).id();
+        let aim = app.world_mut().spawn(Transform::default()).id();
+        let weapon = app
+            .world_mut()
+            .spawn((Transform::default(), ChildOf(carry)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .get_mut::<UnitAnimation>()
+            .unwrap()
+            .attachments = vec![AttachmentSlot {
+            root: weapon,
+            // idle, move, attack, death
+            nodes: [carry, carry, aim, aim],
+            current: RigAction::Idle,
+        }];
+        let parent = |app: &App| app.world().get::<ChildOf>(weapon).unwrap().parent();
+        step(&mut app, 0., 0.016, Activity::Idle);
+        assert_eq!(parent(&app), carry, "idle: carry");
+        step(&mut app, 1., 0.016, Activity::Moving);
+        assert_eq!(parent(&app), carry, "move: carry");
+        app.world_mut()
+            .resource_mut::<VisualEvents>()
+            .fired
+            .insert(1);
+        step(&mut app, 1., 0.016, Activity::Attacking);
+        assert_eq!(parent(&app), aim, "a shot: aim");
+        app.world_mut().resource_mut::<VisualEvents>().fired.clear();
+        for _ in 0..200 {
+            step(&mut app, 1., 0.016, Activity::Attacking);
+        }
+        assert_eq!(parent(&app), aim, "an attack that holds keeps the aim node");
+        for _ in 0..5 {
+            step(&mut app, 1., 0.016, Activity::Idle);
+        }
+        assert_eq!(parent(&app), carry, "idle again: carry");
+        app.world_mut()
+            .entity_mut(root)
+            .get_mut::<UnitAnimation>()
+            .unwrap()
+            .dead = true;
+        step(&mut app, 1., 0.016, Activity::Idle);
+        assert_eq!(parent(&app), aim, "death: aim");
+    }
+
     /// API 0.2.30. Red when `range` is ignored (the whole clip plays) or not clamped to the clip.
     #[test]
     fn a_clip_range_picks_a_part_of_the_clip() {
@@ -1280,6 +1418,8 @@ mod crowd_tests {
                 visible: true,
                 yaw_offset: 0.,
                 base_yaw: 0.,
+                attachments: Vec::new(),
+                action: RigAction::Idle,
                 phase: 0.,
                 pending_time: 0.,
             });

@@ -882,6 +882,11 @@ impl Plugin for UnitRenderPlugin {
             crate::drag_box::show_drag_box.after(crate::core_adapter::CoreAdapterSet),
         );
         app.add_systems(Update, sync_status_markers.after(sync_units));
+        // API 0.2.32: the turrets that turn and the rotors that spin.
+        app.add_systems(
+            Update,
+            crate::parts::animate_parts.after(crate::models::sync_models),
+        );
         app.add_systems(
             Update,
             (

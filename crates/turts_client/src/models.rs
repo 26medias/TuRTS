@@ -98,6 +98,9 @@ struct Primitive {
     mesh: Handle<Mesh>,
     material: Handle<GltfMaterial>,
     transform: Transform,
+    /// The index of the glTF node that holds the mesh (API 0.2.32: a model with a turret or a spinning
+    /// node keeps its node tree).
+    node: usize,
 }
 #[derive(Component)]
 pub struct ModelInstance {
@@ -107,6 +110,9 @@ pub struct ModelInstance {
     pub asset: String,
     pub level: usize,
     pub quality: Quality,
+    /// The owner slot that the model was built for. A model with a team material is built again when
+    /// the owner changes (API 0.2.32).
+    owner: Option<u8>,
     children: Vec<Entity>,
 }
 #[derive(Resource, Default)]
@@ -125,6 +131,10 @@ pub struct ModelState {
     first_ready: HashMap<String, f64>,
 }
 impl ModelState {
+    /// True when the glTF of an asset is loaded and flattened: a prop can draw it (API 0.2.32).
+    pub(crate) fn has_template(&self, id: &str) -> bool {
+        self.templates.contains_key(id)
+    }
     pub(crate) fn effect_model(&self, id: &str) -> Option<Handle<Gltf>> {
         self.handles.get(id).cloned()
     }
@@ -180,6 +190,7 @@ fn flatten(
                 mesh: p.mesh.clone(),
                 material: p.material.clone().unwrap_or_default(),
                 transform,
+                node: node.index,
             });
         }
     }
@@ -240,6 +251,215 @@ pub(crate) fn attachment_transform(attachment: &turts_mod_api::ModelAttachment) 
         scale: Vec3::splat(attachment.scale),
     }
 }
+/// The direction that a unit turns its body to: toward its target while it has one, else the way it
+/// moves. A model with a turret keeps its hull to the way it moves, and the turret turns toward the
+/// target (API 0.2.32; a tank drives forward and shoots to its side).
+pub(crate) fn hull_direction(moving: Vec2, target: Option<Vec2>, has_turret: bool) -> Vec2 {
+    match target {
+        Some(target) if !has_turret => target,
+        _ => moving,
+    }
+}
+
+/// The node of an attachment for each action: idle, move, attack, death (API 0.2.32). An action without a
+/// node of its own uses `bone`.
+pub(crate) fn attachment_nodes(attachment: &turts_mod_api::ModelAttachment) -> [String; 4] {
+    let pick = |node: &Option<String>| node.clone().unwrap_or_else(|| attachment.bone.clone());
+    [
+        pick(&attachment.idle),
+        pick(&attachment.r#move),
+        pick(&attachment.attack),
+        pick(&attachment.death),
+    ]
+}
+
+/// A static model whose nodes stay entities, so that a node can turn about its own up axis: the turret
+/// and the spinning nodes of API 0.2.32. `base` is the placement of the whole model (scale, yaw, lift).
+/// The node `muzzle_node` carries the shot point of the unit and moves with its parents.
+#[allow(clippy::too_many_arguments)]
+fn spawn_node_tree(
+    commands: &mut Commands,
+    root: Entity,
+    unit_id: u32,
+    flash_unit: Option<u32>,
+    gltf: &Gltf,
+    nodes: &Assets<GltfNode>,
+    primitives: &[Primitive],
+    materials: &HashMap<AssetId<GltfMaterial>, Handle<crate::fx::flash::ModelMaterial>>,
+    model: &turts_mod_api::ModelDef,
+    base: Transform,
+) -> Option<(Entity, crate::animation::GpuChildren)> {
+    let source = gltf.source.as_ref()?;
+    let model_root = commands
+        .spawn((base, Visibility::default(), ChildOf(root)))
+        .id();
+    let mut parents = HashMap::new();
+    for node in source.nodes() {
+        for child in node.children() {
+            parents.insert(child.index(), node.index());
+        }
+    }
+    let mut entities = HashMap::new();
+    for node in source.nodes() {
+        let data = nodes.get(&gltf.nodes[node.index()])?;
+        entities.insert(
+            node.index(),
+            commands
+                .spawn((
+                    data.transform,
+                    Visibility::default(),
+                    Name::new(data.name.clone()),
+                ))
+                .id(),
+        );
+    }
+    for node in source.nodes() {
+        let data = nodes.get(&gltf.nodes[node.index()])?;
+        let entity = entities[&node.index()];
+        let parent = parents
+            .get(&node.index())
+            .map_or(model_root, |parent| entities[parent]);
+        commands.entity(entity).insert(ChildOf(parent));
+        if model.muzzle_node.as_deref() == Some(data.name.as_str()) {
+            commands
+                .entity(entity)
+                .insert(crate::fx::UnitMuzzle(unit_id));
+        }
+        if model.turret_node.as_deref() == Some(data.name.as_str()) {
+            commands
+                .entity(entity)
+                .insert(crate::parts::TurretNode::new(
+                    unit_id,
+                    data.transform.rotation,
+                    model.turret_rate_deg.unwrap_or(120.0),
+                    model.turret_return_secs.unwrap_or(1.5),
+                ));
+        }
+        if let Some(spin) = model.spin.iter().find(|spin| spin.node == data.name) {
+            commands.entity(entity).insert(crate::parts::SpinNode::new(
+                unit_id,
+                data.transform.rotation,
+                spin.deg_per_sec,
+                spin.only_moving,
+            ));
+        }
+    }
+    let mut gpu = Vec::new();
+    for primitive in primitives {
+        let Some(&anchor) = entities.get(&primitive.node) else {
+            continue;
+        };
+        let material = materials.get(&primitive.material.id())?.clone();
+        let mut child = commands.spawn((
+            Mesh3d(primitive.mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            bevy::mesh::MeshTag::new(0),
+            Transform::IDENTITY,
+            ChildOf(anchor),
+        ));
+        if let Some(unit) = flash_unit {
+            child.insert(crate::fx::flash::ModelFlash(unit));
+        }
+        gpu.push((child.id(), primitive.mesh.id(), material.id().untyped()));
+    }
+    Some((model_root, gpu))
+}
+
+/// API 0.2.32: a model for a site or a wreck that this frame wants. `visuals::props` writes the list, and
+/// `sync_prop_models` draws it. `at` is the point on the ground; the model goes up by `lift` and down by `sink`.
+#[derive(Resource, Default)]
+pub struct PropModelWants(pub Vec<PropModelWant>);
+#[derive(Clone, Debug, PartialEq)]
+pub struct PropModelWant {
+    pub key: u64,
+    pub asset: String,
+    pub at: Vec3,
+    pub yaw_deg: f32,
+    pub scale: f32,
+    pub lift: f32,
+    pub sink: f32,
+}
+#[derive(Component)]
+pub struct PropModelEntity {
+    key: u64,
+    asset: String,
+}
+
+/// The transform of a prop model: scale, turn about the vertical axis, then the lift (metres after the
+/// scale) less the sink. The same placement as the model of a unit (`placed_transform`).
+pub(crate) fn prop_model_transform(want: &PropModelWant) -> Transform {
+    Transform {
+        translation: want.at + Vec3::Y * (want.lift - want.sink),
+        rotation: Quat::from_rotation_y(want.yaw_deg.to_radians()),
+        scale: Vec3::splat(want.scale),
+    }
+}
+
+/// `Update`, after `sync_props`: draw the models of the sites and wrecks that `PropModelWants` lists.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_prop_models(
+    mut commands: Commands,
+    wants: Res<PropModelWants>,
+    sources: ModelSources,
+    mut state: ResMut<ModelState>,
+    material_assets: Res<Assets<StandardMaterial>>,
+    mut model_materials: ResMut<Assets<crate::fx::flash::ModelMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut shown: Query<(Entity, &PropModelEntity, &mut Transform)>,
+) {
+    let quality = sources.settings.quality;
+    let mut existing: HashMap<u64, Entity> = HashMap::new();
+    for (entity, prop, mut transform) in &mut shown {
+        match wants.0.iter().find(|want| want.key == prop.key) {
+            Some(want) if want.asset == prop.asset => {
+                let next = prop_model_transform(want);
+                if *transform != next {
+                    *transform = next;
+                }
+                existing.insert(prop.key, entity);
+            }
+            _ => commands.entity(entity).despawn(),
+        }
+    }
+    for want in &wants.0 {
+        if existing.contains_key(&want.key) {
+            continue;
+        }
+        let Some(parts) = state.templates.get(&want.asset).cloned() else {
+            continue;
+        };
+        let root = commands
+            .spawn((
+                prop_model_transform(want),
+                Visibility::default(),
+                PropModelEntity {
+                    key: want.key,
+                    asset: want.asset.clone(),
+                },
+            ))
+            .id();
+        for part in parts {
+            let material = model_material(
+                &mut state,
+                &sources,
+                &material_assets,
+                &mut model_materials,
+                &mut images,
+                &part.material,
+                None,
+                quality,
+            );
+            commands.spawn((
+                Mesh3d(part.mesh.clone()),
+                MeshMaterial3d(material),
+                bevy::mesh::MeshTag::new(0),
+                part.transform,
+                ChildOf(root),
+            ));
+        }
+    }
+}
+
 /// Rate-limited visual yaw (+Z forward), independent of server movement and combat.
 pub fn turn_toward(yaw: f32, direction: Vec2, dt: f32) -> f32 {
     if direction.length_squared() < 1e-8 {
@@ -651,10 +871,11 @@ pub(crate) fn sync_models(
         let Some(primitives) = state.templates.get(asset).cloned() else {
             continue;
         };
-        if instance
-            .as_deref()
-            .is_none_or(|i| i.asset != *asset || i.quality != quality)
-        {
+        if instance.as_deref().is_none_or(|i| {
+            i.asset != *asset
+                || i.quality != quality
+                || (model.team_material.is_some() && i.owner != owner)
+        }) {
             let handle = state.handles[asset].clone();
             let Some(gltf) = sources.gltfs.get(&handle) else {
                 continue;
@@ -689,10 +910,17 @@ pub(crate) fn sync_models(
                         );
                         converted.push((part.mesh.clone(), material, part.transform));
                     }
+                    // The shot starts at the node `muzzle` of the attached model, when it has one.
+                    let muzzle = state
+                        .handles
+                        .get(&attachment.asset)
+                        .and_then(|handle| sources.gltfs.get(handle))
+                        .and_then(|gltf| named_node_transform(gltf, "muzzle"));
                     attachments.push(crate::animation::RigAttachment {
-                        bone: attachment.bone.clone(),
+                        nodes: attachment_nodes(attachment),
                         transform: attachment_transform(attachment),
                         parts: converted,
+                        muzzle,
                     });
                 }
             }
@@ -702,7 +930,9 @@ pub(crate) fn sync_models(
             let mut rig_materials = HashMap::new();
             let mut children = Vec::new();
             let mut gpu_children = Vec::new();
-            for primitive in primitives {
+            // A static model with a turret or a spinning node keeps its node tree (API 0.2.32).
+            let tree = !animated && (model.turret_node.is_some() || !model.spin.is_empty());
+            for primitive in &primitives {
                 let slot = if team == Some(primitive.material.id()) {
                     owner
                 } else {
@@ -719,7 +949,7 @@ pub(crate) fn sync_models(
                     quality,
                 );
                 rig_materials.insert(primitive.material.id(), material.clone());
-                if animated {
+                if animated || tree {
                     continue;
                 }
                 let mut local =
@@ -750,7 +980,40 @@ pub(crate) fn sync_models(
                 children.push(child);
                 gpu_children.push((child, primitive.mesh.id(), material.id().untyped()));
             }
+            if tree {
+                let base = Transform {
+                    translation: Vec3::Y
+                        * model_y_offset(
+                            model.lift,
+                            acquired
+                                .0
+                                .content
+                                .shapes
+                                .get(content)
+                                .map_or(0.0, crate::render::mesh_lift),
+                        ),
+                    rotation: Quat::from_rotation_y(model.yaw_deg.to_radians()),
+                    scale: Vec3::splat(model.scale),
+                };
+                let Some((tree_root, gpu)) = spawn_node_tree(
+                    &mut commands,
+                    entity,
+                    id,
+                    unit.map(|unit| unit.0),
+                    gltf,
+                    &sources.nodes,
+                    &primitives,
+                    &rig_materials,
+                    model,
+                    base,
+                ) else {
+                    continue;
+                };
+                children.push(tree_root);
+                gpu_children = gpu;
+            }
             if !animated
+                && !tree
                 && let Some(name) = model.muzzle_node.as_deref()
                 && let Some(local) = named_node_transform(gltf, name)
             {
@@ -830,6 +1093,7 @@ pub(crate) fn sync_models(
                 asset: asset.clone(),
                 level,
                 quality,
+                owner,
                 children,
                 retired_children,
                 ticket,
@@ -845,14 +1109,13 @@ pub(crate) fn sync_models(
                 let initial = transform.rotation.to_euler(EulerRot::YXZ).0;
                 let (previous, yaw) = state.facing.entry(id).or_insert((pos, initial));
                 let mut direction = pos - *previous;
-                if let Some(target) = weapon_targets
+                let target = weapon_targets
                     .get(&id)
                     .copied()
                     .flatten()
                     .and_then(|target| shown_units.get(&target.0))
-                {
-                    direction = Vec2::new(target.pos.x, target.pos.y) - pos;
-                }
+                    .map(|target| Vec2::new(target.pos.x, target.pos.y) - pos);
+                direction = hull_direction(direction, target, model.turret_node.is_some());
                 *yaw = turn_toward(*yaw, direction, sources.time.delta_secs());
                 *previous = pos;
                 let rotation = Quat::from_rotation_y(*yaw);
@@ -998,6 +1261,58 @@ mod tests {
             point.x.abs() < 1e-5 && (point.y - (0.1 - 0.5)).abs() < 1e-5 && point.z.abs() < 1e-5
         );
     }
+    /// API 0.2.32. Red when a model with a turret turns its whole hull toward the target: a tank that drives
+    /// east and shoots north must keep its hull east. A model with no turret keeps the old rule.
+    #[test]
+    fn a_hull_with_a_turret_keeps_the_way_it_moves() {
+        let moving = Vec2::new(1.0, 0.0);
+        let target = Some(Vec2::new(0.0, 1.0));
+        assert_eq!(hull_direction(moving, target, true), moving);
+        assert_eq!(hull_direction(moving, target, false), Vec2::new(0.0, 1.0));
+        assert_eq!(hull_direction(moving, None, false), moving);
+    }
+
+    /// API 0.2.32. Red when an action without a node of its own does not use `bone`, or when the node of an
+    /// action is ignored: a weapon rides the carry socket while the unit idles or moves, the aim socket
+    /// while it attacks and dies.
+    #[test]
+    fn an_attachment_takes_its_node_from_the_action() {
+        let attachment: turts_mod_api::ModelAttachment = ron::from_str(
+            r#"(asset: "t:w", bone: "socket_R", idle: Some("socket_R_carry"), move: Some("socket_R_carry"))"#,
+        )
+        .unwrap();
+        assert_eq!(
+            attachment_nodes(&attachment),
+            ["socket_R_carry", "socket_R_carry", "socket_R", "socket_R"].map(String::from)
+        );
+        let plain: turts_mod_api::ModelAttachment =
+            ron::from_str(r#"(asset: "t:w", bone: "R_Hand")"#).unwrap();
+        assert_eq!(attachment_nodes(&plain), ["R_Hand"; 4].map(String::from));
+    }
+
+    /// API 0.2.32. Red when the model of a site or a wreck is placed with the wrong order: the lift is in
+    /// metres after the scale, the sink takes it down, the yaw turns about the vertical axis.
+    #[test]
+    fn a_prop_model_is_placed_on_the_ground_point() {
+        let want = PropModelWant {
+            key: 1,
+            asset: "t:m".into(),
+            at: Vec3::new(10.0, 5.0, 20.0),
+            yaw_deg: -90.0,
+            scale: 4.0,
+            lift: 1.5,
+            sink: 0.5,
+        };
+        let transform = prop_model_transform(&want);
+        assert_eq!(transform.translation, Vec3::new(10.0, 6.0, 20.0));
+        assert_eq!(transform.scale, Vec3::splat(4.0));
+        let front = transform.rotation * Vec3::X;
+        assert!(
+            front.x.abs() < 1e-5 && (front.z - 1.0).abs() < 1e-5,
+            "+X turns to +Z: {front:?}"
+        );
+    }
+
     #[test]
     fn md7_lod_responds_to_screen_height_and_has_hysteresis() {
         let model = turts_mod_api::ModelDef {
@@ -1010,6 +1325,9 @@ mod tests {
             yaw_deg: 0.,
             lift: 0.,
             attachments: Vec::new(),
+            turret_rate_deg: None,
+            turret_return_secs: None,
+            spin: Vec::new(),
             lods: vec![turts_mod_api::ModelLod {
                 asset: "test:low".into(),
                 below_screen_height: 0.08,
