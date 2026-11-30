@@ -64,11 +64,16 @@ fn fragment(
     // generate a PbrInput struct from the StandardMaterial bindings
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
-    // Keep the normal material and its textures. The instance flag adds a white hit flash.
+    // Keep the normal material and its textures. The instance flag adds a short, partial hit tint:
+    // a warm glow that adds at most FLASH_STRENGTH to the lit colour, so the shape, the shading and
+    // the texture stay readable under sustained fire. It never fills the model with white.
     if (mesh_functions::get_tag(in.instance_index) & 1u) != 0u {
-        pbr_input.material.emissive = vec4<f32>(3.0, 3.0, 3.0, 0.0);
+        const FLASH_STRENGTH: f32 = 0.22;
+        pbr_input.material.emissive = pbr_input.material.emissive
+            + vec4<f32>(FLASH_STRENGTH, FLASH_STRENGTH * 0.7, FLASH_STRENGTH * 0.45, 0.0);
         if (pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
-            pbr_input.material.base_color = vec4<f32>(1.0, 1.0, 1.0, pbr_input.material.base_color.a);
+            let tinted = mix(pbr_input.material.base_color.rgb, vec3<f32>(1.0, 0.85, 0.65), FLASH_STRENGTH);
+            pbr_input.material.base_color = vec4<f32>(tinted, pbr_input.material.base_color.a);
         }
     }
 

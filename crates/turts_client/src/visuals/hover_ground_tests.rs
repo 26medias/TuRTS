@@ -49,3 +49,17 @@ fn raised_hover_footprint_intersects_its_contact_plane_and_uses_physical_ties() 
     assert!(physical_hit_order(&left, &right).is_lt());
     assert!(physical_hit_order(&(1, left.1, left.2), &(u32::MAX, right.1, right.2)).is_lt());
 }
+/// Red when the ring goes to the building that covers a unit: the click and the ring use one rule
+/// (a mobile body before a building, then the nearest body).
+#[test]
+fn the_hover_prefers_a_mobile_body_over_a_nearer_building() {
+    let building = (10, 4.0, Vec2::ZERO, false);
+    let infantry = (11, 9.0, Vec2::new(0.0, -3.0), true);
+    let mut bodies = [building, infantry];
+    bodies.sort_by(pick_order);
+    assert_eq!(bodies[0].0, 11);
+    let other = (12, 2.0, Vec2::new(5.0, 0.0), true);
+    let mut bodies = [infantry, other, building];
+    bodies.sort_by(pick_order);
+    assert_eq!(bodies.map(|body| body.0), [12, 11, 10], "mobile by distance, then the building");
+}

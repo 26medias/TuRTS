@@ -250,7 +250,12 @@ pub(super) fn nearest_unit<'a>(
                 .map(|distance| (unit, distance))
             })
             .min_by(|a, b| {
-                a.1.total_cmp(&b.1)
+                // A mobile unit under the pointer wins over a building: the box of a tall
+                // building often covers the units that stand behind it. StarCraft II and
+                // Age of Empires II give a unit priority over a structure at the same point.
+                is_mobile(b.0)
+                    .cmp(&is_mobile(a.0))
+                    .then_with(|| a.1.total_cmp(&b.1))
                     .then_with(|| a.0.position.x.total_cmp(&b.0.position.x))
                     .then_with(|| a.0.position.y.total_cmp(&b.0.position.y))
             });
@@ -262,7 +267,12 @@ pub(super) fn nearest_unit<'a>(
     nearest_unit_at(point, world)
 }
 
-fn nearest_unit_at(point: Vec2, world: &dyn WorldView) -> Option<&UnitView> {
+/// True for a unit that can move. The client picks and hovers with the same rule (`pick_priority`).
+pub fn is_mobile(unit: &UnitView) -> bool {
+    unit.capabilities.contains(&Capability::Movement)
+}
+
+pub(super) fn nearest_unit_at(point: Vec2, world: &dyn WorldView) -> Option<&UnitView> {
     world
         .units()
         .iter()
@@ -313,7 +323,7 @@ pub(super) fn nearest_node<'a>(
     nearest_node_at(point, world)
 }
 
-fn nearest_node_at(point: Vec2, world: &dyn WorldView) -> Option<&NodeView> {
+pub(super) fn nearest_node_at(point: Vec2, world: &dyn WorldView) -> Option<&NodeView> {
     world
         .nodes()
         .iter()

@@ -15,19 +15,65 @@ impl Core {
         effects: &mut Vec<Effect>,
     ) {
         if let Some(order_id) = self.pending_order.take() {
-            if let Some(order) = world.orders().iter().find(|order| order.id == order_id) {
-                if let Some(target) = self.explicit_target(order, px, view, world) {
-                    self.compose_explicit(order, target, world, effects);
-                }
-                effects.push(Effect::Cursor {
-                    context: "default".into(),
-                });
-            }
+            let target = world
+                .orders()
+                .iter()
+                .find(|order| order.id == order_id)
+                .and_then(|order| self.explicit_target(order, px, view, world));
+            self.finish_armed_order(order_id, target, world, effects);
         } else if dragged {
             self.box_select(start, px, view, world);
             effects.push(Effect::SelectionChanged);
         } else {
             self.select_click(px, start, view, world, down_ms, effects);
+        }
+    }
+    /// The end of a click for an armed order (`pending_order` was just taken). With a target the
+    /// order goes out and the cursor returns to the default. With no target at the point (a
+    /// ground click for an order that needs a unit) the order stays armed and the player reads
+    /// why: StarCraft II and Warcraft III also keep the targeting cursor and show an
+    /// "invalid target" line, so a missed click never drops the order without a word.
+    pub(super) fn finish_armed_order(
+        &mut self,
+        order_id: String,
+        target: Option<OrderTarget>,
+        world: &dyn WorldView,
+        effects: &mut Vec<Effect>,
+    ) {
+        let Some(order) = world.orders().iter().find(|order| order.id == order_id) else {
+            effects.push(Effect::Cursor {
+                context: "default".into(),
+            });
+            return;
+        };
+        if let Some(target) = target {
+            self.compose_explicit(order, target, world, effects);
+            effects.push(Effect::Cursor {
+                context: "default".into(),
+            });
+            return;
+        }
+        let mut units: Vec<UnitId> = self
+            .selected
+            .iter()
+            .copied()
+            .filter(|id| {
+                world.units().iter().any(|unit| {
+                    unit.id == *id
+                        && (order.units.is_empty()
+                            || order.units.iter().any(|allowed| *allowed == unit.content_id))
+                })
+            })
+            .collect();
+        if units.is_empty() {
+            units = self.selected.clone();
+        }
+        self.pending_order = Some(order_id);
+        if !units.is_empty() {
+            effects.push(Effect::Notice {
+                text_key: "target_invalid".into(),
+                units,
+            });
         }
     }
     pub(super) fn prune(&mut self, world: &dyn WorldView) {

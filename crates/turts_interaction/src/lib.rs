@@ -973,7 +973,12 @@ impl Core {
                 effects.push(Effect::Cursor {
                     context: "default".into(),
                 });
-            } else {
+            } else if source.code.is_some_and(|code| self.action_bound_to_key("menu", code, world)) {
+                // Nothing to cancel: the key opens the menu only when the package (or the
+                // engine default) binds `menu` to this same key. A key that is bound to
+                // `cancel` alone does nothing. Industry: StarCraft II and Age of Empires II open
+                // the game menu from Escape only when no order, no placement and no selection
+                // mode is open.
                 self.begin_ui_capture(true);
                 effects.push(Effect::ShellAction {
                     action: "menu".into(),
