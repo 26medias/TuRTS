@@ -171,7 +171,7 @@ fn files(root: &Path, here: &Path, output: &mut BTreeMap<String, Vec<u8>>) {
 
 /// The package with the scenario: our arena, technologies of 1 second, rifles that last (400 health, 3
 /// damage), and (`convert`) rifles whose weapon takes control of the enemy rifle after 1 second.
-fn package(dir: &Path, convert: bool) -> PathBuf {
+fn package(dir: &Path, convert: bool, script: Option<&str>) -> PathBuf {
     let root = support::mods_dir().join(R);
     let mut source = BTreeMap::new();
     files(&root, &root, &mut source);
@@ -210,6 +210,21 @@ fn package(dir: &Path, convert: bool) -> PathBuf {
             "targets: (slots: Enemy))),",
             "targets: (slots: Enemy), convert: Some((channel_ms: 1000, break_on_damage: false, against: [])))),",
         );
+    }
+    if let Some(script) = script {
+        edit(
+            &mut source,
+            "manifest.ron",
+            "bots: [\"bots/opponent.ron\"],",
+            "bots: [\"bots/opponent.ron\"], scripts: [\"scripts/main.rn\"],",
+        );
+        edit(
+            &mut source,
+            "manifest.ron",
+            "capabilities: [],",
+            "capabilities: [\"scripts.server\"],",
+        );
+        source.insert("scripts/main.rn".into(), script.as_bytes().to_vec());
     }
     source.insert("maps/arena.ron".into(), arena().into_bytes());
     let tar = dir.join(format!("{R}.tar"));
@@ -311,7 +326,12 @@ fn run(name: &str, tar: &Path, ticks: u32, fault: Option<&str>) -> Run {
 #[test]
 fn the_research_scenario_validates_with_all_twelve_stats() {
     let dir = support::test_dir("audit_research_ok");
-    let result = run("audit_research_ok_run", &package(&dir, false), 600, None);
+    let result = run(
+        "audit_research_ok_run",
+        &package(&dir, false, None),
+        600,
+        None,
+    );
     assert_eq!(result.count("technologies"), 12, "{}", result.stderr);
 }
 
@@ -321,7 +341,12 @@ fn the_research_scenario_validates_with_all_twelve_stats() {
 #[test]
 fn a_short_match_completes_two_technologies_under_the_audit() {
     let dir = support::test_dir("audit_research_short");
-    let result = run("audit_research_short_run", &package(&dir, false), 60, None);
+    let result = run(
+        "audit_research_short_run",
+        &package(&dir, false, None),
+        60,
+        None,
+    );
     assert_eq!(result.count("technologies"), 2, "{}", result.stderr);
 }
 
@@ -333,7 +358,7 @@ fn a_short_match_completes_two_technologies_under_the_audit() {
 #[test]
 fn each_wrong_stat_stops_the_stream() {
     let dir = support::test_dir("audit_research_faults");
-    let tar = package(&dir, false);
+    let tar = package(&dir, false, None);
     // (fault, ticks, a text that the reason holds)
     let rows: [(&str, u32, &str); 14] = [
         ("wrong_move_speed", 30, "in one tick; its limit is"),
@@ -412,7 +437,7 @@ fn each_wrong_stat_stops_the_stream() {
 #[test]
 fn a_converted_unit_takes_the_stats_of_its_new_owner() {
     let dir = support::test_dir("audit_research_convert");
-    let tar = package(&dir, true);
+    let tar = package(&dir, true, None);
     let green = run("audit_research_convert_ok", &tar, 160, None);
     assert!(green.count("conversions") >= 4, "{}", green.stderr);
     let red = run(
@@ -423,6 +448,66 @@ fn a_converted_unit_takes_the_stats_of_its_new_owner() {
     );
     assert!(
         red.failed_with("after a change of its table"),
+        "{:?}: {}",
+        red.code,
+        red.stderr
+    );
+}
+
+/// A script gives units of slot 0 to slot 1 in tick 160 (`change_owner`: the engine function of a conversion).
+/// Slot 0 has the thick hide (rifles 420) and the big backpack (workers 20); slot 1 has no technology. The rule
+/// must hold for this path too: the health of the rifle (`script.rs`) and the capacity of the worker
+/// (`stats.rs`). Red when the engine keeps the stats of the old owner (the fault `convert_keeps_stats`) or the
+/// audit does not move them; the two red runs show one rule each.
+#[test]
+fn a_script_change_of_owner_takes_the_stats_of_the_new_owner() {
+    fn script(give: &str) -> String {
+        format!(
+            r#"
+pub fn init(game) {{
+    game.set_timer("a", 160, false);
+    #{{}}
+}}
+
+pub fn on_events(state, game, events) {{
+    for e in events {{
+        if e.kind != "timer" {{ continue; }}
+        let rifles = game.units(#{{ owner: 0, type: "showcase_research:rifle" }}, 0).unwrap();
+        let workers = game.units(#{{ owner: 0, type: "showcase_research:worker" }}, 0).unwrap();
+        game.change_owner({give}, 1);
+    }}
+    state
+}}
+"#
+        )
+    }
+    let dir = support::test_dir("audit_research_script");
+    let rifle = package(&dir, false, Some(&script("[rifles[0].id]")));
+    let green = run("audit_research_script_ok", &rifle, 200, None);
+    assert_eq!(green.count("technologies"), 8, "{}", green.stderr);
+    let red = run(
+        "audit_research_script_health",
+        &rifle,
+        200,
+        Some("convert_keeps_stats"),
+    );
+    assert!(
+        red.failed_with("but its events explain"),
+        "{:?}: {}",
+        red.code,
+        red.stderr
+    );
+    let both = package(&dir, false, Some(&script("[rifles[0].id, workers[0].id]")));
+    let green = run("audit_research_script_both_ok", &both, 200, None);
+    assert_eq!(green.count("technologies"), 8, "{}", green.stderr);
+    let red = run(
+        "audit_research_script_capacity",
+        &both,
+        200,
+        Some("convert_keeps_stats"),
+    );
+    assert!(
+        red.failed_with("carry capacity"),
         "{:?}: {}",
         red.code,
         red.stderr

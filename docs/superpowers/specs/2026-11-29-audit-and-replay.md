@@ -168,12 +168,14 @@ Track: Foundation (audit). No wire change, no schema change, no API version chan
    attack, attack-move test), the supply totals, the build area, the cost and the time of a Produce or Construct (and the refusal for funds), the repair rate. New rules where no rule read the stat: the weapon range and
    the cooldown of each shot, the gather budget and carry, the capacity of each inventory, the health of a new unit. The catalog record has a new field, `weapon_cooldown_ms`, and `health_max` is present in
    every catalog that has a `StatModifier` (no other log changes, so the hash of a record of a package that does not use research is the same).
-   Same-tick order: the commands of a tick come before its production, and the research completes in the production, so a job that a command queues in the tick of the completion has the old time and cost; the audit
-   follows the order of the operations, which is the order of the systems.
+   Same-tick order (traced in `plugin.rs` and `production.rs` `run_production`): commands, income, orders, movement, gather, production (research completes first, then the producers), acquire, repair, combat. A job that a
+   command queues in the tick of a completion has the old time and cost; a unit that finishes in the same production step as `thick_hide` has the new maximum. The audit follows the order of the operations, which is the order
+   of the systems, because each rule reads the state before its operation. The scenario has both cases (the jobs of tick 222 and 223 for `fast_drill`).
 2. **A converted unit** (decision, with the engine code). Before: `change_owner_core` changed the owner and nothing else, so the current health and the carry capacity of a converted unit stayed those of the old owner
    while the speed, the range and every other read followed the new owner. Rule now (`stats::retune_owner_change`): the stats follow the owner, and the two stored values move from the table of the old owner to the table of the new
    owner with the rule of a change of table (health moves by the change of the maximum, never above the new maximum, never below 1; the capacity becomes the new value, never below what the inventory holds). Industry
-   practice: AoE2 conversion and SC2 Mind Control give the unit to the new player, whose upgrades then apply. The audit checks it for a conversion (`stats.rs`) and for `change_owner` of a script (`script.rs`).
+   practice: AoE2 conversion and SC2 Mind Control give the unit to the new player, whose upgrades then apply. The audit checks it for a conversion (`stats.rs`) and for `change_owner` of a script (`script.rs` for the health, `stats.rs` for the capacity); the tests `a_converted_unit_takes_the_stats_of_its_new_owner` and
+   `a_script_change_of_owner_takes_the_stats_of_the_new_owner` have a green run and a red run (`convert_keeps_stats`) each.
 3. **Engine faults** (`turts_sim::economy::faults`, feature `test-probes`): `wrong_<stat>` for each of the 12 stats (the table of the slot gives 25 percent too much; 25 percent too little for a time, a cooldown and a
    cost; 50 percent too little for the sight, because the audit sees an order that the engine refuses and not an order that it accepts for a unit that is hidden), `wrong_spawn_health`, `wrong_spawn_capacity`,
    `convert_keeps_stats`. Test: `crates/turts_server/tests/engine_audit_research.rs`.

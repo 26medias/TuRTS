@@ -13,9 +13,11 @@
 //!   not call the code of the engine that uses the table (`turts_sim::economy::stats`).
 //! - Each rule reads the table of the state in which the engine used it: the state before the
 //!   operation. A technology that completes in an operation is not in the table of the operations
-//!   before it, and is in the table of the next one (the order of the systems of a tick is the order
-//!   of the operations: movement, gather and production start before the research of the tick; the
-//!   combat of the tick comes after it).
+//!   before it, and is in the table of the next one. The order of the systems of a tick (`SimSet`)
+//!   is the order of the operations: commands, income, orders, movement and gather (old value in the
+//!   tick of a completion), then the production step (it completes the research first, then the
+//!   producers), then acquire, repair and combat (new value). The time and the cost of a job are
+//!   fixed when a command queues it, so a job queued in the tick of a completion keeps the old ones.
 //!
 //! | Stat | Rule | Where |
 //! | --- | --- | --- |
@@ -665,4 +667,144 @@ fn validate_gather(operation: &OperationAudit, tables: &Tables) -> Result<(), St
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use turts_mod_api::{CancelRefunds, CostSource, RefundRatio, StatOp};
+
+    fn id(text: &str) -> ContentId {
+        ContentId::parse(text).unwrap()
+    }
+
+    fn tables(slot: u8, rows: &[(StatKind, &str, Option<&str>, StatOp)]) -> Tables {
+        let effects: Vec<ResolvedEffect> = rows
+            .iter()
+            .map(|(stat, unit, recipe, op)| ResolvedEffect::StatModifier {
+                stat: *stat,
+                unit: id(unit),
+                recipe: recipe.map(id),
+                resource: None,
+                op: *op,
+            })
+            .collect();
+        Tables {
+            tables: BTreeMap::from([(slot, StatTable::from_effects(effects.iter()))]),
+        }
+    }
+
+    fn recipe(payment: PaymentPolicy) -> CatalogRecipeAudit {
+        let ratio = RefundRatio {
+            numerator: 1,
+            denominator: 1,
+        };
+        CatalogRecipeAudit {
+            id: id("p:train"),
+            output_unit: id("p:unit"),
+            duration_ms: 6000,
+            costs: vec![CostView {
+                source: CostSource::SlotBalance,
+                resource: id("p:metal"),
+                amount: 50,
+            }],
+            payment,
+            refunds: CancelRefunds {
+                queued: ratio,
+                running: ratio,
+                output_blocked: ratio,
+                destroyed: RefundRatio::ZERO,
+            },
+            requires: Vec::new(),
+        }
+    }
+
+    /// The time of a job is the ceiling of the changed milliseconds in ticks (never below 1), read for the
+    /// producer of the slot only. Red when the audit rounds down, or applies the table of another slot or unit.
+    #[test]
+    fn a_job_has_the_time_of_its_producer_and_its_slot() {
+        let table = tables(
+            0,
+            &[(
+                StatKind::ProductionTime,
+                "p:barracks",
+                None,
+                StatOp::Percent(-30),
+            )],
+        );
+        let train = recipe(PaymentPolicy::ChargeOnQueue);
+        // 6000 ms less 30 percent is 4200 ms: 84 ticks at 20 each second.
+        assert_eq!(table.recipe_ticks(0, "p:barracks", &train, 120, 20), 84);
+        // The slot 1 and another producer keep the authored time.
+        assert_eq!(table.recipe_ticks(1, "p:barracks", &train, 120, 20), 120);
+        assert_eq!(table.recipe_ticks(0, "p:hq", &train, 120, 20), 120);
+        // 4001 ms is 81 ticks (the ceiling).
+        let slow = tables(
+            0,
+            &[(
+                StatKind::ProductionTime,
+                "p:barracks",
+                None,
+                StatOp::Add(-1999),
+            )],
+        );
+        assert_eq!(slow.recipe_ticks(0, "p:barracks", &train, 120, 20), 81);
+    }
+
+    /// A cost line takes the percent of its producer; a recipe that pays over time keeps its authored cost;
+    /// a line that falls to 0 is dropped. Red when the audit applies the table to a recipe that pays over
+    /// time, or keeps a line of 0.
+    #[test]
+    fn a_job_has_the_cost_of_its_producer_and_a_line_of_zero_is_dropped() {
+        let table = tables(
+            0,
+            &[(
+                StatKind::RecipeCost,
+                "p:barracks",
+                None,
+                StatOp::Percent(-20),
+            )],
+        );
+        let queued = recipe(PaymentPolicy::ChargeOnQueue);
+        assert_eq!(table.recipe_costs(0, "p:barracks", &queued)[0].amount, 40);
+        assert_eq!(table.recipe_costs(0, "p:hq", &queued)[0].amount, 50);
+        let over_time = recipe(PaymentPolicy::ChargeOverTime);
+        assert_eq!(
+            table.recipe_costs(0, "p:barracks", &over_time)[0].amount,
+            50
+        );
+        let free = tables(
+            0,
+            &[(
+                StatKind::RecipeCost,
+                "p:barracks",
+                None,
+                StatOp::Percent(-100),
+            )],
+        );
+        assert!(free.recipe_costs(0, "p:barracks", &queued).is_empty());
+    }
+
+    /// The health of a unit moves by the change of its maximum, never above the new maximum, never below 1
+    /// (the rule of a change of table, for a research and for a change of owner). Red when the audit moves a
+    /// damaged unit to the full health, or lets a unit stay above a smaller maximum.
+    #[test]
+    fn the_health_moves_with_the_maximum() {
+        let table = tables(
+            0,
+            &[(StatKind::MaxHealth, "p:rifle", None, StatOp::Add(20))],
+        );
+        // Owner 0 has 120, owner 1 has 100: a unit goes from slot 1 to slot 0.
+        assert_eq!(retuned_health(&table, 1, 0, "p:rifle", 100, 100), 120);
+        assert_eq!(retuned_health(&table, 1, 0, "p:rifle", 100, 50), 70);
+        // And back: a smaller maximum only cuts the health to it (it does not take the difference away),
+        // and a unit that is nearly dead stays alive.
+        assert_eq!(retuned_health(&table, 0, 1, "p:rifle", 100, 120), 100);
+        assert_eq!(retuned_health(&table, 0, 1, "p:rifle", 100, 70), 70);
+        assert_eq!(retuned_health(&table, 0, 1, "p:rifle", 100, 10), 10);
+        assert_eq!(retuned_health(&table, 0, 1, "p:rifle", 100, 1), 1);
+        // A dead unit stays dead; a unit whose maximum does not change keeps its health.
+        assert_eq!(retuned_health(&table, 1, 0, "p:rifle", 100, 0), 0);
+        assert_eq!(retuned_health(&table, 1, 0, "p:other", 100, 77), 77);
+    }
 }

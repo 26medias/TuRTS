@@ -560,9 +560,10 @@ values than the base values of the package, so each rule of the audit that reads
 from the technologies of the catalog record of the log and from the set of finished technologies, and it checks that set: it grows only by a `ResearchCompleted` event that the audit
 checked (a station of the slot that lists the technology, the prerequisites held, the job at the head of the queue and gone after). The audit shares one thing with the engine: the
 arithmetic of `turts_mod_api::stats::StatTable` (additions first, then the summed percents, one rounding). It never reads the table of the engine. Each rule reads the table of the
-state before the operation that uses the stat, so a technology that completes in a tick applies from the next operation: the movement, the gather step and the production of that tick
-run before the research of the tick, the combat of that tick after it. A job that a command queues in the tick in which `fast_drill` completes has the time and the cost of before
-(the commands come first); a job of the next tick has the new ones.
+state before the operation that uses the stat, so a technology that completes in a tick applies from the next operation. The engine order of a tick (`SimSet` in `plugin.rs`) is: commands, income, orders,
+movement, gather, production (which completes the research first, then the producers: `run_production` calls `run_research` before the queues), acquire, repair, combat. So the movement and the gather step of
+the tick of a completion use the old value, and the repair, the combat and a unit that finishes in the same production step use the new one. A job that a command queues in the tick in which `fast_drill`
+completes has the time and the cost of before (the commands come first); a job of the next tick has the new ones.
 
 | Stat | What the audit checks | An engine that is wrong here is stopped with |
 | --- | --- | --- |
@@ -581,7 +582,7 @@ run before the research of the tick, the combat of that tick after it. A job tha
 The audit checks `MoveSpeed` and `WeaponRange` with an upper bound (a unit that moves slower, or fires from closer than its range, is legal), so an engine that gives less than the table is not found
 there. `crates/turts_server/tests/engine_audit_research.rs` runs a scripted match of `mods/showcase_research` with all 12 technologies and, for each stat, the same match with an engine fault
 (`TURTS_ENGINE_FAULT=wrong_move_speed` and the like, feature `test-probes`): the audit stops each one. Not checked yet: the research of a construction that was held for lack of room (its site is
-placed in the phase `Construction`, where the audit checks the accounting only), the change of owner by a script operation with research (the rule is in `script.rs`; no run covers it yet), and a player `Repair` order or
+placed in the phase `Construction`, where the audit checks the accounting only), a player `Repair` order or
 the walk of an automatic repair (the audit does not accept the behaviour `Repair` yet: an `order_repair` of a player stops the audit with `has an invalid behavior/target policy pair`; a medic that stands
 next to its target repairs with no walk and is checked).
 
