@@ -266,12 +266,14 @@ fn primary_value(field: PrimaryField, context: SourceContext<'_>) -> serde_json:
     let definition = parsed
         .as_ref()
         .and_then(|id| context.content.catalog.units.get(id));
-    let health = context
+    let record = context
         .replica
         .healths
         .iter()
-        .find(|record| record.unit == UnitId(*id))
-        .map(|record| record.current);
+        .find(|record| record.unit == UnitId(*id));
+    let health = record.map(|record| record.current);
+    // Protocol 16: the maximum that the server sent with the health (own or foreign, research of the owner included).
+    let sent_max = record.map(|record| record.max).filter(|max| *max > 0);
     match field {
         PrimaryField::RepairState
         | PrimaryField::RepairTargetName
@@ -289,8 +291,10 @@ fn primary_value(field: PrimaryField, context: SourceContext<'_>) -> serde_json:
         PrimaryField::Health => {
             health.map_or(serde_json::Value::Null, |value| serde_json::json!(value))
         }
-        // API 0.2.31: the maximum health that research gives to the own slot. A unit of another
-        // slot shows the base maximum (the client cannot see the research of another slot).
+        // Protocol 16: the maximum health that the server sent for this unit (research of its owner
+        // included, also for a unit of another slot). With no record: API 0.2.31, the own research on the
+        // base maximum (a unit of another slot shows the base maximum).
+        PrimaryField::MaxHealth if sent_max.is_some() => serde_json::json!(sent_max),
         PrimaryField::MaxHealth => definition.and_then(|def| def.health.as_ref()).map_or(
             serde_json::Value::Null,
             |health| {
@@ -2528,7 +2532,7 @@ mod tests {
         );
         // The technology does not change the range: the value is the base and it has no marker.
         assert!(!read(3, PrimaryField::Range).1);
-        // A unit of another slot: the base health, no marker, and no value for the new fields.
+        // A unit of another slot with no health record: the base health, no marker, and no value for the new fields.
         assert_eq!(
             read(4, PrimaryField::MaxHealth),
             (serde_json::json!(100), false)
@@ -2536,6 +2540,42 @@ mod tests {
         assert_eq!(
             read(4, PrimaryField::Speed),
             (serde_json::Value::Null, false)
+        );
+    }
+
+    /// Protocol 16. The selection panel shows the maximum health that the server sent for a unit of another
+    /// slot (its owner has researched +50 %), not the base maximum. Red when the panel reads the definition
+    /// for a foreign unit.
+    #[test]
+    fn the_selection_panel_shows_the_sent_maximum_health_of_a_foreign_unit() {
+        use turts_mod_api::HealthDef;
+        let mut replica = Replica::new(20);
+        replica.units.insert(4, unit("rsch:rifle", 2));
+        replica.healths = vec![HealthRecord {
+            unit: UnitId(4),
+            current: 120,
+            max: 150,
+        }];
+        let mut content = ClientContent::default();
+        let mut rifle = resolved_unit("rsch:rifle", Some(MovementDef::ground(4.0)));
+        rifle.health = Some(HealthDef { max: 100 });
+        content.catalog.units.insert(rifle.id.clone(), rifle);
+        let (groups, bindings, alerts, guide) = (BTreeMap::new(), BTreeMap::new(), [], []);
+        let input = InputMapDef {
+            actions: vec![],
+            engine_overrides: vec![],
+        };
+        let selection = [4];
+        let ctx = context(
+            &replica, &content, &selection, &groups, &alerts, &bindings, &input, &guide,
+        );
+        assert_eq!(
+            read_primary(PrimaryField::MaxHealth, ctx),
+            serde_json::json!(150)
+        );
+        assert_eq!(
+            read_primary(PrimaryField::Health, ctx),
+            serde_json::json!(120)
         );
     }
 

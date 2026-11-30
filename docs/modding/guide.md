@@ -1319,7 +1319,7 @@ The predicate `PrimaryUpgraded(field)` holds when the value is not the base valu
 server will use, and `ItemField::Upgraded` is the word `Upgraded` on a row that research changed (empty otherwise). The client cannot see the research of another slot: a
 foreign unit shows the base values, with one exception. The health bar of every unit that the client sees is health / the maximum health that the server sends
 with the health of the unit (wire protocol 16, `HealthRecord.max`; research of the owner included). So the bar of an enemy unit with a `MaxHealth` technology is
-right, and the client learns the maximum only of a unit that it sees (a unit in the fog has no health record). `PrimaryField::MaxHealth` of a foreign unit still shows the base value.
+right, and the client learns the maximum only of a unit that it sees (a unit in the fog has no health record). `PrimaryField::MaxHealth` of a foreign unit shows the same sent maximum.
 
 **The computer player** needs no change: it sees the fog that the new radius gives, and it checks a placement with the build radius that the server uses. A
 technology is a recipe of the kind `Research` as before.
