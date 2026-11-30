@@ -5,7 +5,7 @@
  drop_off: None,
  producer: None,
  health: Some((max: 75)),
- weapon: Some((range: 0.6, range_mode: Surface, cooldown_ms: 600, damage: 6, damage_type: Some("hvm:bite"), ammo: None, targets: (slots: Enemy))),
+ weapon: Some((range: 0.6, range_mode: Surface, cooldown_ms: 600, damage: 6, damage_type: Some("hvm:shock"), ammo: None, targets: (slots: Enemy))),
  acquire: Some((range: 24, leash: 36)),
  armour: Some((class: "hvm:frame", flat: 0)),
  removal: Some((by_command: true, contents: Destroy)),

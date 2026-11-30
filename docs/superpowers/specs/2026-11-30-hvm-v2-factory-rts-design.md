@@ -175,6 +175,22 @@ heap, ore patch variants. Items on the belt (tiny, under 300 triangles): ore, e-
 A, B, C. About 30 models. Not used any more: Supply truck and Hauler as gatherers (the Hauler can become a unit that
 carries a Depot load across a gap, later).
 
+## 12. Consistency rules of the world (operator, 2026-11-30)
+
+The world must agree with itself. A weapon does what that thing would do.
+
+- **A robot dog does not bite.** It is a machine with a tool on its head: a **shock prod** (a contact arc). Damage type
+  `shock`: strong against people and light vehicles, weak against armour and structures. Sound and effect: an arc, not teeth.
+- **An EMP acts on electronics only.** It does nothing to a person with a rifle. It stops Machine units (all of them are
+  electronics), it stops Human **vehicles**, and it turns off Human **energy weapons** (MASER, laser air defence) and the
+  electronics of turrets. It also stops miners, arms and machines of both sides (gap E9). So an EMP is not only an
+  anti-Machine tool: a Machine pulse weapon (a later technology) hurts a Human tank army and a Human factory, and a Human
+  player keeps rifle infantry because nothing electronic can stop it.
+- **Each weapon names its physics:** bullet, shell (explosive), beam (Machine laser), maser (microwave: hurts people and
+  fries electronics, weak on thick armour), shock (contact arc), emp (no wound, only electronics).
+- **Each unit eats what it would eat.** People need food. Machines need compute and cells. Vehicles need parts.
+- Check every new unit, technology and text against these rules before it goes in the package.
+
 ## 11. Open questions for the operator
 
 1. One recipe for each building (my choice, for a base that reads at a glance), or a Factorio assembler with a recipe menu?

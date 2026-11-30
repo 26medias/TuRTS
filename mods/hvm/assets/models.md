@@ -117,7 +117,7 @@
 | `theme_battle` | `assets/music/theme_battle.ogg` | music | 150.05 | playlist track |
 | `theme_machines` | `assets/music/theme_machines.ogg` | music | 170.06 | playlist track |
 | `theme_wasteland` | `assets/music/theme_wasteland.ogg` | music | 170.0 | playlist track |
-| `bite` | `assets/sounds/fx/bite.ogg` | fx | 0.12 | robot dog bite |
+| `bite` | `assets/sounds/fx/bite.ogg` | fx | 0.12 | robot dog shock prod (placeholder sound) |
 | `build_complete` | `assets/sounds/fx/build_complete.ogg` | fx | 0.33 | construction finished chime |
 | `explosion_large` | `assets/sounds/fx/explosion_large.ogg` | fx | 2.4 | building destroyed |
 | `explosion_small` | `assets/sounds/fx/explosion_small.ogg` | fx | 1.1 | unit destroyed |
