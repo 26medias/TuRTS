@@ -1,7 +1,7 @@
 // Humans computer (Stage A). Uses the stock controllers of API 0.2.29: placement rules, supply with pending work,
 // counters from what was seen, retreat and the patience of a squad. Needs engine_api ^0.2.29.
 (
- id: "humans", name: "Humans computer", decision_ms: 1000, start_when: MatchRunning,
+ id: "humans", name: "Humans computer", decision_ms: 1000, start_when: HumanPresent,
  for_option: Some((option: "faction", is: "humans")),
  variation: (start_delay_ms: 20000, squad_size_percent: 20, choose_ties: true),
  controllers: [

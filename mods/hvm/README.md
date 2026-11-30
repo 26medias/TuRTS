@@ -182,3 +182,9 @@ Run one match of two computers (the packer writes the archive; never pack inside
 
     cp -r mods/hvm /tmp/hvm_pack && turts-pack /tmp/hvm_pack
     turts_server server.ron --bot 0,hvm:humans,1037 --bot 1,hvm:machines,7053 --slot-option 0,faction,humans --slot-option 1,faction,machines --max-speed --exit-at-match-end --stats stats.json
+
+### Computer matches for balance
+
+The two profiles have `start_when: HumanPresent`, so the computer waits for a person. For a match of two
+computers, change both to `MatchRunning` in a scratch copy before you pack it:
+`sed -i 's/start_when: HumanPresent/start_when: MatchRunning/' bots/humans.ron bots/machines.ron`.
