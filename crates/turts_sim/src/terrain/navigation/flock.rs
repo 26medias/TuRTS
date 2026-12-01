@@ -14,7 +14,7 @@
 //! D. Arrival and waiting.
 use super::{
     flock_step::{CLEARANCE, Solid, escape_step, fitted_step, guarded_step},
-    geometry::TerrainRead,
+    geometry::{ClearMemo, Memoized, TerrainRead},
 };
 use crate::{
     movement::{MovementActivity, MovementFrame, MovementFrameOutput, MovementFrameUnit},
@@ -23,8 +23,10 @@ use crate::{
 use bevy_ecs::{prelude::Resource, world::World};
 use bevy_math::Vec2;
 use std::{
+    cell::RefCell,
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, BinaryHeap},
+    sync::Arc,
 };
 use turts_rules::terrain::{
     Ratio,
@@ -115,9 +117,17 @@ const NEAR_GOAL: f32 = 2.0;
 /// Ticks with no approach before a unit inside its goal area settles where it stands.
 const SETTLE_TICKS: u16 = 20;
 
+#[cfg(test)]
+#[path = "flock_cost_tests.rs"]
+mod cost_tests;
+
 type ClassKey = (u32, u32, u64, u64);
 type GoalKey = (u32, u32);
 type FieldKey = (u8, ClassKey, GoalKey);
+/// A class grid is shared by the fields of one owner, body class and passage width.
+type GridKey = (u8, ClassKey, u32);
+/// Ticks that an unused class grid stays in memory.
+const GRID_KEEP_TICKS: u32 = 1200;
 
 fn class_key(radius: f32, profile: Traversal) -> ClassKey {
     (
@@ -126,6 +136,12 @@ fn class_key(radius: f32, profile: Traversal) -> ClassKey {
         profile.max_grade.numerator,
         profile.max_grade.denominator,
     )
+}
+/// The goal of the field that a unit follows: the goal of its last field while the goal stays within
+/// `drift` of it, else the goal itself. A goal that never moves is its own field goal.
+fn kept_goal(kept: Option<Vec2>, goal: Vec2, drift: f32) -> Vec2 {
+    kept.filter(|kept| kept.distance(goal) <= drift)
+        .unwrap_or(goal)
 }
 fn goal_key(goal: Vec2) -> GoalKey {
     (goal.x.to_bits(), goal.y.to_bits())
@@ -157,6 +173,10 @@ struct Member {
     passage_entry: Vec2,
     /// The unit waits because bodies stop it, not because it has no path (rule 5, V2).
     blocked: bool,
+    /// The goal of the field that the unit follows. It is `goal` as long as the goal does
+    /// not move; a goal that drifts (a target that walks) keeps the field of the point where
+    /// it was until it is a terrain cell away, so one field serves the chase, not one for each tick.
+    field_goal: Vec2,
 }
 
 impl Member {
@@ -181,14 +201,201 @@ fn tie_coin(key: u64, tick: u32, a: Vec2, b: Vec2) -> Vec2 {
     if draw & 1 == 0 { low } else { high }
 }
 
+/// The static view of one body class on the planning terrain of one owner. It holds no goal,
+/// so all fields of the class share one copy: a field used to read the terrain and scan the
+/// clearance again for each goal.
+struct ClassGrid {
+    /// Chunk revisions of the permitted view that the grid read.
+    lease: BTreeMap<usize, u64>,
+    /// A body of the class can stand at the node.
+    passable: Vec<bool>,
+    /// The node is in a corridor narrower than two widest diameters.
+    passage: Vec<bool>,
+    /// A body at this node touches terrain, or nearly: a step to it must end exactly on it.
+    tight: Vec<bool>,
+    /// Bit k of a node: a body can go from the node to its neighbour k of `NEIGHBOUR_CELLS`.
+    edges: Vec<u8>,
+}
+
+/// The terrain cells that a node touches, on one axis: one cell for a node inside a
+/// cell, two for a node on a grid line.
+fn touched(node: u32) -> [i64; 2] {
+    let node = i64::from(node);
+    if node % 2 == 1 {
+        [(node - 1) / 2, (node - 1) / 2]
+    } else {
+        [node / 2 - 1, node / 2]
+    }
+}
+
+impl ClassGrid {
+    fn build(
+        phase: &TerrainPhase,
+        viewer: u8,
+        radius: f32,
+        widest: f32,
+        profile: Traversal,
+    ) -> Self {
+        let grid = phase.grid();
+        let (cell_columns, cell_rows) = (grid.columns, grid.rows);
+        let mut lease = BTreeMap::new();
+        let max = Cell {
+            x: cell_columns - 1,
+            y: cell_rows - 1,
+        };
+        phase.planning_rectangle(viewer, Cell { x: 0, y: 0 }, max, &mut lease);
+        let mut heights = vec![None; (cell_columns * cell_rows) as usize];
+        for y in 0..cell_rows {
+            for x in 0..cell_columns {
+                heights[(y * cell_columns + x) as usize] =
+                    phase.planning_elevation(viewer, Cell { x, y });
+            }
+        }
+        Self::scan(lease, &heights, grid, radius, widest, profile)
+    }
+    /// The grid of a class from the heights of the terrain cells (`None`: not known).
+    fn scan(
+        lease: BTreeMap<usize, u64>,
+        heights: &[Option<i32>],
+        grid: Grid,
+        radius: f32,
+        widest: f32,
+        profile: Traversal,
+    ) -> Self {
+        let (cell_columns, cell_rows) = (grid.columns, grid.rows);
+        let (columns, rows) = (2 * cell_columns + 1, 2 * cell_rows + 1);
+        let cell = grid.cell_width as f32 / grid.length_scale as f32 / 2.0;
+        let height = |x: i64, y: i64| -> Option<i32> {
+            (x >= 0 && y >= 0 && x < i64::from(cell_columns) && y < i64::from(cell_rows))
+                .then(|| heights[(y * i64::from(cell_columns) + x) as usize])
+                .flatten()
+        };
+        let nodes = (columns * rows) as usize;
+        let index = |x: u32, y: u32| (y * columns + x) as usize;
+        let mut levels: Vec<Option<i32>> = vec![None; nodes];
+        for y in 0..rows {
+            for x in 0..columns {
+                let mut level: Option<i32> = None;
+                let mut whole = true;
+                for cy in touched(y) {
+                    for cx in touched(x) {
+                        match (height(cx, cy), level) {
+                            (None, _) => whole = false,
+                            (Some(height), None) => level = Some(height),
+                            (Some(height), Some(low)) => {
+                                whole &= height.abs_diff(low) <= profile.max_step;
+                                level = Some(low.min(height));
+                            }
+                        }
+                    }
+                }
+                levels[index(x, y)] = level.filter(|_| whole);
+            }
+        }
+        let steps = |from: usize, to: usize| match (levels[from], levels[to]) {
+            (Some(a), Some(b)) => a.abs_diff(b) <= profile.max_step,
+            _ => false,
+        };
+        // Clearance: the distance from the node to the nearest terrain cell that the class
+        // cannot step to. Only the cells within the body radius (and the exact-fit margin)
+        // of the node can change the two tests below, so the window covers those cells.
+        let terrain_cell = 2.0 * cell;
+        let near = ((radius + 2.0 * CLEARANCE) / terrain_cell).ceil() as i64 + 1;
+        // The window of the passage rule covers two diameters.
+        let reach = (4.0 * widest / terrain_cell).ceil() as i64 + 1;
+        let mut passable = vec![false; nodes];
+        let mut passage = vec![false; nodes];
+        let mut tight = vec![false; nodes];
+        for y in 0..rows {
+            for x in 0..columns {
+                let node = index(x, y);
+                let here = Vec2::new(x as f32 * cell, y as f32 * cell);
+                let mut clearance = f32::MAX;
+                if let Some(level) = levels[node] {
+                    let (cx, cy) = (touched(x)[1], touched(y)[1]);
+                    for ny in cy - near..=cy + near {
+                        for nx in cx - near..=cx + near {
+                            if height(nx, ny)
+                                .is_some_and(|height| height.abs_diff(level) <= profile.max_step)
+                            {
+                                continue;
+                            }
+                            let low = Vec2::new(nx as f32 * terrain_cell, ny as f32 * terrain_cell);
+                            let nearest = here.clamp(low, low + Vec2::splat(terrain_cell));
+                            clearance = clearance.min(here.distance(nearest));
+                        }
+                    }
+                } else {
+                    clearance = 0.0;
+                }
+                // A body that exactly fits can stand at the node. No tolerance: a node a hair
+                // narrower than the body is one that the exact step check refuses, and a
+                // unit sent to it turns round it with no approach (N-1).
+                passable[node] = clearance >= radius;
+                // Tight: the wider check body of the step guard cannot stand here.
+                tight[node] = clearance < radius + 2.0 * CLEARANCE;
+                // A corridor narrower than two diameters is a passage (design record).
+                // The corridor width is the shorter of the two free runs through the node,
+                // along x and along y, so one wall beside open ground is not a passage.
+                let run = |dx: i64, dy: i64| -> i64 {
+                    let mut free = 0;
+                    for step in 1..=2 * reach {
+                        let (nx, ny) = (i64::from(x) + dx * step, i64::from(y) + dy * step);
+                        let inside =
+                            nx >= 0 && ny >= 0 && nx < i64::from(columns) && ny < i64::from(rows);
+                        if !inside || !steps(node, index(nx as u32, ny as u32)) {
+                            break;
+                        }
+                        free += 1;
+                    }
+                    free
+                };
+                let width = (run(1, 0) + run(-1, 0)).min(run(0, 1) + run(0, -1));
+                passage[node] = (width as f32) * cell < 4.0 * widest;
+            }
+        }
+        let mut edges = vec![0u8; nodes];
+        for y in 0..rows {
+            for x in 0..columns {
+                let from = index(x, y);
+                if !passable[from] {
+                    continue;
+                }
+                for (bit, &(dx, dy)) in NEIGHBOUR_CELLS.iter().enumerate() {
+                    let (nx, ny) = (i64::from(x) + dx, i64::from(y) + dy);
+                    if nx < 0 || ny < 0 || nx >= i64::from(columns) || ny >= i64::from(rows) {
+                        continue;
+                    }
+                    let to = index(nx as u32, ny as u32);
+                    if !passable[to] || !steps(from, to) {
+                        continue;
+                    }
+                    if dx != 0 && dy != 0 {
+                        let side_a = index(nx as u32, y);
+                        let side_b = index(x, ny as u32);
+                        if !(passable[side_a] && passable[side_b]) {
+                            continue;
+                        }
+                    }
+                    edges[from] |= 1 << bit;
+                }
+            }
+        }
+        Self {
+            lease,
+            passable,
+            passage,
+            tight,
+            edges,
+        }
+    }
+}
+
 /// One cost-to-goal field, from one owner's permitted terrain. Its nodes are the points of
 /// a lattice of half a terrain cell: cell centres, edge midpoints and cell corners. So the
 /// centre line of an opening that is exactly as wide as the body is a row of nodes.
 struct Field {
     key: FieldKey,
-    /// Terrain cells of the map.
-    cell_columns: u32,
-    cell_rows: u32,
     /// Nodes of the lattice: two for each terrain cell, plus one.
     columns: u32,
     rows: u32,
@@ -199,24 +406,16 @@ struct Field {
     widest: f32,
     profile: Traversal,
     goal: Vec2,
-    /// Chunk revisions of the permitted view that the field read.
-    lease: BTreeMap<usize, u64>,
+    /// The static view of the class, shared with the other fields of the class.
+    grid: Arc<ClassGrid>,
     revision: u64,
-    /// Rows of nodes whose clearance is known.
+    /// Rows of nodes whose clearance the field has paid for (the credit of a field does not
+    /// depend on whether another field read the rows first).
     scanned_rows: u32,
-    passable: Vec<bool>,
-    passage: Vec<bool>,
     /// The reached passages and their mouths: the nodes within 2.5 radii of a choke.
     zone: Vec<bool>,
-    /// A body at this node touches terrain, or nearly: a step to it must end exactly on it.
-    tight: Vec<bool>,
-    /// Heights of the terrain cells.
-    heights: Vec<Option<i32>>,
-    /// The level of each node: the lowest of the cells that it touches, when a body can
-    /// step between all of them.
-    levels: Vec<Option<i32>>,
     cost: Vec<u32>,
-    frontier: BinaryHeap<Reverse<(u32, u32)>>,
+    frontier: BinaryHeap<Reverse<u64>>,
     seeded: bool,
     ready_cells: usize,
     /// Positions of the passage nodes that the field reaches, known when it is complete.
@@ -226,35 +425,28 @@ struct Field {
 impl Field {
     fn new(
         key: FieldKey,
-        phase: &TerrainPhase,
+        grid: Arc<ClassGrid>,
+        cells: Grid,
         radius: f32,
         widest: f32,
         profile: Traversal,
         goal: Vec2,
     ) -> Self {
-        let grid = phase.grid();
-        let (columns, rows) = (2 * grid.columns + 1, 2 * grid.rows + 1);
+        let (columns, rows) = (2 * cells.columns + 1, 2 * cells.rows + 1);
         let nodes = (columns * rows) as usize;
         Self {
             key,
-            cell_columns: grid.columns,
-            cell_rows: grid.rows,
             columns,
             rows,
-            cell: grid.cell_width as f32 / grid.length_scale as f32 / 2.0,
+            cell: cells.cell_width as f32 / cells.length_scale as f32 / 2.0,
             radius,
             widest,
             profile,
             goal,
-            lease: BTreeMap::new(),
+            grid,
             revision: 0,
             scanned_rows: 0,
-            passable: vec![false; nodes],
-            passage: vec![false; nodes],
             zone: vec![false; nodes],
-            tight: vec![false; nodes],
-            heights: vec![None; (grid.columns * grid.rows) as usize],
-            levels: vec![None; nodes],
             cost: vec![UNREACHED; nodes],
             frontier: BinaryHeap::new(),
             seeded: false,
@@ -263,21 +455,17 @@ impl Field {
             last_used: 0,
         }
     }
-    fn restart(&mut self) {
+    /// Start again on a new view of the terrain.
+    fn restart(&mut self, grid: Arc<ClassGrid>) {
         self.revision += 1;
+        self.grid = grid;
         self.scanned_rows = 0;
-        self.passable.fill(false);
-        self.passage.fill(false);
         self.zone.fill(false);
-        self.tight.fill(false);
-        self.heights.fill(None);
-        self.levels.fill(None);
         self.cost.fill(UNREACHED);
         self.frontier.clear();
         self.seeded = false;
         self.ready_cells = 0;
         self.chokes = None;
-        self.lease.clear();
     }
     fn complete(&self) -> bool {
         self.seeded && self.frontier.is_empty()
@@ -295,117 +483,11 @@ impl Field {
         (x >= 0.0 && y >= 0.0 && (x as u32) < self.columns && (y as u32) < self.rows)
             .then_some((x as u32, y as u32))
     }
-    fn height(&self, x: i64, y: i64) -> Option<i32> {
-        (x >= 0 && y >= 0 && x < i64::from(self.cell_columns) && y < i64::from(self.cell_rows))
-            .then(|| self.heights[(y * i64::from(self.cell_columns) + x) as usize])
-            .flatten()
-    }
-    /// The terrain cells that a node touches, on one axis: one cell for a node inside a
-    /// cell, two for a node on a grid line.
-    fn touched(node: u32) -> [i64; 2] {
-        let node = i64::from(node);
-        if node % 2 == 1 {
-            [(node - 1) / 2, (node - 1) / 2]
-        } else {
-            [node / 2 - 1, node / 2]
-        }
-    }
-    fn steps(&self, from: usize, to: usize) -> bool {
-        match (self.levels[from], self.levels[to]) {
-            (Some(a), Some(b)) => a.abs_diff(b) <= self.profile.max_step,
-            _ => false,
-        }
-    }
     /// Spend `credit` nodes of work. Returns the work that was used.
-    fn build(&mut self, phase: &TerrainPhase, viewer: u8, credit: usize) -> usize {
+    fn build(&mut self, credit: usize) -> usize {
         let mut used = 0;
-        if self.scanned_rows == 0 && self.lease.is_empty() {
-            let max = Cell {
-                x: self.cell_columns - 1,
-                y: self.cell_rows - 1,
-            };
-            phase.planning_rectangle(viewer, Cell { x: 0, y: 0 }, max, &mut self.lease);
-            for y in 0..self.cell_rows {
-                for x in 0..self.cell_columns {
-                    self.heights[(y * self.cell_columns + x) as usize] =
-                        phase.planning_elevation(viewer, Cell { x, y });
-                }
-            }
-            for y in 0..self.rows {
-                for x in 0..self.columns {
-                    let mut level: Option<i32> = None;
-                    let mut whole = true;
-                    for cy in Self::touched(y) {
-                        for cx in Self::touched(x) {
-                            match (self.height(cx, cy), level) {
-                                (None, _) => whole = false,
-                                (Some(height), None) => level = Some(height),
-                                (Some(height), Some(low)) => {
-                                    whole &= height.abs_diff(low) <= self.profile.max_step;
-                                    level = Some(low.min(height));
-                                }
-                            }
-                        }
-                    }
-                    let index = self.index(x, y);
-                    self.levels[index] = level.filter(|_| whole);
-                }
-            }
-        }
-        // Clearance: the distance from the node to the nearest terrain cell that the class
-        // cannot step to. The window covers two diameters, for the passage rule.
-        let terrain_cell = 2.0 * self.cell;
-        let reach = (4.0 * self.widest / terrain_cell).ceil() as i64 + 1;
+        let grid = Arc::clone(&self.grid);
         while self.scanned_rows < self.rows && used + self.columns as usize <= credit {
-            let y = self.scanned_rows;
-            for x in 0..self.columns {
-                let index = self.index(x, y);
-                let here = self.centre(x, y);
-                let mut clearance = f32::MAX;
-                if let Some(level) = self.levels[index] {
-                    let (cx, cy) = (Self::touched(x)[1], Self::touched(y)[1]);
-                    for ny in cy - reach..=cy + reach {
-                        for nx in cx - reach..=cx + reach {
-                            if self.height(nx, ny).is_some_and(|height| {
-                                height.abs_diff(level) <= self.profile.max_step
-                            }) {
-                                continue;
-                            }
-                            let low = Vec2::new(nx as f32 * terrain_cell, ny as f32 * terrain_cell);
-                            let nearest = here.clamp(low, low + Vec2::splat(terrain_cell));
-                            clearance = clearance.min(here.distance(nearest));
-                        }
-                    }
-                } else {
-                    clearance = 0.0;
-                }
-                // A body that exactly fits can stand at the node. No tolerance: a node a hair
-                // narrower than the body is one that the exact step check refuses, and a
-                // unit sent to it turns round it with no approach (N-1).
-                self.passable[index] = clearance >= self.radius;
-                // Tight: the wider check body of the step guard cannot stand here.
-                self.tight[index] = clearance < self.radius + 2.0 * CLEARANCE;
-                // A corridor narrower than two diameters is a passage (design record).
-                // The corridor width is the shorter of the two free runs through the node,
-                // along x and along y, so one wall beside open ground is not a passage.
-                let run = |dx: i64, dy: i64| -> i64 {
-                    let mut free = 0;
-                    for step in 1..=2 * reach {
-                        let (nx, ny) = (i64::from(x) + dx * step, i64::from(y) + dy * step);
-                        let inside = nx >= 0
-                            && ny >= 0
-                            && nx < i64::from(self.columns)
-                            && ny < i64::from(self.rows);
-                        if !inside || !self.steps(index, self.index(nx as u32, ny as u32)) {
-                            break;
-                        }
-                        free += 1;
-                    }
-                    free
-                };
-                let width = (run(1, 0) + run(-1, 0)).min(run(0, 1) + run(0, -1));
-                self.passage[index] = (width as f32) * self.cell < 4.0 * self.widest;
-            }
             self.scanned_rows += 1;
             used += self.columns as usize;
         }
@@ -417,25 +499,25 @@ impl Field {
             self.seeded = true;
         }
         while used < credit {
-            let Some(Reverse((cost, index))) = self.frontier.pop() else {
+            let Some(Reverse(entry)) = self.frontier.pop() else {
                 break;
             };
-            let index = index as usize;
+            let (cost, index) = ((entry >> 32) as u32, entry as u32 as usize);
             if cost != self.cost[index] {
                 continue;
             }
             used += 1;
             self.ready_cells += 1;
+            let edges = grid.edges[index];
+            if edges == 0 {
+                continue;
+            }
             let (x, y) = ((index as u32) % self.columns, (index as u32) / self.columns);
-            for (dx, dy) in NEIGHBOUR_CELLS {
-                let (nx, ny) = (i64::from(x) + dx, i64::from(y) + dy);
-                if nx < 0 || ny < 0 || nx >= i64::from(self.columns) || ny >= i64::from(self.rows) {
+            for (bit, &(dx, dy)) in NEIGHBOUR_CELLS.iter().enumerate() {
+                if edges >> bit & 1 == 0 {
                     continue;
                 }
-                let next = self.index(nx as u32, ny as u32);
-                if !self.edge(index, next, dx, dy) {
-                    continue;
-                }
+                let next = self.index((i64::from(x) + dx) as u32, (i64::from(y) + dy) as u32);
                 let step = if dx != 0 && dy != 0 {
                     DIAGONAL
                 } else {
@@ -444,7 +526,7 @@ impl Field {
                 let total = cost.saturating_add(step);
                 if total < self.cost[next] {
                     self.cost[next] = total;
-                    self.frontier.push(Reverse((total, next as u32)));
+                    self.frontier.push(Reverse(pack(total, next)));
                 }
             }
         }
@@ -453,7 +535,7 @@ impl Field {
             for y in 0..self.rows {
                 for x in 0..self.columns {
                     let index = self.index(x, y);
-                    if self.passage[index] && self.cost[index] != UNREACHED {
+                    if grid.passage[index] && self.cost[index] != UNREACHED {
                         chokes.push(self.centre(x, y));
                         let reach = 2.5 * self.radius;
                         let span = (reach / self.cell).ceil() as i64;
@@ -481,19 +563,6 @@ impl Field {
         }
         used
     }
-    /// A body of the class can go between two adjacent passable nodes.
-    fn edge(&self, from: usize, to: usize, dx: i64, dy: i64) -> bool {
-        if !self.passable[from] || !self.passable[to] || !self.steps(from, to) {
-            return false;
-        }
-        if dx != 0 && dy != 0 {
-            let (x, y) = ((from as u32) % self.columns, (from as u32) / self.columns);
-            let side_a = self.index((i64::from(x) + dx) as u32, y);
-            let side_b = self.index(x, (i64::from(y) + dy) as u32);
-            return self.passable[side_a] && self.passable[side_b];
-        }
-        true
-    }
     /// Goal nodes: the passable nodes within one radius (at least one terrain cell) of the
     /// goal. With none, the passable node nearest the goal (a tie goes to the lower node
     /// index, which is a position, not an identity).
@@ -503,14 +572,14 @@ impl Field {
         for y in 0..self.rows {
             for x in 0..self.columns {
                 let index = self.index(x, y);
-                if !self.passable[index] {
+                if !self.grid.passable[index] {
                     continue;
                 }
                 let distance = self.centre(x, y).distance(self.goal);
                 if distance <= reach {
                     let cost = (distance / self.cell * ORTHOGONAL as f32) as u32;
                     self.cost[index] = cost;
-                    self.frontier.push(Reverse((cost, index as u32)));
+                    self.frontier.push(Reverse(pack(cost, index)));
                 }
                 if nearest.is_none_or(|(best, _)| distance < best) {
                     nearest = Some((distance, index));
@@ -521,22 +590,22 @@ impl Field {
             && let Some((_, index)) = nearest
         {
             self.cost[index] = 0;
-            self.frontier.push(Reverse((0, index as u32)));
+            self.frontier.push(Reverse(pack(0, index)));
         }
     }
     /// The advice at `point`: the next node to go to, and whether the step to it must end
     /// exactly on it (a body there touches terrain, or nearly).
-    fn advice(&self, point: Vec2) -> Advice {
+    fn advice(&self, point: Vec2, goal: Vec2) -> Advice {
         let Some((x, y)) = self.cell_of(point) else {
             return Advice::NotReady;
         };
         let here = self.index(x, y);
         let goal_reach = self.radius.max(2.0 * self.cell);
-        if point.distance(self.goal) <= goal_reach && self.cost[here] != UNREACHED {
-            return Advice::Toward(self.goal, false);
+        if point.distance(goal) <= goal_reach && self.cost[here] != UNREACHED {
+            return Advice::Toward(goal, false);
         }
         let mut best: Option<(u32, Vec2, bool)> = None;
-        for (dx, dy) in NEIGHBOUR_CELLS {
+        for (bit, &(dx, dy)) in NEIGHBOUR_CELLS.iter().enumerate() {
             let (nx, ny) = (i64::from(x) + dx, i64::from(y) + dy);
             if nx < 0 || ny < 0 || nx >= i64::from(self.columns) || ny >= i64::from(self.rows) {
                 continue;
@@ -548,7 +617,7 @@ impl Field {
             // From a node that the class cannot occupy, any ready neighbour is a way back.
             // From a ready node, only a permitted edge downhill.
             if self.cost[here] != UNREACHED
-                && (!self.edge(here, next, dx, dy) || self.cost[next] >= self.cost[here])
+                && (self.grid.edges[here] >> bit & 1 == 0 || self.cost[next] >= self.cost[here])
             {
                 continue;
             }
@@ -559,14 +628,18 @@ impl Field {
             };
             let total = self.cost[next].saturating_add(step);
             if best.is_none_or(|(cost, _, _)| total < cost) {
-                best = Some((total, self.centre(nx as u32, ny as u32), self.tight[next]));
+                best = Some((
+                    total,
+                    self.centre(nx as u32, ny as u32),
+                    self.grid.tight[next],
+                ));
             }
         }
         // At an exact-fit place the unit must be on the line from its node to the next node.
         // A unit that is off that line goes to its own node first.
         if let Some((_, node, _)) = best
             && self.cost[here] != UNREACHED
-            && self.tight[here]
+            && self.grid.tight[here]
         {
             let own = self.centre(x, y);
             let line = (node - own).normalize_or_zero();
@@ -576,8 +649,8 @@ impl Field {
             }
         }
         match best {
-            Some((_, node, tight)) => Advice::Toward(node, tight || self.tight[here]),
-            None if self.cost[here] != UNREACHED => Advice::Toward(self.goal, false),
+            Some((_, node, tight)) => Advice::Toward(node, tight || self.grid.tight[here]),
+            None if self.cost[here] != UNREACHED => Advice::Toward(goal, false),
             None if self.complete() => Advice::NoPath,
             None => Advice::NotReady,
         }
@@ -586,15 +659,23 @@ impl Field {
         self.cell_of(point)
             .is_some_and(|(x, y)| self.zone[self.index(x, y)])
     }
+    /// A row of nodes is known to the field only when the field has paid for its scan: the
+    /// shared grid may hold it already, and the field must not use it before.
+    fn known(&self, y: u32) -> bool {
+        y < self.scanned_rows
+    }
     fn in_passage(&self, point: Vec2) -> bool {
         self.cell_of(point)
-            .is_some_and(|(x, y)| self.passage[self.index(x, y)])
+            .is_some_and(|(x, y)| self.known(y) && self.grid.passage[self.index(x, y)])
     }
     /// A body of this class can stand at `point` (nearest node).
     fn passable_at(&self, point: Vec2) -> bool {
         self.cell_of(point)
-            .is_some_and(|(x, y)| self.passable[self.index(x, y)])
+            .is_some_and(|(x, y)| self.known(y) && self.grid.passable[self.index(x, y)])
     }
+}
+fn pack(cost: u32, index: usize) -> u64 {
+    (u64::from(cost) << 32) | index as u64
 }
 const NEIGHBOUR_CELLS: [(i64, i64); 8] = [
     (1, 0),
@@ -621,7 +702,33 @@ struct FlockState {
     /// For each idle unit: the pose at which it last became idle (V6).
     homes: BTreeMap<u32, Home>,
     fields: Vec<Field>,
+    /// The class grids that the fields share, with the tick of their last use.
+    grids: BTreeMap<GridKey, (Arc<ClassGrid>, u32)>,
+    /// The answers of the exact step check (see `ClearMemo`).
+    clear_memo: ClearMemo,
     audit: FlockAudit,
+}
+
+/// The class grid for a field: the shared copy while its lease holds, else a new one.
+fn grid_for(
+    grids: &mut BTreeMap<GridKey, (Arc<ClassGrid>, u32)>,
+    phase: &TerrainPhase,
+    viewer: u8,
+    radius: f32,
+    widest: f32,
+    profile: Traversal,
+    tick: u32,
+) -> Arc<ClassGrid> {
+    let key = (viewer, class_key(radius, profile), widest.to_bits());
+    if let Some((grid, used)) = grids.get_mut(&key)
+        && phase.planning_lease_valid(viewer, &grid.lease)
+    {
+        *used = tick;
+        return Arc::clone(grid);
+    }
+    let grid = Arc::new(ClassGrid::build(phase, viewer, radius, widest, profile));
+    grids.insert(key, (Arc::clone(&grid), tick));
+    grid
 }
 
 /// The place of an idle unit (Clara, V6, 2026-11-24): the pose where it first stopped. An own
@@ -661,6 +768,12 @@ pub struct FlockMemberAudit {
     pub field_goal: (u32, u32),
     pub field_revision: u64,
     pub field_ready_cells: usize,
+}
+/// Privileged test record: the fields that the flock keeps, and the class grids that they share.
+pub fn privileged_flock_sizes(world: &World) -> (usize, usize) {
+    world
+        .get_resource::<FlockState>()
+        .map_or((0, 0), |state| (state.fields.len(), state.grids.len()))
 }
 pub fn privileged_flock_audit(world: &World) -> FlockAudit {
     world
@@ -911,16 +1024,25 @@ pub(super) fn step(
     let tick = world.get_resource::<crate::Tick>().map_or(0, |tick| tick.0);
     let result = if let Some(terrain) = world.get_resource::<TerrainState>() {
         let phase = crate::terrain::phase(world, turts_mod_api::ObservationPhase::Start);
-        step_inner(
+        // The answers of the exact step check live from tick to tick while the terrain is
+        // not edited.
+        let memo = RefCell::new(std::mem::take(&mut state.clear_memo));
+        memo.borrow_mut().sync(terrain.revision());
+        let result = step_inner(
             world,
-            terrain,
+            &Memoized {
+                terrain,
+                memo: &memo,
+            },
             phase.as_deref(),
             frame,
             dt,
             tick,
             terrain.tie_key(),
             &mut state,
-        )
+        );
+        state.clear_memo = memo.into_inner();
+        result
     } else {
         // A map with no editable terrain: flat ground inside the map bounds. No field is
         // needed; each unit steers on the straight line and the guard keeps it in bounds.
@@ -956,6 +1078,11 @@ fn step_inner(
         .map(|unit| Some(super::geometry::profile(world, unit).unwrap_or(LEVEL_GROUND)))
         .collect();
     // Membership: a unit with a target is in the flock of its goal.
+    // How far a goal may drift before the unit takes a new field: one terrain cell.
+    let drift = phase.map_or(0.0, |phase| {
+        let grid = phase.grid();
+        grid.cell_width as f32 / grid.length_scale as f32
+    });
     let mut present = BTreeSet::new();
     let mut resettled = BTreeSet::new();
     for unit in units {
@@ -1007,6 +1134,17 @@ fn step_inner(
         let fresh = state.members.get(&unit.unit_id).is_none_or(|member| {
             member.mode == Mode::Settled || member.goal != goal || member.owner != unit.owner_slot
         });
+        // A moving goal keeps the field of the unit until it is `drift` away from the goal of
+        // that field (a point of the map, not an identity: the same for every unit).
+        let field_goal = kept_goal(
+            state
+                .members
+                .get(&unit.unit_id)
+                .filter(|member| member.mode != Mode::Settled && member.owner == unit.owner_slot)
+                .map(|member| member.field_goal),
+            goal,
+            drift,
+        );
         if fresh {
             state.members.insert(
                 unit.unit_id,
@@ -1022,6 +1160,7 @@ fn step_inner(
                     passage_since: None,
                     passage_entry: Vec2::ZERO,
                     blocked: false,
+                    field_goal,
                 },
             );
         }
@@ -1040,9 +1179,9 @@ fn step_inner(
                 (
                     unit.owner_slot,
                     class_key(unit.radius, profile),
-                    goal_key(member.goal),
+                    goal_key(member.field_goal),
                 ),
-                (unit.radius, profile, member.goal),
+                (unit.radius, profile, member.field_goal),
             );
         }
     }
@@ -1082,11 +1221,22 @@ fn step_inner(
                 {
                     state.fields.remove(oldest);
                 }
+                let widest = widest[usize::from(key.0)].max(*radius);
+                let grid = grid_for(
+                    &mut state.grids,
+                    phase,
+                    key.0,
+                    *radius,
+                    widest,
+                    *profile,
+                    tick,
+                );
                 state.fields.push(Field::new(
                     *key,
-                    phase,
+                    grid,
+                    phase.grid(),
                     *radius,
-                    widest[usize::from(key.0)].max(*radius),
+                    widest,
                     *profile,
                     *goal,
                 ));
@@ -1099,13 +1249,25 @@ fn step_inner(
             }
             field.last_used = tick;
             let viewer = field.key.0;
-            if !field.lease.is_empty() && !phase.planning_lease_valid(viewer, &field.lease) {
-                field.restart();
+            if !phase.planning_lease_valid(viewer, &field.grid.lease) {
+                let grid = grid_for(
+                    &mut state.grids,
+                    phase,
+                    viewer,
+                    field.radius,
+                    field.widest,
+                    field.profile,
+                    tick,
+                );
+                field.restart(grid);
             }
             let owner = &mut owners[usize::from(viewer)];
-            let used = field.build(phase, viewer, owner.2 - owner.1);
+            let used = field.build(owner.2 - owner.1);
             owner.1 += used;
         }
+        state.grids.retain(|_, (grid, used)| {
+            Arc::strong_count(grid) > 1 || tick.saturating_sub(*used) < GRID_KEEP_TICKS
+        });
     }
 
     // The frozen snapshot.
@@ -1142,7 +1304,7 @@ fn step_inner(
         let key = (
             units[row].owner_slot,
             class_key(units[row].radius, profiles[row]?),
-            goal_key(member.goal),
+            goal_key(member.field_goal),
         );
         state.fields.iter().find(|field| field.key == key)
     };
@@ -1227,9 +1389,9 @@ fn step_inner(
         // A unit that stands within `NODE_REACHED` of a tight node is on it: the exact step
         // can be refused there (a node at a terrain contact), and the unit then turns round
         // the node with no approach. It takes the advice of the node and goes on.
-        let advice_here = |field: &Field| match field.advice(unit.position) {
+        let advice_here = |field: &Field| match field.advice(unit.position, member.goal) {
             Advice::Toward(node, true) if unit.position.distance(node) < NODE_REACHED => {
-                field.advice(node)
+                field.advice(node, member.goal)
             }
             advice => advice,
         };
@@ -1252,7 +1414,7 @@ fn step_inner(
                 .fields
                 .iter()
                 .filter(|other| {
-                    other.key.0 == unit.owner_slot && other.key.2 == goal_key(member.goal)
+                    other.key.0 == unit.owner_slot && other.key.2 == goal_key(member.field_goal)
                 })
                 .filter_map(|other| other.chokes.as_ref())
                 .flatten()
@@ -1610,7 +1772,7 @@ fn step_inner(
                 .map(|&other| units[snapshot.bodies[other].row].unit_id)
                 .collect(),
             field_class: field.map_or((0, 0, 0, 0), |field| field.key.1),
-            field_goal: goal_key(member.goal),
+            field_goal: goal_key(member.field_goal),
             field_revision: field.map_or(0, |field| field.revision),
             field_ready_cells: field.map_or(0, |field| field.ready_cells),
         });

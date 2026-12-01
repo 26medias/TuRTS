@@ -1857,6 +1857,24 @@ Likely mistakes and the real messages:
     skirmish/maps/field.ron: nodes[0].pos: placement circle overlaps `skirmish:base`
     template/maps/duel.ron: slot_economy[0].balances[0].balance: `template:ore` is not a balance resource
 
+### A game map with relief (a heightfield)
+
+A map can have a `terrain` (a heightfield) with plateaus, ramps, ridges and a river bed. Units walk on it by the flock (see "units/", `terrain_class`). These facts come
+from the packer and the engine code. The last row of the table is a measurement, not a promise.
+
+| What | Rule | Where it is checked |
+| --- | --- | --- |
+| Cells and heights | `terrain` has `length_scale`, `cell_width`, `elevation_step`, `columns`, `rows`, `chunk_width`, `initial_elevation`, `initial_heights` (each: `cells: (min, max)` and `elevation`), `floor`, `ceiling` and `generation`. One surface for each cell. | `turts_mod_runtime/src/terrain.rs` |
+| A moving unit | It needs `terrain_class: Some("pack:class")`. A unit with no class has `max_step` 0: it cannot cross any height step. | `turts_sim/src/terrain/navigation/geometry.rs` (`profile`) |
+| A movement class | One file in `terrain_movement_classes`: `id`, `name`, `max_step` (steps that a unit climbs between two cells) and `max_grade` (rise over run, as a ratio). On cells of 2 m with a step of 1 m, `max_grade: (numerator: 1, denominator: 2)` lets a unit climb one step; two steps are a cliff. | `turts_mod_runtime/src/terrain.rs` |
+| A static unit (no `movement`) | It needs `terrain_foundation: Some(ForbidEdit)`. The packer refuses it with `static terrain placement requires explicit ForbidEdit foundation`. | `turts_mod_runtime/src/terrain.rs:828` |
+| A building on two heights | Not legal. The footprint circle must lie on cells of one height (`flat_foundation`, `max_step` 0). The server refuses the order with `site_blocked` (engine words: "Something is in the way"). The ghost shows the key `placement_nonflat`; give it a text in `reasons` of `interface/hud.ron` (see "The placement ghost"), else the pointer says "Order unavailable". | `turts_sim/src/economy/construction.rs:125`, `turts_client/src/core_adapter.rs:361` |
+| The last band | The bands of `generation` must cover `floor` up to the highest initial surface, with no gap. | `turts_mod_runtime/src/terrain.rs:569` |
+| Decoration | A map with a `terrain` cannot have `ground.decoration`. The packer refuses it: `decoration needs a flat map`. Ground layers (`ground.layers`) are allowed. | `turts_mod_runtime/src/models.rs:845` |
+| The look | The client draws each cell as a flat top at its height, and a vertical wall wherever the next cell is lower. A ramp of one step is a stair. The walls use the base ground texture on its own coordinates. The painted ground layers use the world X and Z coordinates (`ground.rs`), so on a wall they smear down the face; this was not seen in a browser. | `turts_client/src/terrain/mesh.rs`, `turts_client/src/ground.rs` |
+| The cost | The navigation of a unit group is a field of four nodes for each cell. Use the fewest cells that the design needs: a field of a map with 128 x 96 cells has 49,601 nodes, and a field of 64 x 48 cells has a quarter of that. On 128 x 96 cells (2 m) with about 40 to 60 units, computer against computer, the tick p99 was 2.0 to 3.1 ms (12.7 to 16.9 ms before the repair of lane terrain 2). A group that goes to one point needs one field; a goal that walks (a chase) keeps its field for one terrain cell. | `docs/measurements/terrain-cost.md` |
+
+
 ## match.ron
 
 What it is for: how the match ends. See also [Lobby start policies](../mod-api/lobby.md).

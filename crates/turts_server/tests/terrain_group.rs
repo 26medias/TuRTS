@@ -13,6 +13,8 @@ mod diagnostics;
 #[allow(dead_code)]
 #[path = "../src/export.rs"]
 mod export;
+#[path = "terrain_group/field_cost.rs"]
+mod field_cost;
 #[path = "terrain_group/fixture.rs"]
 mod fixture;
 #[path = "terrain_group/flock.rs"]
