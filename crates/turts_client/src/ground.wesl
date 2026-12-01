@@ -189,7 +189,7 @@ fn fragment(
     }
     // Decoration (layer.settings.w is 1) is not drawn on ground that nobody has explored: an unexplored
     // place must not show a rock, whatever the fog level is.
-    if layer.settings.w > 0.5 && seen.y < 0.1 {
+    if layer.settings.w > 0.5 && layer.settings.w < 1.5 && seen.y < 0.1 {
         discard;
     }
 
@@ -220,6 +220,10 @@ fn fragment(
         // The painted detail (tracks, aprons, patches) fades out on ground that nobody has explored, so that
         // the layers do not show where the map leads through the fog.
         c = mix(flat_ground, c, smoothstep(0.0, 0.4, seen.y));
+        // API 0.2.38: the vertex colour of the cell tops (the tint by height, the lip along a height edge, the shade at the foot of a
+        // wall) works on a ground with layers too; the layers replaced the whole colour before.
+@if(VERTEX_COLORS)
+        c = c * in.color.rgb;
         pbr_input.material.base_color = vec4<f32>(c, pbr_input.material.base_color.a);
     }
 
@@ -232,7 +236,12 @@ fn fragment(
 
     if fog_grid.w > 0.5 {
         // Same formula as fog_field::ground_level. Remembered ground also loses half its colour.
-        let before = mix(0.0627, 0.3529, seen.y);
+        var before = mix(0.0627, 0.3529, seen.y);
+        // API 0.2.38: the walls (settings.w is 2) of ground that nobody has explored get a higher floor than the ground:
+        // the rock image is darker than the ground image, so with the ground floor a wall there was a black box.
+        if layer.settings.w > 1.5 {
+            before = mix(0.34, 0.3529, seen.y);
+        }
         let level = before + (1.0 - before) * seen.x;
         let rgb = pbr_input.material.base_color.rgb;
         let grey = vec3<f32>(dot(rgb, vec3<f32>(0.299, 0.587, 0.114)));

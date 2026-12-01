@@ -26,8 +26,8 @@ use crate::{
     volume_settings::{VolumeSettings, spawn_volume_controls},
 };
 pub use bindings_editor::BindingLabels;
-pub(crate) use bindings_editor::binding_label;
 use bindings_editor::*;
+pub(crate) use bindings_editor::{binding_label, binding_label_short};
 use notices::*;
 pub(crate) use notices::{
     ClientNotice, PlayScreenSoundSwitch, sound_shown_on, sync_client_notice, sync_rejoin_camera,

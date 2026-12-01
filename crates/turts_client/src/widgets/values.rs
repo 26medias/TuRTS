@@ -44,6 +44,7 @@ pub(super) fn refresh_bound_widgets(world: &mut World, context: &sources::Source
                 label,
                 action,
                 hotkey_label,
+                size,
                 ..
             } if label.is_some() || *hotkey_label => Some(button_text(
                 label.as_ref(),
@@ -51,6 +52,7 @@ pub(super) fn refresh_bound_widgets(world: &mut World, context: &sources::Source
                 *hotkey_label,
                 context,
                 binding.item.as_ref(),
+                button_fit(binding.size, binding.parent_size, *size.value()),
             )),
             _ => None,
         };
@@ -307,16 +309,21 @@ pub(super) fn text_value(
     }
 }
 
+/// The text of a button: the label, then the key of its action in brackets ("Move [M]"). `fit` is the
+/// width and the font size, in pixels, of the button when both are known: a word that is wider than
+/// the button is cut with "..." (`fit_words`), so that the label never leaves the button. The key
+/// shows in its short form (`Del`, not `Delete`; HUD4).
 pub(super) fn button_text(
     label: Option<&TextValue>,
     action: &ButtonAction,
     show_hotkey: bool,
     context: &sources::SourceContext<'_>,
     item: Option<&sources::ItemData>,
+    fit: Option<(f32, f32)>,
 ) -> String {
     let mut text = label.map_or_else(String::new, |label| text_value(label, context, item));
     if !show_hotkey {
-        return text;
+        return fit_text(text, fit);
     }
     let action_name = match resolve_action(action, item) {
         Some(primitives::WidgetAction::Input { name }) => Some(name),
@@ -337,14 +344,74 @@ pub(super) fn button_text(
         _ => None,
     };
     if let Some(label) = action_name
-        .map(|name| sources::current_hotkey(*context, &name))
+        .map(|name| sources::current_hotkey_short(*context, &name))
         .filter(|label| !label.is_empty())
     {
-        text.push_str(" [");
+        // With no label the text is the key alone: no space before it (a space is a glyph that the
+        // button has to hold).
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push('[');
         text.push_str(&label);
         text.push(']');
     }
-    text
+    fit_text(text, fit)
+}
+
+fn fit_text(text: String, fit: Option<(f32, f32)>) -> String {
+    match fit {
+        Some((width, font_px)) => fit_words(&text, width, font_px),
+        None => text,
+    }
+}
+
+/// The width of a glyph, in em. The default font (Fira Mono, `bevy_text-0.20.0/src/FiraMono-subset.ttf`)
+/// is monospace; the advance of its glyphs is 0.6 em (NOT TRACED in the font file: the figure is
+/// checked in the browser, see the HUD4 proof). A word is the only unit that the text layout cannot
+/// split, so it is the unit that this function cuts.
+const GLYPH_EM: f32 = 0.6;
+const BUTTON_PAD_PX: f32 = 2.0;
+
+/// Cut each word of `text` that is wider than `width` pixels at `font_px`: the first letters and
+/// "..." (the ellipsis glyph is not in the ASCII subset of the default font). A word that fits, and
+/// the spaces between the words, stay as they are.
+pub(super) fn fit_words(text: &str, width: f32, font_px: f32) -> String {
+    if !(width.is_finite() && font_px.is_finite() && width > 0.0 && font_px > 0.0) {
+        return text.to_owned();
+    }
+    let room = ((width - BUTTON_PAD_PX).max(0.0) / (GLYPH_EM * font_px)).floor() as usize;
+    let room = room.max(1);
+    text.split(' ')
+        .map(|word| {
+            if word.chars().count() <= room {
+                word.to_owned()
+            } else if room >= 4 {
+                word.chars()
+                    .take(room - 3)
+                    .chain("...".chars())
+                    .collect::<String>()
+            } else {
+                word.chars().take(room).collect::<String>()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The width and the font size of a button for `fit_words`: a width in pixels or a fraction of the
+/// parent. `None` when the width depends on the content (`Fill`, `Fit`).
+pub(super) fn button_fit(
+    size: turts_mod_api::Size,
+    parent_size: Vec2,
+    font_px: Option<u16>,
+) -> Option<(f32, f32)> {
+    let width = match size.w {
+        turts_mod_api::Dimension::Px(px) => px,
+        turts_mod_api::Dimension::Frac(fraction) => parent_size.x * fraction,
+        turts_mod_api::Dimension::Fill | turts_mod_api::Dimension::Fit => return None,
+    };
+    Some((width, font_px.map_or(14.0, f32::from)))
 }
 
 pub(super) fn numeric_value(
@@ -416,5 +483,27 @@ pub(super) fn qualify(package: &str, id: &str) -> String {
         id.to_owned()
     } else {
         format!("{package}:{id}")
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::fit_words;
+
+    /// HUD4, defect 2. Red when a word that is wider than the button stays whole.
+    #[test]
+    fn a_word_wider_than_the_button_is_cut_with_dots_and_a_word_that_fits_stays() {
+        // 56 pixels at 15 pixels: (56 - 2) / (0.6 * 15) = 6 letters.
+        assert_eq!(fit_words("[Del]", 56.0, 15.0), "[Del]");
+        assert_eq!(fit_words("[Bksp]", 56.0, 15.0), "[Bksp]");
+        assert_eq!(fit_words("[Delete]", 56.0, 15.0), "[De...");
+        // Words that wrap keep their spaces; each word is checked alone.
+        assert_eq!(fit_words("Train [Q]", 56.0, 15.0), "Train [Q]");
+        assert_eq!(fit_words("Cancelling [Q]", 56.0, 15.0), "Can... [Q]");
+        // A button of three letters cannot hold the dots: the word is cut with no dots.
+        assert_eq!(fit_words("[Delete]", 30.0, 14.0), "[De");
+        // An unknown width leaves the text as it is.
+        assert_eq!(fit_words("[Delete]", f32::NAN, 14.0), "[Delete]");
+        assert_eq!(fit_words("", 56.0, 14.0), "");
     }
 }

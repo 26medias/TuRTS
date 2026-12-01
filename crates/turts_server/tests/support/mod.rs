@@ -11,7 +11,6 @@ pub mod oracle;
 
 use std::fs;
 use std::io;
-use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -69,17 +68,39 @@ fn copy_server_directory(source: &Path, destination: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// A free local TCP port: bind port 0, read the port, drop the socket.
-pub fn free_port() -> u16 {
-    free_ports::<1>()[0]
+/// Write the `server.ron` of a test server into `dir` and return its path. Both listeners ask for port 0, so
+/// the system gives each a free port at the moment of the bind: no other process can take a port between the
+/// choice and the bind (a test that picked a port, dropped the socket and let the server bind it later failed
+/// with "Address already in use" under load). `public_url` has port 0 too: the server puts the real HTTP port
+/// there. `extra` is more fields of the record, each line ending with a comma. A test that must talk to the
+/// server reads the ports from the `LISTENING` line (`ServerProc` does).
+pub fn write_server_config(dir: &Path, package_tar: &Path, extra: &str) -> PathBuf {
+    let config = dir.join("server.ron");
+    fs::write(
+        &config,
+        format!(
+            "(\n    game_package: {:?},\n    http_listen: \"127.0.0.1:0\",\n    ws_listen: \"127.0.0.1:0\",\n    public_url: \"http://127.0.0.1:0\",\n    tick_hz: 20,\n    {extra}\n)\n",
+            package_tar.display().to_string()
+        ),
+    )
+    .expect("server.ron is written");
+    config
 }
 
-/// `N` different free ports. The sockets stay open until all are chosen.
-fn free_ports<const N: usize>() -> [u16; N] {
-    let sockets: Vec<TcpListener> = (0..N)
-        .map(|_| TcpListener::bind("127.0.0.1:0").expect("a local port binds"))
-        .collect();
-    std::array::from_fn(|index| sockets[index].local_addr().unwrap().port())
+/// The two addresses of the first `LISTENING http=<addr> ws=<addr>` line of `text`: the HTTP address and the
+/// WebSocket address that the server really bound.
+pub fn parse_listening(text: &str) -> Option<(String, String)> {
+    let line = text.lines().find(|line| line.starts_with("LISTENING "))?;
+    let mut http = None;
+    let mut ws = None;
+    for word in line.split_whitespace() {
+        if let Some(value) = word.strip_prefix("http=") {
+            http = Some(value.to_string());
+        } else if let Some(value) = word.strip_prefix("ws=") {
+            ws = Some(value.to_string());
+        }
+    }
+    Some((http?, ws?))
 }
 
 /// The `mods` directory of the repository.
@@ -87,9 +108,21 @@ pub fn mods_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods")
 }
 
-/// A fresh empty directory for one test, under the target directory of the test run.
+/// The path that `test_dir(name)` makes, with nothing created or removed (a test that reads a file that an
+/// earlier `test_dir(name)` call has written reads it from here).
+pub fn test_dir_path(name: &str) -> PathBuf {
+    let mut dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    if let Some(scope) = std::env::var_os("TURTS_TEST_SCOPE") {
+        dir.push(scope);
+    }
+    dir.join(name)
+}
+
+/// A fresh empty directory for one test, under the target directory of the test run. Two runs of the whole
+/// suite at the same time (a load test of the ports) would remove each other's directories, because the names are
+/// fixed: with `TURTS_TEST_SCOPE=<word>` in the environment each run keeps its directories under its own folder.
 pub fn test_dir(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let dir = test_dir_path(name);
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("the test directory is created");
     dir
@@ -140,25 +173,11 @@ fn collect_files(root: &Path, dir: &Path, files: &mut BTreeMap<String, Vec<u8>>)
     }
 }
 
-/// Start `turts_server` on two free ports with `package_tar` as the game package. The call
-/// writes `server.ron` into a new directory, passes `--tick-log` and `--stats`, then adds
-/// `extra`. It returns when `GET /advertisement.json` answers; it panics after 10 seconds, or
-/// at once when the process exits early. The process stops when the value drops.
+/// Run `turts_server` with `package_tar` and return its stderr. The server must refuse to boot: the call
+/// panics when the process exits with success.
 pub fn expect_server_boot_failure(package_tar: &Path) -> String {
     let dir = test_dir("expected-server-boot-failure");
-    let [http_port, ws_port] = free_ports::<2>();
-    let http_listen = SocketAddr::from(([127, 0, 0, 1], http_port));
-    let ws_listen = SocketAddr::from(([127, 0, 0, 1], ws_port));
-    let public_url = format!("http://{http_listen}");
-    let config = dir.join("server.ron");
-    fs::write(
-        &config,
-        format!(
-            "(\n    game_package: {:?},\n    http_listen: \"{http_listen}\",\n    ws_listen: \"{ws_listen}\",\n    public_url: \"{public_url}\",\n    tick_hz: 20,\n)\n",
-            package_tar.display().to_string()
-        ),
-    )
-    .expect("server.ron is written");
+    let config = write_server_config(&dir, package_tar, "");
     let output = Command::new(env!("CARGO_BIN_EXE_turts_server"))
         .arg(&config)
         .output()
@@ -170,6 +189,11 @@ pub fn expect_server_boot_failure(package_tar: &Path) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// Start `turts_server` on two free ports with `package_tar` as the game package. The call
+/// writes `server.ron` (both ports are 0, see `write_server_config`) into a new directory, passes
+/// `--tick-log` and `--stats`, then adds `extra`. It reads the real ports from the `LISTENING` line, and
+/// returns when `GET /advertisement.json` answers; it panics after 10 seconds, or at once when the process
+/// exits early. The process stops when the value drops.
 pub fn spawn_server(package_tar: &Path, extra: &[&str]) -> ServerProc {
     let evidence_dir = std::env::var_os("TURTS_SERVER_EVIDENCE_DIR").map(PathBuf::from);
     spawn_server_with_evidence(package_tar, extra, evidence_dir)
@@ -191,20 +215,7 @@ pub fn spawn_server_with_evidence(
         )
         .expect("the spawned server source directory is recorded");
     }
-    let [http_port, ws_port] = free_ports::<2>();
-    let http_listen = SocketAddr::from(([127, 0, 0, 1], http_port));
-    let ws_listen = SocketAddr::from(([127, 0, 0, 1], ws_port));
-    let http_url = format!("http://{http_listen}");
-    let config = dir.join("server.ron");
-    fs::write(
-        &config,
-        format!(
-            "(\n    game_package: {:?},\n    http_listen: \"{http_listen}\",\n    \
-             ws_listen: \"{ws_listen}\",\n    public_url: \"{http_url}\",\n    tick_hz: 20,\n)\n",
-            package_tar.display().to_string()
-        ),
-    )
-    .expect("server.ron is written");
+    let config = write_server_config(&dir, package_tar, "");
     let tick_log = dir.join("ticks.log");
     let stats = dir.join("stats.json");
     let log = fs::File::create(dir.join("server.log")).expect("the server log is created");
@@ -225,8 +236,8 @@ pub fn spawn_server_with_evidence(
         .map(|pair| PathBuf::from(pair[1]));
     let mut server = ServerProc {
         child,
-        http_url,
-        ws_addr: ws_listen.to_string(),
+        http_url: String::new(),
+        ws_addr: String::new(),
         dir,
         tick_log,
         stats,
@@ -238,9 +249,28 @@ pub fn spawn_server_with_evidence(
 }
 
 impl ServerProc {
+    /// Wait for the `LISTENING` line (the server has bound both ports), take the real addresses from it, then
+    /// wait until `GET /advertisement.json` answers.
     fn wait_until_ready(&mut self) {
-        let url = format!("{}/advertisement.json", self.http_url);
         let started = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait().expect("the child state is read") {
+                panic!("turts_server exited early ({status}):\n{}", self.log());
+            }
+            if let Some((http, ws)) = parse_listening(&self.log()) {
+                self.http_url = format!("http://{http}");
+                self.ws_addr = ws;
+                break;
+            }
+            if started.elapsed() > READY_TIMEOUT {
+                panic!(
+                    "turts_server printed no LISTENING line in 10 s:\n{}",
+                    self.log()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let url = format!("{}/advertisement.json", self.http_url);
         loop {
             if let Some(status) = self.child.try_wait().expect("the child state is read") {
                 panic!("turts_server exited early ({status}):\n{}", self.log());

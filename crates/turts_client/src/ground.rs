@@ -116,9 +116,16 @@ impl GroundExtension {
         extension.layer.settings.w = 1.0;
         extension
     }
+    /// The material of the cliff walls (API 0.2.38): the ground material with the fog of war, with its own brightness for ground
+    /// that nobody has explored (`layer.settings.w` is 2), so that a wall there reads as rock in a dark tone, and not as a black box.
+    pub(crate) fn wall() -> Self {
+        let mut extension = Self::default();
+        extension.layer.settings.w = 2.0;
+        extension
+    }
     /// True for the material of a decoration object.
     pub fn hides_when_unexplored(&self) -> bool {
-        self.layer.settings.w > 0.5
+        self.layer.settings.w > 0.5 && self.layer.settings.w < 1.5
     }
     /// Point this material at the ground layers of the map.
     pub(crate) fn set_splat(&mut self, splat: &crate::ground_splat::SplatGround) {

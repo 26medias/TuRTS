@@ -117,12 +117,22 @@ pub(crate) fn sync(
             own_material: false,
             foot_shade: 0.,
             foot_height: 1.,
+            rim_shade: 0.,
+            rim_height: 1.,
+            skirt_per_height: 0.,
+            skirt_cap: 0.,
+            top_jitter: 0.,
         },
         |cliff| mesh::WallLook {
             tile_size: cliff.tile_size,
             own_material: true,
             foot_shade: cliff.foot_shade,
             foot_height: cliff.foot_height,
+            rim_shade: mesh::WallLook::RIM_SHADE,
+            rim_height: mesh::WallLook::RIM_HEIGHT,
+            skirt_per_height: mesh::WallLook::SKIRT_PER_HEIGHT,
+            skirt_cap: mesh::WallLook::SKIRT_CAP,
+            top_jitter: mesh::WallLook::TOP_JITTER,
         },
     );
     for y in 0..terrain.layout.chunk_rows() {
@@ -323,6 +333,19 @@ pub(crate) fn live_height_at(
             .filter(|height| (height - step).abs() <= limit)
             .unwrap_or(step),
     )
+}
+
+/// API 0.2.38: the turn (pitch and roll) that lays a flat thing of footprint radius `radius` (a selection ring)
+/// on the surface under the plan point (`x`, `z`): the identity on flat ground and on a map with no ramp.
+pub(crate) fn surface_tilt(
+    terrain: Option<&PermittedTerrain>,
+    x: f32,
+    z: f32,
+    radius: f32,
+) -> Quat {
+    terrain.map_or(Quat::IDENTITY, |terrain| {
+        super::ramp::gradient_tilt(terrain.geometry.footprint_gradient(x, z, radius))
+    })
 }
 
 /// Infrastructure cannot lose support in M4, so its verified initial footprint

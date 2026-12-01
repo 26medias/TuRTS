@@ -4,7 +4,9 @@
 //! read the ramps. Shipped RTS games do the same: the pathing grid has steps, the mesh and the units
 //! have a smooth slope (StarCraft II ramps, Age of Empires II hill sides).
 use super::store::SurfaceView;
+use bevy::math::{Quat, Vec2, Vec3};
 use turts_mod_api::{TerrainCell, TerrainRect};
+use turts_rules::terrain::geometry::{Budget, Cell, Error, Face, Point3, Ray, RayHit};
 
 /// The direction of the slope of a ramp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +38,50 @@ impl Slope {
     pub fn height(&self, along: f32) -> f32 {
         let t = ((along - self.start) / (self.end - self.start)).clamp(0., 1.);
         self.from + (self.to - self.from) * t
+    }
+    /// The rise over the run of the slope, as the gradient (d height / d x, d height / d z) of the plan.
+    pub fn gradient(&self) -> Vec2 {
+        let grade = (self.to - self.from) / (self.end - self.start);
+        match self.axis {
+            Axis::X => Vec2::new(grade, 0.),
+            Axis::Y => Vec2::new(0., grade),
+        }
+    }
+}
+
+/// The time in which a body that is drawn on a ramp settles into the tilt of the slope (95 percent of the
+/// way). A body that crosses the edge of a ramp turns over about this time and does not snap.
+pub const TILT_SETTLE_SECS: f32 = 0.15;
+
+/// The gradient that a drawn body shows after `dt` seconds, when it showed `current` and the slope under it asks
+/// for `target`: an exponential approach, so that it settles (95 percent) in [`TILT_SETTLE_SECS`] at any frame
+/// rate. A `dt` that is not a finite number above 0 changes nothing.
+pub fn settle_gradient(current: Vec2, target: Vec2, dt: f32) -> Vec2 {
+    if !(dt.is_finite() && dt > 0.) {
+        return current;
+    }
+    // exp(-3) is 5 percent: three time constants make the settle time.
+    let rate = 3. / TILT_SETTLE_SECS;
+    let next = current + (target - current) * (1. - (-rate * dt).exp());
+    if (target - next).length() < 1e-4 {
+        target
+    } else {
+        next
+    }
+}
+
+/// The normal of the plane with the gradient `g` (d height / d x, d height / d z), in scene axes.
+pub fn gradient_normal(g: Vec2) -> Vec3 {
+    Vec3::new(-g.x, 1., -g.y).normalize()
+}
+
+/// The turn (pitch and roll, no yaw of its own) that lays a body that stands on the plane with the gradient
+/// `g`: it turns up (0, 1, 0) to the normal of the plane. It is the identity for a gradient of zero.
+pub fn gradient_tilt(g: Vec2) -> Quat {
+    if g == Vec2::ZERO {
+        Quat::IDENTITY
+    } else {
+        Quat::from_rotation_arc(Vec3::Y, gradient_normal(g))
     }
 }
 
@@ -174,6 +220,43 @@ impl SurfaceView {
         }
     }
 
+    /// The gradient (d height / d x, d height / d z) of the ramp row that holds the plan point (`x`, `z`); zero
+    /// where the point is on no ramp or the row is drawn as steps. Presentation only.
+    pub fn ramp_gradient_at(&self, x: f32, z: f32) -> Vec2 {
+        if self.layout.ramps.is_empty() || !(x >= 0. && z >= 0.) {
+            return Vec2::ZERO;
+        }
+        let width = self.layout.cell_width();
+        let cell = TerrainCell {
+            x: (x / width) as u32,
+            y: (z / width) as u32,
+        };
+        if self.ramp_of(cell).is_none() {
+            return Vec2::ZERO;
+        }
+        self.slope(cell)
+            .map_or(Vec2::ZERO, |slope| slope.gradient())
+    }
+
+    /// The gradient under a body of footprint radius `radius` at (`x`, `z`): the mean of the ramp gradient at its
+    /// centre and at four points on its footprint. A body that stands half on a ramp shows about half of the
+    /// tilt, so the tilt grows over the width of the body as it comes onto the ramp.
+    pub fn footprint_gradient(&self, x: f32, z: f32, radius: f32) -> Vec2 {
+        if self.layout.ramps.is_empty() {
+            return Vec2::ZERO;
+        }
+        let r = if radius.is_finite() {
+            radius.max(0.)
+        } else {
+            0.
+        };
+        let sum = [(0., 0.), (r, 0.), (-r, 0.), (0., r), (0., -r)]
+            .into_iter()
+            .map(|(dx, dz)| self.ramp_gradient_at(x + dx, z + dz))
+            .fold(Vec2::ZERO, |sum, g| sum + g);
+        sum / 5.
+    }
+
     /// The four corner heights of a cell, in the order of the mesh: (x0, z0), (x0, z1), (x1, z1),
     /// (x1, z0). The four are equal on a flat cell.
     pub fn corner_heights(&self, cell: TerrainCell) -> Option<[f32; 4]> {
@@ -195,6 +278,186 @@ impl SurfaceView {
             }
         })
     }
+}
+
+/// The ray parameters (enter, leave) in which the ray is over the plan rectangle of `rect` (cell units of `width`
+/// metres) and between the heights `heights` (the floor and the ceiling of the grid, so that a ray that goes straight
+/// down has an end). `None` when it never is, or when the ray looks behind its origin only.
+fn plan_interval(
+    ray: &Ray,
+    rect: TerrainRect,
+    width: f64,
+    heights: (f64, f64),
+) -> Option<(f64, f64)> {
+    let (mut enter, mut leave) = (0.0_f64, f64::INFINITY);
+    for (origin, direction, low, high) in [
+        (ray.origin.z, ray.direction.z, heights.0, heights.1),
+        (
+            ray.origin.x,
+            ray.direction.x,
+            f64::from(rect.min.x) * width,
+            f64::from(rect.max.x) * width,
+        ),
+        (
+            ray.origin.y,
+            ray.direction.y,
+            f64::from(rect.min.y) * width,
+            f64::from(rect.max.y) * width,
+        ),
+    ] {
+        if direction.abs() < 1e-12 {
+            if origin < low || origin > high {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((low - origin) / direction, (high - origin) / direction);
+        enter = enter.max(a.min(b));
+        leave = leave.min(a.max(b));
+    }
+    (enter < leave).then_some((enter, leave))
+}
+
+/// The point where the ray first goes below the drawn surface inside `range` (the plan rectangle of a
+/// ramp), found by marching along the ray and then by halving the last step. `None` when the ray stays above
+/// the surface in the range.
+fn cross_ramp(view: &SurfaceView, ray: &Ray, range: (f64, f64)) -> Option<f64> {
+    let height = |t: f64| -> Option<f64> {
+        let x = ray.origin.x + ray.direction.x * t;
+        let y = ray.origin.y + ray.direction.y * t;
+        let z = ray.origin.z + ray.direction.z * t;
+        let surface = f64::from(view.height_at(x as f32, y as f32)?);
+        Some(z - surface)
+    };
+    // A step of an eighth of a cell, along the plan, so that a thin slope cannot be jumped over.
+    let plan = ray.direction.x.hypot(ray.direction.y);
+    let step = if plan > 1e-12 {
+        (f64::from(view.layout.cell_width()) / 8.) / plan
+    } else {
+        (range.1 - range.0).max(1e-3)
+    };
+    let (mut previous, mut at) = (range.0, range.0);
+    if height(range.0)? <= 0. {
+        return Some(range.0);
+    }
+    while at < range.1 {
+        at = (at + step).min(range.1);
+        let now = height(at)?;
+        if now <= 0. {
+            let (mut low, mut high) = (previous, at);
+            for _ in 0..24 {
+                let middle = (low + high) / 2.;
+                if height(middle).is_some_and(|d| d > 0.) {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            return Some(high);
+        }
+        previous = at;
+    }
+    None
+}
+
+/// API 0.2.38: the first hit of a ray on the surface that the client draws. The exact ray test of the rules
+/// crate (`Grid::ray_hit`) sees every cell as a flat top, so over a ramp it hits the step of the cell and not
+/// the slope, and a click on a ramp can be off by less than one step of height. Over the plan rectangle of
+/// each ramp this test follows the slope (`SurfaceView::height_at`); everywhere else the flat test decides, so
+/// a map with no ramp gets the answer of the rules crate unchanged. A hit on the slope has the cell, the
+/// elevation of the cell (the rule value), the face `Top` and the height of the slope.
+pub(crate) fn ray_hit_drawn(
+    view: &SurfaceView,
+    ray: Ray,
+    budget: &mut Budget,
+) -> Result<Option<RayHit>, Error> {
+    let mut flat = view.layout.grid.ray_hit(view, ray, budget)?;
+    if view.layout.ramps.is_empty() {
+        return Ok(flat);
+    }
+    let width = f64::from(view.layout.cell_width());
+    let grid = &view.layout.grid;
+    let heights = (
+        f64::from(view.layout.elevation_height(grid.floor)),
+        f64::from(view.layout.elevation_height(grid.ceiling)),
+    );
+    let ranges: Vec<(f64, f64)> = view
+        .layout
+        .ramps
+        .iter()
+        .filter_map(|rect| plan_interval(&ray, *rect, width, heights))
+        .collect();
+    let mut offset = 0.0_f64;
+    for _ in 0..=ranges.len() {
+        let limit = flat.map_or(f64::INFINITY, |hit| hit.parameter);
+        // The nearest crossing of a ramp that the ray reaches before the flat hit (or that holds the flat hit).
+        let mut best: Option<f64> = None;
+        let mut holding: Option<(f64, f64)> = None;
+        for range in ranges
+            .iter()
+            .copied()
+            .filter(|r| r.1 > offset && r.0 <= limit)
+        {
+            let range = (range.0.max(offset), range.1);
+            match cross_ramp(view, &ray, range) {
+                Some(t) => best = Some(best.map_or(t, |b: f64| b.min(t))),
+                None if range.0 <= limit && limit <= range.1 => holding = Some(range),
+                None => {}
+            }
+        }
+        if let Some(t) = best {
+            let x = ray.origin.x + ray.direction.x * t;
+            let y = ray.origin.y + ray.direction.y * t;
+            let width_m = width;
+            let cell = Cell {
+                x: (x / width_m).max(0.) as u32,
+                y: (y / width_m).max(0.) as u32,
+            };
+            let elevation = view
+                .elevation(TerrainCell {
+                    x: cell.x,
+                    y: cell.y,
+                })
+                .or(flat.map(|hit| hit.elevation));
+            let top = view.height_at(x as f32, y as f32).map(f64::from);
+            if let (Some(elevation), Some(top)) = (elevation, top) {
+                return Ok(Some(RayHit {
+                    cell,
+                    face: Face::Top,
+                    parameter: t,
+                    position: Point3 {
+                        x,
+                        y,
+                        z: ray.origin.z + ray.direction.z * t,
+                    },
+                    elevation,
+                    top_height: top,
+                }));
+            }
+        }
+        // The flat hit is inside a ramp that the ray crosses above the slope: it is the box of a step that
+        // is not drawn. Look again from the end of that ramp.
+        let Some((_, leave)) = holding else {
+            return Ok(flat);
+        };
+        offset = leave + 1e-6;
+        let next = Ray {
+            origin: Point3 {
+                x: ray.origin.x + ray.direction.x * offset,
+                y: ray.origin.y + ray.direction.y * offset,
+                z: ray.origin.z + ray.direction.z * offset,
+            },
+            direction: ray.direction,
+        };
+        flat = match view.layout.grid.ray_hit(view, next, budget) {
+            Ok(hit) => hit.map(|hit| RayHit {
+                parameter: hit.parameter + offset,
+                ..hit
+            }),
+            Err(_) => return Ok(flat),
+        };
+    }
+    Ok(flat)
 }
 
 #[cfg(test)]
@@ -345,6 +608,138 @@ pub(crate) mod tests {
         // With no ramp in the layout the record is the height, as before.
         let plain = relief_with(false, vec![anchor(1, 2)]);
         assert_eq!(live_height_at(Some(&plain), 1, 7.0, 5.0), Some(2.0));
+    }
+
+    /// Red when the gradient of a ramp row is not the rise over the run (the plateau side is 2 m at x = 6 m, the low
+    /// side is 0 m at x = 10 m: -0.5), when a point that is on no ramp shows a gradient, or when a body at the
+    /// edge of the ramp shows the full tilt at once (it must show a part of it).
+    #[test]
+    fn the_gradient_under_a_body_follows_the_ramp_row_and_grows_over_its_width() {
+        use bevy::math::Vec2;
+        let terrain = relief(true);
+        let view = &terrain.geometry;
+        assert_eq!(view.ramp_gradient_at(8.0, 5.0), Vec2::new(-0.5, 0.));
+        assert_eq!(view.ramp_gradient_at(2.0, 5.0), Vec2::ZERO);
+        assert_eq!(view.ramp_gradient_at(12.0, 5.0), Vec2::ZERO);
+        // Row 0 (z from 0 to 2 m) is not in the ramp.
+        assert_eq!(view.ramp_gradient_at(8.0, 1.0), Vec2::ZERO);
+        // A body of 0.5 m in the middle of the ramp shows the whole slope.
+        assert_eq!(view.footprint_gradient(8.0, 5.0, 0.5), Vec2::new(-0.5, 0.));
+        // A body on the plateau edge (x = 6 m): all the points but the west one are on the ramp (4 of 5).
+        let edge = view.footprint_gradient(6.0, 5.0, 0.5);
+        assert!((edge.x + 0.4).abs() < 1e-6, "{edge:?}");
+        // The same body one metre further to the west is wholly on the plateau: no tilt.
+        assert_eq!(view.footprint_gradient(5.0, 5.0, 0.5), Vec2::ZERO);
+        // With no ramp there is no gradient.
+        assert_eq!(
+            relief(false).geometry.footprint_gradient(8.0, 5.0, 0.5),
+            Vec2::ZERO
+        );
+    }
+
+    fn rules_ray(origin: [f64; 3], direction: [f64; 3]) -> super::Ray {
+        super::Ray {
+            origin: super::Point3 {
+                x: origin[0],
+                y: origin[1],
+                z: origin[2],
+            },
+            direction: super::Point3 {
+                x: direction[0],
+                y: direction[1],
+                z: direction[2],
+            },
+        }
+    }
+
+    /// The cursor ray and the pick see the slope that is drawn. Red when the hit stays on the flat step of the cell
+    /// (a ray down on the ramp at x = 7 m hits the step at 1.0 m, the slope is at 1.5 m; at x = 9.5 m the step is
+    /// 1.0 m and the slope 0.25 m), when a slanted ray misses the slope, when a ray that goes over the slope but
+    /// through the box of the step is stopped by the box, or when a map with no ramp does not get the answer of
+    /// the rules crate.
+    #[test]
+    fn a_ray_hits_the_slope_that_is_drawn_and_the_flat_rule_where_there_is_no_ramp() {
+        use super::{Budget, ray_hit_drawn};
+        let terrain = relief(true);
+        let view = &terrain.geometry;
+        let hit = |ray| {
+            ray_hit_drawn(view, ray, &mut Budget::new(1 << 22))
+                .unwrap()
+                .unwrap()
+        };
+        let flat = |ray| {
+            view.layout
+                .grid
+                .ray_hit(view.as_ref(), ray, &mut Budget::new(1 << 22))
+                .unwrap()
+                .unwrap()
+        };
+        // Straight down onto the ramp.
+        let down = rules_ray([7.0, 5.0, 10.0], [0., 0., -1.]);
+        assert_eq!(flat(down).position.z, 1.0, "the rules crate sees the step");
+        let on_slope = hit(down);
+        assert!((on_slope.position.z - 1.5).abs() < 1e-3, "{on_slope:?}");
+        assert!((on_slope.parameter - 8.5).abs() < 1e-3, "{on_slope:?}");
+        assert_eq!(on_slope.cell, super::Cell { x: 3, y: 2 });
+        assert_eq!(on_slope.elevation, 1, "the rule elevation of the cell");
+        // A slanted ray (like the camera ray) onto the low end of the slope.
+        let slanted = hit(rules_ray([4.5, 5.0, 5.25], [1., 0., -1.]));
+        assert!((slanted.position.x - 9.5).abs() < 1e-3, "{slanted:?}");
+        assert!((slanted.position.z - 0.25).abs() < 1e-3, "{slanted:?}");
+        // Over the slope and through the box of the step of the cell (1 m): the step is not drawn.
+        let grazing = hit(rules_ray([8.0, 5.0, 1.15], [1., 0., -0.15]));
+        assert!(grazing.position.z.abs() < 1e-3, "{grazing:?}");
+        assert!(
+            (grazing.position.x - (8.0 + 1.15 / 0.15)).abs() < 1e-2,
+            "{grazing:?}"
+        );
+        // A ray beside the ramp (row 0 is not a ramp) is the answer of the rules crate.
+        let beside = rules_ray([7.0, 1.0, 10.0], [0., 0., -1.]);
+        assert_eq!(hit(beside), flat(beside));
+        // With no ramp in the layout every ray gets the answer of the rules crate.
+        let steps = relief(false);
+        let sv = &steps.geometry;
+        for ray in [down, rules_ray([4.5, 5.0, 5.25], [1., 0., -1.])] {
+            assert_eq!(
+                ray_hit_drawn(sv, ray, &mut Budget::new(1 << 22)).unwrap(),
+                sv.layout
+                    .grid
+                    .ray_hit(sv.as_ref(), ray, &mut Budget::new(1 << 22))
+                    .unwrap()
+            );
+        }
+    }
+
+    /// Red when a body is turned the wrong way (the front must dip on the way down: the normal of the plane that
+    /// falls to the east leans to the east), when a flat gradient turns the body, or when the settle takes
+    /// more than the time that the guide names.
+    #[test]
+    fn the_tilt_lays_the_body_on_the_plane_and_settles_in_the_settle_time() {
+        use super::{TILT_SETTLE_SECS, gradient_normal, gradient_tilt, settle_gradient};
+        use bevy::math::{Quat, Vec2, Vec3};
+        // A plane that falls to the east (+x) by 0.5 per metre: the normal leans to +x.
+        let n = gradient_normal(Vec2::new(-0.5, 0.));
+        assert!(n.x > 0.4 && n.y > 0.8 && n.z == 0., "{n:?}");
+        // The turn maps up to that normal, and a zero gradient keeps the body upright.
+        let up = gradient_tilt(Vec2::new(-0.5, 0.)) * Vec3::Y;
+        assert!((up - n).length() < 1e-5, "{up:?}");
+        assert_eq!(gradient_tilt(Vec2::ZERO), Quat::IDENTITY);
+        // The settle: 95 percent after the settle time (60 frames per second and 20 frames per second).
+        for fps in [60., 20.] {
+            let mut g = Vec2::ZERO;
+            let frames = (TILT_SETTLE_SECS * fps).ceil() as usize;
+            for _ in 0..frames {
+                g = settle_gradient(g, Vec2::new(-0.5, 0.), 1. / fps);
+            }
+            assert!(g.x < -0.5 * 0.94, "{fps} fps: {g:?}");
+            assert!(g.x > -0.5, "{fps} fps: it does not pass the target: {g:?}");
+        }
+        // One frame never reaches the target: no snap (60 frames per second).
+        let one = settle_gradient(Vec2::ZERO, Vec2::new(-0.5, 0.), 1. / 60.);
+        assert!(one.x > -0.25 && one.x < -0.05, "{one:?}");
+        // A bad step changes nothing.
+        assert_eq!(settle_gradient(Vec2::X, Vec2::ZERO, f32::NAN), Vec2::X);
+        assert_eq!(settle_gradient(Vec2::X, Vec2::ZERO, 0.), Vec2::X);
     }
 
     /// The four corner heights of a ramp cell follow the slope; a flat cell has four equal corners.

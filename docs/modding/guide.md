@@ -873,7 +873,10 @@ A recipe can have a key: `hotkey: Some("key_train_fighter")`. The text is the na
 When the player selects a producer that has the recipe, the key trains the unit (the same order as the button). When the
 player selects a constructor that has the recipe, the key starts the placement of the building (the same as the button). The key works
 for the first unit of the selection, and the server still checks the cost: a key for a unit that the slot cannot pay shows the
-text `reasons["insufficient_balance"]`. A button with `hotkey_label: true` shows the key, for example `Crossbowman [X]`.
+text `reasons["insufficient_balance"]`. A button with `hotkey_label: true` shows the key, for example `Crossbowman [X]`. The key shows in a short form of four characters or fewer
+(`Del` for `Delete`, `Bksp`, `PgUp`, `PgDn`, `Ins`, `Esc`, `Spc`; `C+Q` for `Ctrl+Q`) so that it fits a small button. The settings page keeps the full name.
+A button with no label shows the key alone (`[Del]`). A word of the text that is wider than the button (an estimate of 0.6 em for each letter, from the width of the
+button in pixels and its font size) is cut with `...`, so the label never leaves the button. A button with a width of `Fill` or `Fit` is not cut.
 Each recipe has its own action, so the default keys are unique, as for every action. A recipe with no `hotkey` keeps only its button.
 Shipped RTS games use one of two ways: a fixed key for each button place (StarCraft II grid keys), or a key for each unit
 (Age of Empires II). The engine uses a key for each recipe, because the mod then keeps the same key when it moves the button.
@@ -1173,6 +1176,21 @@ gives `order` to a selected unit that has the capability `needs`.
     (target: Content, needs: Producer, order: "template:order_produce"),
 ])
 ```
+
+**What the command card shows (HUD4, no new field).** The `CommandCard` list shows an order for the selected own units that its `units` list names.
+The engine then reads the state of each unit that it can see (a site is public) and puts the order in one of three states:
+
+- Hidden: the order can never apply to any of those units in its present state. A `CancelConstruction` order is hidden for a finished building
+  and shown for a site. A site takes no other order but `SetRally` and its own `CancelConstruction` (the server refuses the rest), so every other order is hidden for a site.
+  A selection of a site and a finished building shows the orders that one of them can take.
+- Dim: the unit type can do the order, and there is nothing to do now. A `CancelProduction` order of a producer or a research station with an empty
+  queue is dim. A unit type that lacks the capability is dim too (the rule before HUD4). The reason is the item field `Reason`:
+  `reasons["unknown_job"]` for an empty queue (default `There is nothing queued to cancel.`), else `reasons["not_applicable"]`.
+  A dim button takes no click. Show `Item(Reason)` in the tooltip of the card to tell the player why.
+- Shown and on: at least one selected unit can take the order now.
+
+The server stays the authority and still refuses an order that the card hid, with a reason for each unit (D65): a hotkey of a hidden order sends it.
+Shipped RTS games do the same (StarCraft II and Age of Empires II show no cancel-construction button on a finished building, and a grey cancel button for an empty queue).
 
 A rally point. A `SetRally` order sets where the units of a producer go. With `target: Point` the rally is a point on
 the ground, and a new unit walks there. With `target: Node` the rally is a resource node. A new unit that leaves the
@@ -1570,6 +1588,11 @@ of any slot: the values below read `null` and the list has no rows until the mat
         ])))),
 ```
 
+**Text alignment.** A `Text` with `align: Centre` or `align: Right` is aligned inside its box also with `wrap: false` (HUD4; before, a text with
+`wrap: false` sat at the left edge of its box whatever `align` said, because Bevy gives a text that does not wrap no width to align in). The engine gives the text the free
+room of its box as a left padding, one frame after the text changes. A text that is wider than its box starts at the left edge and runs past the right edge.
+Two widgets that overlap hide each other by their `layer` (the higher layer is on top): keep the notice line and the alert list apart, or a long notice loses its first letters.
+
 **An opponent who is away** (API 0.2.4 `Connection`; `Predicate::SlotAway` API 0.2.24). In a match of two or more humans the server tells each client when another
 human lost the connection and when the host will defeat that slot. `SlotAway` is true while a human is away and the host has not yet defeated the slot
 (always false in a match against the computer). `Bind(Connection)` is the whole seconds that are left, `null` when nobody is away. `mods/holdfast` shows
@@ -1754,6 +1777,10 @@ that the client shows (a unit in the fog has none), and a shape-only unit has no
 
 ### Alerts and notices
 
+A notice about a refused order names the unit and the order: `Gun turret: Cancel building site - That unit cannot do this.` With many units of one type
+it reads `Gun turret (x2): ...`. A unit type with no name (an empty `name`) gives the line with no name and no colon: `Cancel building site - That unit cannot do this.`
+A notice never starts with `: `.
+
 An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.
 Each alert rule has a `trigger`, a `text`, a `sound` (or `None`), a `cooldown`, a `priority` and a `minimap_ping`. The triggers that
 read the state of your slot are:
@@ -1918,6 +1945,19 @@ StarCraft II and Age of Empires II draw a cliff with its own rock texture, a ram
 
 **The cliff walls (`ground.cliff`).** The wall is the vertical face between a cell and a lower neighbour. It has its own mesh and its own material. The image maps by the distance along the wall and by the height (in metres, over
 `tile_size`), so it never smears like the ground layers would. The wall is darker at its foot, so that the height reads from the camera.
+API 0.2.38: the wall is written as three bands, from the foot to the top. The foot band is dark and fades to clear over `foot_height` metres (before 0.2.38 the shade
+ran over the whole wall, so a wall of 3 m looked a little dark everywhere). The middle band is clear. The rim band is 30 percent darker at the top edge and fades out over 0.4 m below it, so the eye finds the edge of the plateau and the wall is
+no longer a plain box. The rim has no field: every wall with its own material has it. A wall of the old look (no `cliff` and no ground layers) keeps one quad and the colour of the cell.
+API 0.2.38 also makes the height read from the game camera on every side of a plateau, with these looks (no field: every map with a `terrain` and a wall with its own material gets them; shipped RTS games use the same means):
+- *A leaning face.* The wall is not vertical. Its foot leans out over the lower cells by 0.55 m for each metre of height (about 61 degrees from the level), at most 1.6 m. The cell edges of the simulation do not change, so the skirt lies on the lower cell: a building or a
+  unit can stand in the strip that the skirt covers. Decoration keeps off the skirt by itself (the client adds its reach to the keep-out). The server's rule for a building is unchanged (the footprint circle must lie on cells of one height), so a building can still stand with its edge at the foot of a wall: its ghost and the build overlay then lie partly under the skirt. This is a known limit; keep start places 2 m off the foot of a wall. Two walls that meet at a convex corner are closed by a triangle.
+- *A rough top edge.* The top edge of the wall is lifted by up to 0.12 m, by a hash of the place, in columns of 0.5 m. It is no ruler line.
+- *A lip.* The cell top is darker (half, a little rough) within 1.2 m of every height edge, also on the side and the back of a plateau where the camera sees no wall.
+- *A shade at the foot.* The lower ground is darker along the foot of a wall: 60 percent at the foot, over 1.2 to 3.5 m by the height of the wall.
+- *A tint by height.* Higher ground is a little lighter and warmer, low ground (a river bed) darker and colder (plus or minus 26 percent over 6 m).
+- *Unexplored ground.* A wall in ground that nobody has explored is drawn in a dark tone (the same fog, with its own floor of 0.34 of its colour, so a face that points away from the sun is not black), never as a black box. The relief layout is visible from the start.
+- *Test hook.* `?terrain_look_off=skirt,jitter,lip,foot,tint` at the end of the web address (or the environment variable `TURTS_TERRAIN_LOOK_OFF` for a native client) switches the looks off, to compare pictures from one camera.
+- *Bigger strata.* `ground.cliff.tile_size` is the size of the rock image on the wall in metres: a larger value gives larger strata (`mods/hvm` uses 10).
 
 ```ron
 ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0,
@@ -1941,13 +1981,19 @@ ramps: [(cells: (min: (x: 31, y: 44), max: (x: 34, y: 52)))],
   and a wall at the side of the ramp follows the slope. The packer refuses a rectangle with no two such sides (a ramp at the edge of the grid, or on level ground), an empty rectangle, a rectangle outside the grid, two ramps that overlap, more than 256 ramps, and a ramp on a map with no `terrain`.
 - *The simulation does not change.* The cells keep their elevation, and the movement class (`max_step`, `max_grade`) decides what climbs the ramp. A ramp rectangle that you want a vehicle to climb needs steps of one `max_step`
   between the cells, as before.
+- *A ramp that reads (art, no engine field).* A player must see at a glance where a unit can go up. The ground layers (`ground.layers`, at most four) painted over the ramp rectangles do it: the slope is a worn track (a `Rect` shape in the layer of the tracks) and the two
+  long sides have a light kerb line (a `Path` shape of 0.6 m in the concrete layer). The side walls of the ramp end in the slope, with the lip, the rim and the foot shade of the cliff walls. `scripts/hvm/make_ground_map.py` writes both for every ramp of a map with `terrain`.
+- *Units tilt, rings lie on the slope (API 0.2.38).* The client turns the model of a unit to the plane of the ramp under it (pitch and roll; the yaw stays the facing). The tilt is the mean over the footprint of the unit, so it grows over the width of the unit as it comes onto
+  the ramp, and it settles in about 0.15 s (95 percent), so a step at the edge of a ramp does not snap. `slope_tilt` in the `model` of the visual chooses: with no word a vehicle (a model with no `animations`) tilts and a figure that walks on legs stays upright, as in
+  shipped RTS games (a tank pitches on a ramp, an infantry unit does not). The selection ring and the hover ring lie in the plane of the slope. The health bar and the labels follow the height of the surface.
 - *Units, markers and decoration follow the slope.* The client already puts a unit on the surface by the record of contact that the server gives (the elevation of its cell). On a ramp it uses that record to know that the unit touches the ground, and
   then puts the unit on the slope at the plan position of the unit (`terrain::render::live_height_at`), so a vehicle does not jump one step. If the record does not match the elevation that the client knows for that cell (an edit that the client has not seen), the unit
-  stays on the step. Orders and picking read the flat cell (the ray hit of the rules crate): on a ramp the cursor can be off by less than one step of height.
+  stays on the step. API 0.2.38: the cursor ray and the pick of a unit read the slope that is drawn, not the flat cell: a click on a unit on a ramp finds the unit, and a click on the ramp puts the order at the point of the slope under the cursor.
+  (The server never reads the ramps: the point goes to it as a plan position, as before.)
 - *An edit.* A row of the ramp whose cells are no longer between the two outer elevations, or no longer climb, is drawn as steps again.
 
 **Decoration on a terrain (`ground.decoration`).** The same entries as before. The client places each object at the surface height of its place (and at the slope height on a ramp), with the same seed, so all clients agree. An object is dropped when
-a cell of another elevation lies inside its clearance circle: it never stands on a step and never stands in a wall. The clearance is the larger of `step_clearance` and the scaled half-size of the model. An object that is not small never stands on a ramp
+a cell of another elevation lies inside its clearance circle: it never stands on a step and never stands in a wall. The clearance is the larger of `step_clearance` and the scaled half-size of the model. API 0.2.38: on the lower side of a wall the object also keeps off the leaning foot of the wall (the skirt): the clearance is then the radius of the object plus the reach of the skirt (0.55 m for each metre of rise, at most 1.6 m). An object that is not small never stands on a ramp
 cell, and never within its clearance of one. Each entry can write the rule:
 
 ```ron
@@ -2214,6 +2260,7 @@ A visual can carry a 3D model (`model: Some((...))`, a binary glTF file of `asse
 | `turret_node`, `muzzle_node` | (the turret turn and `muzzle_node`: API 0.2.32) Names of nodes of the file: the part that turns toward the target, and the place where the shot starts. |
 | `turret_rate_deg`, `turret_return_secs` | (API 0.2.32) How fast the turret turns, in degrees a second (default 120), and how long it waits without a target before it turns back to the front (default 1.5). |
 | `spin` | (API 0.2.32) Nodes that spin about their own up axis while the unit lives. |
+| `slope_tilt` | (API 0.2.38) `Some(true)` or `Some(false)`: whether the model tilts (pitch and roll) to the slope of a ramp under it. With no word, a rigid model (no `animations`: a tank, a truck) tilts and a model with `animations` (a figure on legs) stays upright. A unit that flies never tilts. Presentation only. See "Ramps". |
 | `team_material`, `lods` | A material that takes the colour of the owner, and lower levels of detail. |
 
 The engine looks along +Z: a unit that walks to larger y turns its +Z side to that direction. Many tools write a model with its front along +X.

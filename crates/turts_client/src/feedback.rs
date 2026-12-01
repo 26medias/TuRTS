@@ -299,12 +299,30 @@ pub fn with_order(order_name: Option<&str>, reason_text: &str) -> String {
     }
 }
 
+/// The line of a notice about one or more units: "Battle tank (x2): <text>". A notice never starts
+/// with ": ". With no unit name (a unit type that has no name, or a refusal that names no unit) the
+/// line is the text alone, with the count after it: "<text> (x2)".
 pub fn format_notice(unit_name: &str, reason_text: &str, count: usize) -> String {
-    if count <= 1 {
-        format!("{unit_name}: {reason_text}")
-    } else {
-        format!("{unit_name} (x{count}): {reason_text}")
+    let unit_name = unit_name.trim();
+    match (unit_name.is_empty(), count <= 1) {
+        (true, true) => reason_text.to_owned(),
+        (true, false) => format!("{reason_text} (x{count})"),
+        (false, true) => format!("{unit_name}: {reason_text}"),
+        (false, false) => format!("{unit_name} (x{count}): {reason_text}"),
     }
+}
+
+/// The name of a unit type for a notice: the name that the package gives, else the words of the
+/// content id. It is empty when the package gives none and the id has no words; `format_notice` then
+/// drops the name and its colon.
+fn notice_unit_name(acquired: &crate::acquire::Acquired, content_id: &str) -> String {
+    acquired
+        .unit_names
+        .get(content_id)
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| display_content_name(content_id).trim().to_owned())
 }
 
 // Keep each optional Bevy resource explicit: the feedback plugin also runs in
@@ -423,12 +441,7 @@ fn update_feedback(
                             .and_then(|replica| replica.units.get(&refusal.unit.0))
                             .map(|unit| unit.content_id.clone())
                             .unwrap_or_else(|| "Unit".into());
-                        let name = acquired
-                            .0
-                            .unit_names
-                            .get(&key)
-                            .cloned()
-                            .unwrap_or_else(|| display_content_name(&key));
+                        let name = notice_unit_name(&acquired.0, &key);
                         if let Some(entry) =
                             grouped.iter_mut().find(|(content_id, reason, _, _)| {
                                 content_id == &key && *reason == refusal.reason
@@ -522,12 +535,7 @@ fn update_feedback(
                 }
             }
             for (content_id, reason, count) in failures {
-                let name = acquired
-                    .0
-                    .unit_names
-                    .get(&content_id)
-                    .cloned()
-                    .unwrap_or_else(|| display_content_name(&content_id));
+                let name = notice_unit_name(&acquired.0, &content_id);
                 push_notice(
                     format_notice(&name, &reason_text(reason, overrides), count),
                     &mut frame,
@@ -787,12 +795,7 @@ fn update_feedback(
                             .and_then(|replica| replica.units.get(&id))
                             .map(|unit| unit.content_id.as_str())
                             .unwrap_or("Unit");
-                        let name = acquired
-                            .0
-                            .unit_names
-                            .get(content_id)
-                            .cloned()
-                            .unwrap_or_else(|| display_content_name(content_id));
+                        let name = notice_unit_name(&acquired.0, content_id);
                         *names.entry(name).or_default() += 1;
                     }
                     for (name, count) in names {
@@ -2127,5 +2130,60 @@ mod order_notice_tests {
             "That target is gone."
         );
         assert_eq!(with_order(Some("  "), "Blocked"), "Blocked");
+    }
+
+    /// Red when a notice starts with ": " because the unit has no name (HUD4, defect 1).
+    #[test]
+    fn a_notice_with_no_unit_name_is_the_order_and_the_reason_with_no_colon_prefix() {
+        let text = with_order(Some("Cancel building site"), "That unit cannot do this.");
+        for name in ["", "   "] {
+            assert_eq!(
+                format_notice(name, &text, 1),
+                "Cancel building site - That unit cannot do this."
+            );
+            assert_eq!(
+                format_notice(name, &text, 3),
+                "Cancel building site - That unit cannot do this. (x3)"
+            );
+        }
+        // With no order name either, the reason stands alone.
+        assert_eq!(
+            format_notice("", &with_order(None, "Blocked"), 1),
+            "Blocked"
+        );
+    }
+
+    /// Red when the name of a unit type can be empty and reach `format_notice` as an empty prefix.
+    #[test]
+    fn the_name_of_a_unit_for_a_notice_is_the_package_name_else_the_words_of_the_id() {
+        use crate::acquire::Acquired;
+        use std::collections::HashMap;
+        let acquired = Acquired {
+            lockfile_hash: "test".into(),
+            verified_root_mod: None,
+            visuals: HashMap::new(),
+            map_size: (1.0, 1.0),
+            unit_names: HashMap::from([
+                ("p:named".into(), "Gun turret".into()),
+                ("p:blank".into(), "  ".into()),
+                ("p:empty_name".into(), String::new()),
+            ]),
+            content: Default::default(),
+            presentation: Default::default(),
+        };
+        assert_eq!(super::notice_unit_name(&acquired, "p:named"), "Gun turret");
+        // A package name of only spaces or nothing falls back to the words of the id.
+        assert_eq!(super::notice_unit_name(&acquired, "p:blank"), "blank");
+        assert_eq!(
+            super::notice_unit_name(&acquired, "p:empty_name"),
+            "empty name"
+        );
+        assert_eq!(
+            super::notice_unit_name(&acquired, "p:other_unit"),
+            "other unit"
+        );
+        // No name and no words: empty, so `format_notice` drops the name and the colon.
+        assert_eq!(super::notice_unit_name(&acquired, "p:"), "");
+        assert_eq!(super::notice_unit_name(&acquired, ""), "");
     }
 }

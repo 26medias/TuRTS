@@ -440,27 +440,25 @@ impl WorldView for FrameWorld {
         }
         let terrain = self.terrain.as_ref().ok_or(())?;
         use turts_rules::terrain::geometry::{Point3, Ray};
-        terrain
-            .layout
-            .grid
-            .ray_hit(
-                terrain.as_ref(),
-                Ray {
-                    origin: Point3 {
-                        x: f64::from(origin.x),
-                        y: f64::from(origin.z),
-                        z: f64::from(origin.y),
-                    },
-                    direction: Point3 {
-                        x: f64::from(direction.x),
-                        y: f64::from(direction.z),
-                        z: f64::from(direction.y),
-                    },
+        // API 0.2.38: a unit on a ramp is hidden by the slope that is drawn, not by the flat step of its cell.
+        crate::terrain::ramp::ray_hit_drawn(
+            terrain.as_ref(),
+            Ray {
+                origin: Point3 {
+                    x: f64::from(origin.x),
+                    y: f64::from(origin.z),
+                    z: f64::from(origin.y),
                 },
-                &mut self.pick_budget.borrow_mut(),
-            )
-            .map(|hit| hit.map(|hit| hit.parameter as f32))
-            .map_err(|_| ())
+                direction: Point3 {
+                    x: f64::from(direction.x),
+                    y: f64::from(direction.z),
+                    z: f64::from(direction.y),
+                },
+            },
+            &mut self.pick_budget.borrow_mut(),
+        )
+        .map(|hit| hit.map(|hit| hit.parameter as f32))
+        .map_err(|_| ())
     }
     fn surface_hit(&self, origin: Vec3, direction: Vec3) -> Option<turts_interaction::SurfaceHit> {
         if !self.terrain_enabled {
@@ -483,26 +481,23 @@ impl WorldView for FrameWorld {
         }
         let terrain = self.terrain.as_ref()?;
         use turts_rules::terrain::geometry::{Point3, Ray};
-        let hit = terrain
-            .layout
-            .grid
-            .ray_hit(
-                terrain.as_ref(),
-                Ray {
-                    origin: Point3 {
-                        x: f64::from(origin.x),
-                        y: f64::from(origin.z),
-                        z: f64::from(origin.y),
-                    },
-                    direction: Point3 {
-                        x: f64::from(direction.x),
-                        y: f64::from(direction.z),
-                        z: f64::from(direction.y),
-                    },
+        let hit = crate::terrain::ramp::ray_hit_drawn(
+            terrain.as_ref(),
+            Ray {
+                origin: Point3 {
+                    x: f64::from(origin.x),
+                    y: f64::from(origin.z),
+                    z: f64::from(origin.y),
                 },
-                &mut self.pick_budget.borrow_mut(),
-            )
-            .ok()??;
+                direction: Point3 {
+                    x: f64::from(direction.x),
+                    y: f64::from(direction.z),
+                    z: f64::from(direction.y),
+                },
+            },
+            &mut self.pick_budget.borrow_mut(),
+        )
+        .ok()??;
         let cell = turts_mod_api::TerrainCell {
             x: hit.cell.x,
             y: hit.cell.y,
@@ -878,6 +873,26 @@ fn frame_world(
                 .then_some(health.unit.0)
         })
         .collect();
+    // The height that a unit is drawn at (its record of contact; API 0.2.38: on a ramp the slope under its drawn
+    // position), so the click picks the body that the player sees.
+    let unit_heights: HashMap<u32, f32> = replica
+        .terrain
+        .as_ref()
+        .map(|terrain| {
+            units
+                .iter()
+                .filter_map(|unit| {
+                    crate::terrain::render::live_height_at(
+                        Some(terrain),
+                        unit.id.0,
+                        unit.position.x,
+                        unit.position.y,
+                    )
+                    .map(|height| (unit.id.0, height))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     Some(FrameWorld {
         model_yaws: HashMap::new(),
         facings: replica
@@ -932,18 +947,7 @@ fn frame_world(
                 Some((*id, (current.order.clone(), designation.clone())))
             })
             .collect(),
-        unit_heights: replica
-            .terrain
-            .as_ref()
-            .map(|terrain| {
-                terrain
-                    .anchors
-                    .iter()
-                    .filter(|(_, anchor)| anchor.current)
-                    .map(|(id, anchor)| (*id, terrain.layout.elevation_height(anchor.elevation)))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        unit_heights,
         node_heights: replica
             .nodes
             .values()

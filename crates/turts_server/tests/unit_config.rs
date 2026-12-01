@@ -69,6 +69,37 @@ fn from_ron_reads_the_fields_and_refuses_bad_ones() {
     );
 }
 
+/// Port 0 of `http_listen` takes the real port, and so does a `public_url` with port 0. Red when the config keeps
+/// port 0 (the server would then announce a URL that no client can use), or when a URL with a real port, or with
+/// a path, is changed.
+#[test]
+fn a_port_zero_is_replaced_by_the_bound_port() {
+    let text = r#"(game_package: "p.tar", http_listen: "127.0.0.1:0",
+        ws_listen: "127.0.0.1:0", public_url: "http://127.0.0.1:0", tick_hz: 20)"#;
+    let mut config = HostConfig::from_ron(text).unwrap();
+    config.resolve_http_port("127.0.0.1:43210".parse().unwrap());
+    assert_eq!(config.http_listen, "127.0.0.1:43210");
+    assert_eq!(config.public_url, "http://127.0.0.1:43210");
+    // A configured port is never changed.
+    let fixed = text.replace(
+        "127.0.0.1:0\",\n        ws",
+        "127.0.0.1:8000\",\n        ws",
+    );
+    let mut config = HostConfig::from_ron(&fixed).unwrap();
+    config.resolve_http_port("127.0.0.1:43210".parse().unwrap());
+    assert_eq!(config.http_listen, "127.0.0.1:8000");
+    assert_eq!(config.public_url, "http://127.0.0.1:0");
+    assert_eq!(
+        config::replace_port_zero("https://example.org:0/play/", 9),
+        "https://example.org:9/play/"
+    );
+    assert_eq!(
+        config::replace_port_zero("http://example.org:8080", 9),
+        "http://example.org:8080"
+    );
+    assert_eq!(config::replace_port_zero("http://h:10", 9), "http://h:10");
+}
+
 /// The text of the design document. Appendix A is the page that a modder reads first.
 const DESIGN: &str =
     include_str!("../../../docs/superpowers/specs/2026-10-26-m1-foundation-design.md");

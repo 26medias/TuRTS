@@ -1486,6 +1486,13 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Maps,
         &["ground", "ramps"],
     ),
+    // API 0.2.38: the visual of a unit can say whether the model tilts to a ramp.
+    raw(
+        "model.slope_tilt",
+        "0.2.38",
+        RawGroup::Visuals,
+        &["model", "slope_tilt"],
+    ),
     // API 0.2.37: two new reason keys (the placement ghost on a map with terrain).
     raw(
         "reasons.placement_nonflat",

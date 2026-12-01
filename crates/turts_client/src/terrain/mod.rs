@@ -16,26 +16,24 @@ pub(crate) fn ray_hit(
     ray: bevy::prelude::Ray3d,
 ) -> Option<turts_rules::terrain::geometry::RayHit> {
     use turts_rules::terrain::geometry::{Budget, Point3, Ray};
-    terrain
-        .layout
-        .grid
-        .ray_hit(
-            terrain.geometry.as_ref(),
-            Ray {
-                origin: Point3 {
-                    x: f64::from(ray.origin.x),
-                    y: f64::from(ray.origin.z),
-                    z: f64::from(ray.origin.y),
-                },
-                direction: Point3 {
-                    x: f64::from(ray.direction.x),
-                    y: f64::from(ray.direction.z),
-                    z: f64::from(ray.direction.y),
-                },
+    // API 0.2.38: the hit is on the surface that is drawn (the slope of a ramp), not on the flat cell.
+    ramp::ray_hit_drawn(
+        terrain.geometry.as_ref(),
+        Ray {
+            origin: Point3 {
+                x: f64::from(ray.origin.x),
+                y: f64::from(ray.origin.z),
+                z: f64::from(ray.origin.y),
             },
-            &mut Budget::new(8_388_608),
-        )
-        .ok()?
+            direction: Point3 {
+                x: f64::from(ray.direction.x),
+                y: f64::from(ray.direction.z),
+                z: f64::from(ray.direction.y),
+            },
+        },
+        &mut Budget::new(8_388_608),
+    )
+    .ok()?
 }
 
 /// The terrain under a building footprint of radius `radius` at `point`: the height of its foundation, or

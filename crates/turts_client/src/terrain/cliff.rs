@@ -119,6 +119,8 @@ pub(crate) fn with_mips(image: Image) -> Image {
             data.extend_from_slice(reduced.as_raw());
         }
     }
+    // `Image::new` checks (in a debug build) that the data is exactly one level. So the image is made
+    // from the first level, and the data of all levels and their count are set after.
     let mut out = Image::new(
         Extent3d {
             width,
@@ -126,10 +128,11 @@ pub(crate) fn with_mips(image: Image) -> Image {
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        data,
+        rgba.as_raw().clone(),
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::MAIN_WORLD,
     );
+    out.data = Some(data);
     out.texture_descriptor.mip_level_count = levels;
     out.sampler = repeat();
     out
@@ -180,7 +183,7 @@ pub(crate) fn cliff_look(
     Some(CliffLook {
         material: materials.add(GroundMaterial {
             base,
-            extension: GroundExtension::default(),
+            extension: GroundExtension::wall(),
         }),
         tile_size: cliff.map_or(4., |cliff| cliff.tile_size),
         foot_shade: cliff.map_or(0.45, |cliff| cliff.foot_shade),

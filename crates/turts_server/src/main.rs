@@ -144,7 +144,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let cli = config::parse_cli(&args)?;
-    let cfg = config::read_config(&cli.config)?;
+    let mut cfg = config::read_config(&cli.config)?;
     // `--replay` runs a recorded match again with no network, no bot and no script.
     if let Some(record) = cli.replay.as_deref() {
         println!("{}", matchrecord::run_replay_command(&cfg, record)?);
@@ -156,6 +156,14 @@ fn run() -> Result<(), String> {
         .ws_listen
         .parse()
         .map_err(|error| format!("ws_listen `{}`: {error}", cfg.ws_listen))?;
+    // The HTTP socket is bound first. A `http_listen` with port 0 gets a free port from the system, and the
+    // package (the lockfile URLs are built from `public_url`) is booted with the real port.
+    let http_socket = http::bind_http(cfg.http_addr())?;
+    cfg.resolve_http_port(
+        http_socket
+            .local_addr()
+            .map_err(|error| format!("cannot read the HTTP address: {error}"))?,
+    );
 
     // `--max-speed`: no wait between frames, and every frame adds exactly one tick of time
     // (`FixedTimesteps(1)`), so the fixed loop runs one tick for each frame with no sleep.
@@ -267,11 +275,7 @@ fn run() -> Result<(), String> {
     };
     let static_dir = cfg.static_dir.as_ref().map(PathBuf::from);
     // The HTTP thread runs for the life of the process; the app loop below keeps the process up.
-    drop(http::spawn_http(
-        cfg.http_addr(),
-        booted.clone(),
-        static_dir,
-    ));
+    drop(http::serve_http(http_socket, booted.clone(), static_dir));
 
     session::install(&mut app, advertised);
     disconnect::install(&mut app, cfg.disconnect_grace_secs, cfg.tick_hz);

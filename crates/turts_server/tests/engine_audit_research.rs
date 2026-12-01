@@ -14,7 +14,6 @@
 mod support;
 
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -295,17 +294,7 @@ fn run_with(name: &str, tar: &Path, ticks: u32, fault: Option<&str>, script: &st
     let dir = support::test_dir(name);
     let script_path = dir.join("commands.json");
     std::fs::write(&script_path, script).unwrap();
-    let http = SocketAddr::from(([127, 0, 0, 1], support::free_port()));
-    let ws = SocketAddr::from(([127, 0, 0, 1], support::free_port()));
-    let config = dir.join("server.ron");
-    std::fs::write(
-        &config,
-        format!(
-            "(\n    game_package: {:?},\n    http_listen: \"{http}\",\n    ws_listen: \"{ws}\",\n    public_url: \"http://{http}\",\n    tick_hz: 20,\n)\n",
-            tar.display().to_string()
-        ),
-    )
-    .unwrap();
+    let config = support::write_server_config(&dir, tar, "");
     let mut command = Command::new(env!("CARGO_BIN_EXE_turts_server"));
     command
         .arg(&config)
