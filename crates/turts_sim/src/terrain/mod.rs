@@ -13,6 +13,7 @@ pub(crate) mod cargo;
 pub(crate) mod navigation;
 pub use navigation::{
     FIELD_CREDIT as FLOCK_FIELD_CREDIT, FlockAudit, FlockMemberAudit, privileged_flock_audit,
+    privileged_flock_sizes,
 };
 mod state;
 pub use audit::{

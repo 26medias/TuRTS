@@ -9,13 +9,75 @@ use turts_rules::terrain::{
     Ratio,
     geometry::{Budget, Cell, Error, Grid, Point, Surface, Traversal},
 };
+#[cfg(test)]
+#[path = "geometry_memo_tests.rs"]
+mod memo_tests;
 pub(super) const GEOMETRY_BUDGET: usize = 16_384;
 const MAX_QUERY_LEASES: usize = 4096;
 pub(super) trait TerrainRead: Surface {
     fn grid(&self) -> Grid;
     /// True only when every cell of the rectangle is known and all have one elevation.
     fn rectangle(&self, minimum: Cell, maximum: Cell, lease: &mut BTreeMap<usize, u64>) -> bool;
+    /// The count of the edits of the terrain, when the terrain can change. The answers of
+    /// `clear_now` are kept while this number stays the same.
+    fn revision(&self) -> Option<u64> {
+        None
+    }
+    /// The store of the answers of `clear_now`, when the caller keeps one.
+    fn clear_memo(&self) -> Option<&RefCell<ClearMemo>> {
+        None
+    }
 }
+
+/// The answers of `clear_now`. An answer is a function of the cells of the terrain and the
+/// arguments, so a stored answer is the answer that the exact check gives again. A unit that
+/// presses on a cliff or a body asks the same questions in each tick.
+#[derive(Default)]
+pub(super) struct ClearMemo {
+    revision: u64,
+    answers: BTreeMap<MemoKey, bool>,
+}
+type MemoKey = (u32, u32, u32, u32, u32, u32, u64, u64);
+/// The most answers that the store keeps. A full store starts again.
+const MEMO_LIMIT: usize = 1 << 16;
+impl ClearMemo {
+    /// Drop the answers when the terrain was edited since they were made.
+    pub(super) fn sync(&mut self, revision: Option<u64>) {
+        let revision = revision.unwrap_or(0);
+        if self.revision != revision {
+            self.revision = revision;
+            self.answers.clear();
+        }
+    }
+}
+
+/// A terrain read with a store for the answers of `clear_now`.
+pub(super) struct Memoized<'a, T> {
+    pub(super) terrain: &'a T,
+    pub(super) memo: &'a RefCell<ClearMemo>,
+}
+impl<T: TerrainRead> Surface for Memoized<'_, T> {
+    fn elevation(&self, cell: Cell) -> Option<i32> {
+        self.terrain.elevation(cell)
+    }
+}
+impl<T: TerrainRead> TerrainRead for Memoized<'_, T> {
+    fn grid(&self) -> Grid {
+        self.terrain.grid()
+    }
+    fn rectangle(&self, minimum: Cell, maximum: Cell, lease: &mut BTreeMap<usize, u64>) -> bool {
+        self.terrain.rectangle(minimum, maximum, lease)
+    }
+    fn revision(&self) -> Option<u64> {
+        self.terrain.revision()
+    }
+    fn clear_memo(&self) -> Option<&RefCell<ClearMemo>> {
+        Some(self.memo)
+    }
+}
+/// The margin of the box of `flat_box`, in cells, beyond the cells that the end disks can
+/// touch. It only covers the rounding of the f64 sums (about 1e-14 cells on any map).
+const BOX_MARGIN: f64 = 1.0e-6;
 /// The largest span, in cells, of the box that `flat_box` accepts. Inside it, the exact
 /// check of `clear` stays far below its work budget and its lease limit.
 const FLAT_BOX_SPAN: f64 = 32.0;
@@ -25,6 +87,9 @@ impl TerrainRead for TerrainState {
     }
     fn rectangle(&self, minimum: Cell, maximum: Cell, lease: &mut BTreeMap<usize, u64>) -> bool {
         self.rectangle_certificate(minimum, maximum, lease)
+    }
+    fn revision(&self) -> Option<u64> {
+        Some(self.table_revision())
     }
 }
 pub(super) fn point(point: Vec2) -> Point {
@@ -200,10 +265,10 @@ pub(super) fn clear(
 ) -> bool {
     certify(terrain, from, to, radius, profile, lease) == Certificate::Clear
 }
-/// `clear` for a caller that keeps no lease. A step whose box (both end disks, with one
-/// cell of margin) lies inside the map on one flat rectangle is clear: there the exact
-/// check of both end supports passes, and its rectangle certificate is a part of the same
-/// flat rectangle. Every other step takes the exact check, so the answer is the same.
+/// `clear` for a caller that keeps no lease. A step whose box (the cells that both end disks
+/// can touch) lies inside the map on one flat rectangle is clear: there the exact check of
+/// both end supports passes, and its rectangle certificate is a part of the same flat
+/// rectangle. Every other step takes the exact check, so the answer is the same.
 pub(super) fn clear_now(
     terrain: &impl TerrainRead,
     from: Vec2,
@@ -211,8 +276,32 @@ pub(super) fn clear_now(
     radius: f32,
     profile: Traversal,
 ) -> bool {
-    flat_box(terrain, from, to, radius)
-        || clear(terrain, from, to, radius, profile, &mut BTreeMap::new())
+    if flat_box(terrain, from, to, radius) {
+        return true;
+    }
+    let key: MemoKey = (
+        from.x.to_bits(),
+        from.y.to_bits(),
+        to.x.to_bits(),
+        to.y.to_bits(),
+        radius.to_bits(),
+        profile.max_step,
+        profile.max_grade.numerator,
+        profile.max_grade.denominator,
+    );
+    let memo = terrain.clear_memo();
+    if let Some(answer) = memo.and_then(|memo| memo.borrow().answers.get(&key).copied()) {
+        return answer;
+    }
+    let answer = clear(terrain, from, to, radius, profile, &mut BTreeMap::new());
+    if let Some(memo) = memo {
+        let mut memo = memo.borrow_mut();
+        if memo.answers.len() >= MEMO_LIMIT {
+            memo.answers.clear();
+        }
+        memo.answers.insert(key, answer);
+    }
+    answer
 }
 fn flat_box(terrain: &impl TerrainRead, from: Vec2, to: Vec2, radius: f32) -> bool {
     let grid = terrain.grid();
@@ -224,7 +313,9 @@ fn flat_box(terrain: &impl TerrainRead, from: Vec2, to: Vec2, radius: f32) -> bo
     }
     let cell = f64::from(grid.cell_width) / f64::from(grid.length_scale);
     let radius = f64::from(radius);
-    let index = |value: f32, side: f64| ((f64::from(value) + side * radius) / cell + side).floor();
+    let index = |value: f32, side: f64| {
+        ((f64::from(value) + side * radius) / cell + side * BOX_MARGIN).floor()
+    };
     let (low_x, low_y) = (index(from.x.min(to.x), -1.0), index(from.y.min(to.y), -1.0));
     let (high_x, high_y) = (index(from.x.max(to.x), 1.0), index(from.y.max(to.y), 1.0));
     if low_x < 0.0

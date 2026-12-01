@@ -4,7 +4,9 @@ mod flock_step;
 pub(crate) mod geometry;
 use crate::movement::{MovementFrame, MovementFrameOutput};
 use bevy_ecs::{prelude::Component, world::World};
-pub use flock::{FIELD_CREDIT, FlockAudit, FlockMemberAudit, privileged_flock_audit};
+pub use flock::{
+    FIELD_CREDIT, FlockAudit, FlockMemberAudit, privileged_flock_audit, privileged_flock_sizes,
+};
 use std::collections::BTreeSet;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TerrainMotionWait;
