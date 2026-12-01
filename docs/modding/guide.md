@@ -850,6 +850,13 @@ says `^0.2.19` or lower gets `\`weapon beside producer\` needs engine api 0.2.20
 shoots what is in `weapon.range`; give it `acquire` to make it pick targets on its own, as a tower does. A `Stop` or
 `Hold` order does not cancel its queue. A manual `SetEnabled` order that switches the unit off stops the weapon and the queue.
 
+**Where a new unit appears (`producer.spawn_offsets`).** The list gives the points, as offsets from the producer, where a new unit may appear. The
+engine tries first the offset that faces the rally point (the middle of the map unless the player sets a rally point), then the others in the order of
+the list; the first one that is free wins. The order of the list alone never decides the side, so a producer in the east of a map and one in the
+west at the mirror point send their units the same way (toward the middle). Before 2026-12-01 the first offset of the list won on both sides, and a
+base on the far side of a mirror map had its new units appear behind it. No new field and no change of the API version: a package that lists its offsets
+`(+x, +y, -y, -x)` now sees the units of an east base appear on its west side.
+
 Likely mistakes and the real messages:
 
     template/units/fighter.ron: unknown field `helth` at line 5 column 5; did you mean `health`? (allowed: ...)

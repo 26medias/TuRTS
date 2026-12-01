@@ -1183,11 +1183,20 @@ fn prepare_output(
         .ok_or(RejectReason::MissingCapability)?
         .radius;
     let rally = rally_target(world, producer).ok_or(RejectReason::MissingCapability)?;
-    let offsets: Vec<bevy_math::Vec2> = offsets
+    let direction = (rally - pos).try_normalize().unwrap_or(bevy_math::Vec2::Y);
+    // The offset that faces the rally point is tried first; offsets with the same facing keep the order of the
+    // list. A fixed order of the list (+x first) put the new units of a base in the west toward the middle of
+    // the map and those of a base in the east behind it, so the two sides of a mirror map did not play the same
+    // game (QA lane "slot0", docs/measurements/slot0.md). The rally point is the middle of the map by default.
+    let mut offsets: Vec<bevy_math::Vec2> = offsets
         .iter()
         .map(|off| pos + bevy_math::Vec2::new(off.x, off.y))
         .collect();
-    let direction = (rally - pos).try_normalize().unwrap_or(bevy_math::Vec2::Y);
+    offsets.sort_by(|a, b| {
+        (*b - pos)
+            .dot(direction)
+            .total_cmp(&(*a - pos).dot(direction))
+    });
     let Some(point) = find_free_point(
         world,
         &catalog,
