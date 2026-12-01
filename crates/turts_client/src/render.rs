@@ -894,6 +894,7 @@ impl Plugin for UnitRenderPlugin {
                     .before(bevy::transform::TransformSystems::Propagate),
             ),
         );
+        crate::terrain::mesh::read_look_off();
         app.init_resource::<crate::terrain::render::ChunkRender>()
             .init_resource::<crate::terrain::present::WorkPanel>();
         app.add_systems(

@@ -292,7 +292,7 @@ def build(text, variant="both"):
             out.append("        ]),")
         out.append("    ])),")
     if terrain is not None and variant != "decoration":
-        out.append('    cliff: Some((base_colour: "hvm:cliff_rock", tile_size: 6.0, foot_shade: 0.5, foot_height: 1.6)),')
+        out.append('    cliff: Some((base_colour: "hvm:cliff_rock", tile_size: 10.0, foot_shade: 0.5, foot_height: 1.6)),')
     ramps = terrain.ramps() if terrain is not None else []
     if ramps and variant != "decoration":
         out.append("    ramps: [%s]," % ", ".join(

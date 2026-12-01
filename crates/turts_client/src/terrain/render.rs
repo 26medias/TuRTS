@@ -119,6 +119,9 @@ pub(crate) fn sync(
             foot_height: 1.,
             rim_shade: 0.,
             rim_height: 1.,
+            skirt_per_height: 0.,
+            skirt_cap: 0.,
+            top_jitter: 0.,
         },
         |cliff| mesh::WallLook {
             tile_size: cliff.tile_size,
@@ -127,6 +130,9 @@ pub(crate) fn sync(
             foot_height: cliff.foot_height,
             rim_shade: mesh::WallLook::RIM_SHADE,
             rim_height: mesh::WallLook::RIM_HEIGHT,
+            skirt_per_height: mesh::WallLook::SKIRT_PER_HEIGHT,
+            skirt_cap: mesh::WallLook::SKIRT_CAP,
+            top_jitter: mesh::WallLook::TOP_JITTER,
         },
     );
     for y in 0..terrain.layout.chunk_rows() {
