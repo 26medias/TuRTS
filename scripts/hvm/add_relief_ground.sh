@@ -12,12 +12,20 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PKG="${1:-$ROOT/mods/hvm}"
 grep -q "terrain: Some((" "$PKG/maps/front.ron" || { echo "the map has no terrain block: nothing to do" >&2; exit 1; }
-python3 -I -B "$ROOT/scripts/hvm/make_cliff_texture.py" "$PKG/assets/ground"
+# The cliff image: the painted texture of scripts/hvm/art when it is there (made with an image model and checked for
+# seams by a person-style look at a 3 by 3 tiling), else the procedural one of make_cliff_texture.py.
+if [[ -f "$ROOT/scripts/hvm/art/cliff_rock.png" ]]; then
+    install -m 0644 "$ROOT/scripts/hvm/art/cliff_rock.png" "$PKG/assets/ground/cliff_rock.png"
+    CLIFF_CREDIT='Cliff texture (API 0.2.37): `assets/ground/cliff_rock.png` (1024 by 1024, seamless) was generated with the OpenAI image model gpt-image-2.6-sunburst from a text prompt of the engine session on 2026-12-01, then desaturated and darkened to fit the ground (source copy: `scripts/hvm/art/cliff_rock.png`). No outside file.'
+else
+    python3 -I -B "$ROOT/scripts/hvm/make_cliff_texture.py" "$PKG/assets/ground"
+    CLIFF_CREDIT='Cliff texture (API 0.2.37): `assets/ground/cliff_rock.png` is made by `scripts/hvm/make_cliff_texture.py` (procedural: strata, wandering joints and filtered noise, seamless, 1024 by 1024; no image model and no outside file).'
+fi
 python3 -I -B "$ROOT/scripts/hvm/make_ground_map.py" --map "$PKG/maps/front.ron"
 if ! grep -q '"cliff_rock"' "$PKG/assets/assets.ron"; then
     sed -i '/"ground_gravel", path: "assets\/ground\/ground_gravel.png", nine_slice: None),/a\        (id: "cliff_rock", path: "assets/ground/cliff_rock.png", nine_slice: None),' "$PKG/assets/assets.ron"
 fi
 sed -i 's/engine_api: "^0\.2\.[0-9]*"/engine_api: "^0.2.37"/' "$PKG/manifest.ron"
 if ! grep -q "cliff_rock.png" "$PKG/assets/CREDITS.md"; then
-    printf '%s\n' 'Cliff texture (API 0.2.37): `assets/ground/cliff_rock.png` is made by `scripts/hvm/make_cliff_texture.py` (procedural: strata, wandering joints and filtered noise, seamless, 1024 by 1024; no image model and no outside file).' >> "$PKG/assets/CREDITS.md"
+    printf '%s\n' "$CLIFF_CREDIT" >> "$PKG/assets/CREDITS.md"
 fi
