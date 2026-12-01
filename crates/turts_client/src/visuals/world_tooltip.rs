@@ -36,9 +36,11 @@ pub(super) fn update_world_tooltip(
                     world_to_scene(shown.pos)
                         + Vec3::Y
                             * (2.0
-                                + crate::terrain::render::live_height(
+                                + crate::terrain::render::live_height_at(
                                     replica.terrain.as_ref(),
                                     shown.unit_id,
+                                    shown.pos.x,
+                                    shown.pos.y,
                                 )
                                 .unwrap_or(0.)),
                 )

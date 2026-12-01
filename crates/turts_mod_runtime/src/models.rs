@@ -628,8 +628,14 @@ fn hex_colour(value: &str) -> bool {
 pub(crate) fn ground_layer_images(map: &turts_mod_api::MapDef) -> Vec<&String> {
     map.ground
         .iter()
-        .filter_map(|ground| ground.layers.as_ref())
-        .flat_map(|layers| layers.layers.iter().map(|layer| &layer.base_colour))
+        .flat_map(|ground| {
+            let layers = ground
+                .layers
+                .iter()
+                .flat_map(|layers| layers.layers.iter().map(|layer| &layer.base_colour));
+            // API 0.2.37: the image of the cliff walls.
+            layers.chain(ground.cliff.iter().map(|cliff| &cliff.base_colour))
+        })
         .collect()
 }
 
@@ -769,6 +775,114 @@ fn check_shapes(
     Ok(())
 }
 
+/// The most ramps of a map (API 0.2.37).
+pub const MAX_RAMPS: usize = 256;
+
+/// The initial elevation of each cell of a terrain map, row by row. The public map data only: the
+/// same patches that the client and the server read. A patch outside the grid is skipped (the terrain
+/// validation refuses it elsewhere).
+fn initial_elevations(terrain: &turts_mod_api::TerrainDef) -> Vec<i32> {
+    let (columns, rows) = (terrain.columns as usize, terrain.rows as usize);
+    let mut cells = vec![terrain.initial_elevation; columns.saturating_mul(rows)];
+    for patch in &terrain.initial_heights {
+        for y in patch.cells.min.y..patch.cells.max.y.min(terrain.rows) {
+            for x in patch.cells.min.x..patch.cells.max.x.min(terrain.columns) {
+                cells[y as usize * columns + x as usize] = patch.elevation;
+            }
+        }
+    }
+    cells
+}
+
+/// API 0.2.37: the cliff look and the ramps of a map. Presentation only.
+fn validate_cliff_and_ramps(
+    package: &str,
+    file: &str,
+    map: &turts_mod_api::MapDef,
+) -> Result<(), ModError> {
+    let Some(ground) = map.ground.as_ref() else {
+        return Ok(());
+    };
+    if let Some(cliff) = ground.cliff.as_ref() {
+        let fail = |field: &str, message: &str| {
+            error(package, file, &format!("ground.cliff.{field}"), message)
+        };
+        if map.terrain.is_none() {
+            return Err(fail(
+                "",
+                "cliff walls need a map with a terrain heightfield",
+            ));
+        }
+        if !hex_colour(&cliff.tint) {
+            return Err(fail("tint", "must use opaque #RRGGBB"));
+        }
+        if !cliff.tile_size.is_finite() || !(0.1..=1000.0).contains(&cliff.tile_size) {
+            return Err(fail("tile_size", "must be finite and between 0.1 and 1000"));
+        }
+        if !cliff.foot_shade.is_finite() || !(0.0..=1.0).contains(&cliff.foot_shade) {
+            return Err(fail("foot_shade", "must be finite and between 0 and 1"));
+        }
+        if !cliff.foot_height.is_finite() || !(0.01..=100.0).contains(&cliff.foot_height) {
+            return Err(fail(
+                "foot_height",
+                "must be finite and between 0.01 and 100",
+            ));
+        }
+    }
+    if ground.ramps.is_empty() {
+        return Ok(());
+    }
+    let fail = |index: usize, message: &str| {
+        error(package, file, &format!("ground.ramps[{index}]"), message)
+    };
+    let Some(terrain) = map.terrain.as_ref() else {
+        return Err(fail(0, "ramps need a map with a terrain heightfield"));
+    };
+    if ground.ramps.len() > MAX_RAMPS {
+        return Err(fail(0, "a map has at most 256 ramps"));
+    }
+    let elevations = initial_elevations(terrain);
+    let at = |x: u32, y: u32| elevations[y as usize * terrain.columns as usize + x as usize];
+    for (i, ramp) in ground.ramps.iter().enumerate() {
+        let c = ramp.cells;
+        if c.min.x >= c.max.x
+            || c.min.y >= c.max.y
+            || c.max.x > terrain.columns
+            || c.max.y > terrain.rows
+        {
+            return Err(fail(
+                i,
+                "the cells must be a non-empty rectangle inside the grid",
+            ));
+        }
+        for (j, other) in ground.ramps.iter().enumerate().take(i) {
+            let o = other.cells;
+            if c.min.x < o.max.x && o.min.x < c.max.x && c.min.y < o.max.y && o.min.y < c.max.y {
+                return Err(fail(i, &format!("overlaps ramps[{j}]")));
+            }
+        }
+        // The two sides of the slope: the cells just outside the rectangle. A ramp at the map edge,
+        // or with no difference of elevation on any axis, has no slope to draw.
+        let rows = c.min.y..c.max.y;
+        let columns = c.min.x..c.max.x;
+        let along_x = c.min.x > 0
+            && c.max.x < terrain.columns
+            && rows.clone().any(|y| at(c.min.x - 1, y) != at(c.max.x, y));
+        let along_y = c.min.y > 0
+            && c.max.y < terrain.rows
+            && columns
+                .clone()
+                .any(|x| at(x, c.min.y - 1) != at(x, c.max.y));
+        if !along_x && !along_y {
+            return Err(fail(
+                i,
+                "the cells just outside two opposite sides must differ in elevation (and lie inside the grid)",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Shared pack/content validation of the ground layers and the decoration (API 0.2.34). Presentation
 /// never enters simulation state. The names of images and models are checked by the callers.
 pub(crate) fn validate_ground_layers(
@@ -833,18 +947,13 @@ pub(crate) fn validate_ground_layers(
             )?;
         }
     }
+    validate_cliff_and_ramps(package, file, map)?;
     if ground.decoration.is_empty() {
         return Ok(());
     }
     let fail = |field: &str, message: &str| {
         error(package, file, &format!("ground.decoration{field}"), message)
     };
-    if map.terrain.is_some() {
-        return Err(fail(
-            "",
-            "decoration needs a flat map: the objects do not follow a terrain surface",
-        ));
-    }
     if ground.decoration.len() > MAX_DECORATIONS {
         return Err(fail("", "a map has at most 16 decoration entries"));
     }
@@ -898,6 +1007,16 @@ pub(crate) fn validate_ground_layers(
         }
         if !decoration.sink.is_finite() || !(0.0..=10.0).contains(&decoration.sink) {
             return Err(fail(&at("sink"), "must be finite and between 0 and 10"));
+        }
+        let terrain = decoration.terrain;
+        if [terrain.step_clearance, terrain.ramp_max_radius]
+            .iter()
+            .any(|x| !x.is_finite() || !(0.0..=50.0).contains(x))
+        {
+            return Err(fail(
+                &at("terrain"),
+                "step_clearance and ramp_max_radius must be finite and between 0 and 50",
+            ));
         }
         let keep = decoration.keep_out;
         if [keep.start_places, keep.nodes, keep.placements]
@@ -1500,4 +1619,191 @@ fn validate_visual_model(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod terrain_ground_tests {
+    use super::validate_ground_layers;
+    use turts_mod_api::{
+        CliffDef, DecorKeepOutDef, DecorModelDef, DecorTerrainDef, DecorationDef, MapDef, RampDef,
+        TerrainCell, TerrainDef, TerrainGenerationDef, TerrainHeightRect, TerrainRect,
+    };
+
+    /// A flat map (the skirmish field) with a terrain block of 8 by 6 cells: a plateau of two steps on the
+    /// columns 0 to 2, a landing of one step on the columns 3 and 4 (the ramp), and the low ground after.
+    fn map(with_terrain: bool) -> MapDef {
+        let text = include_str!("../../../mods/skirmish/maps/field.ron");
+        let mut map: MapDef = ron::from_str(text).unwrap();
+        if with_terrain {
+            let rect = |x0, y0, x1, y1| TerrainRect {
+                min: TerrainCell { x: x0, y: y0 },
+                max: TerrainCell { x: x1, y: y1 },
+            };
+            map.terrain = Some(TerrainDef {
+                length_scale: 1000,
+                cell_width: 2000,
+                elevation_step: 1000,
+                columns: 8,
+                rows: 6,
+                chunk_width: 4,
+                initial_elevation: 0,
+                initial_heights: vec![
+                    TerrainHeightRect {
+                        cells: rect(0, 0, 3, 6),
+                        elevation: 2,
+                    },
+                    TerrainHeightRect {
+                        cells: rect(3, 1, 5, 4),
+                        elevation: 1,
+                    },
+                ],
+                floor: -4,
+                ceiling: 6,
+                generation: TerrainGenerationDef::Version1 { bands: vec![] },
+            });
+        }
+        map
+    }
+    fn entry() -> DecorationDef {
+        DecorationDef {
+            id: "rocks".into(),
+            models: vec![DecorModelDef {
+                asset: "p:rock".into(),
+                weight: 1.0,
+                scale: 1.0,
+                yaw_deg: 0.0,
+            }],
+            count: 10,
+            seed: 1,
+            scale_range: (0.8, 1.2),
+            min_spacing: 0.0,
+            area: vec![],
+            exclude: vec![],
+            keep_out: DecorKeepOutDef::default(),
+            sink: 0.0,
+            shadow: false,
+            terrain: DecorTerrainDef::default(),
+        }
+    }
+    fn ramp(x0: u32, y0: u32, x1: u32, y1: u32) -> RampDef {
+        RampDef {
+            cells: TerrainRect {
+                min: TerrainCell { x: x0, y: y0 },
+                max: TerrainCell { x: x1, y: y1 },
+            },
+        }
+    }
+    fn cliff() -> CliffDef {
+        CliffDef {
+            base_colour: "p:cliff".into(),
+            tile_size: 4.0,
+            tint: "#ffffff".into(),
+            foot_shade: 0.4,
+            foot_height: 1.0,
+        }
+    }
+    fn check(map: &MapDef) -> Result<(), String> {
+        validate_ground_layers("p", "maps/m.ron", map).map_err(|error| error.to_string())
+    }
+
+    /// Red on the build before API 0.2.37: a map with terrain and decoration was refused with "decoration
+    /// needs a flat map".
+    #[test]
+    fn decoration_is_allowed_on_a_map_with_terrain() {
+        let mut map = map(true);
+        map.ground.as_mut().unwrap().decoration = vec![entry()];
+        check(&map).unwrap();
+    }
+
+    /// Red when a bad terrain rule of the decoration (a NaN clearance, a clearance of 51 m) passes.
+    #[test]
+    fn the_terrain_rules_of_the_decoration_are_checked() {
+        for bad in [f32::NAN, -1.0, 51.0] {
+            let mut map = map(true);
+            let mut value = entry();
+            value.terrain.step_clearance = bad;
+            map.ground.as_mut().unwrap().decoration = vec![value];
+            let error = check(&map).unwrap_err();
+            assert!(error.contains("step_clearance"), "{bad}: {error}");
+        }
+    }
+
+    /// Red when a ramp that the client cannot draw as a slope passes: with no terrain, outside the grid,
+    /// empty, overlapping another ramp, with two level sides, or at the edge of the grid.
+    #[test]
+    fn a_ramp_needs_two_sides_that_differ_and_a_grid_to_stand_on() {
+        let with = |ramps: Vec<RampDef>, terrain: bool| {
+            let mut map = map(terrain);
+            map.ground.as_mut().unwrap().ramps = ramps;
+            check(&map)
+        };
+        // The landing of the map: columns 3 and 4 between the plateau (2) and the low ground (0).
+        with(vec![ramp(3, 1, 5, 4)], true).unwrap();
+        assert!(
+            with(vec![ramp(3, 1, 5, 4)], false)
+                .unwrap_err()
+                .contains("need a map with a terrain")
+        );
+        assert!(
+            with(vec![ramp(3, 1, 9, 4)], true)
+                .unwrap_err()
+                .contains("inside the grid")
+        );
+        assert!(
+            with(vec![ramp(3, 2, 3, 4)], true)
+                .unwrap_err()
+                .contains("inside the grid")
+        );
+        assert!(
+            with(vec![ramp(3, 1, 5, 4), ramp(4, 2, 6, 3)], true)
+                .unwrap_err()
+                .contains("overlaps ramps[0]")
+        );
+        // Column 6 has the same low ground on all four sides: there is no slope to draw.
+        assert!(
+            with(vec![ramp(6, 2, 7, 4)], true)
+                .unwrap_err()
+                .contains("differ in elevation")
+        );
+        // At the edge of the grid one side is missing.
+        assert!(
+            with(vec![ramp(0, 0, 2, 2)], true)
+                .unwrap_err()
+                .contains("differ in elevation")
+        );
+    }
+
+    /// Red when a bad cliff look passes: a bad tint, a tile of 0, a shade above 1, or a cliff on a flat map.
+    #[test]
+    fn the_cliff_look_is_checked() {
+        let with = |edit: fn(&mut CliffDef), terrain: bool| {
+            let mut map = map(terrain);
+            let mut value = cliff();
+            edit(&mut value);
+            map.ground.as_mut().unwrap().cliff = Some(value);
+            check(&map)
+        };
+        with(|_| {}, true).unwrap();
+        assert!(with(|_| {}, false).unwrap_err().contains("ground.cliff"));
+        assert!(
+            with(|c| c.tint = "white".into(), true)
+                .unwrap_err()
+                .contains("tint")
+        );
+        assert!(
+            with(|c| c.tile_size = 0.0, true)
+                .unwrap_err()
+                .contains("tile_size")
+        );
+        assert!(
+            with(|c| c.foot_shade = 1.5, true)
+                .unwrap_err()
+                .contains("foot_shade")
+        );
+        assert!(
+            with(|c| c.foot_height = f32::NAN, true)
+                .unwrap_err()
+                .contains("foot_height")
+        );
+    }
 }

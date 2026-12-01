@@ -156,6 +156,7 @@ pub fn notice_fallback(key: &str) -> &'static str {
         "no_applicable_order" => "Cannot do that",
         "target_invalid" => "That is not a valid target",
         "placement_unknown" => "You cannot see that spot well enough to build there",
+        "placement_nonflat" => "The ground is not flat here.",
         "site_outside_map" => "Outside the map",
         "site_out_of_area" => "Too far from your base",
         "site_blocked" => "Something is in the way",
@@ -211,10 +212,9 @@ mod notice_tests {
     /// "Order unavailable" for a spot. Red when a key falls to the plain line.
     #[test]
     fn each_site_reason_key_has_its_own_engine_words() {
-        for key in turts_mod_api::keys::REASON_KEYS
-            .iter()
-            .filter(|key| key.starts_with("site_") || **key == "placement_unknown")
-        {
+        for key in turts_mod_api::keys::REASON_KEYS.iter().filter(|key| {
+            key.starts_with("site_") || matches!(**key, "placement_unknown" | "placement_nonflat")
+        }) {
             assert_ne!(notice_fallback(key), "Order unavailable", "{key}");
         }
         assert_eq!(notice_fallback("not_a_key"), "Order unavailable");

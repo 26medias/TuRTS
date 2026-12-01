@@ -51,6 +51,8 @@ pub const REASON_KEYS: &[&str] = &[
     "already_researching",
     // The placement ghost could not be checked: part of its area is not seen (fog of war).
     "placement_unknown",
+    // API 0.2.37: the ground under the ghost is not flat (a height step under the footprint).
+    "placement_nonflat",
     // The new wire keys of protocol 5.
     "site_outside_map",
     "site_out_of_area",
@@ -127,8 +129,8 @@ mod tests {
     fn the_lists_have_the_counts_of_the_design() {
         assert_eq!(
             REASON_KEYS.len(),
-            52,
-            "design 6.10: 37 wire + 3 client + 9 new, then 2 of protocol 11, and the client key placement_unknown"
+            53,
+            "design 6.10: 37 wire + 3 client + 9 new, then 2 of protocol 11, and the client keys placement_unknown and placement_nonflat (API 0.2.37)"
         );
         assert_eq!(CURSOR_CONTEXTS.len(), 9, "design 6.10 row H2");
         assert_eq!(
@@ -153,8 +155,9 @@ mod tests {
         assert_eq!(position("no_applicable_order"), Some(37));
         assert_eq!(position("already_researching"), Some(39));
         assert_eq!(position("placement_unknown"), Some(40));
-        assert_eq!(position("site_outside_map"), Some(41));
-        assert_eq!(position("match_over"), Some(49));
+        assert_eq!(position("placement_nonflat"), Some(41));
+        assert_eq!(position("site_outside_map"), Some(42));
+        assert_eq!(position("match_over"), Some(50));
         // The lobby refusals are shell texts, not `reasons` keys (design 6.10).
         for key in [
             "colour_taken",

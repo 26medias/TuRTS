@@ -8,7 +8,7 @@
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)
 ![Rust](https://img.shields.io/badge/rust-1.99-b7410e?logo=rust)
 ![Bevy 0.20](https://img.shields.io/badge/bevy-0.20-232326)
-![Engine API 0.2.36](https://img.shields.io/badge/engine%20API-0.2.36-4b8bbe)
+![Engine API 0.2.37](https://img.shields.io/badge/engine%20API-0.2.37-4b8bbe)
 ![Targets](https://img.shields.io/badge/targets-WebGPU%20%7C%20Linux-6a5acd)
 
 ![TuRTS cover](docs/assets/turts-cover.png)

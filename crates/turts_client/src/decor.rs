@@ -3,15 +3,18 @@
 //! click, and darken under fog as the ground does (they use the ground material with the fog field).
 //! Every client computes the same places, because the plan uses integer maths and the IEEE operations
 //! that the standard library defines the same on every machine, and the seed from the package.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use bevy::{gltf::GltfMaterial, light::NotShadowCaster, prelude::*};
-use turts_mod_api::DecorationDef;
+use turts_mod_api::{DecorTerrainDef, DecorationDef, TerrainCell};
 
 use crate::{
+    acquire::PresentationContent,
     ground::{GroundExtension, GroundMaterial},
+    ingest::ReplicaState,
     join::{AcquiredPackages, Phase},
     models::{GraphicsSettings, ModelState, Quality},
+    terrain::store::{PermittedTerrain, SurfaceView},
 };
 
 /// The places that the map knows at its start, for the keep-out distances of the decoration.
@@ -175,29 +178,193 @@ pub fn plan_all(
 #[derive(Component)]
 pub struct Decor;
 
-/// What `sync_decor` has spawned, and for which graphics quality.
+/// One planned object that the client draws: where it stands (`None`: it has no place on the terrain
+/// now), and the entities of its model parts.
+struct Placed {
+    instance: DecorInstance,
+    /// The half of the larger side of the scaled model on the ground, in metres.
+    radius: f32,
+    height: Option<f32>,
+    entities: Vec<Entity>,
+}
+
+/// What `sync_decor` has spawned, and for which graphics quality and terrain.
 #[derive(Default)]
 pub struct DecorState {
     quality: Option<Quality>,
-    entities: Vec<Entity>,
+    placed: Vec<Placed>,
+    /// The ground material of each glTF material (the objects share them).
+    materials: HashMap<AssetId<GltfMaterial>, Handle<GroundMaterial>>,
+    /// API 0.2.37: the match and map of the terrain that the objects were placed on, and the revision of
+    /// each terrain chunk at that time. A changed revision places the objects of that chunk again.
+    terrain: Option<(u64, String)>,
+    revisions: BTreeMap<TerrainCell, u64>,
     pub count: usize,
 }
 
+/// The farthest an object can be from the cell that changed and still be affected: the largest
+/// clearance that `DecorTerrainDef` allows, plus the largest object.
+const REPLACE_MARGIN: f32 = 60.0;
+
+/// API 0.2.37: the height at which an object of footprint radius `radius` stands at `at` on the terrain,
+/// or `None` when it cannot stand there. It never stands where a cell of another elevation lies inside
+/// its clearance circle (so never on a step, and never in a wall), and a large object never stands on a
+/// ramp or within its clearance of one. How shipped games do it: Age of Empires II and StarCraft II
+/// editors keep doodads off cliff edges and ramps.
+pub fn terrain_place(
+    surface: &SurfaceView,
+    at: Vec2,
+    radius: f32,
+    rules: DecorTerrainDef,
+) -> Option<f32> {
+    let layout = &surface.layout;
+    let width = layout.cell_width();
+    let (columns, rows) = (layout.grid.columns as i64, layout.grid.rows as i64);
+    if !(at.x >= 0.0 && at.y >= 0.0 && at.x < columns as f32 * width && at.y < rows as f32 * width)
+    {
+        return None;
+    }
+    let own = TerrainCell {
+        x: (at.x / width) as u32,
+        y: (at.y / width) as u32,
+    };
+    let level = surface.elevation(own)?;
+    let clearance = rules.step_clearance.max(radius);
+    let small = radius <= rules.ramp_max_radius;
+    let (first_x, last_x) = (
+        ((at.x - clearance) / width).floor() as i64,
+        ((at.x + clearance) / width).floor() as i64,
+    );
+    let (first_y, last_y) = (
+        ((at.y - clearance) / width).floor() as i64,
+        ((at.y + clearance) / width).floor() as i64,
+    );
+    for y in first_y..=last_y {
+        for x in first_x..=last_x {
+            // The nearest point of this cell to the object, and its distance.
+            let nearest = Vec2::new(
+                at.x.clamp(x as f32 * width, (x + 1) as f32 * width),
+                at.y.clamp(y as f32 * width, (y + 1) as f32 * width),
+            );
+            // A cell that only touches the clearance circle is not inside it.
+            if nearest.distance(at) >= clearance {
+                continue;
+            }
+            let (elevation, ramp) = if x < 0 || y < 0 || x >= columns || y >= rows {
+                (layout.grid.floor, false)
+            } else {
+                let cell = TerrainCell {
+                    x: x as u32,
+                    y: y as u32,
+                };
+                (surface.elevation(cell)?, surface.ramp_of(cell).is_some())
+            };
+            if elevation != level || (ramp && !small) {
+                return None;
+            }
+        }
+    }
+    surface.height_at(at.x, at.y)
+}
+
+/// The half of the larger horizontal side of a scaled model, in metres.
+fn footprint_radius(presentation: &PresentationContent, asset: &str, scale: f32) -> f32 {
+    presentation
+        .model_bounds
+        .get(asset)
+        .map_or(0.0, |(min, max)| {
+            0.5 * (max[0] - min[0]).max(max[2] - min[2]) * scale
+        })
+}
+
+/// Spawn the model parts of one object at height `y`.
+#[allow(clippy::too_many_arguments)]
+fn spawn_object(
+    commands: &mut Commands,
+    instance: &DecorInstance,
+    y: f32,
+    entry: &DecorationDef,
+    presentation: &PresentationContent,
+    quality: Quality,
+    model_state: &mut ModelState,
+    gltf_materials: &Assets<GltfMaterial>,
+    ground_materials: &mut Assets<GroundMaterial>,
+    images: &mut Assets<Image>,
+    materials: &mut HashMap<AssetId<GltfMaterial>, Handle<GroundMaterial>>,
+) -> Vec<Entity> {
+    let asset = &entry.models[instance.model].asset;
+    let Some(parts) = model_state.template(asset) else {
+        return Vec::new();
+    };
+    let (floor, _) = presentation
+        .model_bounds
+        .get(asset)
+        .map_or((0.0, 0.0), |(min, max)| (min[1], max[1]));
+    let lift = -floor * instance.scale - entry.sink;
+    let root = Transform {
+        translation: Vec3::new(instance.pos.x, lift + y, instance.pos.y),
+        rotation: Quat::from_rotation_y(instance.yaw_deg.to_radians()),
+        scale: Vec3::splat(instance.scale),
+    };
+    let mut spawned_entities = Vec::new();
+    for part in parts {
+        let material = materials
+            .entry(part.material.id())
+            .or_insert_with(|| {
+                let raw = gltf_materials
+                    .get(&part.material)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut base = bevy::pbr::gltf::standard_material_from_gltf_material(&raw);
+                for texture in [
+                    &mut base.base_color_texture,
+                    &mut base.normal_map_texture,
+                    &mut base.metallic_roughness_texture,
+                    &mut base.occlusion_texture,
+                    &mut base.emissive_texture,
+                ] {
+                    if let Some(handle) = texture.as_mut() {
+                        *handle = model_state.texture(handle, quality, images);
+                    }
+                }
+                ground_materials.add(GroundMaterial {
+                    base,
+                    extension: GroundExtension::decoration(),
+                })
+            })
+            .clone();
+        let mut spawned = commands.spawn((
+            Decor,
+            Mesh3d(part.mesh.clone()),
+            MeshMaterial3d(material),
+            root.mul_transform(part.transform),
+        ));
+        if !entry.shadow {
+            spawned.insert(NotShadowCaster);
+        }
+        spawned_entities.push(spawned.id());
+    }
+    spawned_entities
+}
+
 /// `Update`, after `sync_models`: spawn the decoration once all its models are loaded, and again when
-/// the graphics quality changes (on Low the client draws every second object).
+/// the graphics quality changes (on Low the client draws every second object). On a map with terrain
+/// (API 0.2.37) each object stands at the surface height of its place, an object with no place on
+/// the terrain is not drawn, and a terrain edit places the objects near the changed chunk again.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_decor(
     mut commands: Commands,
     phase: Res<Phase>,
     acquired: Option<Res<AcquiredPackages>>,
     settings: Res<GraphicsSettings>,
+    replica: Option<Res<ReplicaState>>,
     mut model_state: ResMut<ModelState>,
     gltf_materials: Res<Assets<GltfMaterial>>,
     mut ground_materials: ResMut<Assets<GroundMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut state: Local<DecorState>,
 ) {
-    if !matches!(*phase, Phase::Joined { .. }) || state.quality == Some(settings.quality) {
+    if !matches!(*phase, Phase::Joined { .. }) {
         return;
     }
     let Some(acquired) = acquired else { return };
@@ -209,84 +376,160 @@ pub fn sync_decor(
     else {
         return;
     };
-    let assets: Vec<&String> = ground
-        .decoration
-        .iter()
-        .flat_map(|entry| entry.models.iter().map(|model| &model.asset))
-        .collect();
-    if assets.iter().any(|asset| !model_state.has_template(asset)) {
+    let on_terrain = acquired.0.content.terrain.is_some();
+    let terrain = replica
+        .as_ref()
+        .and_then(|state| state.replica.as_ref())
+        .and_then(|replica| replica.terrain.as_ref());
+    if on_terrain && terrain.is_none() {
+        // The terrain of the match has not come yet: no object can be placed.
         return;
     }
-    for entity in state.entities.drain(..) {
-        commands.entity(entity).despawn();
+    if !on_terrain && state.quality == Some(settings.quality) {
+        return;
     }
-    let map_size = Vec2::new(acquired.0.map_size.0, acquired.0.map_size.1);
-    let plan = plan_all(&ground.decoration, map_size, &presentation.decor_anchors);
-    let step = if settings.quality == Quality::Low {
-        2
-    } else {
-        1
-    };
-    let mut materials: HashMap<AssetId<GltfMaterial>, Handle<GroundMaterial>> = HashMap::new();
-    for (index, instance) in plan.iter().enumerate() {
-        if index % step != 0 {
-            continue;
+    let identity = terrain.map(|terrain| (terrain.basis.match_id, terrain.basis.map.to_string()));
+    let rebuild = state.quality != Some(settings.quality) || state.terrain != identity;
+    if rebuild {
+        let assets: Vec<&String> = ground
+            .decoration
+            .iter()
+            .flat_map(|entry| entry.models.iter().map(|model| &model.asset))
+            .collect();
+        if assets.iter().any(|asset| !model_state.has_template(asset)) {
+            return;
         }
-        let entry = &ground.decoration[instance.entry];
-        let asset = &entry.models[instance.model].asset;
-        let Some(parts) = model_state.template(asset) else {
-            continue;
-        };
-        let (floor, _) = presentation
-            .model_bounds
-            .get(asset)
-            .map_or((0.0, 0.0), |(min, max)| (min[1], max[1]));
-        let lift = -floor * instance.scale - entry.sink;
-        let root = Transform {
-            translation: Vec3::new(instance.pos.x, lift, instance.pos.y),
-            rotation: Quat::from_rotation_y(instance.yaw_deg.to_radians()),
-            scale: Vec3::splat(instance.scale),
-        };
-        for part in parts {
-            let material = materials
-                .entry(part.material.id())
-                .or_insert_with(|| {
-                    let raw = gltf_materials
-                        .get(&part.material)
-                        .cloned()
-                        .unwrap_or_default();
-                    let mut base = bevy::pbr::gltf::standard_material_from_gltf_material(&raw);
-                    for texture in [
-                        &mut base.base_color_texture,
-                        &mut base.normal_map_texture,
-                        &mut base.metallic_roughness_texture,
-                        &mut base.occlusion_texture,
-                        &mut base.emissive_texture,
-                    ] {
-                        if let Some(handle) = texture.as_mut() {
-                            *handle = model_state.texture(handle, settings.quality, &mut images);
-                        }
-                    }
-                    ground_materials.add(GroundMaterial {
-                        base,
-                        extension: GroundExtension::decoration(),
-                    })
-                })
-                .clone();
-            let mut spawned = commands.spawn((
-                Decor,
-                Mesh3d(part.mesh.clone()),
-                MeshMaterial3d(material),
-                root.mul_transform(part.transform),
-            ));
-            if !entry.shadow {
-                spawned.insert(NotShadowCaster);
+        for placed in state.placed.drain(..) {
+            for entity in placed.entities {
+                commands.entity(entity).despawn();
             }
-            state.entities.push(spawned.id());
+        }
+        state.materials.clear();
+        let map_size = Vec2::new(acquired.0.map_size.0, acquired.0.map_size.1);
+        let plan = plan_all(&ground.decoration, map_size, &presentation.decor_anchors);
+        let step = if settings.quality == Quality::Low {
+            2
+        } else {
+            1
+        };
+        let mut materials = std::mem::take(&mut state.materials);
+        let mut placed_all = Vec::new();
+        for (index, instance) in plan.into_iter().enumerate() {
+            if index % step != 0 {
+                continue;
+            }
+            let entry = &ground.decoration[instance.entry];
+            let asset = &entry.models[instance.model].asset;
+            let radius = footprint_radius(presentation, asset, instance.scale);
+            let height = match terrain {
+                None => Some(0.0),
+                Some(terrain) => {
+                    terrain_place(&terrain.geometry, instance.pos, radius, entry.terrain)
+                }
+            };
+            let entities = height.map_or_else(Vec::new, |y| {
+                spawn_object(
+                    &mut commands,
+                    &instance,
+                    y,
+                    entry,
+                    presentation,
+                    settings.quality,
+                    &mut model_state,
+                    &gltf_materials,
+                    &mut ground_materials,
+                    &mut images,
+                    &mut materials,
+                )
+            });
+            placed_all.push(Placed {
+                instance,
+                radius,
+                height,
+                entities,
+            });
+        }
+        state.materials = materials;
+        state.placed = placed_all;
+        state.quality = Some(settings.quality);
+        state.terrain = identity;
+        state.revisions = terrain.map_or_else(BTreeMap::new, chunk_revisions);
+    } else if let Some(terrain) = terrain {
+        // A terrain edit: place again the objects that stand near a changed chunk.
+        let now = chunk_revisions(terrain);
+        let changed: Vec<TerrainCell> = now
+            .iter()
+            .filter(|(chunk, revision)| state.revisions.get(chunk) != Some(revision))
+            .map(|(chunk, _)| *chunk)
+            .collect();
+        if !changed.is_empty() {
+            let layout = &terrain.layout;
+            let side = layout.chunk_width as f32 * layout.cell_width();
+            let near = |at: Vec2| {
+                changed.iter().any(|chunk| {
+                    at.x >= chunk.x as f32 * side - REPLACE_MARGIN
+                        && at.x < (chunk.x + 1) as f32 * side + REPLACE_MARGIN
+                        && at.y >= chunk.y as f32 * side - REPLACE_MARGIN
+                        && at.y < (chunk.y + 1) as f32 * side + REPLACE_MARGIN
+                })
+            };
+            let mut materials = std::mem::take(&mut state.materials);
+            for placed in &mut state.placed {
+                if !near(placed.instance.pos) {
+                    continue;
+                }
+                let entry = &ground.decoration[placed.instance.entry];
+                let height = terrain_place(
+                    &terrain.geometry,
+                    placed.instance.pos,
+                    placed.radius,
+                    entry.terrain,
+                );
+                if height == placed.height {
+                    continue;
+                }
+                for entity in placed.entities.drain(..) {
+                    commands.entity(entity).despawn();
+                }
+                placed.height = height;
+                if let Some(y) = height {
+                    placed.entities = spawn_object(
+                        &mut commands,
+                        &placed.instance,
+                        y,
+                        entry,
+                        presentation,
+                        settings.quality,
+                        &mut model_state,
+                        &gltf_materials,
+                        &mut ground_materials,
+                        &mut images,
+                        &mut materials,
+                    );
+                }
+            }
+            state.materials = materials;
+            state.revisions = now;
         }
     }
-    state.count = state.entities.len();
-    state.quality = Some(settings.quality);
+    state.count = state
+        .placed
+        .iter()
+        .map(|placed| placed.entities.len())
+        .sum();
+}
+
+/// The revision of each chunk of the terrain that has changed at least once.
+fn chunk_revisions(terrain: &PermittedTerrain) -> BTreeMap<TerrainCell, u64> {
+    let layout = &terrain.layout;
+    let mut revisions = BTreeMap::new();
+    for y in 0..layout.chunk_rows() {
+        for x in 0..layout.chunk_columns() {
+            let chunk = TerrainCell { x, y };
+            revisions.insert(chunk, terrain.revision(chunk));
+        }
+    }
+    revisions
 }
 
 #[cfg(test)]
@@ -298,19 +541,33 @@ mod tests {
 
     /// The skirmish package, with one decoration entry of 40 objects that name its model `trees_glb`.
     fn decorated_app(quality: Quality) -> App {
+        decorated_app_on(quality, None, 40)
+    }
+
+    /// The same, with `terrain` (API 0.2.37): the layout is in the content of the package and the
+    /// terrain is in the replica, as after a join.
+    fn decorated_app_on(quality: Quality, terrain: Option<PermittedTerrain>, count: u32) -> App {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/skirmish");
         let archive = turts_mod_runtime::archive::PackageArchive::parse(
             &turts_mod_runtime::pack::pack_dir(&root).unwrap(),
         )
         .unwrap();
         let mut acquired = crate::acquire::build_acquired(&[archive], String::new()).unwrap();
-        let mut entry = entry(40, 3);
+        let mut entry = entry(count, 3);
         entry.models.truncate(1);
         entry.models[0].asset = "skirmish:trees_glb".into();
         entry.min_spacing = 0.0;
         acquired.presentation.ground.as_mut().unwrap().decoration = vec![entry];
+        let mut replica_state = ReplicaState::default();
+        if let Some(terrain) = terrain {
+            acquired.content.terrain = Some(terrain.layout.clone());
+            let mut replica = crate::replica::Replica::new(20);
+            replica.terrain = Some(terrain);
+            replica_state.replica = Some(replica);
+        }
         let mut app = App::new();
-        app.insert_resource(Phase::Joined { slot: 0 })
+        app.insert_resource(replica_state)
+            .insert_resource(Phase::Joined { slot: 0 })
             .insert_resource(AcquiredPackages(acquired))
             .insert_resource(GraphicsSettings { quality })
             .init_resource::<Assets<Mesh>>()
@@ -409,6 +666,120 @@ mod tests {
         }
     }
 
+    /// API 0.2.37, a map with terrain: each object stands on the surface at its place and off the steps, the
+    /// objects that cannot stand are not drawn, and a terrain edit puts the objects near the changed chunk
+    /// through the rule again. Red when an object keeps the height of the old surface after the edit, when
+    /// an object stands within the clearance of a step, or when the decoration waits for no terrain.
+    #[test]
+    fn objects_follow_the_surface_and_are_placed_again_after_an_edit() {
+        use crate::terrain::{
+            ramp::tests::relief,
+            store::tests::{Public, basis, row},
+        };
+        let consistent = |app: &mut App, terrain_of: &dyn Fn(&App) -> PermittedTerrain| {
+            let terrain = terrain_of(app);
+            let world = app.world_mut();
+            let mut count = 0;
+            for transform in world
+                .query_filtered::<&Transform, With<Decor>>()
+                .iter(world)
+            {
+                let at = Vec2::new(transform.translation.x, transform.translation.z);
+                let height = terrain_place(&terrain.geometry, at, 0.0, DecorTerrainDef::default())
+                    .unwrap_or_else(|| panic!("an object stands where none can: {at:?}"));
+                assert!(
+                    (transform.translation.y - height).abs() < 1e-5,
+                    "{at:?}: drawn at {}, the surface is {height}",
+                    transform.translation.y
+                );
+                count += 1;
+            }
+            count
+        };
+        let terrain_of = |app: &App| -> PermittedTerrain {
+            app.world()
+                .resource::<ReplicaState>()
+                .replica
+                .as_ref()
+                .unwrap()
+                .terrain
+                .clone()
+                .unwrap()
+        };
+        let mut app = decorated_app_on(Quality::High, Some(relief(true)), 4000);
+        app.update();
+        let before = consistent(&mut app, &terrain_of);
+        // The map is 16 m by 12 m of 64 m by 48 m of the plan: most tries fall outside the grid.
+        assert!(before > 20 && before < 400, "{before}");
+        // Raise a block of 3 by 3 cells of the plateau (x from 0 m to 6 m, z from 2 m to 8 m) by one step: a
+        // step appears inside the plateau, and the block has ground of its own at 3 m.
+        {
+            let mut state = app.world_mut().resource_mut::<ReplicaState>();
+            let terrain = state.replica.as_mut().unwrap().terrain.as_mut().unwrap();
+            let patch = terrain
+                .stage_delta(
+                    &basis(2),
+                    &turts_net_protocol::TerrainDelta {
+                        surfaces: (0..3)
+                            .flat_map(|x| (1..4).map(move |y| row(x, y, 3, 2)))
+                            .collect(),
+                        ..Default::default()
+                    },
+                    &Public,
+                )
+                .unwrap();
+            terrain.commit(patch);
+        }
+        app.update();
+        let after = consistent(&mut app, &terrain_of);
+        assert!(
+            after < before,
+            "the objects near the new step are gone: {before} to {after}"
+        );
+        // An object stands on the raised cell, at its new height.
+        let world = app.world_mut();
+        let raised = world
+            .query_filtered::<&Transform, With<Decor>>()
+            .iter(world)
+            .any(|t| (t.translation.y - 3.0).abs() < 1e-5);
+        assert!(raised, "no object on the raised block");
+        // A still frame leaves the objects alone.
+        let first: Vec<_> = world
+            .query_filtered::<Entity, With<Decor>>()
+            .iter(world)
+            .collect();
+        app.update();
+        let world = app.world_mut();
+        let second: Vec<_> = world
+            .query_filtered::<Entity, With<Decor>>()
+            .iter(world)
+            .collect();
+        assert_eq!(first, second);
+    }
+
+    /// Red when the decoration of a map with terrain is drawn before the terrain of the match has come
+    /// (the heights are not known: an object would stand on the base plane).
+    #[test]
+    fn a_map_with_terrain_waits_for_its_terrain() {
+        use crate::terrain::ramp::tests::relief;
+        let mut app = decorated_app_on(Quality::High, Some(relief(true)), 400);
+        app.world_mut()
+            .resource_mut::<ReplicaState>()
+            .replica
+            .as_mut()
+            .unwrap()
+            .terrain = None;
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(
+            world
+                .query_filtered::<(), With<Decor>>()
+                .iter(world)
+                .count(),
+            0
+        );
+    }
+
     fn entry(count: u32, seed: u64) -> DecorationDef {
         DecorationDef {
             id: "rocks".into(),
@@ -435,6 +806,7 @@ mod tests {
             keep_out: DecorKeepOutDef::default(),
             sink: 0.0,
             shadow: false,
+            terrain: DecorTerrainDef::default(),
         }
     }
 
@@ -560,5 +932,51 @@ mod tests {
                 .filter(|i| i.model == 1)
                 .all(|i| (1.0..=3.0).contains(&i.scale))
         );
+    }
+
+    /// API 0.2.37: the places on a terrain. Red when an object stands within its clearance of a height
+    /// step, when a large object stands on a ramp, when a small one is refused on the middle of a ramp,
+    /// or when the height is the step instead of the slope.
+    #[test]
+    fn objects_keep_off_the_steps_and_follow_the_surface() {
+        use crate::terrain::ramp::tests::relief;
+        let rules = DecorTerrainDef::default();
+        let terrain = relief(true);
+        let place = |x: f32, z: f32, radius: f32| {
+            terrain_place(&terrain.geometry, Vec2::new(x, z), radius, rules)
+        };
+        // The plateau (2 m) is the columns 0 to 2: x below 6 m. Its edge with the landing is x = 6 m.
+        assert_eq!(place(3.0, 6.0, 0.5), Some(2.0));
+        assert_eq!(
+            place(5.5, 6.0, 0.5),
+            None,
+            "0.5 m from a step: inside the clearance of 1 m"
+        );
+        assert_eq!(
+            place(4.0, 6.0, 2.5),
+            None,
+            "a large object: its own radius is the clearance"
+        );
+        assert_eq!(place(4.0, 6.0, 1.5), Some(2.0));
+        // The low ground is flat east of the landing, with the same rule.
+        assert_eq!(place(13.0, 6.0, 0.5), Some(0.0));
+        assert_eq!(place(10.5, 6.0, 0.5), None);
+        // The middle of the landing (x = 8 m, z = 5 m) is a ramp cell: only a small object stands there,
+        // on the slope (1 m at the middle of the landing), and not within 1 m of the side of the ramp.
+        assert_eq!(place(8.0, 5.0, 0.2), Some(1.0));
+        assert_eq!(place(8.0, 5.0, 0.9), None, "a large object on a ramp");
+        assert_eq!(
+            place(8.0, 2.9, 0.2),
+            None,
+            "0.9 m from the side of the ramp"
+        );
+        assert_eq!(
+            place(8.0, 3.0, 0.2),
+            Some(1.0),
+            "1 m from it: the cell only touches the circle"
+        );
+        // A point outside the grid has no place.
+        assert_eq!(place(-1.0, 3.0, 0.2), None);
+        assert_eq!(place(40.0, 3.0, 0.2), None);
     }
 }

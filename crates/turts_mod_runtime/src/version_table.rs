@@ -1471,6 +1471,27 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Maps,
         &["ground", "decoration"],
     ),
+    // API 0.2.37: the look of the cliff walls, ramps drawn as a slope, and the terrain rules of the
+    // decoration. (Decoration on a map with terrain, with no new field written, has no row: a row
+    // reads one written field.)
+    raw(
+        "ground.cliff",
+        "0.2.37",
+        RawGroup::Maps,
+        &["ground", "cliff"],
+    ),
+    raw(
+        "ground.ramps",
+        "0.2.37",
+        RawGroup::Maps,
+        &["ground", "ramps"],
+    ),
+    raw(
+        "ground.decoration.terrain",
+        "0.2.37",
+        RawGroup::Maps,
+        &["ground", "decoration", "terrain"],
+    ),
 ];
 
 impl Detect {

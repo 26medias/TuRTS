@@ -333,35 +333,11 @@ struct FrameWorld {
 }
 impl WorldView for FrameWorld {
     fn terrain_foundation(&self, point: Vec2, radius: f32) -> Result<f32, &'static str> {
-        use turts_rules::terrain::geometry::{Budget, Cell, Error, Point};
         if !self.terrain_enabled {
             return Ok(0.);
         }
         let terrain = self.terrain.as_ref().ok_or("placement_unknown")?;
-        let support = terrain.layout.grid.flat_foundation(
-            &|cell: Cell| {
-                let cell = turts_mod_api::TerrainCell {
-                    x: cell.x,
-                    y: cell.y,
-                };
-                self.terrain_current(cell)
-                    .then(|| terrain.elevation(cell))
-                    .flatten()
-            },
-            Point {
-                x: f64::from(point.x),
-                y: f64::from(point.y),
-            },
-            f64::from(radius),
-            &mut Budget::new(1_048_576),
-        );
-        support
-            .map(|support| support.anchor as f32)
-            .map_err(|error| match error {
-                Error::Unknown(_) => "placement_unknown",
-                Error::Step => "placement_nonflat",
-                _ => "placement_terrain_refused",
-            })
+        crate::terrain::foundation(terrain, &|cell| self.terrain_current(cell), point, radius)
     }
 
     fn terrain_enabled(&self) -> bool {
@@ -402,33 +378,12 @@ impl WorldView for FrameWorld {
         let Some(terrain) = &self.terrain else {
             return false;
         };
-        let Some(knowledge) = &self.knowledge else {
-            return true;
-        };
-        let shape = knowledge.grid;
-        let Some(fog) =
-            turts_rules::visibility::Grid::checked(shape.size.x, shape.size.y, shape.cell_size)
-        else {
-            return false;
-        };
-        terrain
-            .layout
-            .grid
-            .cell_observed(
-                turts_rules::terrain::geometry::Cell {
-                    x: cell.x,
-                    y: cell.y,
-                },
-                fog,
-                &mut self.pick_budget.borrow_mut(),
-                |index| {
-                    knowledge
-                        .observed
-                        .get(index as usize / 8)
-                        .is_some_and(|byte| byte & (1 << (index % 8)) != 0)
-                },
-            )
-            .unwrap_or(false)
+        crate::terrain::cell_current(
+            terrain,
+            self.knowledge.as_deref(),
+            cell,
+            &mut self.pick_budget.borrow_mut(),
+        )
     }
     fn terrain_tool(
         &self,

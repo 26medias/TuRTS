@@ -337,8 +337,13 @@ pub fn sync_status_markers(
             continue;
         };
         let flight = flight_height(&acquired.0.content.catalog, &unit.content_id);
-        let ground = crate::terrain::render::live_height(replica.terrain.as_ref(), unit.unit_id)
-            .unwrap_or(0.0);
+        let ground = crate::terrain::render::live_height_at(
+            replica.terrain.as_ref(),
+            unit.unit_id,
+            unit.pos.x,
+            unit.pos.y,
+        )
+        .unwrap_or(0.0);
         let translation = world_to_scene(unit.pos) + Vec3::Y * (ground + flight + 2.9);
         have.insert(unit.unit_id);
         if let Some((_, _, mut transform)) = shown
@@ -587,6 +592,19 @@ pub fn setup_scene(
     } else {
         centre
     };
+    // API 0.2.37: the own material of the cliff walls of a map with terrain.
+    if terrain.is_some()
+        && let Some(look) = crate::terrain::cliff::cliff_look(
+            &acquired,
+            splat.is_some(),
+            settings.quality,
+            &mut images,
+            &mut model_state,
+            &mut layered_materials,
+        )
+    {
+        commands.insert_resource(look);
+    }
     let mut entity = commands.spawn((
         ground_source,
         Mesh3d(meshes.add(ground_mesh)),
@@ -604,7 +622,12 @@ pub fn setup_scene(
         .ground
         .as_ref()
         .and_then(|g| g.overlay.as_ref());
-    if overlay.is_some() || acquired.0.presentation.requires_fog || splat.is_some() {
+    // A map with terrain always takes the ground material: the placement overlay is painted by its shader.
+    if overlay.is_some()
+        || acquired.0.presentation.requires_fog
+        || splat.is_some()
+        || terrain.is_some()
+    {
         let mut extension = crate::ground::GroundExtension::default();
         if let Some(layer) = overlay {
             let source = layer.base_colour.as_ref().and_then(|id| {
@@ -680,8 +703,9 @@ pub fn sync_units(
             .entry(unit.content_id.clone())
             .or_insert_with(|| flight_height(&acquired.0.content.catalog, &unit.content_id));
         // A flying unit has no terrain contact: it is drawn `flight` above the base plane.
-        let Some(ground) = crate::terrain::render::live_height(terrain, unit.unit_id)
-            .or_else(|| (flight > 0.0).then_some(0.0))
+        let Some(ground) =
+            crate::terrain::render::live_height_at(terrain, unit.unit_id, unit.pos.x, unit.pos.y)
+                .or_else(|| (flight > 0.0).then_some(0.0))
         else {
             continue;
         };

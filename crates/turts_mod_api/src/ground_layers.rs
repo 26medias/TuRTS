@@ -5,6 +5,11 @@
 //! base ground, and a list of painted shapes (circles, rectangles, paths and polygons with a soft edge)
 //! that say where the layer shows. A map also names decoration (`ground.decoration`): models that the
 //! client scatters from a seed. The same shape type gives the area of a decoration.
+//!
+//! API 0.2.37: a map with a terrain heightfield can have layers and decoration too. Decoration then
+//! stands on the surface and keeps off the height steps (`DecorTerrainDef`). The map can also name the
+//! look of the cliff walls (`CliffDef`) and mark ramps that the client draws as a slope (`RampDef`).
+//! All three are client presentation only: the simulation does not read them.
 use serde::{Deserialize, Serialize};
 
 use crate::{ContentRef, MapSize, WorldPos};
@@ -162,6 +167,77 @@ pub struct DecorationDef {
     /// Cast a shadow. Default: false (an object with no shadow costs less).
     #[serde(default)]
     pub shadow: bool,
+    /// API 0.2.37: how the objects keep off the height steps of a map with a terrain heightfield.
+    /// A map with no terrain ignores it.
+    #[serde(default, skip_serializing_if = "DecorTerrainDef::is_default")]
+    pub terrain: DecorTerrainDef,
+}
+
+/// API 0.2.37: the rules of decoration on a map with a terrain heightfield. An object stands at the
+/// surface height of its place. It never stands on a height step: the client drops an object that has a
+/// cell of another elevation inside its clearance circle, and the clearance circle is never smaller than
+/// the object itself (its scaled footprint).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecorTerrainDef {
+    /// The least distance, in metres, between an object and a cell edge where the elevation changes.
+    /// Default: 1.
+    #[serde(default = "default_step_clearance")]
+    pub step_clearance: f32,
+    /// The largest footprint radius, in metres, of an object that may stand on a ramp (`ground.ramps`).
+    /// A larger object never stands on a ramp cell, or within its clearance of one. Default: 0.4.
+    #[serde(default = "default_ramp_max_radius")]
+    pub ramp_max_radius: f32,
+}
+impl Default for DecorTerrainDef {
+    fn default() -> Self {
+        Self {
+            step_clearance: default_step_clearance(),
+            ramp_max_radius: default_ramp_max_radius(),
+        }
+    }
+}
+impl DecorTerrainDef {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// API 0.2.37: the look of the cliff walls of a map with a terrain heightfield. The wall is the vertical
+/// face between two cells of different elevation. The image maps on the wall by the distance along the
+/// wall and by the height, so it never smears. A map with no `cliff` keeps the ground texture on the walls,
+/// except a map with ground layers: its walls get the engine rock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CliffDef {
+    /// An image of `assets.images` that tiles in both directions.
+    pub base_colour: ContentRef,
+    /// The side of one tile of the image, in metres. Default: 4.
+    #[serde(default = "default_cliff_tile")]
+    pub tile_size: f32,
+    /// A colour (`#RRGGBB`) that multiplies the image. Default: white.
+    #[serde(default = "white")]
+    pub tint: String,
+    /// How dark the wall is at its foot, from 0 (no shade) to 1 (black). The shade fades out over the
+    /// `foot_height` metres above the foot, so that the height reads from the camera. Default: 0.45.
+    #[serde(default = "default_foot_shade")]
+    pub foot_shade: f32,
+    /// The height, in metres, over which the foot shade fades out. Default: 1.2.
+    #[serde(default = "default_foot_height")]
+    pub foot_height: f32,
+}
+
+/// API 0.2.37: a rectangle of terrain cells that the client draws as a slope. The simulation does not
+/// change: the cells keep their elevation, and the movement class decides what climbs them. The slope
+/// runs between the cells just outside the rectangle, on the two sides that differ in elevation
+/// (the longer difference counts, X on a tie). A row of the rectangle whose cells do not lie between
+/// those two elevations (after an edit) is drawn as steps again. Units, markers and decoration on the
+/// rectangle follow the slope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RampDef {
+    /// The cells of the ramp: `min` is included, `max` is not.
+    pub cells: crate::TerrainRect,
 }
 
 /// One model choice of a decoration entry. The client puts the lowest point of the scaled model on the
@@ -212,6 +288,21 @@ fn default_wobble_scale() -> f32 {
 }
 fn default_scale_range() -> (f32, f32) {
     (0.8, 1.25)
+}
+fn default_step_clearance() -> f32 {
+    1.0
+}
+fn default_ramp_max_radius() -> f32 {
+    0.4
+}
+fn default_cliff_tile() -> f32 {
+    4.0
+}
+fn default_foot_shade() -> f32 {
+    0.45
+}
+fn default_foot_height() -> f32 {
+    1.2
 }
 
 impl GroundShapeKind {

@@ -770,6 +770,8 @@ pub mod ground {
     pub const NEAR_RESOURCE: u8 = 5;
     /// The map edge or any other cause.
     pub const OTHER: u8 = 6;
+    /// `placement_nonflat` (API 0.2.37): the ground under the footprint is not flat (a height step).
+    pub const NONFLAT: u8 = 7;
 
     /// The class of the refusal key that the shared rule gives.
     pub fn class(key: &str) -> u8 {
@@ -779,6 +781,7 @@ pub mod ground {
             "site_blocked" => BLOCKED,
             "site_near_building" => NEAR_BUILDING,
             "site_near_resource" => NEAR_RESOURCE,
+            "placement_nonflat" => NONFLAT,
             _ => OTHER,
         }
     }
@@ -786,8 +789,9 @@ pub mod ground {
 
 /// Where the centre of a building can stand: one class for each cell of a square grid over the
 /// map. It runs the rule of the ghost (`ghost_at`) for the centre of each cell, so the map and the
-/// ghost cannot disagree. A mobile unit never counts: it moves away. A refusal of the terrain
-/// (a slope) is not in the map: the ghost shows it. StarCraft II, Age of Empires II and
+/// ghost cannot disagree. A mobile unit never counts: it moves away. On a map with a terrain
+/// heightfield the map is made with [`ground_map_on`], and a footprint over a height step has the class
+/// `ground::NONFLAT`. StarCraft II, Age of Empires II and
 /// Command & Conquer paint the ground that refuses a building (red cells, a build-area ring).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroundMap {
@@ -806,6 +810,24 @@ pub fn ground_map(
     own_slot: u8,
     map: Vec2,
     max_cells: u32,
+) -> Option<GroundMap> {
+    ground_map_on(facts, content, own_slot, map, max_cells, None)
+}
+
+/// The check of the terrain under a footprint (API 0.2.37): the same function as
+/// `WorldView::terrain_foundation`. It gives the height of the foundation, or the key of the refusal
+/// (`placement_unknown`, `placement_nonflat`, ...).
+pub type TerrainCheck<'a> = &'a dyn Fn(Vec2, f32) -> Result<f32, &'static str>;
+
+/// [`ground_map`] on a map with a terrain heightfield. Each cell asks the terrain check first, in the
+/// order of the ghost (`ghost_at`): the cause of the terrain comes before the cause of the shared rule.
+pub fn ground_map_on(
+    facts: &Facts,
+    content: &str,
+    own_slot: u8,
+    map: Vec2,
+    max_cells: u32,
+    terrain: Option<TerrainCheck>,
 ) -> Option<GroundMap> {
     let recipe = facts.recipes.get(content)?;
     if !(map.x.is_finite() && map.y.is_finite() && map.x > 0.0 && map.y > 0.0) {
@@ -900,6 +922,9 @@ pub fn ground_map(
                     );
                     let class = if !sight.known(facts, recipe, point, map) {
                         ground::UNSEEN
+                    } else if let Some(Err(key)) = terrain.map(|check| check(point, recipe.radius))
+                    {
+                        ground::class(key)
                     } else {
                         let site = placement::Site {
                             footprint: Circle {

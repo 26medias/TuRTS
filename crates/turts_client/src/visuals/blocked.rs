@@ -102,7 +102,14 @@ pub(super) fn draw_blocked_marks(
             continue;
         };
         let ground = world_to_scene(unit.pos)
-            + Vec3::Y * crate::terrain::render::live_height(terrain, unit.unit_id).unwrap_or(0.);
+            + Vec3::Y
+                * crate::terrain::render::live_height_at(
+                    terrain,
+                    unit.unit_id,
+                    unit.pos.x,
+                    unit.pos.y,
+                )
+                .unwrap_or(0.);
         let point = ground + Vec3::Y * 1.5;
         let id = |ordinal| VisualId {
             kind: VisualKind::Blocked,

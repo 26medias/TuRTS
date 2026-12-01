@@ -538,3 +538,77 @@ fn the_map_of_a_large_field_is_made_in_a_few_milliseconds() {
     assert_eq!((map.columns, map.rows), (256, 192));
     assert!(elapsed.as_millis() < 1500, "{elapsed:?}");
 }
+
+/// API 0.2.37: on a map with terrain the map of the legal ground asks the terrain check first, in the
+/// order of the ghost: the cause of the terrain (a height step, ground not seen) comes before the cause of
+/// the shared rule, and a footprint over a height step has its own class. Red when the class of a step is
+/// the generic one, when a building in the way hides the step, or when a map with no terrain changes.
+#[test]
+fn the_map_of_the_legal_ground_puts_a_height_step_in_its_own_class() {
+    use turts_interaction::placement::{ground, ground_map, ground_map_on};
+    let mut world = world();
+    world.placement.public_maxima = turts_rules::visibility_advice::PublicPlacementMaxima {
+        unit_radius: 1.,
+        static_gap: 1.,
+        node_radius: 1.,
+    };
+    // A building in the build area, and a step at x from 8 m to 10 m that also covers the building gap.
+    world.placement.obstacles.push(Obstacle {
+        id: 2,
+        footprint: Circle {
+            centre: Point { x: 9.0, y: 4.0 },
+            radius: 1.0,
+        },
+        kind: ObstacleKind::Static { gap: 1.0 },
+    });
+    let check = |point: glam::Vec2, radius: f32| -> Result<f32, &'static str> {
+        assert_eq!(radius, 1.0, "the radius of the recipe");
+        if (8.0..10.0).contains(&point.x) {
+            Err("placement_nonflat")
+        } else if (14.0..16.0).contains(&point.x) {
+            Err("placement_unknown")
+        } else {
+            Ok(0.0)
+        }
+    };
+    let map = ground_map_on(
+        &world.placement,
+        "forge:tower_recipe",
+        0,
+        vec2(32.0, 32.0),
+        1024,
+        Some(&check),
+    )
+    .unwrap();
+    let at = |x: f32, y: f32| {
+        map.classes[(y / map.cell) as usize * map.columns as usize + (x / map.cell) as usize]
+    };
+    assert_eq!(at(8.5, 12.0), ground::NONFLAT);
+    assert_eq!(
+        at(9.5, 4.0),
+        ground::NONFLAT,
+        "the step comes before the building in the way"
+    );
+    assert_eq!(
+        at(14.5, 6.0),
+        ground::UNSEEN,
+        "ground not seen is the class of the fog"
+    );
+    assert_eq!(at(12.0, 8.0), ground::FREE);
+    // With no terrain, the same cells have the cause of the shared rule, and the step is no cause.
+    let plain = ground_map(
+        &world.placement,
+        "forge:tower_recipe",
+        0,
+        vec2(32.0, 32.0),
+        1024,
+    )
+    .unwrap();
+    let at_plain = |x: f32, y: f32| {
+        plain.classes
+            [(y / plain.cell) as usize * plain.columns as usize + (x / plain.cell) as usize]
+    };
+    assert_eq!(at_plain(8.5, 12.0), ground::FREE);
+    assert_eq!(at_plain(9.5, 4.0), ground::BLOCKED);
+    assert_eq!(ground::class("placement_nonflat"), ground::NONFLAT);
+}

@@ -101,8 +101,13 @@ pub(super) fn draw_owner_markers(
         let Some(material) = assets.owner_materials.get(slot).cloned() else {
             continue;
         };
-        let height = crate::terrain::render::live_height(replica.terrain.as_ref(), unit.unit_id)
-            .unwrap_or(0.);
+        let height = crate::terrain::render::live_height_at(
+            replica.terrain.as_ref(),
+            unit.unit_id,
+            unit.pos.x,
+            unit.pos.y,
+        )
+        .unwrap_or(0.);
         desired.insert(
             VisualId {
                 kind: VisualKind::OwnerMarker,

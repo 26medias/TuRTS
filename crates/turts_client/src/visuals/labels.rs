@@ -180,10 +180,14 @@ pub(super) fn draw_unit_labels(
                 .ok()
                 .and_then(|id| content.catalog.units.get(&id))
                 .map(|definition| definition.name.clone())?;
-            let height =
-                crate::terrain::render::live_height(replica.terrain.as_ref(), shown.unit_id)
-                    .unwrap_or(0.0)
-                    + crate::render::flight_height(&content.catalog, &shown.content_id);
+            let height = crate::terrain::render::live_height_at(
+                replica.terrain.as_ref(),
+                shown.unit_id,
+                shown.pos.x,
+                shown.pos.y,
+            )
+            .unwrap_or(0.0)
+                + crate::render::flight_height(&content.catalog, &shown.content_id);
             let screen = camera
                 .world_to_viewport(
                     camera_transform,
