@@ -2,8 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::{CameraUpdateSystems, RenderTarget};
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::transform::TransformSystems;
 use bevy::window::{PrimaryWindow, WindowRef};
 use turts_net_protocol::NodeId;
@@ -27,7 +30,168 @@ struct MinimapChildren {
     frame: Vec<Entity>,
     fog: Vec<Entity>,
     fog_image: Option<(Handle<Image>, Vec2)>,
+    /// The height shade of a map with relief (one image under the fog, see `relief_pixels`).
+    relief: Vec<Entity>,
+    relief_image: Option<(Handle<Image>, Vec2)>,
     remembered: HashMap<(bool, u32), Entity>,
+}
+
+/// The most that the highest ground lightens the minimap: white at this alpha.
+const RELIEF_LIGHT: f32 = 0.30;
+/// The most that the lowest ground darkens the minimap: black at this alpha.
+const RELIEF_DARK: f32 = 0.35;
+/// How dark the shadow line is at the foot of a cliff, as an alpha of black.
+const RELIEF_FOOT: f32 = 0.55;
+
+/// The height shade of a map with relief, as RGBA texels, one for each terrain cell (row by row). How shipped
+/// RTS games do it: the minimap of StarCraft II and of Age of Empires II shows the levels of the ground and
+/// the cliffs between them. The shade is one image, made once for a map and again only when the terrain
+/// changes; it costs nothing in a frame. The ground level is the height that most cells have (the lowest one when
+/// two have the same count): it has no shade, so the minimap keeps its look. Higher ground is lighter (white, up to
+/// `RELIEF_LIGHT` of alpha at the highest cell), lower ground is darker (black, up to `RELIEF_DARK`), and the lower
+/// cell at the foot of a step is a dark line (a cliff). A step on a ramp is no cliff, so no line there. A cell with
+/// no known height has no shade. `None` when the map has no step (a flat map, or no height known): the minimap then
+/// has no layer, and looks as it did before.
+pub(crate) fn relief_pixels(
+    columns: u32,
+    rows: u32,
+    elevation: &dyn Fn(u32, u32) -> Option<i32>,
+    is_ramp: &dyn Fn(u32, u32) -> bool,
+) -> Option<Vec<u8>> {
+    let heights: Vec<Option<i32>> = (0..rows)
+        .flat_map(|y| (0..columns).map(move |x| (x, y)))
+        .map(|(x, y)| elevation(x, y))
+        .collect();
+    let low = heights.iter().flatten().copied().min()?;
+    let high = heights.iter().flatten().copied().max()?;
+    if low == high {
+        return None;
+    }
+    let mut counts = std::collections::BTreeMap::<i32, usize>::new();
+    for height in heights.iter().flatten() {
+        *counts.entry(*height).or_default() += 1;
+    }
+    // The first of the highest counts, in the order of the heights: the lowest height wins a tie.
+    let ground = counts
+        .iter()
+        .fold((0, 0), |best, (height, count)| {
+            if *count > best.1 {
+                (*height, *count)
+            } else {
+                best
+            }
+        })
+        .0;
+    let at = |x: i64, y: i64| -> Option<i32> {
+        if x < 0 || y < 0 || x >= i64::from(columns) || y >= i64::from(rows) {
+            return None;
+        }
+        heights[y as usize * columns as usize + x as usize]
+    };
+    let mut bytes = Vec::with_capacity(heights.len() * 4);
+    for y in 0..rows {
+        for x in 0..columns {
+            let Some(own) = at(i64::from(x), i64::from(y)) else {
+                bytes.extend([0, 0, 0, 0]);
+                continue;
+            };
+            let (cx, cy) = (i64::from(x), i64::from(y));
+            let foot = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dy)| {
+                let (nx, ny) = (cx + dx, cy + dy);
+                at(nx, ny).is_some_and(|other| other > own)
+                    && !is_ramp(x, y)
+                    && !is_ramp(nx as u32, ny as u32)
+            });
+            if foot {
+                bytes.extend([0, 0, 0, (RELIEF_FOOT * 255.0).round() as u8]);
+            } else if own > ground {
+                let level = (own - ground) as f32 / (high - ground) as f32;
+                bytes.extend([255, 255, 255, (RELIEF_LIGHT * level * 255.0).round() as u8]);
+            } else if own < ground {
+                let level = (ground - own) as f32 / (ground - low) as f32;
+                bytes.extend([0, 0, 0, (RELIEF_DARK * level * 255.0).round() as u8]);
+            } else {
+                bytes.extend([0, 0, 0, 0]);
+            }
+        }
+    }
+    Some(bytes)
+}
+
+/// The relief image of the terrain of the replica, kept between frames. The key is the identity of the layout and
+/// the sum of the revisions of the chunks, so the image is made again only when the map or its terrain changes.
+#[derive(Resource, Default)]
+struct MinimapRelief {
+    key: Option<(usize, u64)>,
+    image: Option<(Handle<Image>, Vec2)>,
+}
+
+/// The shared relief image and the part of it that shows the map (in texels), or `None` for a flat map.
+fn relief_layer(world: &mut World, map_size: Vec2) -> Option<(Handle<Image>, Vec2)> {
+    let current = world
+        .get_resource::<ReplicaState>()
+        .and_then(|state| state.replica.as_ref())
+        .and_then(|replica| replica.terrain.as_ref())
+        .map(|terrain| {
+            (
+                terrain.layout.clone(),
+                terrain.geometry.clone(),
+                terrain.revision_total(),
+            )
+        });
+    let key = current
+        .as_ref()
+        .map(|(layout, _, revision)| (std::sync::Arc::as_ptr(layout) as usize, *revision));
+    let mut cache = world.remove_resource::<MinimapRelief>().unwrap_or_default();
+    if cache.key != key {
+        cache.key = key;
+        cache.image = None;
+        if let Some((layout, geometry, _)) = current {
+            let (columns, rows) = (layout.grid.columns, layout.grid.rows);
+            let bytes = relief_pixels(
+                columns,
+                rows,
+                &|x, y| geometry.elevation(turts_mod_api::TerrainCell { x, y }),
+                &|x, y| {
+                    layout.ramps.iter().any(|ramp| {
+                        (ramp.min.x..ramp.max.x).contains(&x)
+                            && (ramp.min.y..ramp.max.y).contains(&y)
+                    })
+                },
+            );
+            if let Some(bytes) = bytes
+                && let Some(mut images) = world.get_resource_mut::<Assets<Image>>()
+            {
+                let mut image = Image::new(
+                    Extent3d {
+                        width: columns,
+                        height: rows,
+                        depth_or_array_layers: 1,
+                    },
+                    TextureDimension::D2,
+                    bytes,
+                    TextureFormat::Rgba8UnormSrgb,
+                    RenderAssetUsages::default(),
+                );
+                image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                    address_mode_u: ImageAddressMode::ClampToEdge,
+                    address_mode_v: ImageAddressMode::ClampToEdge,
+                    mag_filter: ImageFilterMode::Linear,
+                    min_filter: ImageFilterMode::Linear,
+                    ..default()
+                });
+                let cell = layout.cell_width();
+                let view = Vec2::new(
+                    (map_size.x / cell).min(columns as f32),
+                    (map_size.y / cell).min(rows as f32),
+                );
+                cache.image = Some((images.add(image), view));
+            }
+        }
+    }
+    let layer = cache.image.clone();
+    world.insert_resource(cache);
+    layer
 }
 
 fn ping_markers(pings: &AlertPingsFeed, map_size: Vec2, now: f64) -> Vec<PingMarker> {
@@ -157,6 +321,7 @@ fn sync_minimap(world: &mut World) {
         .get_resource::<AlertPingsFeed>()
         .map_or_else(Vec::new, |feed| ping_markers(feed, map_size, now));
     let frame_corners = camera_ground_corners(world);
+    let relief = relief_layer(world, map_size);
 
     for (root, config, size) in roots {
         if !size.is_finite() || size.min_element() <= 0.0 {
@@ -177,6 +342,10 @@ fn sync_minimap(world: &mut World) {
         if children.fog_image != fog_image {
             sync_fog(world, root, &mut children.fog, fog_image.clone());
             children.fog_image = fog_image;
+        }
+        if children.relief_image != relief {
+            sync_image_layer(world, root, &mut children.relief, relief.clone(), 0);
+            children.relief_image = relief.clone();
         }
         let remembered = knowledge
             .as_ref()
@@ -542,6 +711,18 @@ fn sync_fog(
     entities: &mut Vec<Entity>,
     image: Option<(Handle<Image>, Vec2)>,
 ) {
+    sync_image_layer(world, root, entities, image, 1);
+}
+
+/// One image over the whole minimap at the layer `z` (the fog is at 1, the relief under it at 0), or no entity for
+/// `None`. `view_cells` is the part of the image that shows the map, in texels.
+fn sync_image_layer(
+    world: &mut World,
+    root: Entity,
+    entities: &mut Vec<Entity>,
+    image: Option<(Handle<Image>, Vec2)>,
+    z: i32,
+) {
     let Some((handle, view_cells)) = image else {
         for entity in entities.drain(..) {
             let _ = world.despawn(entity);
@@ -552,6 +733,9 @@ fn sync_fog(
         image: handle,
         // Show only the map part of the last cell row and column.
         rect: Some(Rect::new(0.0, 0.0, view_cells.x, view_cells.y)),
+        // Fill the whole minimap. The default mode keeps the aspect ratio of the image, so a minimap of another
+        // aspect had a strip with no image at its sides, and the image did not line up with the markers.
+        image_mode: NodeImageMode::Stretch,
         ..default()
     };
     if let Some(entity) = entities.first().copied() {
@@ -569,7 +753,7 @@ fn sync_fog(
                 ..default()
             },
             node,
-            ZIndex(1),
+            ZIndex(z),
             bevy::picking::Pickable::IGNORE,
         ))
         .id();
@@ -766,7 +950,138 @@ mod tests {
         let node = world.get::<ImageNode>(entities[0]).unwrap();
         assert_eq!(node.image, handle);
         assert_eq!(node.rect, Some(Rect::new(0.0, 0.0, 4.0, 3.0)));
+        assert!(matches!(node.image_mode, NodeImageMode::Stretch));
         sync_fog(&mut world, root, &mut entities, None);
         assert!(entities.is_empty());
+    }
+
+    /// A step of the ground shows on the minimap: the higher ground is lighter, and the lower cell at the foot of
+    /// the step is a dark line. Red when the height is not read (the plateau and the low ground have the same
+    /// texel), when the foot line is missing (a cliff is not drawn), when a ramp draws a cliff, or when a flat map
+    /// gets a layer (a flat map must look as before: no image).
+    #[test]
+    fn the_minimap_shades_the_height_and_the_cliff_foot_of_a_relief_map() {
+        // 6 by 4 cells: the columns 0 and 1 are at 2 steps, the others at 0 steps.
+        let elevation = |x: u32, _y: u32| Some(if x < 2 { 2 } else { 0 });
+        let none = |_x: u32, _y: u32| false;
+        let bytes = relief_pixels(6, 4, &elevation, &none).expect("a map with a step has a layer");
+        assert_eq!(bytes.len(), 6 * 4 * 4);
+        let texel = |x: usize, y: usize| -> [u8; 4] {
+            let at = (y * 6 + x) * 4;
+            [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+        };
+        // Higher ground: white, at the full light.
+        assert_eq!(texel(0, 0), [255, 255, 255, 77]);
+        assert_eq!(
+            texel(1, 3),
+            [255, 255, 255, 77],
+            "the top edge is not a foot"
+        );
+        // The lowest ground away from a step: no shade.
+        assert_eq!(texel(5, 0)[3], 0);
+        // The lower cell beside the step: the dark foot line.
+        assert_eq!(texel(2, 1), [0, 0, 0, 140]);
+        assert_eq!(texel(3, 1)[3], 0, "the line is one cell wide");
+        // A step on a ramp is no cliff: the low cell has no line.
+        let ramp = |x: u32, _y: u32| x == 2;
+        let ramped = relief_pixels(6, 4, &elevation, &ramp).unwrap();
+        assert_eq!(ramped[(6 + 2) * 4 + 3], 0);
+        // Three levels: the middle one is half as light as the top (38 of 77), and the low ground has none.
+        let three = |x: u32, _y: u32| {
+            Some(if x < 2 {
+                4
+            } else if x < 4 {
+                2
+            } else {
+                0
+            })
+        };
+        let bytes = relief_pixels(6, 1, &three, &none).unwrap();
+        assert_eq!([bytes[3], bytes[3 * 4 + 3], bytes[5 * 4 + 3]], [77, 38, 0]);
+        // Ground lower than the ground level is darker: the level is the height that most cells have (0 here). With
+        // a ramp everywhere there is no foot line, so the shade of the height shows alone.
+        let pits = |x: u32, _y: u32| Some([0, 0, 0, 0, -1, -2][x as usize]);
+        let all_ramp = |_x: u32, _y: u32| true;
+        let bytes = relief_pixels(6, 1, &pits, &all_ramp).unwrap();
+        assert_eq!(
+            [bytes[3], bytes[4 * 4 + 3], bytes[5 * 4 + 3]],
+            [0, 45, 89],
+            "the ground level has no shade; the deeper, the darker"
+        );
+        assert_eq!(&bytes[4 * 4..4 * 4 + 3], &[0, 0, 0]);
+        // A cell with no known height has no shade, and the other cells keep theirs.
+        let unknown = |x: u32, _y: u32| if x == 3 { None } else { elevation(x, 0) };
+        let bytes = relief_pixels(6, 1, &unknown, &none).unwrap();
+        assert_eq!(&bytes[3 * 4..3 * 4 + 4], &[0, 0, 0, 0]);
+        // A flat map, and a map with no known height, have no layer.
+        assert!(relief_pixels(6, 4, &|_, _| Some(3), &none).is_none());
+        assert!(relief_pixels(6, 4, &|_, _| None, &none).is_none());
+    }
+
+    /// The relief image is one image, made once: a second frame makes no new image and no new entity, and a
+    /// flat map (no terrain) gets none. Red when the image is made in each frame (the asset count grows), or
+    /// when a map without terrain gets a layer.
+    #[test]
+    fn the_relief_layer_is_made_once_and_only_for_a_map_with_relief() {
+        let package = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/muster");
+        let archive = turts_mod_runtime::archive::PackageArchive::parse(
+            &turts_mod_runtime::pack::pack_dir(&package).expect("pack Muster"),
+        )
+        .expect("parse Muster");
+        let mut acquired = crate::acquire::build_acquired(&[archive], String::new())
+            .expect("acquire authored minimap presentation");
+        // The relief map of the terrain tests: 8 by 6 cells of 2 m.
+        acquired.map_size = (16.0, 12.0);
+        let mut world = World::new();
+        world.insert_resource(AcquiredPackages(acquired));
+        world.insert_resource(Presented::default());
+        world.insert_resource(Assets::<Image>::default());
+        let mut replica = crate::replica::Replica::new(20);
+        replica.terrain = Some(crate::terrain::ramp::tests::relief(false));
+        world.insert_resource(ReplicaState {
+            replica: Some(replica),
+            ..default()
+        });
+        let root = world
+            .spawn((
+                ComputedNode {
+                    size: Vec2::splat(200.0),
+                    inverse_scale_factor: 1.0,
+                    ..default()
+                },
+                MinimapViewConfig {
+                    unit_size: 4.0,
+                    frame_colour: None,
+                    ping_colour: None,
+                },
+            ))
+            .id();
+        sync_minimap(&mut world);
+        let layer = |world: &World| {
+            let children = world.get::<MinimapChildren>(root).unwrap();
+            (children.relief.clone(), children.relief_image.clone())
+        };
+        let (entities, image) = layer(&world);
+        assert_eq!(entities.len(), 1, "one relief entity");
+        let node = world.get::<ImageNode>(entities[0]).unwrap();
+        assert_eq!(node.rect, Some(Rect::new(0.0, 0.0, 8.0, 6.0)));
+        // The image fills the minimap (the default mode keeps the aspect of the image and leaves strips).
+        assert!(matches!(node.image_mode, NodeImageMode::Stretch));
+        assert_eq!(world.resource::<Assets<Image>>().len(), 1);
+        assert_eq!(world.get::<ZIndex>(entities[0]), Some(&ZIndex(0)));
+        sync_minimap(&mut world);
+        sync_minimap(&mut world);
+        assert_eq!(world.resource::<Assets<Image>>().len(), 1, "made once");
+        assert_eq!(layer(&world), (entities, image));
+        // A map with no terrain: the layer goes.
+        world
+            .resource_mut::<ReplicaState>()
+            .replica
+            .as_mut()
+            .unwrap()
+            .terrain = None;
+        sync_minimap(&mut world);
+        assert!(layer(&world).0.is_empty());
+        assert!(layer(&world).1.is_none());
     }
 }
