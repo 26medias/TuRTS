@@ -141,7 +141,7 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
   resolver. It is never the root of a match (`a library cannot be the root of a match`; QA0
   design rule LR7). A Game that declares a dependency is refused on the server path with
   `dependency <id> <requirement> is not provided` (design rule LR3) until the server serves
-  libraries at MP2 (K5). `ENGINE_API_VERSION` is 0.2.37 (`crates/turts_mod_api/src/lib.rs`) and `NET_PROTOCOL_VERSION` is 16
+  libraries at MP2 (K5). `ENGINE_API_VERSION` is 0.2.38 (`crates/turts_mod_api/src/lib.rs`) and `NET_PROTOCOL_VERSION` is 16
   (`crates/turts_net_protocol/src/lib.rs`; one number for the merged wire shape of lane E: lobby options, `RecordState::SupplyBlocked`,
   status and owner-change records, the facing of a construction order and the survey view). `turts-pack` compiles the script files of `exports.scripts` (Rune, native only; API 0.2.19) and
   reports each error with the file and the line, exit 2; it runs nothing. It prints a warning (exit 0) for a `.ron` file that no

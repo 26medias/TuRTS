@@ -1359,6 +1359,12 @@ pub struct ModelDef {
     /// API 0.2.32: nodes that spin about their own up axis while the unit lives (the rotors of a drone).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spin: Vec<NodeSpin>,
+    /// API 0.2.38: whether the client tilts the drawn model (pitch and roll) to the slope of a ramp under it.
+    /// Presentation only. Absent: a rigid model (no `animations`: a vehicle, a turret hull) tilts, and a model
+    /// with `animations` (a figure that walks on legs) stays upright. `Some(true)` makes a figure tilt;
+    /// `Some(false)` keeps a vehicle level. A unit that flies never tilts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slope_tilt: Option<bool>,
 }
 
 /// API 0.2.32: a node of the model that spins about its own up axis. A negative rate turns the other way.

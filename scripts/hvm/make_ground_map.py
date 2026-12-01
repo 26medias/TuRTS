@@ -66,18 +66,21 @@ class Terrain:
     def ramps(self):
         """The rectangles that climb: the elevation of the rectangle lies strictly between the two sides, and the sides differ."""
         found = []
+        self.axis = {}
         for x0, y0, x1, y1, e in self.rects:
             if x0 > 0 and x1 < self.columns:
                 west = [self.cells[y][x0 - 1] for y in range(y0, y1)]
                 east = [self.cells[y][x1] for y in range(y0, y1)]
                 if all(min(a, b) < e < max(a, b) for a, b in zip(west, east)):
                     found.append((x0, y0, x1, y1))
+                    self.axis[(x0, y0, x1, y1)] = "x"
                     continue
             if y0 > 0 and y1 < self.rows:
                 north = [self.cells[y0 - 1][x] for x in range(x0, x1)]
                 south = [self.cells[y1][x] for x in range(x0, x1)]
                 if all(min(a, b) < e < max(a, b) for a, b in zip(north, south)):
                     found.append((x0, y0, x1, y1))
+                    self.axis[(x0, y0, x1, y1)] = "y"
         return found
 
 
@@ -251,12 +254,35 @@ def build(text, variant="both"):
             exclude_paths.append(path(run, width_m + 2.0, 1.0))
     for n in nodes:
         tracks.append(circle(n, rng.uniform(6.5, 8.0), 3.5, 1.2, 0.7))
-    layers = (
+    layers = [
         ("hvm:ground_cracked", 14.0, "#ffffff", cracked),
         ("hvm:ground_gravel", 10.0, "#e6dfd2", gravel),
         ("hvm:ground_concrete", 16.0, "#b9b2a6", aprons),
         ("hvm:ground_road", 12.0, "#ffffff", tracks),
-    )
+    ]
+    # Ramps that read (API 0.2.38, art of the package): the slope is a lighter packed earth, and each of its two long
+    # sides has a dark worn line, so that a player sees at a glance where a unit can go up. The paint is a ground
+    # layer on top of the tracks. It needs the image `ground_ramp`: a package without it keeps the plain ground.
+    ramp_list = terrain.ramps() if terrain is not None else []
+    if ramp_list and os.path.exists(os.path.join(os.path.dirname(MAP), "..", "assets", "ground", "ground_ramp.png")):
+        ramp_paint, ramp_edges = [], []
+        cell = terrain.cell
+        for r in ramp_list:
+            x0, y0, x1, y1 = (v * cell for v in r)
+            # The packed earth covers the whole slope with a soft edge, and runs 1 m past the two ends (the foot
+            # and the top of the slope), so that the track joins the ground.
+            along_x = terrain.axis[r] == "x"
+            pad_x, pad_y = (1.0, 0.0) if along_x else (0.0, 1.0)
+            ramp_paint.append(rect(((x0 + x1) / 2, (y0 + y1) / 2), (x1 - x0 + 2 * pad_x, y1 - y0 + 2 * pad_y), 0.5, 0.0, 0.0, 1.0))
+            # The two long sides: a dark line 0.5 m wide, 0.3 m inside the slope. The track runs along the climb.
+            inset = 0.3
+            if along_x:
+                sides = [[(x0 - pad_x, y0 + inset), (x1 + pad_x, y0 + inset)], [(x0 - pad_x, y1 - inset), (x1 + pad_x, y1 - inset)]]
+            else:
+                sides = [[(x0 + inset, y0 - pad_y), (x0 + inset, y1 + pad_y)], [(x1 - inset, y0 - pad_y), (x1 - inset, y1 + pad_y)]]
+            ramp_edges.extend(path(side, 0.55, 0.25, 0.12, 0.9, 5.0) for side in sides)
+        layers.append(("hvm:ground_ramp", 6.0, "#ffffff", ramp_paint))
+        layers.append(("hvm:ground_road", 4.0, "#7a6a5a", ramp_edges))
     out = ["ground: Some((base_colour: \"hvm:ground_wasteland\", normal: None, tile_size: 16.0,"]
     if variant != "decoration":
         out.append("    layers: Some((base_tint: \"#ffffff\", variation: (macro_strength: 0.24, macro_scale: 44.0, break_tiling: false), layers: [")

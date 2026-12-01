@@ -1214,6 +1214,7 @@ pub fn validate_models(archive: &PackageArchive) -> Result<Vec<String>, ModError
                 turret_rate_deg: None,
                 turret_return_secs: None,
                 spin: Vec::new(),
+                slope_tilt: None,
             };
             validate_visual_model(package, &file, &as_model, radius, &models, &mut warnings)
                 .map_err(|mut error| {

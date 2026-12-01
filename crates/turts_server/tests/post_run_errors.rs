@@ -4,7 +4,6 @@
 
 mod support;
 
-use std::net::SocketAddr;
 use std::process::{Command, Stdio};
 
 /// `--record /dev/full`: every write of the record fails ("No space left on device"). The host must say so
@@ -17,17 +16,7 @@ fn a_failed_match_record_gives_a_non_zero_exit() {
     }
     let dir = support::test_dir("post_run_record");
     let package = support::pack("acme", &dir);
-    let http = SocketAddr::from(([127, 0, 0, 1], support::free_port()));
-    let ws = SocketAddr::from(([127, 0, 0, 1], support::free_port()));
-    let config = dir.join("server.ron");
-    std::fs::write(
-        &config,
-        format!(
-            "(\n    game_package: {:?},\n    http_listen: \"{http}\",\n    ws_listen: \"{ws}\",\n    public_url: \"http://{http}\",\n    tick_hz: 20,\n)\n",
-            package.display().to_string()
-        ),
-    )
-    .unwrap();
+    let config = support::write_server_config(&dir, &package, "");
     let output = Command::new(env!("CARGO_BIN_EXE_turts_server"))
         .arg(&config)
         .args(["--record", "/dev/full", "--run-ticks", "30"])

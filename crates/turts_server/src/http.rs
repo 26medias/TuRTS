@@ -19,16 +19,20 @@ use crate::boot::Booted;
 const JSON: &str = "application/json";
 const BYTES: &str = "application/octet-stream";
 
-/// Bind `listen` and serve on a new thread with its own tokio runtime. The socket is bound
-/// before the call returns, so a connection made after the return waits in the backlog until
-/// the thread accepts it. A bind failure panics with the address.
-pub fn spawn_http(
-    listen: SocketAddr,
+/// Bind the HTTP listener. A port 0 takes a free port: the caller reads it with `local_addr`. The error
+/// text keeps the words `cannot bind the HTTP listener on`, which the host script reads.
+pub fn bind_http(listen: SocketAddr) -> Result<std::net::TcpListener, String> {
+    std::net::TcpListener::bind(listen)
+        .map_err(|error| format!("cannot bind the HTTP listener on {listen}: {error}"))
+}
+
+/// Serve on a socket that `bind_http` made, on a new thread with its own tokio runtime. The socket is bound
+/// before the call, so a connection made after the bind waits in the backlog until the thread accepts it.
+pub fn serve_http(
+    socket: std::net::TcpListener,
     booted: Arc<Booted>,
     static_dir: Option<PathBuf>,
 ) -> JoinHandle<()> {
-    let socket = std::net::TcpListener::bind(listen)
-        .unwrap_or_else(|error| panic!("cannot bind the HTTP listener on {listen}: {error}"));
     socket
         .set_nonblocking(true)
         .expect("the HTTP listener becomes non-blocking");

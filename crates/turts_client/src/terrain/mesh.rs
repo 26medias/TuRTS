@@ -56,6 +56,18 @@ pub struct WallLook {
     /// How dark the wall is at its foot, from 0 to 1, and the height over which it fades out.
     pub foot_shade: f32,
     pub foot_height: f32,
+    /// API 0.2.38: how dark the top edge of the wall is, from 0 to 1, and the height over which the dark fades
+    /// out below the edge. The rim breaks the straight box look of a cliff: the eye finds the edge of the plateau.
+    pub rim_shade: f32,
+    pub rim_height: f32,
+}
+
+impl WallLook {
+    /// The rim that the engine gives every wall with its own material: 30 percent darker at the edge, fading out
+    /// over 0.4 m. (Shipped RTS games shade a cliff edge the same way, with a dark lip or an ambient occlusion
+    /// line; the cost here is two more rows of vertices on each wall.)
+    pub const RIM_SHADE: f32 = 0.3;
+    pub const RIM_HEIGHT: f32 = 0.4;
 }
 
 /// The two meshes of one tile: the cell tops, and the walls (none when no wall stands in the tile).
@@ -210,31 +222,13 @@ pub fn build(
                         [x0, top_a, z1],
                     ],
                 };
-                let uvs = points.map(|p| [if dx == 0 { p[0] } else { p[2] }, p[1]]);
-                let shades = shades(points, walls);
-                let colour = |shade: f32| -> [f32; 4] {
-                    if walls.own_material {
-                        [shade, shade, shade, 1.]
-                    } else {
-                        [color[0], color[1], color[2], color[3]]
-                    }
-                };
-                wall_faces.quad_coloured(
-                    points,
-                    normal,
-                    [
-                        colour(shades[0]),
-                        colour(shades[1]),
-                        colour(shades[2]),
-                        colour(shades[3]),
-                    ],
-                    uvs,
-                    if walls.own_material {
-                        walls.tile_size
-                    } else {
-                        tile_size
-                    },
-                );
+                if walls.own_material {
+                    wall_bands(&mut wall_faces, points, normal, dx == 0, walls);
+                } else {
+                    // The old look: one quad with the colour of the cell, mapped like the cell tops.
+                    let uvs = points.map(|p| [if dx == 0 { p[0] } else { p[2] }, p[1]]);
+                    wall_faces.quad_coloured(points, normal, [color; 4], uvs, tile_size);
+                }
             }
         }
     }
@@ -247,21 +241,54 @@ pub fn build(
     Some(Tile { tops, walls })
 }
 
-/// The foot shade of the four points of a wall quad (two low points, then two high points): 1 is no
-/// shade. The shade is the strongest at the foot and fades out over `foot_height` metres.
-fn shades(points: [[f32; 3]; 4], look: WallLook) -> [f32; 4] {
-    if !look.own_material || look.foot_shade <= 0. {
-        return [1.; 4];
-    }
-    let shade = |height_above_foot: f32| {
-        1. - look.foot_shade * (1. - height_above_foot / look.foot_height).clamp(0., 1.)
+/// The shade of a point of a wall that stands `d` metres above the foot, on a wall of `height` metres: 1 is no
+/// shade. The foot shade is the strongest at the foot and fades out over `foot_height` metres; the rim shade
+/// is the strongest at the top edge and fades out over `rim_height` metres below it.
+fn band_shade(d: f32, height: f32, look: WallLook) -> f32 {
+    let foot = if look.foot_shade > 0. && look.foot_height > 0. {
+        1. - look.foot_shade * (1. - d / look.foot_height).clamp(0., 1.)
+    } else {
+        1.
     };
-    [
-        shade(0.),
-        shade(0.),
-        shade(points[2][1] - points[1][1]),
-        shade(points[3][1] - points[0][1]),
-    ]
+    let rim = if look.rim_shade > 0. && look.rim_height > 0. {
+        1. - look.rim_shade * (1. - (height - d) / look.rim_height).clamp(0., 1.)
+    } else {
+        1.
+    };
+    foot * rim
+}
+
+/// A wall with its own material, as three bands from the foot to the top: the foot band (dark to clear over
+/// `foot_height`), the middle band (clear) and the rim band (clear to dark over `rim_height`). The shade is a
+/// vertex colour, so each band is its own quad: a gradient over one quad of a wall of 3 m would run over the
+/// whole height, not over the foot. `points` are the corners of the wall: low A, low B, top B, top A (the two
+/// ends are vertical, so each end holds its rows at the same plan point). A band whose two ends have no height
+/// is not written.
+fn wall_bands(
+    faces: &mut Faces,
+    points: [[f32; 3]; 4],
+    normal: [f32; 3],
+    along_x: bool,
+    look: WallLook,
+) {
+    let rows = |low: [f32; 3], top: [f32; 3]| -> [([f32; 3], f32); 4] {
+        let height = top[1] - low[1];
+        let foot = look.foot_height.min(height);
+        let rim = (height - look.rim_height).max(foot);
+        [0., foot, rim, height].map(|d| ([low[0], low[1] + d, low[2]], band_shade(d, height, look)))
+    };
+    let a = rows(points[0], points[3]);
+    let b = rows(points[1], points[2]);
+    for k in 0..3 {
+        if a[k].0 == a[k + 1].0 && b[k].0 == b[k + 1].0 {
+            continue;
+        }
+        let corners = [a[k], b[k], b[k + 1], a[k + 1]];
+        let positions = corners.map(|(p, _)| p);
+        let shade = corners.map(|(_, s)| [s, s, s, 1.]);
+        let uvs = positions.map(|p| [if along_x { p[0] } else { p[2] }, p[1]]);
+        faces.quad_coloured(positions, normal, shade, uvs, look.tile_size);
+    }
 }
 #[derive(Default)]
 struct Faces {
@@ -368,6 +395,8 @@ mod tests {
         own_material: true,
         foot_shade: 0.5,
         foot_height: 1.0,
+        rim_shade: 0.0,
+        rim_height: 0.4,
     };
 
     fn build_all(ramp: bool, look: WallLook) -> Tile {
@@ -395,6 +424,8 @@ mod tests {
 
     /// The vertical faces that face east or west at the given x, on the rows 1 to 3 (z from 2 m to 8 m),
     /// the rows of the landing.
+    /// A wall is written as bands from the foot to the top (API 0.2.38): the faces are counted by their extent
+    /// along the wall, so that the bands of one wall count once.
     fn side_faces_at(walls: &Mesh, x: f32) -> usize {
         positions(walls)
             .chunks(4)
@@ -402,7 +433,15 @@ mod tests {
             .filter(|(quad, n)| {
                 n[0][0].abs() == 1.0 && quad.iter().all(|p| p[0] == x && p[2] >= 2.0 && p[2] <= 8.0)
             })
-            .count()
+            .map(|(quad, _)| {
+                let z = quad.iter().map(|p| p[2]);
+                (
+                    z.clone().fold(f32::MAX, f32::min).to_bits(),
+                    z.fold(f32::MIN, f32::max).to_bits(),
+                )
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
     }
 
     /// Red when a ramp keeps its steps: the old mesh has a wall of 1 m at x = 6 m (plateau to landing) and at
@@ -464,32 +503,72 @@ mod tests {
         );
     }
 
-    /// Red when the walls of the old look (the material of the cell tops) are dropped, or when the wall
-    /// with its own material is not darker at its foot than at its top.
-    #[test]
-    fn a_wall_with_its_own_material_is_dark_at_the_foot() {
-        let own = build_all(false, LOOK);
-        let walls = own.walls.unwrap();
+    /// The shade of the vertices of the wall of 2 m between the plateau (columns 0 to 2) and the low ground, at the
+    /// edge x = 6 m of the row 0 (z from 0 to 2 m), by height: the foot is dark, the middle is clear, the rim is dark.
+    fn shade_by_height(walls: &Mesh) -> Vec<(f32, f32)> {
         let colours = match walls.attribute(Mesh::ATTRIBUTE_COLOR).unwrap() {
             bevy::mesh::VertexAttributeValues::Float32x4(values) => values.clone(),
             _ => panic!("colours"),
         };
-        // Each quad runs low, low, high, high. The shade is 0.5 at the foot (foot_shade 0.5) and fades
-        // out over one metre, so a wall of 1 m or more is clear at its top.
-        let mut tall = 0;
-        for (quad, shade) in positions(&walls).chunks(4).zip(colours.chunks(4)) {
-            assert!(shade[0][0] == 0.5 && shade[1][0] == 0.5, "{shade:?}");
-            for k in [2, 3] {
-                let rise = quad[k][1] - quad[k - 2][1];
-                if rise >= 1.0 {
-                    tall += 1;
-                    assert_eq!(shade[k][0], 1.0, "rise {rise}");
-                } else {
-                    assert!(shade[k][0] < 1.0, "rise {rise}");
-                }
+        let mut found: Vec<(f32, f32)> = Vec::new();
+        for (quad, shade) in positions(walls).chunks(4).zip(colours.chunks(4)) {
+            // The bands of the wall of the row 0 only (its vertices at z = 2 m are also the ends of the wall
+            // of the row 1, which stands lower).
+            if quad.iter().all(|p| p[0] == 6.0 && p[2] <= 2.0) {
+                found.extend(quad.iter().zip(shade).map(|(p, c)| (p[1], c[0])));
             }
         }
-        assert!(tall > 0);
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.dedup();
+        found
+    }
+
+    /// Red when the shade of the foot runs over the whole wall (the old mesh: one quad per wall, so the middle of
+    /// a wall of 2 m was at 0.75 and not clear), when the foot is not dark, when the rim is missing, or when the walls
+    /// of the old look (the material of the cell tops) are dropped.
+    #[test]
+    fn a_wall_with_its_own_material_has_a_dark_foot_a_clear_middle_and_a_dark_rim() {
+        let own = build_all(
+            false,
+            WallLook {
+                rim_shade: 0.3,
+                ..LOOK
+            },
+        );
+        let walls = own.walls.unwrap();
+        // Foot shade 0.5 over 1 m, rim shade 0.3 over the top 0.4 m: rows at 0, 1.0, 1.6 and 2.0 m.
+        let rows = shade_by_height(&walls);
+        let shade_at = |height: f32| {
+            rows.iter()
+                .find(|(h, _)| (*h - height).abs() < 1e-5)
+                .unwrap_or_else(|| panic!("no row at {height}: {rows:?}"))
+                .1
+        };
+        assert!((shade_at(0.0) - 0.5).abs() < 1e-5, "{rows:?}");
+        assert!((shade_at(1.0) - 1.0).abs() < 1e-5, "{rows:?}");
+        assert!((shade_at(1.6) - 1.0).abs() < 1e-5, "{rows:?}");
+        assert!((shade_at(2.0) - 0.7).abs() < 1e-5, "{rows:?}");
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        // With no rim the top is clear.
+        let plain = build_all(false, LOOK).walls.unwrap();
+        let rows = shade_by_height(&plain);
+        assert!((rows.last().unwrap().1 - 1.0).abs() < 1e-5, "{rows:?}");
+        // A wall of exactly the foot height (the landing, 1 m, to the low ground) runs from dark to clear in one band.
+        let colours = match plain.attribute(Mesh::ATTRIBUTE_COLOR).unwrap() {
+            bevy::mesh::VertexAttributeValues::Float32x4(values) => values.clone(),
+            _ => panic!("colours"),
+        };
+        let low: Vec<f32> = positions(&plain)
+            .into_iter()
+            .zip(colours)
+            .filter(|(p, _)| p[0] == 10.0 && p[2] >= 2.0 && p[2] <= 8.0)
+            .map(|(_, c)| c[0])
+            .collect();
+        // The landing (1 m) to the low ground (0 m) with no ramp: a wall of exactly the foot height.
+        assert!(
+            low.iter().any(|s| (*s - 0.5).abs() < 1e-5) && low.contains(&1.0),
+            "{low:?}"
+        );
         // The old look: no shade, and the colour of the cell.
         let old = build_all(
             false,
@@ -498,6 +577,8 @@ mod tests {
                 own_material: false,
                 foot_shade: 0.0,
                 foot_height: 1.0,
+                rim_shade: 0.0,
+                rim_height: 1.0,
             },
         );
         let colours = match old.walls.unwrap().attribute(Mesh::ATTRIBUTE_COLOR).unwrap() {

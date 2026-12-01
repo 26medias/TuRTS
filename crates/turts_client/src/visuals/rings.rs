@@ -89,8 +89,13 @@ pub(super) fn draw_selection_rings(
                                 )
                                 .unwrap_or(0.)
                             + Vec3::Y * 0.021,
+                        rotation: crate::terrain::render::surface_tilt(
+                            replica.terrain.as_ref(),
+                            shown_unit.pos.x,
+                            shown_unit.pos.y,
+                            *radius,
+                        ),
                         scale: Vec3::splat(*radius),
-                        ..default()
                     },
                 ),
             );
@@ -102,8 +107,13 @@ pub(super) fn draw_selection_rings(
                 VisualMaterial::RingOverlay(material),
                 Transform {
                     translation: position,
+                    rotation: crate::terrain::render::surface_tilt(
+                        replica.terrain.as_ref(),
+                        shown_unit.pos.x,
+                        shown_unit.pos.y,
+                        *radius,
+                    ),
                     scale: Vec3::splat(*radius),
-                    ..default()
                 },
             ),
         );

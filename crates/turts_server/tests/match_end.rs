@@ -31,20 +31,7 @@ fn bot_match_package(dir: &Path) -> std::path::PathBuf {
 /// and the run has no exit code.
 fn run_server(name: &str, package: &Path, args: &[&str], limit: Duration) -> Run {
     let dir = support::test_dir(name);
-    let (http, mut ws) = (support::free_port(), support::free_port());
-    while ws == http {
-        ws = support::free_port();
-    }
-    let config = dir.join("server.ron");
-    std::fs::write(
-        &config,
-        format!(
-            "(game_package: {:?}, http_listen: \"127.0.0.1:{http}\", ws_listen: \"127.0.0.1:{ws}\", \
-             public_url: \"http://127.0.0.1:{http}\", tick_hz: 20)\n",
-            package.display().to_string()
-        ),
-    )
-    .unwrap();
+    let config = support::write_server_config(&dir, package, "");
     let stats_path = dir.join("stats.json");
     let started = Instant::now();
     let mut child = Command::new(env!("CARGO_BIN_EXE_turts_server"))
