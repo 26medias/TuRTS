@@ -1570,6 +1570,64 @@ fn a_defence_site_faces_the_enemy_start_and_keeps_apart_from_its_own_kind() {
     );
 }
 
+/// QA lane "slot0" (2026-12-01). A rule with `toward: Nothing` ties many ring points (the same distance from
+/// the builder). The tie was ranked by the smaller x, so it chose the west side on every map: behind the base of
+/// the west start place and in front of the base (toward the enemy, into the next building) of the east start
+/// place. On the mirror map "front" the east computer lost its first power plant and farm sites for that.
+/// Red when a tie is ranked by an absolute direction: the east base does not choose the mirror image of the point
+/// of the west base.
+#[test]
+fn a_tied_site_is_the_same_for_two_bases_that_mirror_each_other() {
+    let rule = || turts_mod_api::BotPlacement {
+        around: turts_mod_api::BotPlaceAround::Role {
+            role: "home".into(),
+            reach: 12.0,
+        },
+        ..Default::default()
+    };
+    let site = |home_x: f32, enemy_x: f32| {
+        let mut table = Table::new();
+        table.units = vec![at("fixture:hq", 1, home_x, 96.)];
+        table.starts = vec![StartLocationObservation {
+            slot: 1,
+            position: WorldPos { x: enemy_x, y: 96. },
+            explored: false,
+        }];
+        let proposals = run(&mut controller(), &site_profile(rule(), vec![]), &mut table);
+        placed(&proposals)
+    };
+    let west = site(32., 224.);
+    let east = site(224., 32.);
+    assert_eq!(
+        (east.x, east.y),
+        (256. - west.x, west.y),
+        "the east base must choose the mirror image of {west:?}, not {east:?}"
+    );
+    // The choice is behind the base: farther from the enemy start than the builder.
+    assert!(west.x < 32., "the tie goes away from the enemy: {west:?}");
+}
+
+/// A map with no start location has no enemy to turn away from: the tie keeps the order of coordinates
+/// (smaller x, then smaller y), as before. Not a red test for the repair: it pins the fallback.
+#[test]
+fn a_tied_site_with_no_enemy_start_keeps_the_order_of_coordinates() {
+    let mut table = Table::new();
+    table.units = vec![at("fixture:hq", 1, 224., 96.)];
+    let rule = turts_mod_api::BotPlacement {
+        around: turts_mod_api::BotPlaceAround::Role {
+            role: "home".into(),
+            reach: 12.0,
+        },
+        ..Default::default()
+    };
+    let point = placed(&run(
+        &mut controller(),
+        &site_profile(rule, vec![]),
+        &mut table,
+    ));
+    assert!(point.x < 224., "the smaller x wins the tie: {point:?}");
+}
+
 /// Red when `avoid_nodes` is ignored: the ring point nearest to the builder lies on the node.
 #[test]
 fn a_site_rule_keeps_away_from_resource_nodes() {

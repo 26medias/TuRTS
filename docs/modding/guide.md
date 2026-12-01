@@ -306,7 +306,9 @@ of a `Construct` recipe:
 - `avoid_nodes`: drop a point nearer than this to a resource node that the slot sees. `keep_apart`: drop a point nearer than
   `distance` to an own unit of `role` (use the role of the same building for a spread).
 - At most 96 points are asked about; the engine's answer for each point costs one query of the controller's quota, so a rule that
-  drops bad points early saves quota. Ties are ranked by coordinates, never by a unit identifier.
+  drops bad points early saves quota. Ties are ranked by the distance to the nearest enemy start (the farther point first, "behind" the base; a map with no start
+  place skips this step), then by coordinates, never by a unit identifier. Before 2026-12-01 a tie went to the smaller x at once, so on a map that mirrors about its
+  middle line the west base built behind its core and the east base in front of it, where its next building stands. Two bases that mirror each other now choose mirror points.
 - The packer checks that every role and resource exists, that each distance is a finite number, and that a rule is only on a `Construct`
   recipe. The field `recipes[n].placement` needs `engine_api` `^0.2.29`.
 - *Open sites.* `open_sites_per_slot` in `match.ron` is the most unfinished building sites that a slot may have at one time (a

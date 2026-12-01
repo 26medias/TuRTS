@@ -113,20 +113,23 @@ impl StockController {
                 }
             }
         }
+        // The enemy start places. A tie that no other rule breaks goes to the point that lies farther from
+        // them ("behind" the base), so that two bases that mirror each other choose mirror points. An absolute
+        // direction (the smaller x) gave the west base the room behind it and the east base the room in front of
+        // it, where its next building stands (QA, 2026-12-01; docs/measurements/slot0.md).
+        let enemy_starts: Vec<WorldPos> = match self.collect(
+            Query::StartLocations(StartLocationQuery {
+                relation: SlotRelation::Enemy,
+            }),
+            queries,
+        ) {
+            Some(QueryData::StartLocations(starts)) => starts.iter().map(|s| s.position).collect(),
+            _ => return None,
+        };
         // The point that the ranking leans toward: an enemy start, or the nearest free field.
         let lean: Option<Vec<WorldPos>> = match &rule.toward {
             BotToward::Nothing => None,
-            BotToward::Enemy => {
-                let Some(QueryData::StartLocations(starts)) = self.collect(
-                    Query::StartLocations(StartLocationQuery {
-                        relation: SlotRelation::Enemy,
-                    }),
-                    queries,
-                ) else {
-                    return None;
-                };
-                (!starts.is_empty()).then(|| starts.iter().map(|s| s.position).collect())
-            }
+            BotToward::Enemy => (!enemy_starts.is_empty()).then(|| enemy_starts.clone()),
             BotToward::Field {
                 resources,
                 covered_by,
@@ -189,10 +192,18 @@ impl StockController {
                 None => distance(actor.position, *p),
             }
         };
+        // The squared distance to the nearest enemy start; with no start place it is the same for every point.
+        let enemy_gap = |p: &WorldPos| -> f32 {
+            enemy_starts
+                .iter()
+                .map(|t| distance(*p, *t))
+                .fold(f32::INFINITY, f32::min)
+        };
         points.sort_by(|a, b| {
             score(a)
                 .total_cmp(&score(b))
                 .then_with(|| distance(actor.position, *a).total_cmp(&distance(actor.position, *b)))
+                .then_with(|| enemy_gap(b).total_cmp(&enemy_gap(a)))
                 .then_with(|| a.x.total_cmp(&b.x))
                 .then_with(|| a.y.total_cmp(&b.y))
         });
