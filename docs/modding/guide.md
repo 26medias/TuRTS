@@ -926,7 +926,7 @@ resource name, for example `Not enough: Food`. The state key is new in 0.2.25. T
 A unit counts when the owner has a finished one that is alive (a site does not count; a unit of another slot does not count). A
 technology counts when the owner has researched it. The server refuses a queued job (`Produce`) and a placement (`Construct`) with the
 reason `prerequisites_missing`. The build menu shows the entry disabled; its `Item(Reason)` is `reasons["prerequisites_missing"]` (default
-`Needs`) and the name of the first missing unit or technology, for example `Needs: Armory`. A job that is already queued is not checked again:
+`Needs`) and the name of the first missing unit or technology, for example `Needs: Armory`. The notice line of a refused order has the same words (the wire refusal names no prerequisite, so the client finds the name from the order it sent and from its replica), and it starts with the name of the order: `Train fighter - Needs: Armory`. A job that is already queued is not checked again:
 if the Armory dies later, the queued Fighter still trains. The packer refuses an entry that is neither a unit nor a technology, the output of
 the recipe itself (the first one could never be made), and a name that appears twice. The bot interface shows the missing entries in
 `CostQuote.missing` (the answer of `Query::Affordability`) and refuses a building place (`Query::Placement`) that lacks them. The shipped

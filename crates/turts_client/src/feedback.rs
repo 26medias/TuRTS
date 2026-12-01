@@ -289,6 +289,52 @@ pub fn fresh_entries(entries: &[serde_json::Value], now: f64, secs: f64) -> Vec<
         .collect()
 }
 
+/// The text of a refusal. For `PrerequisitesMissing` the text names the missing building or
+/// research when it is known: "Needs: Armory", as the build menu row does.
+pub fn reason_text_naming(
+    reason: CommandRejectReason,
+    overrides: &BTreeMap<String, String>,
+    missing: Option<&str>,
+) -> String {
+    let text = reason_text(reason, overrides);
+    match missing.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) if reason == CommandRejectReason::PrerequisitesMissing => {
+            format!("{text}: {name}")
+        }
+        _ => text,
+    }
+}
+
+/// What the client knows about the order that the server refused, by its sequence number: the
+/// package name of the order, and the missing prerequisite of the recipe or technology that the
+/// order named. The wire refusal carries neither (`UnitRefusal` has a unit and a reason).
+fn refused_order_words<'a>(
+    ledger: Option<&crate::commands::SentOrderLedger>,
+    acquired: &'a crate::acquire::Acquired,
+    state: &ReplicaState,
+    seq: u32,
+) -> (Option<&'a str>, Option<String>) {
+    let Some(sent) = ledger.and_then(|ledger| ledger.find(seq)) else {
+        return (None, None);
+    };
+    let catalog = &acquired.content.catalog;
+    let name = turts_mod_api::ContentId::parse(&sent.order)
+        .ok()
+        .and_then(|id| catalog.orders.get(&id))
+        .map(|order| order.name.as_str());
+    let content = match &sent.target {
+        turts_net_protocol::OrderTarget::Content(content)
+        | turts_net_protocol::OrderTarget::ContentAtPoint { content, .. } => Some(content),
+        _ => None,
+    };
+    let missing = content.and_then(|content| {
+        let replica = state.replica.as_ref()?;
+        let slot = state.welcome?.slot;
+        crate::widgets::sources::missing_prerequisite_name(catalog, replica, slot, content)
+    });
+    (name, missing)
+}
+
 /// The words of a refusal with the order that the server refused: "Attack - That unit cannot do
 /// this." The wire has one reason for each unit (`UnitRefusal`, D65) and the notice names it; the order
 /// tells the player what the unit was asked to do. With no known order the reason stands alone.
@@ -338,7 +384,7 @@ fn update_feedback(
     mut frame: ResMut<FrameFeedback>,
     (mut notices, mut alert_feed): (ResMut<NoticesFeed>, ResMut<AlertsFeed>),
     mut pings: ResMut<AlertPingsFeed>,
-    sent_orders: Option<Res<crate::commands::OrderMarkerFeed>>,
+    sent_orders: Option<Res<crate::commands::SentOrderLedger>>,
     mut audio_feed: ResMut<AudioFeed>,
     settings: Option<Res<VolumeSettings>>,
     selection: Option<Res<SelectionFeed>>,
@@ -397,12 +443,8 @@ fn update_feedback(
                 } = result
                 {
                     // The order that the server refused, by the sequence number of the command.
-                    let order_name = sent_orders
-                        .as_deref()
-                        .and_then(|feed| feed.sent.iter().find(|sent| sent.seq == *seq))
-                        .and_then(|sent| turts_mod_api::ContentId::parse(&sent.order.order).ok())
-                        .and_then(|id| acquired.0.content.catalog.orders.get(&id))
-                        .map(|order| order.name.as_str());
+                    let (order_name, missing) =
+                        refused_order_words(sent_orders.as_deref(), &acquired.0, state, *seq);
                     if let Some(interface) = acquired.0.presentation.interface.as_ref()
                         && (!refused.is_empty() || envelope.is_some())
                         && let Some(sound) = refused
@@ -453,18 +495,32 @@ fn update_feedback(
                         }
                     }
                     for (_, reason, name, count) in grouped {
-                        let text = with_order(order_name, &reason_text(reason, overrides));
+                        let text = with_order(
+                            order_name,
+                            &reason_text_naming(reason, overrides, missing.as_deref()),
+                        );
                         push_notice(format_notice(&name, &text, count), &mut frame);
                     }
                     if let Some(reason) = envelope {
                         push_notice(
-                            with_order(order_name, &reason_text(*reason, overrides)),
+                            with_order(
+                                order_name,
+                                &reason_text_naming(*reason, overrides, missing.as_deref()),
+                            ),
                             &mut frame,
                         );
                     }
                 } else if matches!(result, CommandResult::Rejected { .. }) {
-                    if let CommandResult::Rejected { reason, .. } = result {
-                        push_notice(reason_text(*reason, overrides), &mut frame);
+                    if let CommandResult::Rejected { seq, reason, .. } = result {
+                        let (order_name, missing) =
+                            refused_order_words(sent_orders.as_deref(), &acquired.0, state, *seq);
+                        push_notice(
+                            with_order(
+                                order_name,
+                                &reason_text_naming(*reason, overrides, missing.as_deref()),
+                            ),
+                            &mut frame,
+                        );
                     }
                     if let Some(sound) =
                         acquired
@@ -2109,6 +2165,244 @@ mod stub_tests {
             .len(),
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod refusal_words_tests {
+    use super::*;
+    use crate::{
+        acquire::Acquired,
+        commands::SentOrderLedger,
+        ingest::{CommandResults, ReplicaState, WelcomeInfo},
+        join::AcquiredPackages,
+        replica::UnitReplica,
+    };
+    use std::collections::{HashMap, VecDeque};
+    use turts_mod_api::{
+        Behaviour, CancelRefunds, ContentId, OrderDef, PaymentPolicy, RefundRatio,
+        ResolvedProduction, ResolvedTechnology, TargetKind,
+    };
+    use turts_net_protocol::{OrderEnvelope, OrderTarget, Pos, QueueMode, UnitId, UnitRefusal};
+
+    fn refunds() -> CancelRefunds {
+        let all = RefundRatio {
+            numerator: 1,
+            denominator: 1,
+        };
+        CancelRefunds {
+            queued: all,
+            running: all,
+            output_blocked: all,
+            destroyed: RefundRatio::ZERO,
+        }
+    }
+
+    fn envelope(target: OrderTarget) -> OrderEnvelope {
+        OrderEnvelope {
+            order: "muster:order_train".into(),
+            units: vec![UnitId(6)],
+            target,
+            queue: QueueMode::Replace,
+            group: 0,
+        }
+    }
+
+    /// A package with one order "Train", one recipe that needs the technology "Forging", and a
+    /// producer unit in the replica. The own slot is 0.
+    fn app_with(ledger: SentOrderLedger) -> App {
+        let mut acquired = Acquired {
+            lockfile_hash: String::new(),
+            visuals: HashMap::new(),
+            map_size: (64.0, 64.0),
+            unit_names: HashMap::from([("muster:producer".to_owned(), "Producer".to_owned())]),
+            content: Default::default(),
+            presentation: Default::default(),
+            verified_root_mod: None,
+        };
+        let catalog = &mut acquired.content.catalog;
+        let order_id = ContentId::parse("muster:order_train").unwrap();
+        catalog.orders.insert(
+            order_id.clone(),
+            OrderDef {
+                id: order_id.local.clone(),
+                name: "Train".into(),
+                behaviour: Behaviour::Produce,
+                target: TargetKind::Content,
+                fire: None,
+                engage: None,
+                icon: String::new(),
+                hotkey: String::new(),
+                cursor: None,
+                card: None,
+                units: vec![],
+                description: String::new(),
+            },
+        );
+        let forging = ContentId::parse("muster:forging").unwrap();
+        catalog.technologies.insert(
+            forging.clone(),
+            ResolvedTechnology {
+                id: forging.clone(),
+                name: "Forging".into(),
+                prerequisites: vec![],
+                duration_ms: 1_000,
+                costs: vec![],
+                payment: PaymentPolicy::ChargeOnQueue,
+                cancel_refunds: refunds(),
+                effects: vec![],
+            },
+        );
+        let recipe = ContentId::parse("muster:scout_recipe").unwrap();
+        catalog.production.insert(
+            recipe.clone(),
+            ResolvedProduction {
+                id: recipe,
+                name: "Scout".into(),
+                output_unit: ContentId::parse("muster:scout").unwrap(),
+                duration_ms: 4_000,
+                costs: vec![],
+                payment: PaymentPolicy::ChargeOnQueue,
+                cancel_refunds: refunds(),
+                requires: vec![forging],
+            },
+        );
+        let mut replica = crate::replica::Replica::new(20);
+        replica.units.insert(
+            6,
+            UnitReplica {
+                content_id: "muster:producer".into(),
+                owner_slot: 0,
+                facing: None,
+                samples: VecDeque::from([(1, Pos { x: 0.0, y: 0.0 })]),
+            },
+        );
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<AudioFeed>()
+            .init_resource::<CommandResults>()
+            .insert_resource(AcquiredPackages(acquired))
+            .insert_resource(ReplicaState {
+                replica: Some(replica),
+                welcome: Some(WelcomeInfo {
+                    slot: 0,
+                    tick: 1,
+                    tick_hz: 20,
+                    match_id: 1,
+                }),
+                ..Default::default()
+            })
+            .insert_resource(ledger)
+            .add_plugins(FeedbackPlugin);
+        // The first frame joins the match: the results that exist now are not news.
+        app.update();
+        app
+    }
+
+    fn notices_after(app: &mut App, result: CommandResult) -> Vec<String> {
+        app.world_mut()
+            .resource_mut::<CommandResults>()
+            .0
+            .push(result);
+        app.update();
+        app.world()
+            .resource::<FrameFeedback>()
+            .notices
+            .iter()
+            .filter_map(|notice| notice["text"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn refused(seq: u32) -> CommandResult {
+        CommandResult::Order {
+            seq,
+            tick: 2,
+            accepted: vec![],
+            refused: vec![UnitRefusal {
+                unit: UnitId(6),
+                reason: CommandRejectReason::PrerequisitesMissing,
+            }],
+            envelope: None,
+            job_id: None,
+        }
+    }
+
+    /// The notice of a refused produce order names the order and the missing prerequisite. Red when
+    /// the notice path does not read the ledger of the sent orders: the line is then only the
+    /// package text of the key, with no order and no name.
+    #[test]
+    fn a_refused_produce_order_names_the_order_and_the_missing_technology() {
+        let mut ledger = SentOrderLedger::default();
+        ledger.record(
+            7,
+            envelope(OrderTarget::Content("muster:scout_recipe".into())),
+        );
+        let mut app = app_with(ledger);
+        assert_eq!(
+            notices_after(&mut app, refused(7)),
+            vec!["Producer: Train - A required building or research is missing: Forging"]
+        );
+    }
+
+    /// An envelope refusal and a `Rejected` result take the same words. Red when the `Rejected` arm
+    /// still pushes the bare text of the reason.
+    #[test]
+    fn a_rejected_result_names_the_order_and_the_missing_technology() {
+        let mut ledger = SentOrderLedger::default();
+        ledger.record(
+            8,
+            envelope(OrderTarget::ContentAtPoint {
+                content: "muster:scout_recipe".into(),
+                point: Pos { x: 1.0, y: 1.0 },
+                facing: None,
+            }),
+        );
+        let mut app = app_with(ledger);
+        let rejected = CommandResult::Rejected {
+            seq: 8,
+            tick: 2,
+            reason: CommandRejectReason::PrerequisitesMissing,
+        };
+        assert_eq!(
+            notices_after(&mut app, rejected),
+            vec!["Train - A required building or research is missing: Forging"]
+        );
+    }
+
+    /// A refusal of an order that the ledger does not hold keeps the old words (no name is guessed),
+    /// and a reason other than `PrerequisitesMissing` never gets a name.
+    #[test]
+    fn a_refusal_with_no_sent_order_keeps_the_plain_text() {
+        let mut app = app_with(SentOrderLedger::default());
+        assert_eq!(
+            notices_after(&mut app, refused(99)),
+            vec!["Producer: A required building or research is missing"]
+        );
+        assert_eq!(
+            reason_text_naming(
+                CommandRejectReason::QueueFull,
+                &BTreeMap::new(),
+                Some("Forging")
+            ),
+            "The order queue is full"
+        );
+    }
+
+    /// The ledger keeps the newest order of a sequence number and is bounded.
+    #[test]
+    fn the_ledger_finds_the_newest_order_and_stays_bounded() {
+        let mut ledger = SentOrderLedger::default();
+        ledger.record(1, envelope(OrderTarget::None));
+        ledger.record(1, envelope(OrderTarget::Point(Pos { x: 2.0, y: 3.0 })));
+        assert_eq!(
+            ledger.find(1).map(|order| order.target.clone()),
+            Some(OrderTarget::Point(Pos { x: 2.0, y: 3.0 }))
+        );
+        for seq in 2..2000 {
+            ledger.record(seq, envelope(OrderTarget::None));
+        }
+        assert!(ledger.find(1).is_none());
+        assert!(ledger.find(1999).is_some());
     }
 }
 

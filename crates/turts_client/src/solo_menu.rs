@@ -701,6 +701,7 @@ pub(crate) fn reset_to_menu(world: &mut World) {
     world.insert_resource(crate::visibility_ingest::StateTransactions::default());
     world.insert_resource(crate::commands::PendingCommands::default());
     world.insert_resource(crate::commands::CommandSequence::default());
+    world.insert_resource(crate::commands::SentOrderLedger::default());
     world.insert_resource(crate::commands::CommandSendStatus::default());
     world.insert_resource(crate::lobby::ClientLobby::default());
     world.insert_resource(crate::present::Presented::default());

@@ -150,6 +150,7 @@ impl Plugin for ClientPlugin {
             .init_resource::<DebugRequest>()
             .init_resource::<PendingCommands>()
             .init_resource::<CommandSequence>()
+            .init_resource::<commands::SentOrderLedger>()
             .init_resource::<CommandSendStatus>()
             .init_resource::<ReceiptWitnesses>()
             .init_resource::<crate::lobby::ClientLobby>();
