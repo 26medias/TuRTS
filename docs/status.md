@@ -10,7 +10,7 @@ Release 1 is the aim. The full project specification is the larger target:
 
 | Part of release 1 | State | What is in the code |
 | --- | --- | --- |
-| The release game (Humans against Machines) | Built; played by the CEO on 2026-11-30, **sign-off open** | Two factions through a lobby option, start sets for each faction, a script that gives an emergency reserve when a side has no gatherer, two computer profiles. On 2026-11-30: browser probes first-click and buttons pass; an agent played one match as each faction with mouse and keys (weapons in hands, turrets, shots, health bars, sites, wrecks and the result screen seen; it lost both); 40 computer matches all end with a winner (Humans 11, Machines 9 in the mixed pairings). Drones have no recipe yet. |
+| The release game (Humans against Machines) | Built; **signed off by the CEO** for the Stage A demo on 2026-11-30 | Two factions through a lobby option, start sets for each faction, a script that gives an emergency reserve when a side has no gatherer, two computer profiles. On 2026-11-30: browser probes first-click and buttons pass; an agent played one match as each faction with mouse and keys (weapons in hands, turrets, shots, health bars, sites, wrecks and the result screen seen; it lost both); 40 computer matches all end with a winner (Humans 11, Machines 9 in the mixed pairings). Drones have no recipe yet. |
 | Models and animation | Built | A model has a yaw, a lift, a clip range, a stride (the walk clip follows the real speed), attachments on bones with a socket for each action, a turret node that turns to the target, a muzzle node, nodes that spin, a site model and a wreck model (API 0.2.30 and 0.2.32). |
 | Research effects | Built | A technology changes 12 unit values for its slot (`StatModifier`, API 0.2.31); existing units change too; the health bar of an enemy knows its real maximum (wire protocol 16). |
 | Building and placement | Built | A building site takes a rally point and keeps it at completion. A queued building shows as a pale ghost at its spot for its owner. While a placement is armed, an overlay shows the ground that is not legal (unseen ground, gap pads round buildings, ground near ore, the build area) and the reason at the pointer. The placement ghost is the model of the building. From the CEO's play notes of 2026-11-30. |
@@ -63,8 +63,9 @@ These rows keep the evidence of earlier work. Each report states its own API and
   inside one server, spectators, replays as a product, saves (no save exists in the engine), a package registry and index
   (M8 to M11), the scale milestones (M7 and M12), and the compiled asset pipeline (M13). Discovery by geology (the rest of
   M5) is cut except where the skirmish needs it.
-- **The sign-off of the player check is open.** The CEO played Humans against Machines on 2026-11-30 and gave
-  play notes; the changes for them are in. Known gaps: drones cannot be built, the map has no relief, one computer
+- **Beyond the signed-off demo.** The CEO played Humans against Machines on 2026-11-30, gave play notes, played
+  the build with the changes for them (package `game/hvm` at ade9d37c, engine 1680a047) and reported "what is there
+  works, no notes on that demo". That sign-off covers what the demo has. Known gaps: drones cannot be built, the map has no relief, one computer
   match in a batch did not end (a stalemate; no rule ends it yet), the selection
   ring of a unit behind a building is hidden.
 - **Holdfast art and sound are placeholders.** The models of Holdfast are third-party CC0 models

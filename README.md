@@ -124,7 +124,7 @@ The full specification is the larger target: [RTS-Engine-Project-Specifications.
 | ✅ | 3D models: animation clips, sockets, turrets, build sites, wrecks | Built |
 | ✅ | Lobby with faction choice, match host, desktop solo folder | Built |
 | ✅ | Match audit: every tick checked against the rules | Built |
-| 🚧 | Humans against Machines: 2 factions, 18 playable units and buildings | Playable; first play by a person on 2026-11-30; balance work goes on |
+| ✅ | Humans against Machines: 2 factions, 18 playable units and buildings | Playable; the CEO played it and signed off the Stage A demo on 2026-11-30 ("what is there works, no notes"); balance work goes on |
 | ✅ | Placement help: rally on a building site, ghost of a queued building, build-zone overlay with the reason at the pointer | Built |
 | ✅ | Gatherer movement at the drop-off: own gatherers pass each other and take their own place (API 0.2.35) | Built |
 | ✅ | Stalemate draw: a match with no damage for a time can end as a draw; a computer army never waits for ever (API 0.2.36) | Built |
