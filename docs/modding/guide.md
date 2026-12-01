@@ -113,6 +113,17 @@ Pack and play. The other numbers in this file:
 - `movement.speed`: world units each second.
 - `acquire.range` and `acquire.leash`: how far an idle unit looks for an enemy, and how far it chases.
 
+How units go round buildings (engine rule, no field to write; since 2026-12-01). A unit with `movement: None` (a building, a
+construction site, a resource node) is a static body. A unit that walks goes round it: on a map with no `terrain` block the engine
+searches a path round the static bodies of the owner that the owner can see, when a straight line to the goal passes through one; on a map
+with `terrain` the path field has the static bodies in it. A unit that fits the gap between two bodies (its footprint diameter, plus 0.1 m)
+goes through it; the same size of gap that is too narrow is shut. A unit on Hold is a static body on a map with no `terrain` block only.
+A move order ends as Done only when the unit is within two goal areas of its goal (a goal area is the disc that holds the units of the order,
+about 1.7 footprint radii for one unit). When no path exists round the static bodies (the goal is inside a ring of buildings), the unit
+walks to the nearest point and the order fails with the reason `blocked` after about 3 seconds; a gather trip waits and tries again, and keeps its cargo.
+When the terrain alone shuts the way, the unit waits and keeps its order, so that a dig can open the way (design 2026-11-24, rule 5).
+Place buildings with a gap of at least the diameter of your widest unit if you want a passage between them.
+
 Production numbers are in `production/train_fighter.ron` (`duration_ms`, `costs`).
 Start money is in the map (`slot_economy`).
 

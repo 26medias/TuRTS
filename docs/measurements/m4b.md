@@ -110,7 +110,9 @@ behave well, the game is playable"), then accepted the milestone evidence and th
 Accepted by the operator, 2026-11-26:
 
 1. A move or a queued route can end after 2 s at a standing enemy or a standing crowd, up to 19-24 m before its
-   goal, with no reason shown (T-59).
+   goal, with no reason shown (T-59). Since 2026-12-01 a move no longer ends at a building, a site or a resource node far from its goal
+   (the path fields go round them, and the arrival rules need the unit to be within two goal areas of its goal);
+   a move with no path fails with the reason `blocked` (`docs/measurements/path2.md`). A standing enemy unit or a standing own crowd is not a static body of the field.
 2. A pushed unit does not always go back exactly to its place: usually 0.5-0.9 m off, up to 3.7 m when a large own
    unit takes the spot (T-59).
 3. Dig with Walkers and Crawlers together orders only the Walkers; the tooltip says so (merged Dig, first after M4b).

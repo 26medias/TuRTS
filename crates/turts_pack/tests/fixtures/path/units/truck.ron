@@ -1,0 +1,1 @@
+(id: "truck", name: "Truck", footprint: Circle(radius: 2), movement: Some((speed: 6.3)), inventory: Some((capacity: 10, accepts: ["path:ore"])), gatherer: Some((items: ["path:ore"], gather_per_second: 2, unload_per_second: 20, interaction_range: 2.5)), drop_off: None, producer: None)

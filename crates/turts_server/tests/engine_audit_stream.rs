@@ -153,6 +153,11 @@ const STUN_EDIT: (&str, &str, &str) = (
     "Stun, duration_ms: 3000, against: []",
 );
 
+/// The field of every Grid Pylon reaches 20 units, not 9 (the machines of the match fight inside it). Since 2026-12-01
+/// the machines go round the Pylons and the wall (static bodies on their line) and the fight of the match with no edit
+/// is no more where a Pylon of 9 units reaches; the fault `over_repair` needs a hurt machine in a field.
+const WIDE_FIELD_EDIT: (&str, &str, &str) = ("units/pylon.ron", "radius: 9.0,", "radius: 20.0,");
+
 /// An enemy Fighter stands 3 units from the Tower of slot 0, which has no Pylon in range.
 const FIGHTER_NEAR_TOWER_EDIT: (&str, &str, &str) = (
     "maps/duel.ron",
@@ -232,7 +237,7 @@ fn each_dropped_combat_rule_stops_the_stream() {
             "showcase_combat",
             "over_repair",
             "a field repaired unit",
-            &[],
+            &[WIDE_FIELD_EDIT],
         ),
         (
             "showcase_economy",

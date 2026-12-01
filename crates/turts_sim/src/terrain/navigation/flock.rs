@@ -7,17 +7,23 @@
 //! A. Guidance: one cost-to-goal field for each (owner, body class, goal), built from the
 //!    owner's permitted terrain only, with a fixed work credit in cells for each tick.
 //!    Guidance is advice. A unit with no ready field cell steers on the straight line.
+//!    The fields have the static bodies of the owner (buildings, sites, resource nodes) taken out of their
+//!    nodes, so a unit goes round them (`ClassGrid::with_statics`). On a flat map only a unit with a static
+//!    body on its straight line has a field.
 //! B. Steering: goal direction, separation, alignment and weak cohesion over at most
 //!    `NEIGHBOURS` neighbours.
 //! C. Physical resolution: `flock_step::guarded_step` is the only authority against
 //!    terrain and solid bodies. Own bodies then relax overlaps in `RELAX_PASSES` passes.
-//! D. Arrival and waiting.
+//! D. Arrival and waiting. A move ends at a body only near its goal (`near_goal`). A move with no path
+//!    fails with the reason Blocked (`NO_PATH_TICKS`, `STUCK_TICKS`), on a flat map and on a map with terrain.
 use super::{
     flock_step::{CLEARANCE, Solid, escape_step, fitted_step, guarded_step},
     geometry::{ClearMemo, Memoized, TerrainRead},
 };
 use crate::{
-    movement::{MovementActivity, MovementFrame, MovementFrameOutput, MovementFrameUnit},
+    movement::{
+        MovementActivity, MovementFrame, MovementFrameOutput, MovementFrameUnit, PlainMoveProgress,
+    },
     terrain::{TerrainPhase, TerrainState},
 };
 use bevy_ecs::{prelude::Resource, world::World};
@@ -87,6 +93,9 @@ const MAX_FIELDS: usize = 16;
 const ORTHOGONAL: u32 = 1000;
 const DIAGONAL: u32 = 1414;
 const UNREACHED: u32 = u32::MAX;
+/// The field cost within which a unit is at the lowest node of a field whose goal cannot be
+/// reached: three orthogonal steps.
+const TERMINUS_COST: u32 = 3 * ORTHOGONAL;
 /// The deepest overlap with an own body that lets a mover settle, as a share of the smaller
 /// radius. The standing units then relax the rest to zero (rule 4: no overlap at rest; FM3
 /// limits a moving overlap to 25 %).
@@ -116,6 +125,29 @@ const NODE_REACHED: f32 = 0.01;
 const NEAR_GOAL: f32 = 2.0;
 /// Ticks with no approach before a unit inside its goal area settles where it stands.
 const SETTLE_TICKS: u16 = 20;
+/// Ticks in a row with no path (the unit waits after `WAIT_TICKS` with no progress) before its order
+/// fails with the reason Blocked. The field is complete when it says there is no path, so the
+/// time is a bounded try, not a guess: it lets a building that is going down open a way.
+const NO_PATH_TICKS: u16 = 40;
+/// Ticks with no approach, far from the goal and not waiting for a reason, before the order of a
+/// unit fails with the reason Blocked (a unit that a ring of bodies holds, with a path that the
+/// bodies keep shut).
+const STUCK_TICKS: u16 = 400;
+/// The gap that the path keeps between a body on its way and a static body (metres). The node
+/// lattice is half a metre on a map with terrain and one metre on a flat map, and the chord of a step between
+/// two nodes cuts a round body by less (0.07 m for the smallest building of the games).
+const STATIC_MARGIN: f32 = 0.1;
+/// On a map with no editable terrain, the grid (metres) on which the goals of the units are rounded to
+/// give the goal of their field. A group has one goal for each unit, a few metres apart; one field serves
+/// them all.
+const SHARE_GOAL: f32 = 6.0;
+/// A body that no unit of the field can enter and that does not move while the field is used: a
+/// building, a site, a resource node, an own unit on Hold. The path fields keep their nodes out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Static {
+    position: Vec2,
+    radius: f32,
+}
 
 #[cfg(test)]
 #[path = "flock_cost_tests.rs"]
@@ -177,6 +209,12 @@ struct Member {
     /// not move; a goal that drifts (a target that walks) keeps the field of the point where
     /// it was until it is a terrain cell away, so one field serves the chase, not one for each tick.
     field_goal: Vec2,
+    /// Ticks in a row in which the field of the unit said that it has no path to the goal.
+    no_path_ticks: u16,
+    /// Set when `no_path_ticks` reaches `NO_PATH_TICKS`: the goal can be reached on the terrain alone,
+    /// so only the static bodies shut the way (`true`: the order fails), or the terrain shuts it too
+    /// (`false`: the unit waits for an edit of the terrain, rule 5). Cleared with `no_path_ticks`.
+    bodies_shut: Option<bool>,
 }
 
 impl Member {
@@ -354,33 +392,7 @@ impl ClassGrid {
                 passage[node] = (width as f32) * cell < 4.0 * widest;
             }
         }
-        let mut edges = vec![0u8; nodes];
-        for y in 0..rows {
-            for x in 0..columns {
-                let from = index(x, y);
-                if !passable[from] {
-                    continue;
-                }
-                for (bit, &(dx, dy)) in NEIGHBOUR_CELLS.iter().enumerate() {
-                    let (nx, ny) = (i64::from(x) + dx, i64::from(y) + dy);
-                    if nx < 0 || ny < 0 || nx >= i64::from(columns) || ny >= i64::from(rows) {
-                        continue;
-                    }
-                    let to = index(nx as u32, ny as u32);
-                    if !passable[to] || !steps(from, to) {
-                        continue;
-                    }
-                    if dx != 0 && dy != 0 {
-                        let side_a = index(nx as u32, y);
-                        let side_b = index(x, ny as u32);
-                        if !(passable[side_a] && passable[side_b]) {
-                            continue;
-                        }
-                    }
-                    edges[from] |= 1 << bit;
-                }
-            }
-        }
+        let edges = edges_from(&passable, columns, rows, steps);
         Self {
             lease,
             passable,
@@ -389,6 +401,142 @@ impl ClassGrid {
             edges,
         }
     }
+    /// The grid of a map with no editable terrain: one level inside the map, so a node is
+    /// passable when a body of this radius fits between it and the map edge. There are no
+    /// passages (a corridor needs terrain walls; bodies make none).
+    fn flat(grid: Grid, bounds: Vec2, radius: f32) -> Self {
+        let (columns, rows) = (2 * grid.columns + 1, 2 * grid.rows + 1);
+        let cell = grid.cell_width as f32 / grid.length_scale as f32 / 2.0;
+        let (width, height) = (bounds.x, bounds.y);
+        let nodes = (columns * rows) as usize;
+        let mut passable = vec![false; nodes];
+        let mut tight = vec![false; nodes];
+        for y in 0..rows {
+            for x in 0..columns {
+                let at = Vec2::new(x as f32 * cell, y as f32 * cell);
+                let clearance = at.x.min(width - at.x).min(at.y).min(height - at.y);
+                let node = (y * columns + x) as usize;
+                passable[node] = clearance >= radius;
+                tight[node] = clearance < radius + 2.0 * CLEARANCE;
+            }
+        }
+        let edges = edges_from(&passable, columns, rows, |_, _| true);
+        Self {
+            lease: BTreeMap::new(),
+            passable,
+            passage: vec![false; nodes],
+            tight,
+            edges,
+        }
+    }
+    /// The same grid with the nodes that a static body blocks taken out: a node is blocked when
+    /// a body of `radius` that stands there would overlap the static body (or touch it within
+    /// `STATIC_MARGIN`). The terrain data and the lease stay. Only the nodes near a blocked node
+    /// change their edges.
+    fn with_statics(&self, grid: Grid, radius: f32, statics: &[Static]) -> Self {
+        let (columns, rows) = (2 * grid.columns + 1, 2 * grid.rows + 1);
+        let cell = grid.cell_width as f32 / grid.length_scale as f32 / 2.0;
+        let index = |x: i64, y: i64| (y * i64::from(columns) + x) as usize;
+        let mut passable = self.passable.clone();
+        let mut blocked: Vec<(i64, i64)> = Vec::new();
+        for body in statics {
+            let reach = body.radius + radius + STATIC_MARGIN;
+            let span = (reach / cell).ceil() as i64 + 1;
+            let (cx, cy) = (
+                (body.position.x / cell).round() as i64,
+                (body.position.y / cell).round() as i64,
+            );
+            for y in (cy - span).max(0)..=(cy + span).min(i64::from(rows) - 1) {
+                for x in (cx - span).max(0)..=(cx + span).min(i64::from(columns) - 1) {
+                    let at = Vec2::new(x as f32 * cell, y as f32 * cell);
+                    let node = index(x, y);
+                    if passable[node] && at.distance(body.position) < reach {
+                        passable[node] = false;
+                        blocked.push((x, y));
+                    }
+                }
+            }
+        }
+        let mut edges = self.edges.clone();
+        for &(bx, by) in &blocked {
+            edges[index(bx, by)] = 0;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (x, y) = (bx + dx, by + dy);
+                    if x < 0 || y < 0 || x >= i64::from(columns) || y >= i64::from(rows) {
+                        continue;
+                    }
+                    let from = index(x, y);
+                    if !passable[from] {
+                        continue;
+                    }
+                    // Keep the bit of the terrain edge only when the way is still open.
+                    let mut open = self.edges[from];
+                    for (bit, &(ex, ey)) in NEIGHBOUR_CELLS.iter().enumerate() {
+                        let (nx, ny) = (x + ex, y + ey);
+                        if open >> bit & 1 == 0 {
+                            continue;
+                        }
+                        let free = passable[index(nx, ny)]
+                            && (ex == 0
+                                || ey == 0
+                                || (passable[index(nx, y)] && passable[index(x, ny)]));
+                        if !free {
+                            open &= !(1 << bit);
+                        }
+                    }
+                    edges[from] = open;
+                }
+            }
+        }
+        Self {
+            lease: self.lease.clone(),
+            passable,
+            passage: self.passage.clone(),
+            tight: self.tight.clone(),
+            edges,
+        }
+    }
+}
+
+/// Bit k of a node: a body can go from the node to its neighbour k of `NEIGHBOUR_CELLS`. A
+/// diagonal step needs both side nodes. `steps` tells if the terrain allows a step between two
+/// nodes.
+fn edges_from(
+    passable: &[bool],
+    columns: u32,
+    rows: u32,
+    steps: impl Fn(usize, usize) -> bool,
+) -> Vec<u8> {
+    let index = |x: u32, y: u32| (y * columns + x) as usize;
+    let mut edges = vec![0u8; passable.len()];
+    for y in 0..rows {
+        for x in 0..columns {
+            let from = index(x, y);
+            if !passable[from] {
+                continue;
+            }
+            for (bit, &(dx, dy)) in NEIGHBOUR_CELLS.iter().enumerate() {
+                let (nx, ny) = (i64::from(x) + dx, i64::from(y) + dy);
+                if nx < 0 || ny < 0 || nx >= i64::from(columns) || ny >= i64::from(rows) {
+                    continue;
+                }
+                let to = index(nx as u32, ny as u32);
+                if !passable[to] || !steps(from, to) {
+                    continue;
+                }
+                if dx != 0 && dy != 0 {
+                    let side_a = index(nx as u32, y);
+                    let side_b = index(x, ny as u32);
+                    if !(passable[side_a] && passable[side_b]) {
+                        continue;
+                    }
+                }
+                edges[from] |= 1 << bit;
+            }
+        }
+    }
+    edges
 }
 
 /// One cost-to-goal field, from one owner's permitted terrain. Its nodes are the points of
@@ -408,6 +556,8 @@ struct Field {
     goal: Vec2,
     /// The static view of the class, shared with the other fields of the class.
     grid: Arc<ClassGrid>,
+    /// The same view with no static body taken out (the grid itself when there is none).
+    base: Arc<ClassGrid>,
     revision: u64,
     /// Rows of nodes whose clearance the field has paid for (the credit of a field does not
     /// depend on whether another field read the rows first).
@@ -421,6 +571,18 @@ struct Field {
     /// Positions of the passage nodes that the field reaches, known when it is complete.
     chokes: Option<Vec<Vec2>>,
     last_used: u32,
+    /// The identity of the static bodies that the class grid has taken out (0: none).
+    statics_sig: u64,
+    /// The field that replaces this one when the static bodies change. This field serves the
+    /// units until the new one is complete, so a new building does not blind the units for the
+    /// time of a build.
+    fresh: Option<Box<Field>>,
+    /// The terrain of the goal is known to the owner, so a goal that the field cannot reach is
+    /// truly not reachable (a goal in the fog may be reached by walking on).
+    goal_known: bool,
+    /// The seed of the field is the node nearest to the goal, because no node near the goal can
+    /// be stood on: a unit at the lowest node is as near as it can come.
+    unreachable_goal: bool,
 }
 impl Field {
     fn new(
@@ -443,6 +605,7 @@ impl Field {
             widest,
             profile,
             goal,
+            base: Arc::clone(&grid),
             grid,
             revision: 0,
             scanned_rows: 0,
@@ -453,7 +616,90 @@ impl Field {
             ready_cells: 0,
             chokes: None,
             last_used: 0,
+            statics_sig: 0,
+            fresh: None,
+            goal_known: true,
+            unreachable_goal: false,
         }
+    }
+    /// A new field for the same key and goal on a new class grid, with no terrain rows to pay.
+    fn replacement(&self, grid: Arc<ClassGrid>, base: Arc<ClassGrid>, statics_sig: u64) -> Self {
+        Self {
+            key: self.key,
+            columns: self.columns,
+            rows: self.rows,
+            cell: self.cell,
+            radius: self.radius,
+            widest: self.widest,
+            profile: self.profile,
+            goal: self.goal,
+            grid,
+            base,
+            revision: self.revision + 1,
+            scanned_rows: self.rows,
+            zone: vec![false; self.zone.len()],
+            cost: vec![UNREACHED; self.cost.len()],
+            frontier: BinaryHeap::new(),
+            seeded: false,
+            ready_cells: 0,
+            chokes: None,
+            last_used: self.last_used,
+            statics_sig,
+            fresh: None,
+            goal_known: self.goal_known,
+            unreachable_goal: false,
+        }
+    }
+    /// Take the static bodies of a new class grid into account. A complete field keeps serving
+    /// the units while its replacement is built; an unfinished field starts again.
+    fn retarget(&mut self, grid: Arc<ClassGrid>, base: Arc<ClassGrid>, statics_sig: u64) {
+        if self.complete() {
+            self.fresh = Some(Box::new(self.replacement(grid, base, statics_sig)));
+        } else {
+            self.restart(grid);
+            self.base = base;
+            self.statics_sig = statics_sig;
+        }
+    }
+    /// A body of this class that stands at `from` can reach the goal of the field on the terrain
+    /// alone, with no static body: a breadth-first walk over the edges of the terrain grid.
+    fn terrain_reaches_goal(&self, from: Vec2) -> bool {
+        let Some((x, y)) = self.cell_of(from) else {
+            return false;
+        };
+        let grid = &self.base;
+        let reach = self.radius.max(2.0 * self.cell);
+        let mut seen = vec![false; grid.passable.len()];
+        let mut queue = std::collections::VecDeque::new();
+        // A body that stands at a node that it cannot take starts from a free node beside it.
+        for (dx, dy) in std::iter::once((0, 0)).chain(NEIGHBOUR_CELLS) {
+            let (nx, ny) = (i64::from(x) + dx, i64::from(y) + dy);
+            if nx < 0 || ny < 0 || nx >= i64::from(self.columns) || ny >= i64::from(self.rows) {
+                continue;
+            }
+            let index = self.index(nx as u32, ny as u32);
+            if grid.passable[index] && !seen[index] {
+                seen[index] = true;
+                queue.push_back(index);
+            }
+        }
+        while let Some(index) = queue.pop_front() {
+            let (x, y) = ((index as u32) % self.columns, (index as u32) / self.columns);
+            if self.centre(x, y).distance(self.goal) <= reach {
+                return true;
+            }
+            for (bit, &(dx, dy)) in NEIGHBOUR_CELLS.iter().enumerate() {
+                if grid.edges[index] >> bit & 1 == 0 {
+                    continue;
+                }
+                let next = self.index((i64::from(x) + dx) as u32, (i64::from(y) + dy) as u32);
+                if !seen[next] {
+                    seen[next] = true;
+                    queue.push_back(next);
+                }
+            }
+        }
+        false
     }
     /// Start again on a new view of the terrain.
     fn restart(&mut self, grid: Arc<ClassGrid>) {
@@ -466,6 +712,8 @@ impl Field {
         self.seeded = false;
         self.ready_cells = 0;
         self.chokes = None;
+        self.fresh = None;
+        self.unreachable_goal = false;
     }
     fn complete(&self) -> bool {
         self.seeded && self.frontier.is_empty()
@@ -485,6 +733,14 @@ impl Field {
     }
     /// Spend `credit` nodes of work. Returns the work that was used.
     fn build(&mut self, credit: usize) -> usize {
+        if let Some(fresh) = self.fresh.as_mut() {
+            let used = fresh.build(credit);
+            if fresh.complete() {
+                let next = *self.fresh.take().expect("a replacement");
+                *self = next;
+            }
+            return used;
+        }
         let mut used = 0;
         let grid = Arc::clone(&self.grid);
         while self.scanned_rows < self.rows && used + self.columns as usize <= credit {
@@ -591,6 +847,7 @@ impl Field {
         {
             self.cost[index] = 0;
             self.frontier.push(Reverse(pack(0, index)));
+            self.unreachable_goal = true;
         }
     }
     /// The advice at `point`: the next node to go to, and whether the step to it must end
@@ -600,6 +857,16 @@ impl Field {
             return Advice::NotReady;
         };
         let here = self.index(x, y);
+        // Near the lowest node of a field whose goal cannot be reached: the unit is as near as it can
+        // come. A few nodes round the lowest node count, so that a unit that a step moves to the next
+        // node does not leave the state.
+        if self.unreachable_goal
+            && self.goal_known
+            && self.cost[here] != UNREACHED
+            && self.cost[here] <= TERMINUS_COST
+        {
+            return Advice::Terminus;
+        }
         let goal_reach = self.radius.max(2.0 * self.cell);
         if point.distance(goal) <= goal_reach && self.cost[here] != UNREACHED {
             return Advice::Toward(goal, false);
@@ -693,6 +960,9 @@ enum Advice {
     Toward(Vec2, bool),
     NotReady,
     NoPath,
+    /// The unit is at the lowest node of a field whose goal cannot be reached: it is as near as
+    /// it can come.
+    Terminus,
 }
 
 /// Flock state of the match. Private to the simulation; nothing of it is on the wire.
@@ -704,31 +974,148 @@ struct FlockState {
     fields: Vec<Field>,
     /// The class grids that the fields share, with the tick of their last use.
     grids: BTreeMap<GridKey, (Arc<ClassGrid>, u32)>,
+    /// The class grids with the static bodies of the owner taken out: the identity of the
+    /// bodies, the terrain grid that they were taken from, and the result.
+    derived: BTreeMap<GridKey, (u64, Arc<ClassGrid>, Arc<ClassGrid>)>,
     /// The answers of the exact step check (see `ClearMemo`).
     clear_memo: ClearMemo,
     audit: FlockAudit,
 }
 
+/// The ground that the class grids are built from.
+#[derive(Clone, Copy)]
+enum Ground<'a> {
+    Terrain(&'a TerrainPhase),
+    /// A map with no editable terrain: one level inside the map bounds. The grid is the coarse
+    /// lattice of `flat_field_grid`.
+    Flat(Grid, Vec2),
+}
+impl Ground<'_> {
+    fn lease_valid(&self, viewer: u8, lease: &BTreeMap<usize, u64>) -> bool {
+        match self {
+            Ground::Terrain(phase) => phase.planning_lease_valid(viewer, lease),
+            Ground::Flat(..) => true,
+        }
+    }
+}
+
 /// The class grid for a field: the shared copy while its lease holds, else a new one.
 fn grid_for(
     grids: &mut BTreeMap<GridKey, (Arc<ClassGrid>, u32)>,
-    phase: &TerrainPhase,
+    ground: Ground,
     viewer: u8,
-    radius: f32,
-    widest: f32,
-    profile: Traversal,
+    (radius, widest, profile): (f32, f32, Traversal),
     tick: u32,
 ) -> Arc<ClassGrid> {
     let key = (viewer, class_key(radius, profile), widest.to_bits());
     if let Some((grid, used)) = grids.get_mut(&key)
-        && phase.planning_lease_valid(viewer, &grid.lease)
+        && ground.lease_valid(viewer, &grid.lease)
     {
         *used = tick;
         return Arc::clone(grid);
     }
-    let grid = Arc::new(ClassGrid::build(phase, viewer, radius, widest, profile));
+    let grid = Arc::new(match ground {
+        Ground::Terrain(phase) => ClassGrid::build(phase, viewer, radius, widest, profile),
+        Ground::Flat(cells, bounds) => ClassGrid::flat(cells, bounds, radius),
+    });
     grids.insert(key, (Arc::clone(&grid), tick));
     grid
+}
+
+/// The class grid of a field with the static bodies of its owner taken out, and the identity of
+/// those bodies (0 when there are none: the grid is then the shared terrain grid itself). The grids
+/// of one class and one set of bodies are shared.
+#[allow(clippy::too_many_arguments)]
+fn field_grid(
+    grids: &mut BTreeMap<GridKey, (Arc<ClassGrid>, u32)>,
+    derived: &mut BTreeMap<GridKey, (u64, Arc<ClassGrid>, Arc<ClassGrid>)>,
+    ground: Ground,
+    cells: Grid,
+    viewer: u8,
+    class: (f32, f32, Traversal),
+    tick: u32,
+    statics: Option<&(u64, Vec<Static>)>,
+) -> (Arc<ClassGrid>, u64, Arc<ClassGrid>) {
+    let base = grid_for(grids, ground, viewer, class, tick);
+    let Some((sig, bodies)) = statics.filter(|(_, bodies)| !bodies.is_empty()) else {
+        return (Arc::clone(&base), 0, base);
+    };
+    let key = (viewer, class_key(class.0, class.2), class.1.to_bits());
+    if let Some((known, from, grid)) = derived.get(&key)
+        && known == sig
+        && Arc::ptr_eq(from, &base)
+    {
+        return (Arc::clone(grid), *sig, base);
+    }
+    let grid = Arc::new(base.with_statics(cells, class.0, bodies));
+    derived.insert(key, (*sig, Arc::clone(&base), Arc::clone(&grid)));
+    (grid, *sig, base)
+}
+
+/// The lattice of the path fields of a map with no editable terrain: cells of 2 m (a lattice of 1 m), so
+/// that a field costs a quarter of the nodes of the 1 m cells of the guard grid. A building is wider than
+/// 3 m, so the coarser lattice finds the way round it.
+fn flat_field_grid(bounds: Vec2) -> Grid {
+    Grid {
+        columns: (bounds.x.max(1.0) / 2.0).ceil() as u32,
+        rows: (bounds.y.max(1.0) / 2.0).ceil() as u32,
+        length_scale: 1000,
+        cell_width: 2000,
+        elevation_step: 250,
+        floor: -8,
+        ceiling: 8,
+    }
+}
+
+/// The terrain of the cell that holds `goal` is known to `viewer`.
+fn goal_known(phase: &TerrainPhase, viewer: u8, cells: Grid, goal: Vec2) -> bool {
+    let size = cells.cell_width as f32 / cells.length_scale as f32;
+    let (x, y) = ((goal.x / size).floor(), (goal.y / size).floor());
+    x >= 0.0
+        && y >= 0.0
+        && (x as u32) < cells.columns
+        && (y as u32) < cells.rows
+        && phase
+            .planning_elevation(
+                viewer,
+                Cell {
+                    x: x as u32,
+                    y: y as u32,
+                },
+            )
+            .is_some()
+}
+
+/// The identity of a sorted list of static bodies (FNV-1a over the bits).
+fn statics_signature(bodies: &[Static]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for body in bodies {
+        for bits in [
+            body.position.x.to_bits(),
+            body.position.y.to_bits(),
+            body.radius.to_bits(),
+        ] {
+            hash = (hash ^ u64::from(bits)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    // 0 means "no bodies".
+    hash.max(1)
+}
+
+/// A static body stands on the straight line of a body of `radius` from `from` to `goal`, so that
+/// the body could not walk the line. A goal at the contact of a body is not behind it.
+fn line_blocked(from: Vec2, goal: Vec2, radius: f32, bodies: &[Static]) -> bool {
+    let line = goal - from;
+    let length_squared = line.length_squared();
+    bodies.iter().any(|body| {
+        let reach = body.radius + radius - 0.01;
+        let part = if length_squared > 0.0 {
+            ((body.position - from).dot(line) / length_squared).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (from + line * part).distance(body.position) < reach
+    })
 }
 
 /// The place of an idle unit (Clara, V6, 2026-11-24): the pose where it first stopped. An own
@@ -1044,8 +1431,9 @@ pub(super) fn step(
         state.clear_memo = memo.into_inner();
         result
     } else {
-        // A map with no editable terrain: flat ground inside the map bounds. No field is
-        // needed; each unit steers on the straight line and the guard keeps it in bounds.
+        // A map with no editable terrain: flat ground inside the map bounds. A unit with a free
+        // line to its goal steers on the line and the guard keeps it in bounds. A unit whose line a
+        // static body shuts has a field (see `detours`).
         step_inner(
             world,
             &FlatGround::new(frame.bounds),
@@ -1083,6 +1471,54 @@ fn step_inner(
         let grid = phase.grid();
         grid.cell_width as f32 / grid.length_scale as f32
     });
+    let basis = crate::visibility::active_basis(world);
+    let holds: Vec<bool> = units
+        .iter()
+        .map(|unit| unit.speed.is_some() && stands_firm(world, unit.unit_id))
+        .collect();
+    // A firm unit that walks (a busy unit between its cells) is not pushed, but own units are
+    // not held at its start pose: they make room for it in the push.
+    let walks_firm: Vec<bool> = units
+        .iter()
+        .enumerate()
+        .map(|(row, unit)| holds[row] && unit.target.is_some())
+        .collect();
+    // The static bodies of each owner that has a unit with a target: bodies that stand still and that no
+    // step may enter (buildings, sites, resource nodes; own units on Hold on a flat map), as far as the owner is
+    // permitted to see them. They sorted by position, so the list does not depend on the unit ids.
+    let mut statics: BTreeMap<u8, (u64, Vec<Static>)> = BTreeMap::new();
+    for mover in units
+        .iter()
+        .filter(|unit| unit.target.is_some() && unit.speed.is_some())
+    {
+        let owner = mover.owner_slot;
+        statics.entry(owner).or_insert_with(|| {
+            let mut bodies: Vec<Static> = units
+                .iter()
+                .enumerate()
+                .filter(|&(row, unit)| {
+                    // A unit on Hold is a static body only on a map with no editable terrain. On a map
+                    // with terrain it is a holder of a passage (rule V3: the others wait at the mouth),
+                    // and the flock's rules for bodies of that kind stay.
+                    (unit.speed.is_none() || (phase.is_none() && holds[row] && !walks_firm[row]))
+                        && (unit.owner_slot == owner
+                            || basis.is_none_or(|basis| basis.unit_permitted(owner, unit.unit_id)))
+                })
+                .map(|(_, unit)| Static {
+                    position: unit.position,
+                    radius: unit.radius,
+                })
+                .collect();
+            bodies.sort_unstable_by_key(|body| {
+                (
+                    body.position.x.to_bits(),
+                    body.position.y.to_bits(),
+                    body.radius.to_bits(),
+                )
+            });
+            (statics_signature(&bodies), bodies)
+        });
+    }
     let mut present = BTreeSet::new();
     let mut resettled = BTreeSet::new();
     for unit in units {
@@ -1145,6 +1581,21 @@ fn step_inner(
             goal,
             drift,
         );
+        // On a map with no editable terrain the units of a group share one field: the goal of the field
+        // is the goal on a grid of `SHARE_GOAL` metres (geometry, not identity), unless a static body
+        // stands there.
+        let field_goal = if phase.is_none() {
+            let snapped = ((field_goal / SHARE_GOAL).round() * SHARE_GOAL)
+                .clamp(inset, (frame.bounds - inset).max(inset));
+            let blocked = statics.get(&unit.owner_slot).is_some_and(|(_, bodies)| {
+                bodies
+                    .iter()
+                    .any(|body| snapped.distance(body.position) < body.radius + unit.radius)
+            });
+            if blocked { field_goal } else { snapped }
+        } else {
+            field_goal
+        };
         if fresh {
             state.members.insert(
                 unit.unit_id,
@@ -1161,6 +1612,8 @@ fn step_inner(
                     passage_entry: Vec2::ZERO,
                     blocked: false,
                     field_goal,
+                    no_path_ticks: 0,
+                    bodies_shut: None,
                 },
             );
         }
@@ -1168,12 +1621,44 @@ fn step_inner(
     state.members.retain(|unit, _| present.contains(unit));
     state.homes.retain(|unit, _| present.contains(unit));
 
+    // On a map with no editable terrain a unit needs a field only when a static body stands on the
+    // straight line to its goal. A unit with a free line steers on the line, as it always did. A unit
+    // that has no path keeps its field.
+    let mut detours = vec![false; units.len()];
+    if phase.is_none() {
+        for (row, unit) in units.iter().enumerate() {
+            let Some(member) = state
+                .members
+                .get(&unit.unit_id)
+                .filter(|member| member.mode != Mode::Settled)
+            else {
+                continue;
+            };
+            detours[row] = member.no_path_ticks > 0
+                || statics.get(&member.owner).is_some_and(|(_, bodies)| {
+                    line_blocked(unit.position, member.goal, unit.radius, bodies)
+                });
+        }
+    }
+    let ground = match phase {
+        Some(phase) => Ground::Terrain(phase),
+        None => Ground::Flat(flat_field_grid(frame.bounds), frame.bounds),
+    };
+    let cells = phase.map_or_else(|| flat_field_grid(frame.bounds), |phase| phase.grid());
+    let static_sig = |owner: u8| {
+        statics
+            .get(&owner)
+            .filter(|(_, bodies)| !bodies.is_empty())
+            .map_or(0, |(sig, _)| *sig)
+    };
+
     // Stage A: fields. Each owner has a fixed credit; fields in use are served by key order,
     // which is geometry (class, goal), not identity.
     let mut wanted: BTreeMap<FieldKey, (f32, Traversal, Vec2)> = BTreeMap::new();
     for (row, unit) in units.iter().enumerate() {
         if let (Some(member), Some(profile)) = (state.members.get(&unit.unit_id), profiles[row])
             && member.mode != Mode::Settled
+            && (phase.is_some() || detours[row])
         {
             wanted.insert(
                 (
@@ -1200,7 +1685,7 @@ fn step_inner(
     let mut owners: Vec<(u8, usize, usize)> = (0..slots)
         .map(|owner| (owner as u8, 0, FIELD_CREDIT))
         .collect();
-    if let Some(phase) = phase {
+    {
         for (key, (radius, profile, goal)) in &wanted {
             if !state.fields.iter().any(|field| field.key == *key) {
                 let kept = state
@@ -1222,24 +1707,21 @@ fn step_inner(
                     state.fields.remove(oldest);
                 }
                 let widest = widest[usize::from(key.0)].max(*radius);
-                let grid = grid_for(
+                let (grid, sig, base) = field_grid(
                     &mut state.grids,
-                    phase,
+                    &mut state.derived,
+                    ground,
+                    cells,
                     key.0,
-                    *radius,
-                    widest,
-                    *profile,
+                    (*radius, widest, *profile),
                     tick,
+                    statics.get(&key.0),
                 );
-                state.fields.push(Field::new(
-                    *key,
-                    grid,
-                    phase.grid(),
-                    *radius,
-                    widest,
-                    *profile,
-                    *goal,
-                ));
+                let mut field = Field::new(*key, grid, cells, *radius, widest, *profile, *goal);
+                field.base = base;
+                field.statics_sig = sig;
+                field.goal_known = phase.is_none_or(|phase| goal_known(phase, key.0, cells, *goal));
+                state.fields.push(field);
             }
         }
         state.fields.sort_by_key(|field| field.key);
@@ -1249,17 +1731,33 @@ fn step_inner(
             }
             field.last_used = tick;
             let viewer = field.key.0;
-            if !phase.planning_lease_valid(viewer, &field.grid.lease) {
-                let grid = grid_for(
-                    &mut state.grids,
-                    phase,
+            let renew = |state_grids: &mut _, derived: &mut _, field: &Field| {
+                field_grid(
+                    state_grids,
+                    derived,
+                    ground,
+                    cells,
                     viewer,
-                    field.radius,
-                    field.widest,
-                    field.profile,
+                    (field.radius, field.widest, field.profile),
                     tick,
-                );
+                    statics.get(&viewer),
+                )
+            };
+            if !ground.lease_valid(viewer, &field.grid.lease) {
+                let (grid, sig, base) = renew(&mut state.grids, &mut state.derived, field);
                 field.restart(grid);
+                field.base = base;
+                field.statics_sig = sig;
+            } else if field.statics_sig != static_sig(viewer)
+                && field
+                    .fresh
+                    .as_ref()
+                    .is_none_or(|fresh| fresh.statics_sig != static_sig(viewer))
+            {
+                // A static body came or went: the nodes round it change. The old field serves
+                // the units until the new one is complete.
+                let (grid, sig, base) = renew(&mut state.grids, &mut state.derived, field);
+                field.retarget(grid, base, sig);
             }
             let owner = &mut owners[usize::from(viewer)];
             let used = field.build(owner.2 - owner.1);
@@ -1268,20 +1766,13 @@ fn step_inner(
         state.grids.retain(|_, (grid, used)| {
             Arc::strong_count(grid) > 1 || tick.saturating_sub(*used) < GRID_KEEP_TICKS
         });
+        let grids = &state.grids;
+        state.derived.retain(|key, (_, _, derived)| {
+            Arc::strong_count(derived) > 1 || grids.contains_key(key)
+        });
     }
 
     // The frozen snapshot.
-    let holds: Vec<bool> = units
-        .iter()
-        .map(|unit| unit.speed.is_some() && stands_firm(world, unit.unit_id))
-        .collect();
-    // A firm unit that walks (a busy unit between its cells) is not pushed, but own units are
-    // not held at its start pose: they make room for it in the push.
-    let walks_firm: Vec<bool> = units
-        .iter()
-        .enumerate()
-        .map(|(row, unit)| holds[row] && unit.target.is_some())
-        .collect();
     let snapshot = Snapshot::new(
         units
             .iter()
@@ -1365,8 +1856,19 @@ fn step_inner(
             })
     };
 
+    // The goal area of an order: the disc that holds its members at a packing share of 0.35.
+    let mut goal_area: BTreeMap<(u8, GoalKey), f32> = BTreeMap::new();
+    for unit in units {
+        if let Some(member) = state.members.get(&unit.unit_id) {
+            *goal_area
+                .entry((unit.owner_slot, goal_key(member.goal)))
+                .or_default() += unit.radius * unit.radius;
+        }
+    }
+    for area in goal_area.values_mut() {
+        *area = (*area / 0.35).sqrt();
+    }
     // Stage B: advice velocities, all from the snapshot.
-    let basis = crate::visibility::active_basis(world);
     let mut advice = vec![Vec2::ZERO; units.len()];
     let mut no_path = vec![false; units.len()];
     let mut kept_out = vec![false; units.len()];
@@ -1384,7 +1886,8 @@ fn step_inner(
         if member.mode == Mode::Settled {
             continue;
         }
-        let field = field_of(row, member);
+        // On a map with no editable terrain only a unit with a static body on its line has a field.
+        let field = field_of(row, member).filter(|_| phase.is_some() || detours[row]);
         let mut exact_node = false;
         // A unit that stands within `NODE_REACHED` of a tight node is on it: the exact step
         // can be refused there (a node at a terrain contact), and the unit then turns round
@@ -1403,6 +1906,16 @@ fn step_inner(
             Advice::NotReady => member.goal,
             Advice::NoPath => {
                 no_path[row] = true;
+                member.goal
+            }
+            Advice::Terminus => {
+                // The unit is as near the goal as it can come. Inside the goal area that is the
+                // goal; farther away the goal cannot be reached.
+                let area = goal_area
+                    .get(&(unit.owner_slot, goal_key(member.goal)))
+                    .copied()
+                    .unwrap_or(0.0);
+                no_path[row] = unit.position.distance(member.goal) > NEAR_GOAL * area;
                 member.goal
             }
         };
@@ -2227,21 +2740,10 @@ fn step_inner(
             })
             .collect(),
     );
-    // The goal area of an order: the disc that holds its members at a packing share of 0.35.
-    let mut goal_area: BTreeMap<(u8, GoalKey), f32> = BTreeMap::new();
-    for unit in units {
-        if let Some(member) = state.members.get(&unit.unit_id) {
-            *goal_area
-                .entry((unit.owner_slot, goal_key(member.goal)))
-                .or_default() += unit.radius * unit.radius;
-        }
-    }
-    for area in goal_area.values_mut() {
-        *area = (*area / 0.35).sqrt();
-    }
     let mut settle = vec![false; units.len()];
     let mut blocked = vec![false; units.len()];
     let mut settle_reason = vec![""; units.len()];
+    let mut near_goal_now = vec![false; units.len()];
     for (row, unit) in units.iter().enumerate() {
         let (Some(member), Some(speed)) = (state.members.get(&unit.unit_id), unit.speed) else {
             continue;
@@ -2332,13 +2834,19 @@ fn step_inner(
         // point target goes on to the point and pushes a standing own unit off it (rule 1).
         let far = here.distance(member.goal) > NEAR_GOAL * area
             && field_of(row, member).is_some_and(|field| field.in_zone(here));
+        // A move ends at a body only near its goal: within `NEAR_GOAL` goal areas of it. A unit that
+        // a body stops farther away goes round the body (the field takes the static bodies out of
+        // its nodes) or waits; it never ends its order there.
+        let near_goal = here.distance(member.goal) <= NEAR_GOAL * area;
+        near_goal_now[row] = near_goal;
         let at_crowd = member.crowd
             && ((touches_crowd && inside)
                 || (touches_standing
                     && member.stalled >= 2 * SETTLE_TICKS
                     && !no_path[row]
-                    && !far));
-        let at_solid = !no_path[row] && touches_solid && member.stalled >= 2 * SETTLE_TICKS && !far;
+                    && near_goal));
+        let at_solid =
+            !no_path[row] && touches_solid && member.stalled >= 2 * SETTLE_TICKS && near_goal;
         let reason = touches_traffic || touches_waiting || (touches_stop && far);
         if member.mode == Mode::Waiting {
             // A wait ends when its reason ends.
@@ -2370,6 +2878,34 @@ fn step_inner(
     let mut outputs: Vec<MovementFrameOutput> = units.iter().map(output_row).collect();
     let mut waiting = BTreeSet::new();
     let mut moving = 0;
+    // A unit that has had no path for `NO_PATH_TICKS` asks, one time, whether the terrain alone would
+    // let it reach the goal. If it would, the static bodies shut the way and the order fails. If the
+    // terrain shuts it too, the unit waits (rule 5: an edit of the terrain can open the way).
+    let decisions: Vec<(u32, bool)> = units
+        .iter()
+        .enumerate()
+        .filter_map(|(row, unit)| {
+            let member = state.members.get(&unit.unit_id)?;
+            if !(no_path[row]
+                && member.no_path_ticks + 1 >= NO_PATH_TICKS
+                && member.bodies_shut.is_none())
+            {
+                return None;
+            }
+            let field = field_of(row, member)?;
+            Some((
+                unit.unit_id,
+                field.statics_sig != 0 && field.terrain_reaches_goal(positions[row]),
+            ))
+        })
+        .collect();
+    for (unit, shut) in decisions {
+        if let Some(member) = state.members.get_mut(&unit) {
+            member.bodies_shut = Some(shut);
+        }
+    }
+    // Units whose move fails in this tick: they leave the flock and keep no entry.
+    let mut failed = Vec::new();
     for (row, unit) in units.iter().enumerate() {
         outputs[row].position = positions[row];
         let Some(member) = state.members.get_mut(&unit.unit_id) else {
@@ -2388,6 +2924,12 @@ fn step_inner(
             continue;
         }
         member.velocity = (positions[row] - start[row]) / dt;
+        member.no_path_ticks = if no_path[row] {
+            member.no_path_ticks.saturating_add(1)
+        } else {
+            member.bodies_shut = None;
+            0
+        };
         if in_passage_now[row] && member.passage_since.is_none() {
             member.passage_entry = positions[row];
         }
@@ -2400,6 +2942,50 @@ fn step_inner(
             member.stalled = 0;
         } else {
             member.stalled = member.stalled.saturating_add(1);
+        }
+        // A move with no path for `NO_PATH_TICKS`, or a move that makes no approach for
+        // `STUCK_TICKS` far from its goal with no body that it waits for, fails: the reason is
+        // Blocked. The unit stands where it is; a new order gets a new entry.
+        if !settle[row]
+            && ((member.no_path_ticks >= NO_PATH_TICKS && member.bodies_shut == Some(true))
+                || (member.mode == Mode::Moving
+                    && member.stalled >= STUCK_TICKS
+                    && !near_goal_now[row]))
+        {
+            outputs[row].target = None;
+            if let Some(progress) = outputs[row].progress.as_mut() {
+                progress.activity = MovementActivity::Blocked;
+            }
+            if let Some(progress) = outputs[row].plain_progress.as_mut() {
+                progress.activity = MovementActivity::Blocked;
+            }
+            // A move with no progress record (a single move, a walk to a target) gets the record that
+            // the order system reads as a failure, when it serves an order. A walk that no order owns
+            // (an idle unit that chases a target, a rally walk) just ends.
+            let ordered = crate::unit_entity(world, unit.unit_id).is_some_and(|entity| {
+                world
+                    .get::<crate::UnitOrders>(entity)
+                    .is_some_and(|orders| orders.current.is_some())
+                    || world
+                        .get_resource::<crate::orders::PlainMoveOrderIdentities>()
+                        .is_some_and(|identities| identities.0.contains_key(&unit.unit_id))
+            });
+            if ordered && outputs[row].progress.is_none() && outputs[row].plain_progress.is_none() {
+                outputs[row].plain_progress = Some(PlainMoveProgress {
+                    arrival_yield: false,
+                    original_point: member.goal,
+                    slot: positions[row],
+                    pool_slots: Vec::new(),
+                    gather_goal: None,
+                    activity: MovementActivity::Blocked,
+                    stalled_ticks: 0,
+                    best_distance: distance,
+                    claim_count: 0,
+                    failure_recorded: false,
+                });
+            }
+            failed.push(unit.unit_id);
+            continue;
         }
         if settle[row] {
             member.mode = Mode::Settled;
@@ -2444,6 +3030,9 @@ fn step_inner(
         for progress in outputs[row].plain_progress.iter_mut() {
             progress.activity = MovementActivity::Moving;
         }
+    }
+    for unit in failed {
+        state.members.remove(&unit);
     }
     for (member, row) in audit_members.iter_mut().zip(audit_rows) {
         if settle[row] {
