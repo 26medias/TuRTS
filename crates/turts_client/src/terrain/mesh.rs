@@ -181,6 +181,9 @@ pub const OFF_JITTER: u32 = 2;
 pub const OFF_LIP: u32 = 4;
 pub const OFF_FOOT: u32 = 8;
 pub const OFF_TINT: u32 = 16;
+/// A picture probe: the cell tops of a map with its own wall material are written in red, to see whether the vertex colour
+/// reaches the screen.
+pub const PROBE_RED: u32 = 32;
 
 /// The mask of the words of a list `skirt,lip`; a word that is not one of the five is ignored.
 pub fn look_off_mask(list: &str) -> u32 {
@@ -191,6 +194,7 @@ pub fn look_off_mask(list: &str) -> u32 {
             "lip" => OFF_LIP,
             "foot" => OFF_FOOT,
             "tint" => OFF_TINT,
+            "probe" => PROBE_RED,
             _ => 0,
         }
     })
@@ -413,6 +417,9 @@ pub fn build(
                             // The colour of the cell does not go into the vertex colour of a map with its own wall material:
                             // the ground layers set the colour, and the vertex colour only shades it (API 0.2.38).
                             let f = top_shade([p[0], p[2]], p[1], &near_walls);
+                            if look_off(PROBE_RED) {
+                                return [2., 0.1, 0.1, color[3]];
+                            }
                             [f[0], f[1], f[2], color[3]]
                         } else {
                             color
@@ -969,6 +976,21 @@ mod tests {
         };
         assert!(colours.iter().all(|c| *c == [1.; 4]));
     }
+    /// The vertex colours of the cell tops carry the shade (API 0.2.38). Red when the tops of a map with its own wall material have
+    /// the plain colour everywhere (the lip, the shade at the foot and the tint are not written).
+    #[test]
+    fn the_vertex_colours_of_the_tops_carry_the_shade() {
+        let tops = build_all(false, LOOK).tops;
+        let colours = match tops.attribute(Mesh::ATTRIBUTE_COLOR).unwrap() {
+            bevy::mesh::VertexAttributeValues::Float32x4(values) => values.clone(),
+            _ => panic!("colours"),
+        };
+        let lowest = colours.iter().map(|c| c[0]).fold(f32::MAX, f32::min);
+        let highest = colours.iter().map(|c| c[0]).fold(f32::MIN, f32::max);
+        assert!(lowest < 0.7, "the foot shade: {lowest}");
+        assert!(highest > 1.03, "the tint of the plateau: {highest}");
+    }
+
     /// The words of the test hook make the mask; an unknown word changes nothing. Red when a word maps to another bit.
     #[test]
     fn the_look_off_words_make_the_mask() {
