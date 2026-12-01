@@ -1,5 +1,6 @@
 (id: "emp_sapper", name: "EMP sapper", vision: Some((radius: 22)), footprint: Circle(radius: 0.95),
  movement: Some((speed: 3.3)),
+ terrain_class: Some("hvm:ground"),
  inventory: None,
  gatherer: None,
  drop_off: None,

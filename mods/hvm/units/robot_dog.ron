@@ -1,5 +1,6 @@
 (id: "robot_dog", name: "Robot dog", vision: Some((radius: 32)), footprint: Circle(radius: 1.2),
  movement: Some((speed: 5.7)),
+ terrain_class: Some("hvm:ground"),
  inventory: None,
  gatherer: None,
  drop_off: None,

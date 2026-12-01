@@ -1,4 +1,4 @@
-(id: "pylon", name: "Pylon", vision: Some((radius: 20)), footprint: Circle(radius: 1.5),
+(id: "pylon", terrain_foundation: Some(ForbidEdit), name: "Pylon", vision: Some((radius: 20)), footprint: Circle(radius: 1.5),
  movement: None,
  inventory: None,
  gatherer: None,

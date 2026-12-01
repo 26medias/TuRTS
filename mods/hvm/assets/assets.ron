@@ -65,6 +65,7 @@
     (id: "ground_road", path: "assets/ground/road_dirt.png", nine_slice: None),
     (id: "ground_cracked", path: "assets/ground/ground_cracked.png", nine_slice: None),
     (id: "ground_gravel", path: "assets/ground/ground_gravel.png", nine_slice: None),
+        (id: "cliff_rock", path: "assets/ground/cliff_rock.png", nine_slice: None),
     (id: "portrait_rifle_infantry", path: "assets/portraits/rifle_infantry.png", nine_slice: None),
     (id: "portrait_maser_trooper", path: "assets/portraits/maser_trooper.png", nine_slice: None),
     (id: "portrait_emp_sapper", path: "assets/portraits/emp_sapper.png", nine_slice: None),

@@ -1,4 +1,4 @@
-(id: "assembler", name: "Assembler", vision: Some((radius: 20)), footprint: Circle(radius: 5.0),
+(id: "assembler", terrain_foundation: Some(ForbidEdit), name: "Assembler", vision: Some((radius: 20)), footprint: Circle(radius: 5.0),
  movement: None,
  inventory: None,
  gatherer: None,

@@ -1,5 +1,6 @@
 (id: "humanoid_robot", name: "Humanoid robot", vision: Some((radius: 24)), footprint: Circle(radius: 1.0),
  movement: Some((speed: 3.3)),
+ terrain_class: Some("hvm:ground"),
  inventory: None,
  gatherer: None,
  drop_off: None,
