@@ -42,6 +42,9 @@ const RELIEF_LIGHT: f32 = 0.30;
 const RELIEF_DARK: f32 = 0.35;
 /// How dark the shadow line is at the foot of a cliff, as an alpha of black.
 const RELIEF_FOOT: f32 = 0.55;
+/// How light the rim is on the higher cell at the top of a cliff, as an alpha of white. The dark line of the foot
+/// is not visible on dark ground; the rim is, and the two together read on any ground colour.
+const RELIEF_RIM: f32 = 0.75;
 
 /// The height shade of a map with relief, as RGBA texels, one for each terrain cell (row by row). How shipped
 /// RTS games do it: the minimap of StarCraft II and of Age of Empires II shows the levels of the ground and
@@ -49,7 +52,9 @@ const RELIEF_FOOT: f32 = 0.55;
 /// changes; it costs nothing in a frame. The ground level is the height that most cells have (the lowest one when
 /// two have the same count): it has no shade, so the minimap keeps its look. Higher ground is lighter (white, up to
 /// `RELIEF_LIGHT` of alpha at the highest cell), lower ground is darker (black, up to `RELIEF_DARK`), and the lower
-/// cell at the foot of a step is a dark line (a cliff). A step on a ramp is no cliff, so no line there. A cell with
+/// cell at the foot of a step is a dark line (a cliff), and the higher cell at the top of it is a light rim (the dark line
+/// does not show on dark ground; StarCraft II draws the edge of a cliff light for the same reason). A cell that is
+/// the foot of one step and the top of another has the rim. A step on a ramp is no cliff, so no line there. A cell with
 /// no known height has no shade. `None` when the map has no step (a flat map, or no height known): the minimap then
 /// has no layer, and looks as it did before.
 pub(crate) fn relief_pixels(
@@ -96,13 +101,18 @@ pub(crate) fn relief_pixels(
                 continue;
             };
             let (cx, cy) = (i64::from(x), i64::from(y));
-            let foot = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dy)| {
-                let (nx, ny) = (cx + dx, cy + dy);
-                at(nx, ny).is_some_and(|other| other > own)
-                    && !is_ramp(x, y)
-                    && !is_ramp(nx as u32, ny as u32)
-            });
-            if foot {
+            // A cliff: a step to a 4-neighbour (higher or lower) where neither cell is on a ramp.
+            let step = |higher: bool| {
+                [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dy)| {
+                    let (nx, ny) = (cx + dx, cy + dy);
+                    at(nx, ny).is_some_and(|other| if higher { other > own } else { other < own })
+                        && !is_ramp(x, y)
+                        && !is_ramp(nx as u32, ny as u32)
+                })
+            };
+            if step(false) {
+                bytes.extend([255, 255, 255, (RELIEF_RIM * 255.0).round() as u8]);
+            } else if step(true) {
                 bytes.extend([0, 0, 0, (RELIEF_FOOT * 255.0).round() as u8]);
             } else if own > ground {
                 let level = (own - ground) as f32 / (high - ground) as f32;
@@ -955,10 +965,11 @@ mod tests {
         assert!(entities.is_empty());
     }
 
-    /// A step of the ground shows on the minimap: the higher ground is lighter, and the lower cell at the foot of
-    /// the step is a dark line. Red when the height is not read (the plateau and the low ground have the same
-    /// texel), when the foot line is missing (a cliff is not drawn), when a ramp draws a cliff, or when a flat map
-    /// gets a layer (a flat map must look as before: no image).
+    /// A step of the ground shows on the minimap: the higher ground is lighter, the lower cell at the foot of
+    /// the step is a dark line, and the higher cell at the top of it is a light rim. Red when the height is not read
+    /// (the plateau and the low ground have the same texel), when the foot line is missing (a cliff is not drawn),
+    /// when the rim is missing (the plateau edge has only the shade of its height, and does not show on dark ground),
+    /// when a ramp draws a cliff or a rim, or when a flat map gets a layer (a flat map must look as before: no image).
     #[test]
     fn the_minimap_shades_the_height_and_the_cliff_foot_of_a_relief_map() {
         // 6 by 4 cells: the columns 0 and 1 are at 2 steps, the others at 0 steps.
@@ -972,11 +983,11 @@ mod tests {
         };
         // Higher ground: white, at the full light.
         assert_eq!(texel(0, 0), [255, 255, 255, 77]);
-        assert_eq!(
-            texel(1, 3),
-            [255, 255, 255, 77],
-            "the top edge is not a foot"
-        );
+        // The higher cell at the step: the light rim (0.75 of white), one cell wide, on every row.
+        for y in 0..4 {
+            assert_eq!(texel(1, y), [255, 255, 255, 191], "the rim of row {y}");
+            assert_eq!(texel(0, y)[3], 77, "the rim is one cell wide");
+        }
         // The lowest ground away from a step: no shade.
         assert_eq!(texel(5, 0)[3], 0);
         // The lower cell beside the step: the dark foot line.
@@ -986,18 +997,31 @@ mod tests {
         let ramp = |x: u32, _y: u32| x == 2;
         let ramped = relief_pixels(6, 4, &elevation, &ramp).unwrap();
         assert_eq!(ramped[(6 + 2) * 4 + 3], 0);
+        assert_eq!(ramped[(6 + 1) * 4 + 3], 77, "a ramp has no rim either");
         // Three levels: the middle one is half as light as the top (38 of 77), and the low ground has none.
+        // The cells away from a step carry the shade of their height; the cells at a step carry the rim or the foot.
         let three = |x: u32, _y: u32| {
-            Some(if x < 2 {
+            Some(if x < 3 {
                 4
-            } else if x < 4 {
+            } else if x < 6 {
                 2
             } else {
                 0
             })
         };
-        let bytes = relief_pixels(6, 1, &three, &none).unwrap();
-        assert_eq!([bytes[3], bytes[3 * 4 + 3], bytes[5 * 4 + 3]], [77, 38, 0]);
+        let bytes = relief_pixels(9, 1, &three, &none).unwrap();
+        let alpha = |x: usize| bytes[x * 4 + 3];
+        assert_eq!([alpha(0), alpha(4), alpha(8)], [77, 38, 0]);
+        assert_eq!(
+            [alpha(2), alpha(5)],
+            [191, 191],
+            "the top of each step has the rim"
+        );
+        assert_eq!(alpha(3), 140, "the foot of the high step");
+        // A terrace of one cell is the top of the low step and the foot of the high step: it has the rim.
+        let terrace = |x: u32, _y: u32| Some([4, 2, 0][x as usize]);
+        let bytes = relief_pixels(3, 1, &terrace, &none).unwrap();
+        assert_eq!(bytes[4..8], [255, 255, 255, 191]);
         // Ground lower than the ground level is darker: the level is the height that most cells have (0 here). With
         // a ramp everywhere there is no foot line, so the shade of the height shows alone.
         let pits = |x: u32, _y: u32| Some([0, 0, 0, 0, -1, -2][x as usize]);

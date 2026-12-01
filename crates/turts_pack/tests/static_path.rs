@@ -1128,6 +1128,68 @@ fn a_crowd_at_a_gap_that_standing_units_shut_ends_every_order() {
     }
 }
 
+/// RED when the 60 s limit of the clock "no better figure" (`HARD_STUCK_TICKS` of `flock.rs`, 1200 ticks) is removed. One trooper goes to a
+/// goal inside the gate ring, and three enemy units shut the only gap. Two own troopers shuttle near it (a short walk, a new order
+/// at each arrival: a convoy that passes by). The shuttle keeps the other clock (`STUCK_TICKS`, 400 ticks) at zero, because an own
+/// unit near it still makes a better figure, so only the 60 s limit can end the order. Measured on this build: the order fails at tick 1298;
+/// with the limit set to `u16::MAX` it still runs at tick 4000. It must fail with the reason Blocked in 1200 to 1400 ticks: a failure before
+/// 1200 means that the shuttle no longer isolates the limit (the other clock ended the order, as it does on the relief map, where the order
+/// fails at tick 483 with the same shuttle), and a later one means that the limit is gone or has grown. The flat map only.
+#[test]
+fn a_move_at_a_shut_gap_with_a_walking_neighbour_fails_after_the_sixty_second_limit() {
+    let mut placed = gate_ring();
+    let enemy: Vec<_> = gap_positions()
+        .into_iter()
+        .map(|(x, y)| ("trooper", x, y))
+        .collect();
+    placed.push(("trooper", 122.0, 96.0));
+    placed.push(("trooper", 110.0, 98.5));
+    placed.push(("trooper", 112.0, 99.5));
+    let mut app = start(
+        Kind::Flat,
+        &Scene {
+            placed,
+            enemy,
+            ..Default::default()
+        },
+    );
+    let all = units_of(&app, "path:trooper", None);
+    let stuck = all.iter().find(|(_, at)| at.x > 118.0).unwrap().0;
+    let walkers: Vec<u32> = all
+        .iter()
+        .filter(|(_, at)| at.x > 105.0 && at.x < 118.0 && at.y > 98.0)
+        .map(|unit| unit.0)
+        .collect();
+    assert_eq!(walkers.len(), 2);
+    move_to(&mut app, vec![stuck], at(96.0, 96.0));
+    let spots = [at(110.0, 98.5), at(112.0, 99.5)];
+    let mut turn = 0;
+    let mut ended = None;
+    for tick in 1..=1500u32 {
+        app.update();
+        for (i, walker) in walkers.iter().enumerate() {
+            if tick == 1 || end_of(&app, *walker) == End::Done {
+                move_to(&mut app, vec![*walker], spots[(turn + i) % 2]);
+                turn += 1;
+            }
+        }
+        if ended.is_none() && tick > 3 && end_of(&app, stuck) != End::Running {
+            ended = Some((tick, end_of(&app, stuck)));
+        }
+    }
+    eprintln!("the order of the stuck trooper ended: {ended:?}");
+    let (tick, _) = ended.expect("the order still runs after 1500 ticks: the 60 s limit is gone");
+    assert_eq!(
+        end_of(&app, stuck),
+        End::Failed(RejectReason::Blocked),
+        "the order did not fail with the reason Blocked"
+    );
+    assert!(
+        (1200..=1400).contains(&tick),
+        "the order ended at tick {tick}, not between 1200 and 1400"
+    );
+}
+
 // ---------- a crowd past one large body: no order fails that has a path ----------
 
 /// `count` troopers (8 columns) at x 72 to 86 go to (135, 96) past a headquarters (radius 6) at (124, 96) and a turret. The
