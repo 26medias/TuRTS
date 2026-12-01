@@ -77,7 +77,13 @@ impl StockController {
                     })
                     .count()
             });
-            let Some(pick) = self.tie_pick(frame, &format!("target/{}", rule.key), tied) else {
+            // A squad with a patience never refuses to choose: a tie that the profile does not let the
+            // seed break would leave it with no order for ever (API 0.2.36). The seed breaks it.
+            let purpose = format!("target/{}", rule.key);
+            let pick = self.tie_pick(frame, &purpose, tied).or_else(|| {
+                (rule.patience_secs > 0).then(|| self.draw(frame, &purpose, tied as u64) as usize)
+            });
+            let Some(pick) = pick else {
                 continue;
             };
             let target = targets.get(pick);
@@ -96,18 +102,14 @@ impl StockController {
                         memory
                             .rows
                             .retain(|row| !row.site && row.owner != turts_mod_api::NEUTRAL_OWNER);
+                        // The rank ends with the distance and both coordinates, so two rows with an equal
+                        // rank stand at the same point (two trucks that stop on one spot are the case).
+                        // Any of them gives the same destination: a tie is never "no target", and no
+                        // identifier is read. The nearest row, then the lowest coordinates, win.
                         memory
                             .rows
-                            .sort_by(|a, b| memory_rank(a, b, anchor.position));
-                        memory
-                            .rows
-                            .first()
-                            .filter(|first| {
-                                memory.rows.get(1).is_none_or(|next| {
-                                    memory_rank(first, next, anchor.position)
-                                        != std::cmp::Ordering::Equal
-                                })
-                            })
+                            .iter()
+                            .min_by(|a, b| memory_rank(a, b, anchor.position))
                             .map(|row| row.position)
                     }
                     _ => None,
@@ -119,6 +121,13 @@ impl StockController {
             // enemy walks to the map start locations that a person also knows, one by one.
             let remembered = if target.is_none() && remembered.is_none() && rule.search_starts {
                 self.unexplored_start(anchor.position, queries)
+            } else {
+                remembered
+            };
+            // API 0.2.36: a squad with a patience that has no target and no start left to search
+            // sweeps the map (`sweep.rs`). It never waits for ever with no order.
+            let remembered = if target.is_none() && remembered.is_none() && rule.patience_secs > 0 {
+                self.sweep_point(frame, rule, anchor.position, &units, queries)
             } else {
                 remembered
             };
