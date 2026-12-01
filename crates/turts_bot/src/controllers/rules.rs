@@ -18,6 +18,15 @@ const OFFSETS: [(f32, f32); 8] = [
     (1., -1.),
 ];
 
+/// The squared distance from a point to the nearest enemy start place; the same for every point when the map
+/// has none (so that a tie rule that uses it changes nothing).
+fn enemy_gap(starts: &[WorldPos], p: &WorldPos) -> f32 {
+    starts
+        .iter()
+        .map(|t| distance(*p, *t))
+        .fold(f32::INFINITY, f32::min)
+}
+
 /// A resource field that no unit of the covering role stands near: the position of one node.
 type Field = WorldPos;
 
@@ -75,6 +84,22 @@ impl StockController {
         )
     }
 
+    /// The public enemy start places. `None` while the query waits for budget (the caller asks again at the next
+    /// decision).
+    fn enemy_starts_or_wait(&mut self, queries: &mut dyn BotQueries) -> Option<Vec<WorldPos>> {
+        match self.collect(
+            Query::StartLocations(StartLocationQuery {
+                relation: SlotRelation::Enemy,
+            }),
+            queries,
+        ) {
+            Some(QueryData::StartLocations(starts)) => {
+                Some(starts.iter().map(|s| s.position).collect())
+            }
+            _ => None,
+        }
+    }
+
     /// The candidate points of a placement rule, ranked, at most `MAX_PLACEMENT_CANDIDATES`.
     /// `None` while a query waits for budget (the caller asks again at the next decision).
     fn rule_candidates(
@@ -84,6 +109,11 @@ impl StockController {
         rule: &BotPlacement,
         queries: &mut dyn BotQueries,
     ) -> Option<Vec<WorldPos>> {
+        // The enemy start places. A tie that no other rule breaks goes to the point that lies farther from
+        // them ("behind" the base), so that two bases that mirror each other choose mirror points. An absolute
+        // direction (the smaller x) gave the west base the room behind it and the east base the room in front of
+        // it, where its next building stands (QA, 2026-12-01; docs/measurements/slot0.md).
+        let enemy_starts = self.enemy_starts_or_wait(queries)?;
         // (centre, radius of the centre, number of rings)
         let mut centres: Vec<(WorldPos, f32, usize)> = Vec::new();
         match &rule.around {
@@ -105,6 +135,10 @@ impl StockController {
                 fields.sort_by(|a, b| {
                     distance(actor.position, a.0)
                         .total_cmp(&distance(actor.position, b.0))
+                        .then_with(|| {
+                            enemy_gap(&enemy_starts, &b.0)
+                                .total_cmp(&enemy_gap(&enemy_starts, &a.0))
+                        })
                         .then_with(|| a.0.x.total_cmp(&b.0.x))
                         .then_with(|| a.0.y.total_cmp(&b.0.y))
                 });
@@ -113,19 +147,6 @@ impl StockController {
                 }
             }
         }
-        // The enemy start places. A tie that no other rule breaks goes to the point that lies farther from
-        // them ("behind" the base), so that two bases that mirror each other choose mirror points. An absolute
-        // direction (the smaller x) gave the west base the room behind it and the east base the room in front of
-        // it, where its next building stands (QA, 2026-12-01; docs/measurements/slot0.md).
-        let enemy_starts: Vec<WorldPos> = match self.collect(
-            Query::StartLocations(StartLocationQuery {
-                relation: SlotRelation::Enemy,
-            }),
-            queries,
-        ) {
-            Some(QueryData::StartLocations(starts)) => starts.iter().map(|s| s.position).collect(),
-            _ => return None,
-        };
         // The point that the ranking leans toward: an enemy start, or the nearest free field.
         let lean: Option<Vec<WorldPos>> = match &rule.toward {
             BotToward::Nothing => None,
@@ -192,13 +213,7 @@ impl StockController {
                 None => distance(actor.position, *p),
             }
         };
-        // The squared distance to the nearest enemy start; with no start place it is the same for every point.
-        let enemy_gap = |p: &WorldPos| -> f32 {
-            enemy_starts
-                .iter()
-                .map(|t| distance(*p, *t))
-                .fold(f32::INFINITY, f32::min)
-        };
+        let enemy_gap = |p: &WorldPos| enemy_gap(&enemy_starts, p);
         points.sort_by(|a, b| {
             score(a)
                 .total_cmp(&score(b))
@@ -225,16 +240,34 @@ impl StockController {
         let production = ContentId::parse(&recipe.recipe).ok()?;
         let key = (actor.unit, recipe.key.clone());
         let candidates: Vec<WorldPos> = if recipe.placement.is_default() {
-            (0..32)
+            let enemy_starts = self.enemy_starts_or_wait(queries)?;
+            let mut ring: Vec<(usize, WorldPos)> = (0..32)
                 .map(|step| {
                     let (x, y) = OFFSETS[step % 8];
                     let distance = actor.radius + RING_STEP * (step / 8 + 1) as f32;
-                    WorldPos {
-                        x: actor.position.x + x * distance,
-                        y: actor.position.y + y * distance,
-                    }
+                    (
+                        step / 8,
+                        WorldPos {
+                            x: actor.position.x + x * distance,
+                            y: actor.position.y + y * distance,
+                        },
+                    )
                 })
-                .collect()
+                .collect();
+            // Ring by ring, nearest first, as before. Points that tie (the four on the axes of a ring, then the
+            // four diagonals) go to the one farther from the enemy start, not to the one that the list names
+            // first (+x), so that two bases that mirror each other choose mirror points. The sort is stable: with
+            // no start place the order of the list stays.
+            ring.sort_by(|(ra, a), (rb, b)| {
+                ra.cmp(rb)
+                    .then_with(|| {
+                        distance(actor.position, *a).total_cmp(&distance(actor.position, *b))
+                    })
+                    .then_with(|| {
+                        enemy_gap(&enemy_starts, b).total_cmp(&enemy_gap(&enemy_starts, a))
+                    })
+            });
+            ring.into_iter().map(|(_, point)| point).collect()
         } else {
             self.rule_candidates(frame, actor, &recipe.placement, queries)?
         };

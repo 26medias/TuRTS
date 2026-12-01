@@ -110,6 +110,35 @@ fails (the one above, as expected: the unit number then decides through the hash
 simultaneous resolution (all shots read the health of the start of the phase; the deaths apply at the end). That is a combat change with
 design weight: it needs a decision. How shipped RTS games order the shots of one tick was not checked in this lane: NOT TRACED.
 
+## Round 2 (review of 95496eea, 2026-12-01)
+
+The independent review found that the spawn sort of round 1 still let the list order decide when two offsets face the rally point alike
+(`production.rs`, `prepare_output`). Failing cases, reproduced by the new matrix test at base: the list (0,4),(4,0),(0,-4),(-4,0) with the rally point
+on the producer or straight north and the north place blocked (west (35.5, 96), east (227.5, 96); the mirror is 220.5); a list that starts with (0,-y) and
+a negative zero (`total_cmp` puts -0.0 before +0.0); and, in a map mirrored on y, the fallback direction +y. Repairs:
+
+1. **Spawn sort** (`production.rs` `prepare_output`): the direction is the rally point, or the middle of the map when the rally point is the producer.
+   Offsets are ranked by the dot product with that direction, then by the dot product with the direction to the middle of the map, then by the list.
+   The dot products use the offsets themselves (the points minus the position round) and add 0.0 (a negative zero becomes a zero).
+2. **Default placement** (`rules.rs` `placement`): ring by ring, nearest first; ties inside a ring go to the point farther from the enemy start.
+   With no start place the order of the list stays. It costs one query of the quota (the enemy start places), once for each decision basis.
+   One existing test with a scripted list of query pages (`pending_supply_provider_prevents_duplicate_construction_and_loss_replans`) got one more page.
+3. **Field ties** (`rules.rs` `rule_candidates`): the three fields that `around: Field` keeps are ranked by distance, then by the distance to the enemy start
+   (farther first), then by coordinates.
+4. The comment of `the_computer_builds_supply_before_the_limit_stops_production` now says that it no longer runs the profile with its headroom of 4. At headroom 4
+   both runs have 0 short ticks (checked again after round 2: with 0, without 0).
+
+Tests (all red at the round 1 commit, green now):
+- `turts_sim` `tests/spawn_side.rs` `the_mirror_matrix_of_spawn_places_is_exact`: 315 cases (5 lists, 7 rally points, 0 to 2 blocked offsets, three mirror
+  pairs: west/east at y 96, west/east at y 60, north/south on a map mirrored on y). 25 of 315 are not mirror images at base. Mutants: without `+ 0.0`, 3 red;
+  without the middle-of-the-map tie, 8 red; without the middle-of-the-map fallback direction, 15 red; restored, 0 red.
+- `turts_bot` `the_default_ring_gives_the_mirror_point_in_two_mirror_bases` (red at base: (35.5, 96) in the west, (227.5, 96) in the east) and
+  `a_tied_free_field_is_the_same_for_two_bases_that_mirror_each_other` (red at base: (9, 96) in the west, (224, 73) in the east).
+- All tests: 1,975 passed, 0 failed, 60 ignored (`turts_bot`, `turts_sim`, `turts_pack`, `turts_server`, release). fmt, clippy, the wasm32 check and
+  `scripts/boundary.sh`: green.
+- Match check with the round 2 build (mixed pairs, seeds 100 to 139, both slot orders, 80 matches): slot 0 won 44, slot 1 won 35, one draw (chance 0.39).
+  Round 1 gave 43 and 37 on the same seeds. The results differ match by match (a blocked offset or a tie now goes another way) but the lead stays away.
+
 ## Tests
 
 - `turts_bot` `a_tied_site_is_the_same_for_two_bases_that_mirror_each_other`: red at base ("the east base must choose the mirror image of
@@ -140,8 +169,8 @@ python3 -I -B scripts/hvm/bot_batch.py ... --pairs hh,mm --run-ticks 5000   # un
    The figures of the `path2` batches (slot 0 and slot 1 columns) are from the base.
 2. **The weapon order** favours the west side in every symmetric fight (step 5). A decision is needed: simultaneous damage (fair, a large change) or the
    present order (a known first-strike rule).
-3. **The default placement of a recipe with no `placement` rule** (`rules.rs`, `placement`) tries the offsets in the fixed order +x, +y, -x, -y: the same
-   kind of direction bias. The bot profiles of `mods/hvm` all have a rule. Other packages: NOT RUN. The ring search of a new unit (`find_free_point`) tries the left
-   point before the right one: a bias between left and right, only when all four offsets are taken.
+3. **The ring search of a new unit** (`find_free_point`, `production.rs`) tries the left point before the right one: a bias between left and right, only when
+   every offset of the list is taken. Not repaired: a reflection swaps left and right, so a rule needs a reference side; none exists when the rally point is the middle of the
+   map. NOT MEASURED.
 4. **A flock coin** and other small ties by coordinates (`rules.rs` field order, the order of the observation rows by x) were not measured. NOT TRACED.
 5. A residual +0.34 units for slot 0 at tick 5,000 in Machines matches: NOT TRACED.

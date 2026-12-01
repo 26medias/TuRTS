@@ -435,6 +435,8 @@ fn pending_supply_provider_prevents_duplicate_construction_and_loss_replans() {
             QueryData::Units(vec![unit(40, 2., 3.)]),
             PageState::Complete,
         ),
+        // The default ring asks for the enemy start places first (the tie rule of QA lane "slot0", round 2).
+        page(QueryData::StartLocations(vec![]), PageState::Complete),
         page(
             QueryData::Placement(Advice::Known(PlacementAdvice::Allowed)),
             PageState::Complete,
@@ -1605,6 +1607,76 @@ fn a_tied_site_is_the_same_for_two_bases_that_mirror_each_other() {
     );
     // The choice is behind the base: farther from the enemy start than the builder.
     assert!(west.x < 32., "the tie goes away from the enemy: {west:?}");
+}
+
+/// QA lane "slot0", round 2. A recipe with no placement rule (the default) asked the ring points in the fixed
+/// order +x, +y, -x, -y: the first free point of the west base was in front of it, that of the east base behind it.
+/// Red when the default ring keeps the order of the list: the east base does not choose the mirror image.
+#[test]
+fn the_default_ring_gives_the_mirror_point_in_two_mirror_bases() {
+    let site = |home_x: f32, enemy_x: f32| {
+        let mut table = Table::new();
+        table.units = vec![at("fixture:hq", 1, home_x, 96.)];
+        table.starts = vec![StartLocationObservation {
+            slot: 1,
+            position: WorldPos { x: enemy_x, y: 96. },
+            explored: false,
+        }];
+        let profile = site_profile(turts_mod_api::BotPlacement::default(), vec![]);
+        placed(&run(&mut controller(), &profile, &mut table))
+    };
+    let west = site(32., 224.);
+    let east = site(224., 32.);
+    assert_eq!(
+        (east.x, east.y),
+        (256. - west.x, west.y),
+        "the east base must choose the mirror image of {west:?}, not {east:?}"
+    );
+    assert!(west.x < 32., "the tie goes away from the enemy: {west:?}");
+}
+
+/// QA lane "slot0", round 2. `around: Field` keeps the three nearest free fields. Four fields at one distance
+/// tied by the smaller x, so the west base dropped the field toward the enemy and the east base dropped the
+/// field behind it. Red when the tie keeps the order of coordinates: the east base picks no mirror image.
+#[test]
+fn a_tied_free_field_is_the_same_for_two_bases_that_mirror_each_other() {
+    let site = |home_x: f32, enemy_x: f32| {
+        let mut table = Table::new();
+        table.units = vec![at("fixture:hq", 1, home_x, 96.)];
+        // Four fields, all 30 from the base: behind it, in front of it, and to each side.
+        let sign = if enemy_x > home_x { 1. } else { -1. };
+        table.nodes = vec![
+            node(1, home_x - 30. * sign, 96.),
+            node(2, home_x + 30. * sign, 96.),
+            node(3, home_x, 66.),
+            node(4, home_x, 126.),
+        ];
+        table.starts = vec![StartLocationObservation {
+            slot: 1,
+            position: WorldPos { x: enemy_x, y: 96. },
+            explored: false,
+        }];
+        let rule = turts_mod_api::BotPlacement {
+            around: turts_mod_api::BotPlaceAround::Field {
+                resources: vec!["fixture:ore".into()],
+                covered_by: "home".into(),
+                radius: 15.0,
+            },
+            ..Default::default()
+        };
+        placed(&run(
+            &mut controller(),
+            &site_profile(rule, vec![]),
+            &mut table,
+        ))
+    };
+    let west = site(32., 224.);
+    let east = site(224., 32.);
+    assert_eq!(
+        (east.x, east.y),
+        (256. - west.x, west.y),
+        "the east base must choose the mirror image of {west:?}, not {east:?}"
+    );
 }
 
 /// A map with no start location has no enemy to turn away from: the tie keeps the order of coordinates

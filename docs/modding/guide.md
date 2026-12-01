@@ -309,6 +309,9 @@ of a `Construct` recipe:
   drops bad points early saves quota. Ties are ranked by the distance to the nearest enemy start (the farther point first, "behind" the base; a map with no start
   place skips this step), then by coordinates, never by a unit identifier. Before 2026-12-01 a tie went to the smaller x at once, so on a map that mirrors about its
   middle line the west base built behind its core and the east base in front of it, where its next building stands. Two bases that mirror each other now choose mirror points.
+  The same tie rule holds for the three fields that `around: Field` keeps, and for a recipe with no `placement` rule: its ring points (nearest ring first; four on the
+  axes, then four diagonals) tie inside a ring and the point farther from the enemy start goes first. The default ring now asks the engine for the enemy start places
+  once (one query of the quota); the order of the points did not change for a map with no start place.
 - The packer checks that every role and resource exists, that each distance is a finite number, and that a rule is only on a `Construct`
   recipe. The field `recipes[n].placement` needs `engine_api` `^0.2.29`.
 - *Open sites.* `open_sites_per_slot` in `match.ron` is the most unfinished building sites that a slot may have at one time (a
@@ -852,8 +855,10 @@ shoots what is in `weapon.range`; give it `acquire` to make it pick targets on i
 
 **Where a new unit appears (`producer.spawn_offsets`).** The list gives the points, as offsets from the producer, where a new unit may appear. The
 engine tries first the offset that faces the rally point (the middle of the map unless the player sets a rally point), then the others in the order of
-the list; the first one that is free wins. The order of the list alone never decides the side, so a producer in the east of a map and one in the
-west at the mirror point send their units the same way (toward the middle). Before 2026-12-01 the first offset of the list won on both sides, and a
+the list; the first one that is free wins. Offsets that face the rally point alike (for example every offset when the rally point is straight north, or
+the two sides of the line to it) are ranked by how much they face the middle of the map. When the rally point is the producer itself, the middle of the map is
+the direction. Only then the order of the list decides. So a producer in the east of a map and one in the west at the mirror point send their units the same way
+(toward the middle), for any list, rally point and blocked offset. Before 2026-12-01 the first offset of the list won on both sides, and a
 base on the far side of a mirror map had its new units appear behind it. No new field and no change of the API version: a package that lists its offsets
 `(+x, +y, -y, -x)` now sees the units of an east base appear on its west side.
 

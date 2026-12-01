@@ -1183,20 +1183,35 @@ fn prepare_output(
         .ok_or(RejectReason::MissingCapability)?
         .radius;
     let rally = rally_target(world, producer).ok_or(RejectReason::MissingCapability)?;
-    let direction = (rally - pos).try_normalize().unwrap_or(bevy_math::Vec2::Y);
-    // The offset that faces the rally point is tried first; offsets with the same facing keep the order of the
-    // list. A fixed order of the list (+x first) put the new units of a base in the west toward the middle of
-    // the map and those of a base in the east behind it, so the two sides of a mirror map did not play the same
-    // game (QA lane "slot0", docs/measurements/slot0.md). The rally point is the middle of the map by default.
+    // Which way the new unit faces: the rally point; with the rally point on the producer, the middle of the map.
+    let to_middle = world
+        .get_resource::<crate::MapBounds>()
+        .and_then(|bounds| (bounds.size * 0.5 - pos).try_normalize());
+    let direction = (rally - pos)
+        .try_normalize()
+        .or(to_middle)
+        .unwrap_or(bevy_math::Vec2::Y);
+    // The offset that faces the rally point is tried first. Offsets that face it alike (two sides of the line to
+    // the rally point, or all of them when the rally point is straight north) are ranked by how much they face the
+    // middle of the map, so that two bases that mirror each other choose mirror points; the order of the list
+    // decides only after that. A fixed order of the list (+x first) put the new units of a base in the west
+    // toward the middle of the map and those of a base in the east behind it, so the two sides of a mirror map
+    // did not play the same game (QA lane "slot0", docs/measurements/slot0.md). The rally point is the middle of
+    // the map by default. The dot products use the offsets themselves (not the points minus the position, which
+    // rounds) and `+ 0.0` turns a negative zero into a zero: `total_cmp` puts -0.0 before +0.0.
     let mut offsets: Vec<bevy_math::Vec2> = offsets
         .iter()
-        .map(|off| pos + bevy_math::Vec2::new(off.x, off.y))
+        .map(|off| bevy_math::Vec2::new(off.x, off.y))
         .collect();
+    let facing = |off: &bevy_math::Vec2, axis: Option<bevy_math::Vec2>| {
+        axis.map_or(0.0, |axis| off.dot(axis)) + 0.0
+    };
     offsets.sort_by(|a, b| {
-        (*b - pos)
-            .dot(direction)
-            .total_cmp(&(*a - pos).dot(direction))
+        facing(b, Some(direction))
+            .total_cmp(&facing(a, Some(direction)))
+            .then_with(|| facing(b, to_middle).total_cmp(&facing(a, to_middle)))
     });
+    let offsets: Vec<bevy_math::Vec2> = offsets.into_iter().map(|off| pos + off).collect();
     let Some(point) = find_free_point(
         world,
         &catalog,

@@ -248,7 +248,8 @@ fn short_ticks(app: &mut App, ticks: u32) -> u32 {
 /// only because the computer in slot 1 lost time on a site that its next building stood on (the tie of the
 /// placement went to the smaller x, QA lane "slot0", 2026-12-01). With that tie repaired the control is never
 /// short at a headroom of 4 (40 seeds), so the test lowers the headroom: the shortage is then the one that
-/// the pending count prevents, and no placement delay is needed for it.
+/// the pending count prevents, and no placement delay is needed for it. This test therefore no longer runs the
+/// profile as it is shipped (headroom 4); at headroom 4 both runs have 0 short ticks and show nothing.
 #[test]
 fn the_computer_builds_supply_before_the_limit_stops_production() {
     let headroom = |pending: bool| {
