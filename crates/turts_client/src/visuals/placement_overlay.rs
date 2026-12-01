@@ -97,7 +97,11 @@ pub(super) fn sync_overlay(
         &MeshMaterial3d<crate::ground::GroundMaterial>,
         With<crate::terrain::render::TerrainTile>,
     >,
+    cliff: Option<Res<crate::terrain::render::CliffLook>>,
 ) {
+    // The material of the cell tops and, on a map with its own cliff material, the material of the walls: the skirt of
+    // a wall leans out over the lower ground, so the wall must show the map too (see `ground.wesl`).
+    let handles = overlay_materials(&tiles, cliff.as_deref());
     let armed = runtime
         .core()
         .and_then(|core| core.placement_state().armed_content())
@@ -106,7 +110,7 @@ pub(super) fn sync_overlay(
         (armed, state.replica.as_ref(), state.welcome, acquired)
     else {
         hide(&mut overlay, &mut quads);
-        set_terrain_overlay(&mut ground_materials, &tiles, &overlay, false);
+        set_terrain_overlay(&mut ground_materials, handles, &overlay, false);
         return;
     };
     // A map with terrain has uneven ground: a flat quad would cut through it, so the ground shader
@@ -114,7 +118,7 @@ pub(super) fn sync_overlay(
     let terrain = replica.terrain.as_ref();
     if acquired.0.content.terrain.is_some() && terrain.is_none() {
         hide(&mut overlay, &mut quads);
-        set_terrain_overlay(&mut ground_materials, &tiles, &overlay, false);
+        set_terrain_overlay(&mut ground_materials, handles, &overlay, false);
         return;
     }
     let map = Vec2::new(acquired.0.map_size.0, acquired.0.map_size.1);
@@ -221,7 +225,7 @@ pub(super) fn sync_overlay(
             terrain.is_some().then_some(&check),
         ) else {
             hide(&mut overlay, &mut quads);
-            set_terrain_overlay(&mut ground_materials, &tiles, &overlay, false);
+            set_terrain_overlay(&mut ground_materials, handles, &overlay, false);
             return;
         };
         overlay.verdicts = verdicts.into_inner();
@@ -300,7 +304,7 @@ pub(super) fn sync_overlay(
         }
     }
     if terrain.is_some() {
-        set_terrain_overlay(&mut ground_materials, &tiles, &overlay, true);
+        set_terrain_overlay(&mut ground_materials, handles, &overlay, true);
     }
     for mut visibility in &mut quads {
         if *visibility != Visibility::Visible {
@@ -309,32 +313,43 @@ pub(super) fn sync_overlay(
     }
 }
 
-/// Switch the map of the legal ground on or off in the ground material of the cell tops (a map with
-/// terrain). A material is written only when its settings differ, so a still frame marks none changed.
-fn set_terrain_overlay(
-    materials: &mut Assets<crate::ground::GroundMaterial>,
-    tiles: &Query<
+/// The materials that show the map of the legal ground: the cell tops, and the cliff walls when they have their own
+/// material.
+fn overlay_materials<'a>(
+    tiles: &'a Query<
         &MeshMaterial3d<crate::ground::GroundMaterial>,
         With<crate::terrain::render::TerrainTile>,
     >,
+    cliff: Option<&'a crate::terrain::render::CliffLook>,
+) -> [Option<&'a Handle<crate::ground::GroundMaterial>>; 2] {
+    [
+        tiles.iter().next().map(|material| &material.0),
+        cliff.map(|look| &look.material),
+    ]
+}
+
+/// Switch the map of the legal ground on or off in the ground materials of a map with terrain. A material is
+/// written only when its settings differ, so a still frame marks none changed.
+fn set_terrain_overlay(
+    materials: &mut Assets<crate::ground::GroundMaterial>,
+    handles: [Option<&Handle<crate::ground::GroundMaterial>>; 2],
     overlay: &PlacementOverlay,
     on: bool,
 ) {
-    let Some(handle) = tiles.iter().next() else {
-        return;
-    };
     let want = if on {
         Vec4::new(overlay.quad.x, overlay.quad.y, 1.0, 0.0)
     } else {
         Vec4::ZERO
     };
     let image = if on { overlay.image.clone() } else { None };
-    let stale = materials
-        .get(&handle.0)
-        .is_some_and(|m| m.extension.placement != want || m.extension.placement_map != image);
-    if stale && let Some(mut material) = materials.get_mut(&handle.0) {
-        material.extension.placement = want;
-        material.extension.placement_map = image;
+    for handle in handles.into_iter().flatten() {
+        let stale = materials
+            .get(handle)
+            .is_some_and(|m| m.extension.placement != want || m.extension.placement_map != image);
+        if stale && let Some(mut material) = materials.get_mut(handle) {
+            material.extension.placement = want;
+            material.extension.placement_map = image.clone();
+        }
     }
 }
 
@@ -547,6 +562,65 @@ mod tests {
         hint_corner(&mut node, Vec2::new(1200.0, 100.0), 1280.0);
         assert_eq!((node.left, node.right), (Val::Auto, px(86.0)));
         assert_eq!(node.top, px(122.0));
+    }
+
+    /// The map of the legal ground goes on the cell tops and on the cliff walls, and goes off in both. The skirt of a
+    /// wall leans out over the lower ground and covers its first metres, so a wall that does not show the map leaves a
+    /// gap in it. Red when only the first material (the cell tops) is set, or when the wall keeps the map after
+    /// the placement ends.
+    #[test]
+    fn the_map_of_the_legal_ground_is_set_on_the_cell_tops_and_on_the_walls() {
+        use crate::ground::{GroundExtension, GroundMaterial};
+        let mut materials = Assets::<GroundMaterial>::default();
+        let tops = materials.add(GroundMaterial {
+            base: StandardMaterial::default(),
+            extension: GroundExtension::default(),
+        });
+        let walls = materials.add(GroundMaterial {
+            base: StandardMaterial::default(),
+            extension: GroundExtension::wall(),
+        });
+        let mut images = Assets::<Image>::default();
+        let overlay = PlacementOverlay {
+            image: Some(images.add(Image::default())),
+            quad: Vec2::new(256.0, 192.0),
+            ..default()
+        };
+        set_terrain_overlay(&mut materials, [Some(&tops), Some(&walls)], &overlay, true);
+        for handle in [&tops, &walls] {
+            let material = materials.get(handle).unwrap();
+            assert_eq!(
+                material.extension.placement,
+                Vec4::new(256.0, 192.0, 1.0, 0.0)
+            );
+            assert_eq!(material.extension.placement_map, overlay.image);
+        }
+        set_terrain_overlay(&mut materials, [Some(&tops), Some(&walls)], &overlay, false);
+        for handle in [&tops, &walls] {
+            let material = materials.get(handle).unwrap();
+            assert_eq!(material.extension.placement, Vec4::ZERO);
+            assert!(material.extension.placement_map.is_none());
+        }
+        // A map with no own wall material has one handle only.
+        set_terrain_overlay(&mut materials, [Some(&tops), None], &overlay, true);
+        assert_eq!(materials.get(&tops).unwrap().extension.placement.z, 1.0);
+        assert_eq!(materials.get(&walls).unwrap().extension.placement.z, 0.0);
+    }
+
+    /// The ground shader paints the map on a wall of the own cliff material (`layer.settings.w` is 2), not only
+    /// on a face that looks up. Red when the shader keeps the old condition (an upward normal only). The picture
+    /// of the browser run shows the result; the shader does not run in a unit test.
+    #[test]
+    fn the_ground_shader_paints_the_map_on_the_cliff_wall_material() {
+        let shader = include_str!("../ground.wesl");
+        let line = shader
+            .lines()
+            .find(|line| line.contains("placement.z > 0.5"))
+            .expect("the placement test of the shader");
+        assert!(
+            line.contains("layer.settings.w > 1.5"),
+            "the wall material must paint the map: {line}"
+        );
     }
 
     /// Red when the classes get one colour, or when the unseen ground is not hatched.
