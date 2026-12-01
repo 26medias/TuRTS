@@ -16,14 +16,21 @@ use turts_net_protocol::NET_PROTOCOL_VERSION;
 pub struct Listening {
     pub http: SocketAddr,
     pub ws: SocketAddr,
+    announced: bool,
 }
 
 /// Start the lightyear server in the first frame, and print `LISTENING` when the WebSocket
-/// port is bound.
+/// port is bound. `http` is the address that the HTTP socket really has (a `http_listen` with
+/// port 0 is already resolved by the caller). A `ws` with port 0 is resolved here: the line
+/// names the port that the transport bound.
 pub fn install(app: &mut App, http: SocketAddr, ws: SocketAddr) {
-    app.insert_resource(Listening { http, ws });
+    app.insert_resource(Listening {
+        http,
+        ws,
+        announced: false,
+    });
     app.add_systems(Startup, start);
-    app.add_observer(on_linked);
+    app.add_systems(Update, announce);
 }
 
 fn start(mut commands: Commands, listening: Res<Listening>) {
@@ -57,13 +64,23 @@ pub fn spawn_lightyear_server(commands: &mut Commands, ws_addr: SocketAddr) {
 }
 
 /// The transport inserts `Linked` on the server entity when it has bound the port. `Started`
-/// is added earlier, before the bind is complete, so it is not the readiness signal.
-fn on_linked(
-    trigger: On<Add<Linked>>,
-    servers: Query<(), With<Server>>,
-    listening: Res<Listening>,
+/// is added earlier, before the bind is complete, so it is not the readiness signal. The transport
+/// also copies the address that it really bound onto the server entity (`LocalAddr`). When the
+/// configured port is 0 the line waits for that copy, so that it never names port 0. The line is
+/// printed once.
+fn announce(
+    servers: Query<&LocalAddr, (With<Server>, With<Linked>)>,
+    mut listening: ResMut<Listening>,
 ) {
-    if servers.get(trigger.entity).is_ok() {
-        println!("LISTENING http={} ws={}", listening.http, listening.ws);
+    if listening.announced {
+        return;
     }
+    let Some(bound) = servers.iter().next() else {
+        return;
+    };
+    if bound.0.port() == 0 {
+        return;
+    }
+    listening.announced = true;
+    println!("LISTENING http={} ws={}", listening.http, bound.0);
 }

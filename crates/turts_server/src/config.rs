@@ -20,10 +20,13 @@ serves the package to clients over HTTP, and runs the match over WebSocket.
 
 server.ron is one RON record. The listener, package, URL and tick fields are required:
   game_package  Path of the package archive that turts-pack wrote.
-  http_listen   Address of the HTTP listener, for example \"127.0.0.1:7000\".
-  ws_listen     Address of the WebSocket listener, for example \"127.0.0.1:7001\".
+  http_listen   Address of the HTTP listener, for example \"127.0.0.1:7000\". Port 0 takes a free
+                port; the line `LISTENING http=... ws=...` on stdout names the ports that were bound.
+  ws_listen     Address of the WebSocket listener, for example \"127.0.0.1:7001\". Port 0 takes a
+                free port, named in the same line.
   public_url    The HTTP address that clients use, for example \"http://127.0.0.1:7000\".
-                The lockfile and the advertisement build their URLs from it.
+                The lockfile and the advertisement build their URLs from it. When http_listen has
+                port 0, write port 0 here too: the server puts the real port in its place.
   tick_hz       Simulation ticks per second. It must be above 0.
   static_dir    A folder that the HTTP listener also serves, for the browser page.
   bots          Optional list of (slot, profile, seed) public bot selections.
@@ -329,6 +332,34 @@ impl HostConfig {
             .parse()
             .expect("from_ron checked http_listen")
     }
+
+    /// Port 0 in `http_listen` asks for a free port (a test or a script that must not guess one). Call this
+    /// with the address that the bound HTTP socket really has: `http_listen` takes it, and a `public_url`
+    /// whose port is 0 takes the real port too, so the lockfile and the advertisement name a port that works.
+    /// A `http_listen` with a port above 0 is not changed.
+    pub fn resolve_http_port(&mut self, bound: SocketAddr) {
+        if self.http_addr().port() == 0 {
+            self.http_listen = bound.to_string();
+            self.public_url = replace_port_zero(&self.public_url, bound.port());
+        }
+    }
+}
+
+/// The URL with the port 0 of its host part replaced by `port`. A URL with another port, or with no
+/// port, is returned as it is.
+pub fn replace_port_zero(url: &str, port: u16) -> String {
+    let (scheme, rest) = url.split_once("://").map_or(("", url), |(s, r)| (s, r));
+    let split = rest.find('/').unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(split);
+    let Some(host) = authority.strip_suffix(":0") else {
+        return url.to_string();
+    };
+    let prefix = if scheme.is_empty() {
+        String::new()
+    } else {
+        format!("{scheme}://")
+    };
+    format!("{prefix}{host}:{port}{tail}")
 }
 
 /// Read and check the `server.ron` at `path`.

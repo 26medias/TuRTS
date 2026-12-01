@@ -180,7 +180,7 @@ pub(crate) fn cliff_look(
     Some(CliffLook {
         material: materials.add(GroundMaterial {
             base,
-            extension: GroundExtension::default(),
+            extension: GroundExtension::wall(),
         }),
         tile_size: cliff.map_or(4., |cliff| cliff.tile_size),
         foot_shade: cliff.map_or(0.45, |cliff| cliff.foot_shade),

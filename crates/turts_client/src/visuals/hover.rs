@@ -196,8 +196,13 @@ pub(super) fn draw_hover_ring(
                                     )
                                     .unwrap_or(0.)
                                 + Vec3::Y * 0.028,
+                            rotation: crate::terrain::render::surface_tilt(
+                                replica.terrain.as_ref(),
+                                shown_unit.pos.x,
+                                shown_unit.pos.y,
+                                radius,
+                            ),
                             scale: Vec3::splat(radius * 0.96),
-                            ..default()
                         },
                     ),
                 );
@@ -224,8 +229,13 @@ pub(super) fn draw_hover_ring(
                                 )
                                 .unwrap_or(0.)
                             + Vec3::Y * 0.032,
+                        rotation: crate::terrain::render::surface_tilt(
+                            replica.terrain.as_ref(),
+                            shown_unit.pos.x,
+                            shown_unit.pos.y,
+                            radius,
+                        ),
                         scale: Vec3::splat(radius * 0.96),
-                        ..default()
                     },
                 ),
             );

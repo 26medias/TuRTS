@@ -7,7 +7,6 @@
 
 mod support;
 
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -44,21 +43,17 @@ fn run_audited(
     fault: Option<&str>,
 ) -> Run {
     let dir = support::test_dir(dir_name);
-    let http = SocketAddr::from(([127, 0, 0, 1], support::free_port()));
-    let ws = SocketAddr::from(([127, 0, 0, 1], support::free_port()));
     let seed = dir.join("seed.txt");
     std::fs::write(&seed, "12345\n").unwrap();
-    let config = dir.join("server.ron");
-    std::fs::write(
-        &config,
-        format!(
-            "(\n    game_package: {:?},\n    http_listen: \"{http}\",\n    ws_listen: \"{ws}\",\n    public_url: \"http://{http}\",\n    tick_hz: 20,\n    terrain_seed_file: Some({:?}),\n    terrain_provenance: Some({:?}),\n)\n",
-            tar.display().to_string(),
+    let config = support::write_server_config(
+        &dir,
+        tar,
+        &format!(
+            "terrain_seed_file: Some({:?}),\n    terrain_provenance: Some({:?}),\n",
             seed.display().to_string(),
             dir.join("provenance.json").display().to_string(),
         ),
-    )
-    .unwrap();
+    );
     let commands = dir.join("commands.json");
     std::fs::write(&commands, serde_json::to_vec(script).unwrap()).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_turts_server"));

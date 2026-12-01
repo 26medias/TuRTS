@@ -231,13 +231,16 @@ pub fn terrain_place(
     let level = surface.elevation(own)?;
     let clearance = rules.step_clearance.max(radius);
     let small = radius <= rules.ramp_max_radius;
+    // API 0.2.38: the cliff wall leans out over the lower ground (the skirt, see `terrain::mesh::skirt_run`). Next to a higher
+    // cell the object keeps off the foot of the skirt: its reach plus the radius of the object. The widest reach is the cap.
+    let widest = clearance.max(radius + crate::terrain::mesh::WallLook::SKIRT_CAP);
     let (first_x, last_x) = (
-        ((at.x - clearance) / width).floor() as i64,
-        ((at.x + clearance) / width).floor() as i64,
+        ((at.x - widest) / width).floor() as i64,
+        ((at.x + widest) / width).floor() as i64,
     );
     let (first_y, last_y) = (
-        ((at.y - clearance) / width).floor() as i64,
-        ((at.y + clearance) / width).floor() as i64,
+        ((at.y - widest) / width).floor() as i64,
+        ((at.y + widest) / width).floor() as i64,
     );
     for y in first_y..=last_y {
         for x in first_x..=last_x {
@@ -246,10 +249,6 @@ pub fn terrain_place(
                 at.x.clamp(x as f32 * width, (x + 1) as f32 * width),
                 at.y.clamp(y as f32 * width, (y + 1) as f32 * width),
             );
-            // A cell that only touches the clearance circle is not inside it.
-            if nearest.distance(at) >= clearance {
-                continue;
-            }
             let (elevation, ramp) = if x < 0 || y < 0 || x >= columns || y >= rows {
                 (layout.grid.floor, false)
             } else {
@@ -259,6 +258,21 @@ pub fn terrain_place(
                 };
                 (surface.elevation(cell)?, surface.ramp_of(cell).is_some())
             };
+            // The circle that this cell must stay out of: the clearance, and next to a higher cell also the skirt of its wall.
+            let limit = if elevation > level {
+                let rise = layout.elevation_height(elevation) - layout.elevation_height(level);
+                clearance.max(
+                    radius
+                        + (rise * crate::terrain::mesh::WallLook::SKIRT_PER_HEIGHT)
+                            .min(crate::terrain::mesh::WallLook::SKIRT_CAP),
+                )
+            } else {
+                clearance
+            };
+            // A cell that only touches the circle is not inside it.
+            if nearest.distance(at) >= limit {
+                continue;
+            }
             if elevation != level || (ramp && !small) {
                 return None;
             }
@@ -974,6 +988,16 @@ mod tests {
             place(8.0, 3.0, 0.2),
             Some(1.0),
             "1 m from it: the cell only touches the circle"
+        );
+        // API 0.2.38: the wall of 2 m (row 0, x = 6 m) leans out 1 m over the low ground (0.5 m for each metre of rise is cut at 1.6 m;
+        // here 0.55 * 2 = 1.1 m). An object of 0.3 m at 1 m from the wall foot lies under the skirt: it has no place on the low side
+        // (the plain clearance of 1 m would keep it), and it keeps its place on the high side at the same distance, and further out.
+        assert_eq!(place(7.0, 1.0, 0.3), None, "under the skirt");
+        assert_eq!(place(8.0, 1.0, 0.3), Some(0.0), "beyond the skirt");
+        assert_eq!(
+            place(5.0, 1.0, 0.3),
+            Some(2.0),
+            "the high side has no skirt"
         );
         // A point outside the grid has no place.
         assert_eq!(place(-1.0, 3.0, 0.2), None);

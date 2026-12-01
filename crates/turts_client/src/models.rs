@@ -131,6 +131,9 @@ pub struct ModelState {
         Handle<crate::fx::flash::ModelMaterial>,
     >,
     facing: HashMap<u32, (Vec2, f32)>,
+    /// API 0.2.38: the slope gradient (d height / d x, d height / d z) that a unit model is tilted to now. It
+    /// approaches the gradient of the ramp under the unit over about 0.15 s. A unit on level ground has no entry.
+    slope: HashMap<u32, Vec2>,
     /// Test driver may delay readiness. It never changes authoritative state.
     pub ready_delay_ms: u64,
     first_ready: HashMap<String, f64>,
@@ -559,6 +562,14 @@ pub(crate) fn ghost_material(
     let handle = assets.add(material);
     state.ghosts.insert(key, handle.clone());
     handle
+}
+
+/// API 0.2.38: whether the model of a unit lies on the slope of a ramp. The visual can say (`slope_tilt`); with no
+/// word, a rigid model (a vehicle) tilts and a model with `animations` (a figure on legs) stays upright, as in shipped
+/// RTS games (a tank or a truck pitches on a ramp, an infantry unit steps up it with its feet on the ground). A unit
+/// that flies (`flight` above 0) never tilts.
+pub(crate) fn tilts_to_slope(slope_tilt: Option<bool>, animated: bool, flight: f32) -> bool {
+    slope_tilt.unwrap_or(!animated) && flight == 0.0
 }
 
 /// Rate-limited visual yaw (+Z forward), independent of server movement and combat.
@@ -1223,7 +1234,52 @@ pub(crate) fn sync_models(
                 direction = hull_direction(direction, target, model.turret_node.is_some());
                 *yaw = turn_toward(*yaw, direction, sources.time.delta_secs());
                 *previous = pos;
-                let rotation = Quat::from_rotation_y(*yaw);
+                let mut rotation = Quat::from_rotation_y(*yaw);
+                // API 0.2.38: a rigid hull lies on the slope of a ramp (a figure with `animations` stays upright,
+                // unless the visual says `slope_tilt: Some(true)`). A unit that flies never tilts.
+                let catalog = &acquired.0.content.catalog;
+                let tilts = tilts_to_slope(
+                    model.slope_tilt,
+                    model.animations.is_some(),
+                    crate::render::flight_height(catalog, content),
+                );
+                let target = if tilts {
+                    let radius = turts_mod_api::ContentId::parse(content)
+                        .ok()
+                        .and_then(|id| catalog.units.get(&id))
+                        .map_or(0.5, |def| {
+                            let turts_mod_api::Footprint::Circle { radius } = &def.footprint;
+                            *radius
+                        });
+                    sources
+                        .replica
+                        .replica
+                        .as_ref()
+                        .and_then(|replica| replica.terrain.as_ref())
+                        .map_or(Vec2::ZERO, |terrain| {
+                            terrain
+                                .geometry
+                                .footprint_gradient(pos.x, pos.y, radius * 0.8)
+                        })
+                } else {
+                    Vec2::ZERO
+                };
+                if let Some(shown) = state.slope.get_mut(&id) {
+                    *shown = crate::terrain::ramp::settle_gradient(
+                        *shown,
+                        target,
+                        sources.time.delta_secs(),
+                    );
+                    let shown = *shown;
+                    if shown == Vec2::ZERO && target == Vec2::ZERO {
+                        state.slope.remove(&id);
+                    }
+                    rotation = crate::terrain::ramp::gradient_tilt(shown) * rotation;
+                } else if target != Vec2::ZERO {
+                    // A unit that is first seen on a ramp stands on it at once.
+                    state.slope.insert(id, target);
+                    rotation = crate::terrain::ramp::gradient_tilt(target) * rotation;
+                }
                 if transform.rotation != rotation {
                     transform.rotation = rotation;
                 }
@@ -1336,6 +1392,30 @@ mod tests {
             );
         }
     }
+    /// API 0.2.38. Red when the default is turned round (a vehicle that stays level, a figure that tilts), when the
+    /// field is ignored, or when a flying unit tilts.
+    #[test]
+    fn a_vehicle_tilts_and_a_figure_stays_upright_unless_the_visual_says_otherwise() {
+        assert!(tilts_to_slope(None, false, 0.0), "a rigid hull tilts");
+        assert!(
+            !tilts_to_slope(None, true, 0.0),
+            "a figure with animations stays upright"
+        );
+        assert!(
+            tilts_to_slope(Some(true), true, 0.0),
+            "the visual makes a figure tilt"
+        );
+        assert!(
+            !tilts_to_slope(Some(false), false, 0.0),
+            "the visual keeps a vehicle level"
+        );
+        assert!(
+            !tilts_to_slope(Some(true), false, 6.0),
+            "a unit that flies never tilts"
+        );
+        assert!(!tilts_to_slope(None, false, 6.0));
+    }
+
     /// API 0.2.30. Red when the lift or the yaw is ignored: a model that is centred on its origin
     /// (lowest point -0.5 before the scale 6) must stand on the ground with `lift: 3`, and a front
     /// along +X must turn to +Z with `yaw_deg: -90`.
@@ -1486,6 +1566,7 @@ mod tests {
             turret_rate_deg: None,
             turret_return_secs: None,
             spin: Vec::new(),
+            slope_tilt: None,
             lods: vec![turts_mod_api::ModelLod {
                 asset: "test:low".into(),
                 below_screen_height: 0.08,

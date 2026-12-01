@@ -753,9 +753,9 @@ fn actual_http_downloads_never_include_private_terrain_seed_or_realized_columns(
             provenance.contains(seed),
             "host did not preserve replay provenance"
         );
-        drop(reservation);
-        let _server = crate::http::spawn_http(
-            address,
+        // The reserved socket serves: no other process can take the port between the reservation and the start.
+        let _server = crate::http::serve_http(
+            reservation,
             Arc::clone(&booted),
             Some(temporary.0.join("public")),
         );

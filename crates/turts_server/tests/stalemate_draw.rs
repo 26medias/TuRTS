@@ -94,17 +94,7 @@ fn package(name: &str, draw: Option<&str>, idle: bool, dir: &Path) -> PathBuf {
 /// arguments. `fault` is a value of `TURTS_ENGINE_FAULT`.
 fn run(dir_name: &str, tar: &Path, name: &str, extra: &[&str], fault: Option<&str>) -> Run {
     let dir = support::test_dir(dir_name);
-    let (http, ws) = (support::free_port(), support::free_port());
-    let config = dir.join("server.ron");
-    std::fs::write(
-        &config,
-        format!(
-            "(game_package: {:?}, http_listen: \"127.0.0.1:{http}\", ws_listen: \"127.0.0.1:{ws}\", \
-             public_url: \"http://127.0.0.1:{http}\", tick_hz: 20)\n",
-            tar.display().to_string()
-        ),
-    )
-    .unwrap();
+    let config = support::write_server_config(&dir, tar, "");
     let stats_path = dir.join("stats.json");
     let bot0 = format!("0,{name}:opponent,1");
     let bot1 = format!("1,{name}:opponent,2");
@@ -191,7 +181,7 @@ fn two_idle_sides_end_as_a_draw_at_the_limit_and_the_audit_and_the_replay_accept
     // The result record that the clients get carries the same draw (the statistics of the stats file).
     assert_eq!(stats["match_statistics"]["end_tick"], 1200, "{stats}");
     // The replay of the record, with no bot: the same hashes, the same end.
-    let config = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stalemate_idle_run/server.ron");
+    let config = support::test_dir_path("stalemate_idle_run").join("server.ron");
     let replay = Command::new(env!("CARGO_BIN_EXE_turts_server"))
         .arg(&config)
         .args(["--replay", record.to_str().unwrap()])
