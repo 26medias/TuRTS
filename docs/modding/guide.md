@@ -1972,7 +1972,7 @@ ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0
 
 - `base_colour`: an image of `assets.images`. It must tile in both directions. `tile_size` (metres, 0.1 to 1000, default 4), `tint` (`#RRGGBB`, default white),
   `foot_shade` (0 to 1, default 0.45: how dark the foot of the wall is) and `foot_height` (metres, default 1.2: the height over which the shade fades out).
-- *The default.* A map with a `terrain` and ground layers but no `cliff` gets the engine rock: a small grey-brown image with strata, made by the client. With no `cliff` and no ground layers the walls keep the ground texture (the old look).
+- *The default.* A map with a `terrain` and ground layers but no `cliff` gets the engine rock: a small grey-brown image with faint strata and long vertical cracks (a wall is vertical, so the cracks run down it), made by the client. With no `cliff` and no ground layers the walls keep the ground texture (the old look).
 - The packer refuses a `cliff` on a map with no `terrain`, an unknown image, a bad tint and a value out of range. `mods/hvm` makes its image with `scripts/hvm/make_cliff_texture.py` (procedural, seamless).
 
 **Ramps (`ground.ramps`).** The engine draws a stair of steps as a stair. A map can mark rectangles of cells as ramps, and the client then draws each as a slope.
