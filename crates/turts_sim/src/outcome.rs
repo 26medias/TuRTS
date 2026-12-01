@@ -19,6 +19,57 @@ use crate::{MatchConfig, Tick, economy::views::WorldView};
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DisconnectedForSecs(pub u32);
 
+/// API 0.2.36: the stalemate rule of the match file (`stalemate_draw`) and its clock. When no unit and no
+/// building of a slot takes damage for `idle_ticks` ticks, each undecided slot gets a Draw (the
+/// reason is `Scripted(reason)`) and the match ends. The clock starts at the match start (tick 0 is the
+/// tick before the first step) and starts again in each tick in which a unit or a building of a slot
+/// takes damage from any source. Damage on a neutral unit does not count (a fight with a creature is not
+/// a fight between the sides). A repair or a heal does not start the clock again. The rule is a world
+/// resource only when the package writes it; a match with no such resource is as it was.
+///
+/// Industry: Warcraft III and StarCraft II have no such rule (a match can stand for ever); the rule
+/// of a stalemate that ends a match is a house rule of tournament organisers, and of Age of Empires
+/// (a draw by agreement). The engine makes it a package setting so that no match has to stand for ever.
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stalemate {
+    /// Ticks without damage that end the match: seconds times the tick rate.
+    pub idle_ticks: u32,
+    /// Ticks before the draw at which the warning shows. 0: no warning.
+    pub warn_ticks: u32,
+    pub reason: ReasonKey,
+    /// The warning message of the package; `{secs}` stands for the seconds that are left at its start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// The last tick in which a slot took damage. 0 before the first.
+    pub last_damage_tick: u32,
+    /// The warning shows now.
+    pub warned: bool,
+}
+
+impl Stalemate {
+    /// The rule at the match start: the clock has no damage yet (tick 0 is the tick before the first step).
+    pub fn new(
+        idle_ticks: u32,
+        warn_ticks: u32,
+        reason: ReasonKey,
+        warning: Option<String>,
+    ) -> Self {
+        Self {
+            idle_ticks,
+            warn_ticks,
+            reason,
+            warning,
+            last_damage_tick: 0,
+            warned: false,
+        }
+    }
+}
+
+/// The warning messages that the stalemate rule put on the notices, as `(slot, serial)`. Not audited
+/// state (the notices are not): it only lets the rule take its own lines away again.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct StalemateMessages(Vec<(u8, u64)>);
+
 /// Declarative victory data. A team survives while it retains a key unit in each group.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchRules {
@@ -408,7 +459,154 @@ fn last_team_standing_after_forfeit(world: &mut World) {
     });
 }
 
+/// The victory rule of the tick, then the stalemate rule (API 0.2.36): a result of the victory rule
+/// (a team that lost its key units) comes first, and a match that it ended gets no draw.
 pub(crate) fn run_outcome_check(world: &mut World) {
+    run_victory_rule(world);
+    run_stalemate(world);
+}
+
+/// The owner of a unit now, else its owner in the tick before (a unit that damage removed in this tick).
+fn owner_of(world: &World, unit: u32) -> Option<u8> {
+    crate::unit_index::unit_entity(world, unit)
+        .and_then(|entity| world.get::<crate::world::Owner>(entity))
+        .map(|owner| owner.0.0)
+        .or_else(|| {
+            world
+                .get_resource::<crate::economy::events::CompletedWorld>()?
+                .0
+                .units
+                .iter()
+                .find(|state| state.unit_id == unit)
+                .map(|state| state.owner_slot)
+        })
+}
+
+/// True when a unit or a building of a slot took damage in this tick: a hit that took health
+/// (`Fired` with `applied` above 0) or a script damage, on a target of a slot. A neutral target does not count.
+pub(crate) fn damage_this_tick(world: &World) -> bool {
+    use crate::economy::events::EconomyEventKind::{Fired, ScriptDamaged};
+    let Some(pending) = world.get_resource::<crate::economy::events::PendingEconomyEvents>() else {
+        return false;
+    };
+    pending.0.iter().any(|event| {
+        let target = match &event.kind {
+            Fired {
+                target, applied, ..
+            } if *applied > 0 => *target,
+            ScriptDamaged { unit, applied, .. } if *applied > 0 => *unit,
+            _ => return false,
+        };
+        owner_of(world, target).is_some_and(|owner| owner != turts_mod_api::NEUTRAL_OWNER)
+    })
+}
+
+/// The stalemate rule of the tick. It runs after the victory rule, in the same system, so that a match
+/// that the victory rule ended gets no draw. The change of the clock, the warning flag and the draw are
+/// one audited operation of the phase `Outcome` (`turts_audit::outcome` checks it against the events of
+/// the tick). The audit recomputes the same numbers on its own.
+fn run_stalemate(world: &mut World) {
+    let Some(old) = world.get_resource::<Stalemate>().cloned() else {
+        return;
+    };
+    let tick = world.resource::<Tick>().0;
+    let ended = world
+        .get_resource::<MatchOutcomes>()
+        .is_none_or(|state| state.end_tick.is_some());
+    let mut next = old.clone();
+    let draw;
+    if ended {
+        // The victory rule ended the match in this tick: the clock stops, and no warning stays.
+        draw = false;
+        next.warned = false;
+    } else {
+        use crate::economy::faults::{Fault, on};
+        if damage_this_tick(world) && !on(world, Fault::StalemateIgnoresDamage) {
+            next.last_damage_tick = tick;
+        }
+        let idle = tick.saturating_sub(next.last_damage_tick);
+        // The faults of the audit tests (a build with no `test-probes` has none): the draw one tick
+        // early, or one tick late.
+        let limit = if on(world, Fault::StalemateEarlyDraw) {
+            next.idle_ticks.saturating_sub(1)
+        } else if on(world, Fault::StalemateLateDraw) {
+            next.idle_ticks.saturating_add(1)
+        } else {
+            next.idle_ticks
+        };
+        draw = idle >= limit;
+        next.warned =
+            next.warn_ticks > 0 && !draw && idle >= next.idle_ticks.saturating_sub(next.warn_ticks);
+    }
+    if next == old && !draw {
+        return;
+    }
+    let draw_tick = u64::from(next.last_damage_tick) + u64::from(next.idle_ticks);
+    let reason = OutcomeReason::Scripted(next.reason);
+    let participants = world
+        .get_resource::<MatchRules>()
+        .map(|rules| rules.participants.clone())
+        .unwrap_or_default();
+    let (warned_before, warned_after) = (old.warned, next.warned);
+    let text = next.warning.clone();
+    let seconds = next.warn_ticks / u32::from(world.resource::<MatchConfig>().tick_hz).max(1);
+    crate::economy::transaction::capture_outcome_operation(world, |world| {
+        world.insert_resource(next);
+        if draw {
+            let mut outcomes = world.resource_mut::<MatchOutcomes>();
+            for slot in participants {
+                let entry = &mut outcomes.slots[usize::from(slot)];
+                if entry.is_none() {
+                    *entry = Some(SlotOutcome {
+                        outcome: Outcome::Draw,
+                        reason,
+                        tick,
+                    });
+                }
+            }
+            outcomes.end_tick = Some(tick);
+        }
+    });
+    if warned_before != warned_after {
+        set_warning(world, warned_after, text, seconds, draw_tick, tick);
+    }
+}
+
+/// Put the warning message on the notices of each claimed slot, or take it away.
+fn set_warning(
+    world: &mut World,
+    on: bool,
+    text: Option<String>,
+    seconds: u32,
+    expires_tick: u64,
+    tick: u32,
+) {
+    use crate::gameops::notices::Notices;
+    if on {
+        let Some(text) = text else {
+            return;
+        };
+        let text = text.replace("{secs}", &seconds.to_string());
+        let slots = participants(world);
+        let mut notices = world.remove_resource::<Notices>().unwrap_or_default();
+        let mut mine = Vec::new();
+        for slot in slots {
+            let serial = notices.push_message(slot, &text, expires_tick, tick);
+            mine.push((slot, serial));
+        }
+        world.insert_resource(notices);
+        world.insert_resource(StalemateMessages(mine));
+    } else if let Some(mine) = world.remove_resource::<StalemateMessages>()
+        && let Some(mut notices) = world.remove_resource::<Notices>()
+    {
+        for (slot, serial) in mine.0 {
+            notices.remove_message(slot, serial, tick);
+        }
+        world.insert_resource(notices);
+    }
+}
+
+fn run_victory_rule(world: &mut World) {
     let Some(rules) = world.get_resource::<MatchRules>().cloned() else {
         return;
     };

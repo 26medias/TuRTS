@@ -74,7 +74,14 @@ impl Notices {
             .all(|notices| notices.messages.is_empty() && notices.objectives.is_empty())
     }
 
-    pub(crate) fn push_message(&mut self, slot: u8, text: &str, expires_tick: u64, tick: u32) {
+    /// Add a message to a slot. It returns the serial of the message.
+    pub(crate) fn push_message(
+        &mut self,
+        slot: u8,
+        text: &str,
+        expires_tick: u64,
+        tick: u32,
+    ) -> u64 {
         self.changed_at[usize::from(slot)] = tick;
         let counter = &mut self.next_serial[usize::from(slot)];
         let serial = *counter;
@@ -87,6 +94,17 @@ impl Notices {
         });
         if notices.messages.len() > MAX_MESSAGES_PER_SLOT {
             notices.messages.remove(0);
+        }
+        serial
+    }
+
+    /// Take one message away by its serial (a message that ran out or was dropped is not there).
+    pub(crate) fn remove_message(&mut self, slot: u8, serial: u64, tick: u32) {
+        let notices = &mut self.slots[usize::from(slot)];
+        let before = notices.messages.len();
+        notices.messages.retain(|message| message.serial != serial);
+        if notices.messages.len() != before {
+            self.changed_at[usize::from(slot)] = tick;
         }
     }
 

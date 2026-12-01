@@ -73,6 +73,13 @@ pub enum Fault {
     TerrainEditOutsideStep,
     /// An unload of cargo moves one item more than its budget of the tick (`terrain::cargo`).
     CargoOverUnload,
+    /// The stalemate draw (API 0.2.36) comes one tick before its limit (`outcome::run_stalemate`). The
+    /// audit rule is in `turts_audit/src/outcome.rs`.
+    StalemateEarlyDraw,
+    /// The stalemate draw comes one tick after its limit.
+    StalemateLateDraw,
+    /// The stalemate clock does not start again when a unit of a slot takes damage.
+    StalemateIgnoresDamage,
     /// In tick 30, after an operation, one is added to the first balance of the ledger through
     /// `bypass_change_detection`: a write with no change tick (`stray_write`). The audit reuses a stale state for the next
     /// operation unless `TURTS_AUDIT_VERIFY_REUSE` is on. The permanent red proof of the verify mode.
@@ -80,7 +87,7 @@ pub enum Fault {
 }
 
 impl Fault {
-    pub const ALL: [Fault; 38] = [
+    pub const ALL: [Fault; 41] = [
         Fault::StunnedWeaponFires,
         Fault::StunnedUnitMoves,
         Fault::UnpoweredWeaponFires,
@@ -118,6 +125,9 @@ impl Fault {
         Fault::TerrainPassesTarget,
         Fault::TerrainEditOutsideStep,
         Fault::CargoOverUnload,
+        Fault::StalemateEarlyDraw,
+        Fault::StalemateLateDraw,
+        Fault::StalemateIgnoresDamage,
         Fault::UnstampedWrite,
     ];
 
@@ -161,6 +171,9 @@ impl Fault {
             Fault::TerrainPassesTarget => "terrain_passes_target",
             Fault::TerrainEditOutsideStep => "terrain_edit_outside_step",
             Fault::CargoOverUnload => "cargo_over_unload",
+            Fault::StalemateEarlyDraw => "stalemate_early_draw",
+            Fault::StalemateLateDraw => "stalemate_late_draw",
+            Fault::StalemateIgnoresDamage => "stalemate_ignores_damage",
             Fault::UnstampedWrite => "unstamped_write",
         }
     }

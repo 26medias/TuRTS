@@ -1705,6 +1705,54 @@ pub struct MatchDef {
     /// API 0.2.27 (G10): the unit types of the neutral owner. Absent: no neutral unit.
     #[serde(default, skip_serializing_if = "crate::options::NeutralDef::is_empty")]
     pub neutral: crate::options::NeutralDef,
+    /// API 0.2.36: a draw when no unit and no building of a slot took damage for a time. Absent: no
+    /// such rule (a match with no victory can stand for ever). It needs a `victory` rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalemate_draw: Option<StalemateDrawDef>,
+}
+
+/// API 0.2.36: the `stalemate_draw` rule of `match.ron`. The count starts at the match start and starts again
+/// in each tick in which a unit or a building of a slot takes damage from any source (a weapon or a
+/// script). A repair or a heal does not start it again, and damage on a neutral unit does not count.
+/// When `no_damage_secs` seconds pass, each slot with no result gets a Draw and the match ends. The
+/// reason of the Draw is the script reason `reason` (the result screen reads it with
+/// `Bind(OutcomeReason)`, or the HUD tests it with `OutcomeScriptKeyIs`). A victory that the other rules
+/// give in the same tick wins over the draw.
+///
+/// ```ron
+/// stalemate_draw: Some((no_damage_secs: 600, reason: "no_fight_for_10_minutes",
+///     warn_secs: 60, warning: Some("No shot for 9 minutes. The match is a draw in {secs} seconds.")))
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StalemateDrawDef {
+    /// The seconds with no damage that end the match. At least 1.
+    pub no_damage_secs: u32,
+    /// The reason key of the Draw: 1 to 24 characters of `a-z`, `0-9` and `_` (`ReasonKey`).
+    /// `Bind(OutcomeReason)` shows it with a capital and spaces: `no_fight_for_10_minutes` reads
+    /// "No fight for 10 minutes". `draw` and `end_match` are the keys of the script operations and are refused.
+    pub reason: String,
+    /// The seconds before the draw at which the warning starts. Default 60. 0: no warning. It
+    /// must be below `no_damage_secs`.
+    #[serde(
+        default = "default_warn_secs",
+        skip_serializing_if = "is_default_warn_secs"
+    )]
+    pub warn_secs: u32,
+    /// The text of the warning: a message on the notices of each slot of the match, shown by
+    /// `List(source: Messages, ...)`. `{secs}` stands for `warn_secs`. The message leaves the list when
+    /// a unit or a building takes damage, and when the match ends. Absent: no message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+/// The default warning time of `stalemate_draw`.
+pub const DEFAULT_STALEMATE_WARN_SECS: u32 = 60;
+fn default_warn_secs() -> u32 {
+    DEFAULT_STALEMATE_WARN_SECS
+}
+fn is_default_warn_secs(secs: &u32) -> bool {
+    *secs == DEFAULT_STALEMATE_WARN_SECS
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

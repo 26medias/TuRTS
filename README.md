@@ -8,7 +8,7 @@
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)
 ![Rust](https://img.shields.io/badge/rust-1.99-b7410e?logo=rust)
 ![Bevy 0.20](https://img.shields.io/badge/bevy-0.20-232326)
-![Engine API 0.2.35](https://img.shields.io/badge/engine%20API-0.2.35-4b8bbe)
+![Engine API 0.2.36](https://img.shields.io/badge/engine%20API-0.2.36-4b8bbe)
 ![Targets](https://img.shields.io/badge/targets-WebGPU%20%7C%20Linux-6a5acd)
 
 ![TuRTS cover](docs/assets/turts-cover.png)
@@ -127,6 +127,7 @@ The full specification is the larger target: [RTS-Engine-Project-Specifications.
 | 🚧 | Humans against Machines: 2 factions, 18 playable units and buildings | Playable; first play by a person on 2026-11-30; balance work goes on |
 | ✅ | Placement help: rally on a building site, ghost of a queued building, build-zone overlay with the reason at the pointer | Built |
 | ✅ | Gatherer movement at the drop-off: own gatherers pass each other and take their own place (API 0.2.35) | Built |
+| ✅ | Stalemate draw: a match with no damage for a time can end as a draw; a computer army never waits for ever (API 0.2.36) | Built |
 | ✅ | Ground look: blended ground layers and decoration (API 0.2.34) | Built; first pass (flat map, generated textures) |
 | 🚧 | Relief on the release map: plateaus, ramps, ridges | Prototype; the server cost is too high |
 | ⬜ | Machine lithium chain: haulers bring e-waste to a depot; arms and belts carry it to a recycler, and lithium cells to the Assembler for tanks, drones and the Hacker | Designed ([section 8](docs/superpowers/specs/2026-11-29-humans-against-machines-design.md)); next stage |

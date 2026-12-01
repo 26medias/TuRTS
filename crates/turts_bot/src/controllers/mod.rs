@@ -4,6 +4,7 @@ mod counter;
 mod discipline;
 mod rules;
 mod squads;
+mod sweep;
 use crate::*;
 use std::sync::Arc;
 use turts_mod_api::{
@@ -54,6 +55,7 @@ impl ControllerFactory for StockFactory {
             basis: None,
             placement_steps: std::collections::BTreeMap::new(),
             squad_states: std::collections::BTreeMap::new(),
+            sweeps: std::collections::BTreeMap::new(),
         }))
     }
 }
@@ -80,6 +82,8 @@ struct StockController {
     placement_steps: std::collections::BTreeMap<(u32, String), usize>,
     /// The state of each squad rule that has a patience or a retreat (API 0.2.29).
     squad_states: std::collections::BTreeMap<String, discipline::SquadState>,
+    /// The sweep of each squad rule with a patience (API 0.2.36).
+    sweeps: std::collections::BTreeMap<String, sweep::SweepState>,
 }
 impl StockController {
     /// A seeded number below `bound` for one purpose: the same seed and purpose always give the

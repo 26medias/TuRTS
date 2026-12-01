@@ -88,6 +88,7 @@ fn fixture() -> WorldView {
         operating: None,
 
         match_outcomes: None,
+        stalemate: None,
         construction: Default::default(),
         tick: 42,
         m3: turts_sim::economy::views_m3::M3AuditState::default(),

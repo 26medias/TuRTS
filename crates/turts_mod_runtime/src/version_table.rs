@@ -1444,6 +1444,13 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         detect: Detect::Parsed(pass_own_gatherers),
         since_api: "0.2.35",
     },
+    // API 0.2.36: a draw when no slot took damage for a time (the match file).
+    raw(
+        "stalemate_draw",
+        "0.2.36",
+        RawGroup::Match,
+        &["stalemate_draw"],
+    ),
     // API 0.2.33: the guide panel can start closed.
     raw(
         "guide_open_at_start",
@@ -1841,6 +1848,29 @@ mod tests {
             let (manifest, raw) = raw_for(row, "^0.2.24", false);
             check_version_table(&manifest, None, &raw, single).unwrap();
         }
+    }
+
+    /// Red when the row of `stalemate_draw` is missing or has an older `since_api`: a package with the
+    /// field would load under `^0.2.35`, and an engine of that API would refuse the match file with an
+    /// unknown-field error and no hint.
+    #[test]
+    fn the_stalemate_draw_field_requires_api_0_2_36() {
+        use super::support::raw_for;
+        let row = VERSION_TABLE
+            .iter()
+            .find(|row| row.name == "stalemate_draw")
+            .expect("a row for the field stalemate_draw");
+        let single = std::slice::from_ref(row);
+        let (manifest, raw) = raw_for(row, "^0.2.35", true);
+        let error = check_version_table(&manifest, None, &raw, single).unwrap_err();
+        assert!(
+            error.to_string().contains("needs engine api 0.2.36"),
+            "{error}"
+        );
+        let (manifest, raw) = raw_for(row, "^0.2.36", true);
+        check_version_table(&manifest, None, &raw, single).unwrap();
+        let (manifest, raw) = raw_for(row, "^0.2.35", false);
+        check_version_table(&manifest, None, &raw, single).unwrap();
     }
 
     /// Red when the row of `variation` is missing: a package with a seeded computer player would

@@ -1738,6 +1738,9 @@ impl Pack {
             crate::content::validate_lobby_palette(palette)
                 .map_err(|message| self.fail(file, "start", message))?;
         }
+        if let Some(draw) = &definition.stalemate_draw {
+            self.validate_stalemate_draw(file, definition.victory.is_some(), draw)?;
+        }
         let Some(victory) = &definition.victory else {
             return Ok(());
         };
@@ -1794,6 +1797,76 @@ impl Pack {
                 "victory.defeat",
                 format!("`DisconnectedFor` is written {disconnects} times; at most 1"),
             ));
+        }
+        Ok(())
+    }
+
+    /// API 0.2.36: the `stalemate_draw` rule of the match file.
+    fn validate_stalemate_draw(
+        &self,
+        file: &str,
+        has_victory: bool,
+        draw: &turts_mod_api::StalemateDrawDef,
+    ) -> Result<(), ModError> {
+        let fail = |field: &str, message: String| {
+            self.fail(file, &format!("stalemate_draw.{field}"), message)
+        };
+        if !has_victory {
+            return Err(self.fail(
+                file,
+                "stalemate_draw",
+                "needs a `victory` rule: a match with no victory rule has no result",
+            ));
+        }
+        // One day is the longest wait. The cap keeps seconds times the tick rate inside 32 bits.
+        const MOST_SECS: u32 = 86_400;
+        if draw.no_damage_secs == 0 || draw.no_damage_secs > MOST_SECS {
+            return Err(fail(
+                "no_damage_secs",
+                format!("must be 1 to {MOST_SECS}, found {}", draw.no_damage_secs),
+            ));
+        }
+        if turts_mod_api::ReasonKey::new(&draw.reason).is_none() {
+            return Err(fail(
+                "reason",
+                format!(
+                    "must be 1 to {} characters of a-z, 0-9 and _, found `{}`",
+                    turts_mod_api::ReasonKey::MAX,
+                    draw.reason
+                ),
+            ));
+        }
+        if matches!(draw.reason.as_str(), "draw" | "end_match") {
+            return Err(fail(
+                "reason",
+                format!(
+                    "`{}` is the key of a script operation; write another key",
+                    draw.reason
+                ),
+            ));
+        }
+        if draw.warn_secs >= draw.no_damage_secs {
+            return Err(fail(
+                "warn_secs",
+                format!(
+                    "must be below no_damage_secs ({}), found {}",
+                    draw.no_damage_secs, draw.warn_secs
+                ),
+            ));
+        }
+        if let Some(text) = &draw.warning {
+            if draw.warn_secs == 0 {
+                return Err(fail(
+                    "warning",
+                    "a warning needs warn_secs above 0, or it never shows".into(),
+                ));
+            }
+            if text.is_empty() || text.chars().count() > 200 || text.chars().any(char::is_control) {
+                return Err(fail(
+                    "warning",
+                    "must be 1 to 200 characters with no control character".into(),
+                ));
+            }
         }
         Ok(())
     }

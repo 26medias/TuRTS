@@ -386,6 +386,9 @@ pub struct BotSquadRule {
     /// army below `min_units` waits for ever: two computer players with no stock left both wait,
     /// and the match has no result. Shipped computer players do the same (StarCraft and Age of
     /// Empires 2 attack on a timer). Default: 0 (the squad waits for `min_units`).
+    /// API 0.2.36: a squad with a patience never stays with no order. With nothing in sight, nothing
+    /// remembered and no enemy start left to search it sweeps the map (remembered enemy places, the
+    /// start locations, a lattice), and a tie between equal targets is broken by the seed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub patience_secs: u32,
     /// API 0.2.29. The fewest units that a patient attack needs. Default: 1.

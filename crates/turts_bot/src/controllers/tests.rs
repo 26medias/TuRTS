@@ -33,6 +33,7 @@ fn controller() -> StockController {
         basis: None,
         placement_steps: Default::default(),
         squad_states: Default::default(),
+        sweeps: Default::default(),
     }
 }
 fn profile() -> BotDef {
@@ -2305,4 +2306,264 @@ fn a_patient_attack_does_not_retreat() {
     let mut c = discipline_controller();
     let proposals = discipline_step(&mut c, &profile, &mut four, 100);
     assert_eq!(proposals[0].order.content, id("fixture:move"));
+}
+
+// ---- API 0.2.36: the ties and the sweep of a squad that has a patience ----
+
+fn memory_at(unit: u32, x: f32, y: f32) -> turts_mod_api::RememberedUnit {
+    turts_mod_api::RememberedUnit {
+        unit,
+        content: id("fixture:grunt"),
+        owner: 1,
+        position: WorldPos { x, y },
+        facing: None,
+        site: false,
+        last_seen_tick: 7,
+        ground_elevation: None,
+    }
+}
+/// Four fighters (the size of the rule) at these places, and the home at (5, 5).
+fn sweep_table(army: &[(f32, f32)]) -> Table {
+    discipline_table(
+        army.iter()
+            .enumerate()
+            .map(|(index, (x, y))| fighter(10 + index as u32, *x, *y, 100))
+            .collect(),
+        vec![],
+    )
+}
+fn sweep_profile(patience_secs: u32, search_starts: bool) -> BotDef {
+    let mut p = discipline_profile(patience_secs, None);
+    p.knowledge.squads[0].search_starts = search_starts;
+    p
+}
+fn four_at(x: f32, y: f32) -> Vec<(f32, f32)> {
+    (0..4).map(|index| (x + index as f32, y)).collect()
+}
+/// The destination of the one move order of a step.
+fn point_of(proposals: &[Proposal]) -> WorldPos {
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    assert_eq!(proposals[0].order.content, id("fixture:move"));
+    let BotTarget::Point(point) = proposals[0].order.target else {
+        panic!("a move order has a point: {proposals:?}");
+    };
+    point
+}
+
+/// The field case of 2026-11-30 (two supply trucks on one spot): two remembered rows at one point
+/// have an equal rank. The squad took no row and no order for ever. Red when a tie gives no
+/// destination: the proposal list is empty. The two rows stand on one point, so the identifiers
+/// (1 and 99, in both page orders) cannot change the destination.
+#[test]
+fn two_remembered_rows_on_one_point_still_give_the_squad_a_destination() {
+    for patience in [0, 60] {
+        for ids in [[1, 99], [99, 1]] {
+            let mut table = sweep_table(&four_at(6., 5.));
+            table.remembered = ids.map(|id| memory_at(id, 60., 24.)).to_vec();
+            let mut c = discipline_controller();
+            let proposals =
+                discipline_step(&mut c, &sweep_profile(patience, false), &mut table, 100);
+            assert_eq!(
+                point_of(&proposals),
+                WorldPos { x: 60., y: 24. },
+                "patience {patience}"
+            );
+        }
+    }
+}
+
+/// Two seen enemies on one point: a squad with no patience refuses (the profile did not let the
+/// seed choose), as before. A squad with a patience goes on: the seed chooses. Red when the patient
+/// squad gets no order (it would wait for ever), or when the plain squad starts to choose.
+#[test]
+fn a_patient_squad_chooses_between_equal_visible_targets_and_a_plain_squad_still_refuses() {
+    let table = || {
+        discipline_table(
+            four_at(6., 5.)
+                .iter()
+                .enumerate()
+                .map(|(i, (x, y))| fighter(10 + i as u32, *x, *y, 100))
+                .collect(),
+            vec![
+                armed_enemy(50, 60., 60., 100),
+                armed_enemy(51, 60., 60., 100),
+            ],
+        )
+    };
+    let mut c = discipline_controller();
+    assert!(discipline_step(&mut c, &sweep_profile(0, false), &mut table(), 100).is_empty());
+    let mut c = discipline_controller();
+    let proposals = discipline_step(&mut c, &sweep_profile(60, false), &mut table(), 100);
+    assert_eq!(proposals.len(), 1, "{proposals:?}");
+    assert_eq!(proposals[0].order.content, id("fixture:attack"));
+    let chosen = proposals[0].order.target.clone();
+    assert!(chosen == BotTarget::Unit(50) || chosen == BotTarget::Unit(51));
+    // The same seed chooses the same way again.
+    let mut c = discipline_controller();
+    let again = discipline_step(&mut c, &sweep_profile(60, false), &mut table(), 100);
+    assert_eq!(again[0].order.target, chosen);
+}
+
+/// The hole behind the field case: the patience is over, nothing is seen, nothing is remembered,
+/// and every enemy start is explored. The squad got no order for ever. Red when it gets none. A
+/// squad with no patience keeps its old rule (it proposes nothing).
+#[test]
+fn a_patient_squad_with_nothing_to_attack_and_every_start_explored_still_walks() {
+    let starts = || {
+        let mut table = sweep_table(&four_at(6., 5.));
+        table.starts = vec![start(1, 150., 40., true), start(1, 100., 40., true)];
+        table
+    };
+    let mut c = discipline_controller();
+    let proposals = discipline_step(&mut c, &sweep_profile(60, true), &mut starts(), 100);
+    assert_eq!(
+        point_of(&proposals),
+        WorldPos { x: 100., y: 40. },
+        "the nearest start first"
+    );
+    let mut c = discipline_controller();
+    assert!(
+        discipline_step(&mut c, &sweep_profile(0, true), &mut starts(), 100).is_empty(),
+        "a rule with no patience does not sweep"
+    );
+}
+
+/// A fake host whose remembered rows follow the content filter of the query, as the server's do.
+struct Memory(Table);
+impl BotQueries for Memory {
+    fn pin_basis(&mut self, basis: BasisId) -> Result<(), QueryError> {
+        self.0.pin_basis(basis)
+    }
+    fn release_basis(&mut self, basis: BasisId) -> Result<(), QueryError> {
+        self.0.release_basis(basis)
+    }
+    fn query(
+        &mut self,
+        q: Query,
+        c: Option<QueryCursor>,
+        limit: u32,
+    ) -> Result<QueryPage, QueryError> {
+        if let Query::RememberedUnits(filter) = &q {
+            let rows = self
+                .0
+                .remembered
+                .iter()
+                .filter(|row| filter.content.is_empty() || filter.content.contains(&row.content))
+                .cloned()
+                .collect();
+            return page(
+                QueryData::RememberedUnits(RememberedRows {
+                    rows,
+                    retention_truncated: false,
+                }),
+                PageState::Complete,
+            );
+        }
+        self.0.query(q, c, limit)
+    }
+}
+/// A squad rule that only targets `fixture:rare` units (so a remembered grunt is not a target).
+fn picky_sweep_profile() -> BotDef {
+    let mut p = sweep_profile(60, true);
+    p.knowledge.roles.push(BotRole {
+        key: "rare".into(),
+        units: vec!["fixture:rare".into()],
+        requires: vec![],
+    });
+    p.knowledge.squads[0].target_roles = vec!["rare".into()];
+    p
+}
+
+/// The sweep never ends and never repeats a point before the round is over: the remembered
+/// buildings first, then the starts (the explored ones too), then the lattice. Each step the squad
+/// stands at the last goal. Red when a step has no order, when a point comes twice in a round, or
+/// when the order of the tiers changes.
+#[test]
+fn the_sweep_visits_remembered_buildings_then_the_starts_then_a_lattice_and_never_stops() {
+    let profile = picky_sweep_profile();
+    let mut c = discipline_controller();
+    let mut at = (6., 5.);
+    let mut goals: Vec<WorldPos> = Vec::new();
+    for step in 0..200u64 {
+        let mut table = sweep_table(&four_at(at.0, at.1));
+        table.remembered = vec![memory_at(1, 200., 100.)];
+        table.starts = vec![start(1, 100., 40., true), start(1, 150., 40., true)];
+        let proposals = run_at(
+            &mut c,
+            &profile,
+            &mut Memory(table),
+            1,
+            &[],
+            &[],
+            &[],
+            100 + 40 * step,
+        );
+        let goal = point_of(&proposals);
+        assert!(goal.x >= 0. && goal.y >= 0., "{goal:?}");
+        goals.push(goal);
+        at = (goal.x, goal.y);
+    }
+    assert_eq!(
+        goals[0],
+        WorldPos { x: 200., y: 100. },
+        "the remembered building first"
+    );
+    assert_eq!(
+        goals[1],
+        WorldPos { x: 150., y: 40. },
+        "then the nearest start"
+    );
+    assert_eq!(
+        goals[2],
+        WorldPos { x: 100., y: 40. },
+        "then the next start"
+    );
+    // Then the lattice: every point is a new one (no two are within the arrival radius, 8).
+    for (index, goal) in goals.iter().enumerate().take(40).skip(1) {
+        for earlier in &goals[..index] {
+            assert!(
+                distance(*earlier, *goal) > 64.,
+                "point {index} {goal:?} repeats an earlier point {earlier:?}"
+            );
+        }
+    }
+}
+
+/// A point that no unit reaches does not hold the squad: the units stand with no order, and after
+/// two seconds the squad goes to the next point. Before that it keeps its point. Red when the squad
+/// keeps a lost point for ever, or when it changes the point at once.
+#[test]
+fn the_sweep_leaves_a_point_that_the_units_cannot_reach() {
+    let profile = sweep_profile(60, true);
+    let mut c = discipline_controller();
+    let table = || {
+        let mut table = sweep_table(&four_at(6., 5.));
+        table.starts = vec![start(1, 100., 40., true), start(1, 150., 40., true)];
+        table
+    };
+    let first = point_of(&discipline_step(&mut c, &profile, &mut table(), 100));
+    assert_eq!(first, WorldPos { x: 100., y: 40. });
+    let soon = point_of(&discipline_step(&mut c, &profile, &mut table(), 110));
+    assert_eq!(soon, first, "half a second later the squad keeps its point");
+    let later = point_of(&discipline_step(&mut c, &profile, &mut table(), 145));
+    assert_ne!(
+        later, first,
+        "the units stand with no order: the point is lost"
+    );
+}
+
+/// The lattice stays on the map, is bounded, and has a point for any box. Red when it is empty,
+/// when it has a negative coordinate, or when a huge box gives more than 256 points.
+#[test]
+fn the_lattice_is_bounded_and_stays_on_the_map() {
+    use super::sweep::lattice;
+    let huge = lattice(
+        [WorldPos { x: 0., y: 0. }, WorldPos { x: 5000., y: 5000. }].into_iter(),
+        10.,
+    );
+    assert!(!huge.is_empty() && huge.len() <= 256, "{}", huge.len());
+    assert!(huge.iter().all(|p| p.x >= 0. && p.y >= 0.));
+    let one = lattice([WorldPos { x: 50., y: 60. }].into_iter(), 20.);
+    assert!(one.len() > 1 && one.iter().all(|p| p.x >= 0. && p.y >= 0.));
+    assert!(lattice(std::iter::empty(), 10.).is_empty());
 }
