@@ -754,6 +754,17 @@ pub fn update(
     effects.push(Effect::Placement(Output { ghost: shown }));
 }
 
+/// The keys that the ghost can give besides the causes of the shared rule (`turts_rules::placement::Reason`):
+/// the ground that is not seen, the terrain, and a drill with no node in reach. Each must be a key of the mod
+/// `reasons` map and have engine words (`turts_client::feedback::notice_fallback`); a test of the client
+/// walks this list against both.
+pub const GHOST_KEYS: [&str; 4] = [
+    "placement_unknown",
+    "placement_nonflat",
+    "placement_terrain_refused",
+    "target_invalid",
+];
+
 /// The class of one cell of the map of the legal ground. 0 is legal ground. The others are the causes
 /// of the shared rule, in the order of its checks (design 6.1).
 pub mod ground {

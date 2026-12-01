@@ -157,6 +157,7 @@ pub fn notice_fallback(key: &str) -> &'static str {
         "target_invalid" => "That is not a valid target",
         "placement_unknown" => "You cannot see that spot well enough to build there",
         "placement_nonflat" => "The ground is not flat here.",
+        "placement_terrain_refused" => "A building cannot stand on this ground",
         "site_outside_map" => "Outside the map",
         "site_out_of_area" => "Too far from your base",
         "site_blocked" => "Something is in the way",
@@ -208,16 +209,50 @@ mod lifetime_tests {
 mod notice_tests {
     use super::notice_fallback;
 
+    /// Every key that the placement ghost can give (the causes of the shared rule and
+    /// `turts_interaction::placement::GHOST_KEYS`) is a key that a package may write in `reasons`, and has
+    /// engine words. Red when a ghost key is missing from `REASON_KEYS` (the packer refuses a text for it),
+    /// or from `notice_fallback` (the pointer says "Order unavailable"), or when the terrain check gives a
+    /// key that is not in `GHOST_KEYS`. The list is the one source: a new ghost key goes there.
+    #[test]
+    fn every_key_of_the_placement_ghost_is_a_reason_key_with_words() {
+        let mut keys: Vec<&str> = turts_rules::placement::Reason::ALL
+            .iter()
+            .map(|reason| reason.key())
+            .collect();
+        keys.extend(turts_interaction::placement::GHOST_KEYS);
+        for key in &keys {
+            assert!(
+                turts_mod_api::keys::REASON_KEYS.contains(key),
+                "{key} is not in REASON_KEYS"
+            );
+            assert_ne!(notice_fallback(key), "Order unavailable", "{key}");
+        }
+        // The class of the build overlay for each key is not the generic one, except the map edge.
+        for key in ["placement_unknown", "placement_nonflat", "site_blocked"] {
+            assert_ne!(
+                turts_interaction::placement::ground::class(key),
+                turts_interaction::placement::ground::OTHER,
+                "{key}"
+            );
+        }
+    }
+
     /// Every cause of a refused building spot has its own words, so the player never reads
     /// "Order unavailable" for a spot. Red when a key falls to the plain line.
     #[test]
     fn each_site_reason_key_has_its_own_engine_words() {
-        for key in turts_mod_api::keys::REASON_KEYS.iter().filter(|key| {
-            key.starts_with("site_") || matches!(**key, "placement_unknown" | "placement_nonflat")
-        }) {
+        for key in turts_mod_api::keys::REASON_KEYS
+            .iter()
+            .filter(|key| key.starts_with("site_") || key.starts_with("placement_"))
+        {
             assert_ne!(notice_fallback(key), "Order unavailable", "{key}");
         }
         assert_eq!(notice_fallback("not_a_key"), "Order unavailable");
+        assert_eq!(
+            notice_fallback("placement_nonflat"),
+            "The ground is not flat here."
+        );
     }
 }
 

@@ -278,10 +278,9 @@ pub(crate) fn live_height(terrain: Option<&PermittedTerrain>, unit: u32) -> Opti
     }
 }
 
-/// The same as [`live_height`], for a body at the plan point (`x`, `z`). On a ramp (API 0.2.37) the body
-/// stands on the slope, not on the step of its cell. The record of contact still decides whether the
-/// body touches the ground at all, and a body whose contact elevation is not the elevation of the
-/// cell that the client knows stays on the step (an edit that the client has not seen).
+/// The same as [`live_height`], for a body at the plan point (`x`, `z`). On and next to a ramp (API 0.2.37)
+/// the body stands on the slope, not on the step of its cell. The record of contact still decides whether
+/// the body touches the ground at all.
 pub(crate) fn live_height_at(
     terrain: Option<&PermittedTerrain>,
     unit: u32,
@@ -292,26 +291,37 @@ pub(crate) fn live_height_at(
     let Some(terrain) = terrain else {
         return Some(step);
     };
-    if terrain.layout.ramps.is_empty() {
+    if terrain.layout.ramps.is_empty() || !(x >= 0. && z >= 0.) {
         return Some(step);
     }
     let width = terrain.layout.cell_width();
-    if !(x >= 0. && z >= 0.) {
-        return Some(step);
-    }
     let cell = TerrainCell {
         x: (x / width) as u32,
         y: (z / width) as u32,
     };
-    let anchor = terrain.anchors.get(&unit)?;
-    if terrain.elevation(cell) != Some(anchor.elevation) {
+    // The record of contact is made at the tick of the server, and the body is drawn between two ticks,
+    // so the record can still hold the step of the cell that the body has just left. Near a ramp the
+    // height therefore comes from the surface under the drawn position, which is the same on both
+    // sides of the edge of the ramp: the body never jumps one step there. A cell that the player does not
+    // see now keeps the step of its record.
+    let near_ramp = terrain.layout.ramps.iter().any(|ramp| {
+        cell.x + 1 >= ramp.min.x
+            && cell.x <= ramp.max.x
+            && cell.y + 1 >= ramp.min.y
+            && cell.y <= ramp.max.y
+    });
+    let current = terrain.surfaces.get(&cell).is_none_or(|row| row.current);
+    if !near_ramp || !current {
         return Some(step);
     }
+    // A height more than two steps from the record is not a lag but a wrong surface: keep the record.
+    let limit = terrain.layout.elevation_height(2).abs();
     Some(
         terrain
             .geometry
-            .slope(cell)
-            .map_or(step, |slope| slope.height(slope.along(x, z))),
+            .height_at(x, z)
+            .filter(|height| (height - step).abs() <= limit)
+            .unwrap_or(step),
     )
 }
 

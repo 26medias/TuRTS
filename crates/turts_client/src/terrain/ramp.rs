@@ -219,6 +219,13 @@ pub(crate) mod tests {
     /// step on the columns 3 and 4 of the rows 1 to 3, and the low ground elsewhere. With `ramp` the landing
     /// is marked as a ramp.
     pub(crate) fn relief(ramp: bool) -> PermittedTerrain {
+        relief_with(ramp, vec![])
+    }
+
+    pub(crate) fn relief_with(
+        ramp: bool,
+        anchors: Vec<turts_net_protocol::TerrainGroundAnchor>,
+    ) -> PermittedTerrain {
         let layout = Layout::new(
             ContentId::parse("test:map").unwrap(),
             &TerrainDef {
@@ -256,6 +263,7 @@ pub(crate) mod tests {
             &["test:soil".into()],
             &TerrainSnapshot {
                 materials: vec!["test:soil".into()],
+                anchors,
                 ..Default::default()
             },
             &Public,
@@ -305,6 +313,38 @@ pub(crate) mod tests {
         assert_eq!(terrain.geometry.height_at(9.0, 5.0), Some(4.0));
         // Row 1 (z from 2 m to 4 m) still has its slope.
         assert!((terrain.geometry.height_at(7.0, 3.0).unwrap() - 1.5).abs() < 1e-6);
+    }
+
+    /// A body on a ramp stands on the slope, also when its record of contact still holds the step that
+    /// it has just left (the record is made at the tick of the server, the body is drawn between two ticks),
+    /// and far from a ramp it keeps the step of its record. Red when the body jumps a step at the edge of the
+    /// ramp (the test has the record of the plateau while the body is already on the ramp), or when the body
+    /// of a cell that the player does not see now leaves its record.
+    #[test]
+    fn a_body_near_a_ramp_follows_the_slope_and_far_from_it_the_record() {
+        use crate::terrain::render::live_height_at;
+        use turts_net_protocol::{TerrainGroundAnchor, UnitId};
+        let anchor = |unit: u32, elevation: i32| TerrainGroundAnchor {
+            unit: UnitId(unit),
+            elevation,
+            observed_tick: 1,
+            current: true,
+        };
+        // Unit 1 has the record of the plateau (2), unit 2 of the landing (1), unit 3 of the low ground (0).
+        let terrain = relief_with(true, vec![anchor(1, 2), anchor(2, 1), anchor(3, 0)]);
+        let at = |unit, x, z| live_height_at(Some(&terrain), unit, x, z).unwrap();
+        // On the plateau side of the ramp, at x = 7 m the slope is 1.5 m: no jump from the record of 2 m.
+        assert!((at(1, 7.0, 5.0) - 1.5).abs() < 1e-6);
+        // The body has left the ramp (x = 10.5 m, the cell just east of it) and the record still says 1 m.
+        assert!((at(2, 10.5, 5.0) - 0.0).abs() < 1e-6);
+        // Far from the ramp the record decides: the plateau, and the low ground.
+        assert_eq!(at(1, 1.0, 11.0), 2.0);
+        assert_eq!(at(3, 14.0, 5.0), 0.0);
+        // A body with no record does not touch the ground at all.
+        assert_eq!(live_height_at(Some(&terrain), 9, 7.0, 5.0), None);
+        // With no ramp in the layout the record is the height, as before.
+        let plain = relief_with(false, vec![anchor(1, 2)]);
+        assert_eq!(live_height_at(Some(&plain), 1, 7.0, 5.0), Some(2.0));
     }
 
     /// The four corner heights of a ramp cell follow the slope; a flat cell has four equal corners.

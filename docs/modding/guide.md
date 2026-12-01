@@ -1684,7 +1684,8 @@ A `visible: [Placing]` widget shows only while the ghost follows the pointer (us
 notice of the cause: `reasons["site_blocked"]` and the other `site_*` keys. The key `placement_unknown` is for a spot whose area the player
 has not seen yet (fog of war): the client cannot check it, so it refuses the click and shows `reasons["placement_unknown"]`. The key `placement_nonflat` (API 0.2.37) is for a spot on a map with a terrain heightfield
 where the footprint of the building lies over a height step; with no text in `reasons` the pointer says "The ground is not flat here." With no text
-in `reasons`, the engine words are used ("Something is in the way", "You cannot see that spot well enough to build there"). `reasons` may write `placement_nonflat` for `engine_api` `^0.2.37`.
+in `reasons`, the engine words are used ("Something is in the way", "You cannot see that spot well enough to build there"). `reasons` may write `placement_nonflat` and `placement_terrain_refused` (the footprint leaves the grid) for `engine_api` `^0.2.37`; the version table has a row for each (`reasons.placement_nonflat needs engine api 0.2.37`).
+The keys that the ghost can give are `Reason::ALL` of the rules crate and `turts_interaction::placement::GHOST_KEYS`; a client test checks each against the list of the allowed keys (`turts_mod_api::keys::REASON_KEYS`) and against the engine words.
 The checks use the rules of the server, never the mesh that the player sees.
 
 ### Cursors

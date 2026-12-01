@@ -67,9 +67,9 @@ pub(crate) fn foundation(
     support
         .map(|support| support.anchor as f32)
         .map_err(|error| match error {
-            Error::Unknown(_) => "placement_unknown",
-            Error::Step => "placement_nonflat",
-            _ => "placement_terrain_refused",
+            Error::Unknown(_) => turts_interaction::placement::GHOST_KEYS[0],
+            Error::Step => turts_interaction::placement::GHOST_KEYS[1],
+            _ => turts_interaction::placement::GHOST_KEYS[2],
         })
 }
 

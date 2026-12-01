@@ -1486,6 +1486,19 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Maps,
         &["ground", "ramps"],
     ),
+    // API 0.2.37: two new reason keys (the placement ghost on a map with terrain).
+    raw(
+        "reasons.placement_nonflat",
+        "0.2.37",
+        RawGroup::Interface,
+        &["reasons", "placement_nonflat"],
+    ),
+    raw(
+        "reasons.placement_terrain_refused",
+        "0.2.37",
+        RawGroup::Interface,
+        &["reasons", "placement_terrain_refused"],
+    ),
     raw(
         "ground.decoration.terrain",
         "0.2.37",
