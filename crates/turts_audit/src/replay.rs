@@ -1581,6 +1581,7 @@ impl StreamValidator {
                     ));
                 }
                 validate_tick_state(cursor, state, *tick, *movement_pending)?;
+                crate::outcome::validate_stalemate_tick(before, state, events)?;
                 reconcile_plain_move_identities(state, plain_move_identities);
                 plain_candidates.clear();
                 *cursor = state.clone();

@@ -995,6 +995,11 @@ pub struct WorldView {
     pub utilities: Option<crate::utilities::SharedSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_outcomes: Option<crate::outcome::MatchOutcomes>,
+    /// API 0.2.36: the stalemate rule and its clock. Audited state: the audit checks the clock, the
+    /// warning flag and the draw against the events of each tick (`turts_audit::outcome`). `None`
+    /// when the package has no `stalemate_draw`: the field is then not written, and nothing changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalemate: Option<crate::outcome::Stalemate>,
     /// The messages and objectives that a script gave to the slots (design 14.8). `None` when no
     /// slot has any. A transport cache like `terrain`: not audited state, not in the equality.
     #[serde(skip)]
@@ -1042,6 +1047,7 @@ impl PartialEq for WorldView {
             operating,
             utilities,
             match_outcomes,
+            stalemate,
             construction,
             tick,
             m3,
@@ -1059,6 +1065,7 @@ impl PartialEq for WorldView {
             operating: other_operating,
             utilities: other_utilities,
             match_outcomes: other_outcomes,
+            stalemate: other_stalemate,
             construction: other_construction,
             tick: other_tick,
             m3: other_m3,
@@ -1071,6 +1078,7 @@ impl PartialEq for WorldView {
             operating,
             utilities,
             match_outcomes,
+            stalemate,
             construction,
             tick,
             m3,
@@ -1082,6 +1090,7 @@ impl PartialEq for WorldView {
             other_operating,
             other_utilities,
             other_outcomes,
+            other_stalemate,
             other_construction,
             other_tick,
             other_m3,
@@ -1285,6 +1294,7 @@ fn world_view_rows(
         match_outcomes: world
             .get_resource::<crate::outcome::MatchOutcomes>()
             .cloned(),
+        stalemate: world.get_resource::<crate::outcome::Stalemate>().cloned(),
         notices: world
             .get_resource::<crate::gameops::notices::Notices>()
             .filter(|notices| !notices.is_empty() || notices.changed_at.contains(&tick))

@@ -2053,3 +2053,261 @@ fn m4_end_match_for_a_team_with_one_undecided_slot_still_decides_it() {
     assert_eq!(state.slots[0].unwrap().outcome, Outcome::Victory);
     assert!(state.end_tick.is_some());
 }
+
+// ---- API 0.2.36: the stalemate draw --------------------------------------------------------------
+
+fn stalemate_app(idle: u32, warn: u32) -> App {
+    let mut app = scene(Options {
+        scripted: Some(vec![]),
+        ..options()
+    });
+    let rule = crate::outcome::Stalemate::new(
+        idle,
+        warn,
+        turts_mod_api::ReasonKey::new("no_fight").unwrap(),
+        Some("Draw in {secs} ticks".into()),
+    );
+    app.world_mut().insert_resource(rule);
+    crate::initialize_completed_world(app.world_mut());
+    app
+}
+
+fn run_to(app: &mut App, tick: u32) {
+    while app.world().resource::<Tick>().0 < tick {
+        app.update();
+    }
+}
+
+fn stalemate(app: &App) -> crate::outcome::Stalemate {
+    app.world().resource::<crate::outcome::Stalemate>().clone()
+}
+
+fn warning_lines(app: &App, slot: usize) -> Vec<String> {
+    app.world()
+        .get_resource::<Notices>()
+        .map(|notices| {
+            notices.slots[slot]
+                .messages
+                .iter()
+                .map(|message| message.text.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Two sides that never fight: each slot gets a Draw with the reason of the package at the tick that
+/// is the limit (not one tick before), and the match ends at that tick. The script gets the
+/// `OutcomeChanged` event of each slot. Red when the rule is missing (no draw), when the limit is
+/// off by one (the draw comes at 99 or at 101), or when the reason is not the package's.
+#[test]
+fn a_match_with_no_damage_ends_as_a_draw_at_the_limit_tick() {
+    let mut app = stalemate_app(100, 0);
+    run_to(&mut app, 99);
+    assert_eq!(outcomes(&app).end_tick, None, "one tick before the limit");
+    app.update();
+    let state = outcomes(&app);
+    assert_eq!(state.end_tick, Some(100));
+    let key = OutcomeReason::Scripted(turts_mod_api::ReasonKey::new("no_fight").unwrap());
+    for slot in 0..2 {
+        let result = state.slots[slot].expect("each slot has a result");
+        assert_eq!(
+            (result.outcome, result.reason, result.tick),
+            (Outcome::Draw, key, 100)
+        );
+    }
+    let changed = events(&app)
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event,
+                GameEvent::OutcomeChanged {
+                    outcome: Outcome::Draw,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(changed, 2, "{:?}", events(&app));
+}
+
+/// A package with no `stalemate_draw` never draws, however long the match stands, and a match that is
+/// over does not fire again. Red when the rule is on with no resource, or when the draw is written twice.
+#[test]
+fn without_the_rule_nothing_draws_and_a_finished_match_does_not_fire() {
+    let mut app = scene(Options {
+        scripted: Some(vec![]),
+        ..options()
+    });
+    run_to(&mut app, 3000);
+    assert_eq!(outcomes(&app).end_tick, None);
+    let mut app = stalemate_app(10, 0);
+    run_to(&mut app, 10);
+    let done = outcomes(&app);
+    assert_eq!(done.end_tick, Some(10));
+    let clock = stalemate(&app);
+    run_to(&mut app, 10);
+    assert_eq!(outcomes(&app), done);
+    assert_eq!(
+        stalemate(&app),
+        clock,
+        "the clock of a finished match stays"
+    );
+}
+
+/// One damage event one tick before the limit starts the count again, from that tick. Red when the
+/// damage does not reset the clock (the draw still comes at 100), or when it resets from the wrong tick.
+#[test]
+fn damage_one_tick_before_the_limit_starts_the_count_again() {
+    let mut app = stalemate_app(100, 0);
+    run_to(&mut app, 98);
+    // The operation of the next tick (99) is applied in tick 99.
+    assert_eq!(one(&mut app, GameOp::Damage { unit: 2, amount: 1 }), None);
+    assert_eq!(app.world().resource::<Tick>().0, 99);
+    assert_eq!(stalemate(&app).last_damage_tick, 99);
+    run_to(&mut app, 100);
+    assert_eq!(
+        outcomes(&app).end_tick,
+        None,
+        "the old limit passes with no draw"
+    );
+    run_to(&mut app, 198);
+    assert_eq!(outcomes(&app).end_tick, None);
+    app.update();
+    assert_eq!(outcomes(&app).end_tick, Some(199), "99 + 100");
+}
+
+/// A heal does not start the count again, and damage on a neutral unit does not count (the check of the
+/// owner). Red when a heal counts as an event, or when a neutral target counts.
+#[test]
+fn a_heal_does_not_reset_the_clock_and_a_neutral_target_does_not_count() {
+    let mut app = stalemate_app(100, 0);
+    run_to(&mut app, 9);
+    assert_eq!(
+        one(
+            &mut app,
+            GameOp::Damage {
+                unit: 2,
+                amount: 10
+            }
+        ),
+        None
+    );
+    assert_eq!(stalemate(&app).last_damage_tick, 10);
+    run_to(&mut app, 49);
+    assert_eq!(
+        one(
+            &mut app,
+            GameOp::Heal {
+                unit: 2,
+                amount: 10
+            }
+        ),
+        None
+    );
+    assert_eq!(stalemate(&app).last_damage_tick, 10, "a heal is no damage");
+    run_to(&mut app, 109);
+    assert_eq!(outcomes(&app).end_tick, None);
+    app.update();
+    assert_eq!(outcomes(&app).end_tick, Some(110), "10 + 100");
+    // The owner check: a hit on a unit of a neutral owner is not damage, on a slot unit it is.
+    let mut world = headless_app(20);
+    let world = world.world_mut();
+    let slot_unit = world.spawn((UnitId(1), crate::Owner(SlotId(0)))).id();
+    world.spawn((
+        UnitId(2),
+        crate::Owner(SlotId(turts_mod_api::NEUTRAL_OWNER)),
+    ));
+    let fired = |target| crate::economy::events::EconomyEvent {
+        tick: 1,
+        ordinal: 0,
+        owner_slot: 1,
+        kind: crate::economy::events::EconomyEventKind::Fired {
+            weapon: 9,
+            target,
+            item: None,
+            ammo: 0,
+            damage: 5,
+            applied: 5,
+            reduced: false,
+            armour: None,
+        },
+    };
+    world.insert_resource(crate::economy::events::PendingEconomyEvents(vec![fired(2)]));
+    assert!(!crate::outcome::damage_this_tick(world), "a neutral target");
+    world.insert_resource(crate::economy::events::PendingEconomyEvents(vec![
+        fired(2),
+        fired(1),
+    ]));
+    assert!(crate::outcome::damage_this_tick(world), "a slot target");
+    let _ = slot_unit;
+}
+
+/// The warning shows from `idle - warn` ticks with no damage, on the notices of each slot, with the
+/// seconds in the text. It goes away at the next damage and comes again after another `idle - warn`
+/// ticks. Red when it never comes, when it stays after damage, or when the text keeps `{secs}`.
+#[test]
+fn the_warning_comes_before_the_draw_and_goes_with_the_next_damage() {
+    let mut app = stalemate_app(100, 20);
+    run_to(&mut app, 79);
+    assert!(warning_lines(&app, 0).is_empty() && !stalemate(&app).warned);
+    app.update();
+    assert!(stalemate(&app).warned, "on at tick 80 (100 - 20)");
+    for slot in 0..2 {
+        assert_eq!(
+            warning_lines(&app, slot),
+            vec!["Draw in 1 ticks".to_string()]
+        );
+    }
+    // What the wire writer reads (`export_notices`): the view of the tick holds the message of each slot.
+    let view = crate::economy::views::world_view(app.world_mut());
+    let notices = view.notices.expect("the view carries the notices");
+    assert_eq!(notices.slots[1].messages[0].text, "Draw in 1 ticks");
+    assert_eq!(notices.changed_at[1], 80);
+    run_to(&mut app, 89);
+    assert_eq!(one(&mut app, GameOp::Damage { unit: 5, amount: 1 }), None);
+    assert!(!stalemate(&app).warned, "off at the damage");
+    assert!(warning_lines(&app, 0).is_empty() && warning_lines(&app, 1).is_empty());
+    assert_eq!(
+        app.world().resource::<Notices>().changed_at[0],
+        90,
+        "the wire sends the change"
+    );
+    // The view of tick 90 still carries the (now empty) notices, so the delta clears the line of the client.
+    let view = crate::economy::views::world_view(app.world_mut());
+    let notices = view
+        .notices
+        .expect("the view of the change tick carries the notices");
+    assert!(notices.slots[0].messages.is_empty() && notices.changed_at[0] == 90);
+    run_to(&mut app, 169);
+    assert!(warning_lines(&app, 0).is_empty());
+    app.update();
+    assert!(stalemate(&app).warned, "90 + 80");
+    run_to(&mut app, 190);
+    assert_eq!(outcomes(&app).end_tick, Some(190));
+    assert!(
+        !stalemate(&app).warned && warning_lines(&app, 0).is_empty(),
+        "no warning stays after the draw"
+    );
+}
+
+/// A result that another rule gives in the same tick wins over the draw: the script ends the match
+/// for team 0 in the tick in which the draw is due. Red when the draw is written over it.
+#[test]
+fn a_result_of_another_rule_in_the_tick_of_the_limit_wins_over_the_draw() {
+    let mut app = stalemate_app(50, 0);
+    run_to(&mut app, 49);
+    assert_eq!(
+        one(
+            &mut app,
+            GameOp::EndMatch {
+                team: 0,
+                reason: Some("won".into())
+            }
+        ),
+        None
+    );
+    let state = outcomes(&app);
+    assert_eq!(state.end_tick, Some(50));
+    assert_eq!(state.slots[0].unwrap().outcome, Outcome::Victory);
+    assert_eq!(state.slots[1].unwrap().outcome, Outcome::Defeat);
+}

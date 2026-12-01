@@ -148,6 +148,32 @@ pub fn load_package_with_options(
         world.insert_resource(turts_sim::economy::construction::ConstructionLimit(limit));
     }
     if let Some((key_groups, disconnected_for)) = match_rules {
+        // API 0.2.36: the stalemate rule. The validator has checked the numbers and the reason key.
+        if let Some(draw) = matches
+            .first()
+            .and_then(|(_, definition)| definition.stalemate_draw.as_ref())
+        {
+            let invalid = |field: &str, message: String| {
+                ModError::new(
+                    &archive.manifest.id,
+                    &format!("stalemate_draw.{field}"),
+                    message,
+                )
+            };
+            let ticks = |field: &str, secs: u32| {
+                secs.checked_mul(u32::from(tick_hz))
+                    .ok_or_else(|| invalid(field, "too many ticks".into()))
+            };
+            let reason = turts_mod_api::ReasonKey::new(&draw.reason).ok_or_else(|| {
+                invalid("reason", format!("`{}` is not a reason key", draw.reason))
+            })?;
+            world.insert_resource(turts_sim::outcome::Stalemate::new(
+                ticks("no_damage_secs", draw.no_damage_secs)?,
+                ticks("warn_secs", draw.warn_secs)?,
+                reason,
+                draw.warning.clone(),
+            ));
+        }
         if let Some(secs) = disconnected_for {
             world.insert_resource(turts_sim::outcome::DisconnectedForSecs(secs));
         }

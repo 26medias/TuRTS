@@ -718,11 +718,85 @@ fn k4_k5_k6_p1_production_and_match_rows() {
             "val1/match/match.ron: open_sites_per_slot: must be at least 1",
         ),
         (
+            "API 0.2.36 stalemate_draw: no_damage_secs 0",
+            &[stalemate_edit("(no_damage_secs: 0, reason: \"no_fight\")")],
+            "val1/match/match.ron: stalemate_draw.no_damage_secs: must be 1 to 86400, found 0",
+        ),
+        (
+            "API 0.2.36 stalemate_draw: a day is the most",
+            &[stalemate_edit(
+                "(no_damage_secs: 86401, reason: \"no_fight\")",
+            )],
+            "val1/match/match.ron: stalemate_draw.no_damage_secs: must be 1 to 86400, found 86401",
+        ),
+        (
+            "API 0.2.36 stalemate_draw: the reason is a reason key",
+            &[stalemate_edit(
+                "(no_damage_secs: 600, reason: \"No fight\")",
+            )],
+            "val1/match/match.ron: stalemate_draw.reason: must be 1 to 24 characters of a-z, 0-9 and _, found `No fight`",
+        ),
+        (
+            "API 0.2.36 stalemate_draw: the key of a script operation",
+            &[stalemate_edit("(no_damage_secs: 600, reason: \"draw\")")],
+            "val1/match/match.ron: stalemate_draw.reason: `draw` is the key of a script operation; write another key",
+        ),
+        (
+            "API 0.2.36 stalemate_draw: the warning comes before the draw",
+            &[stalemate_edit(
+                "(no_damage_secs: 60, reason: \"no_fight\", warn_secs: 60)",
+            )],
+            "val1/match/match.ron: stalemate_draw.warn_secs: must be below no_damage_secs (60), found 60",
+        ),
+        (
+            "API 0.2.36 stalemate_draw: a warning text needs a warning time",
+            &[stalemate_edit(
+                "(no_damage_secs: 600, reason: \"no_fight\", warn_secs: 0, warning: Some(\"Soon\"))",
+            )],
+            "val1/match/match.ron: stalemate_draw.warning: a warning needs warn_secs above 0, or it never shows",
+        ),
+        (
+            "API 0.2.36 stalemate_draw needs a victory rule",
+            &[(
+                "match/match.ron",
+                r#", victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["val1:command_center"])])))"#,
+                ", stalemate_draw: Some((no_damage_secs: 600, reason: \"no_fight\")))",
+            )],
+            "val1/match/match.ron: stalemate_draw: needs a `victory` rule: a match with no victory rule has no result",
+        ),
+        (
             "K6 no match file",
             &[("manifest.ron", r#"match: ["match/match.ron"],"#, "")],
             "val1/manifest.ron: exports.match: a package with a constructor needs a match file that sets `open_sites_per_slot`",
         ),
     ]);
+}
+
+/// The edit of the match file that writes `stalemate_draw`.
+fn stalemate_edit(value: &str) -> Edit<'_> {
+    (
+        "match/match.ron",
+        "open_sites_per_slot: Some(2), ",
+        Box::leak(
+            format!("open_sites_per_slot: Some(2), stalemate_draw: Some({value}), ")
+                .into_boxed_str(),
+        ),
+    )
+}
+
+/// A good `stalemate_draw` passes the validation column, with a warning text and with none. Red when
+/// the validator refuses a rule that it should accept (the control of the red cases above).
+#[test]
+fn a_good_stalemate_draw_passes_the_validation_column() {
+    for value in [
+        "(no_damage_secs: 600, reason: \"no_fight_for_10_minutes\")",
+        "(no_damage_secs: 600, reason: \"no_fight\", warn_secs: 60, warning: Some(\"A draw in {secs} s.\"))",
+        "(no_damage_secs: 61, reason: \"x\", warn_secs: 0)",
+    ] {
+        val1(&[stalemate_edit(value)], &[])
+            .check_api_0_2_4()
+            .unwrap_or_else(|error| panic!("{value}: {error}"));
+    }
 }
 
 // ---- O, R, L: orders, repair, relations ----

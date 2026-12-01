@@ -388,6 +388,22 @@ Two optional fields of a squad rule (API 0.2.29). Without them a squad waits for
   9,410 to 43,698). The first try with the retreat that also stopped a patient attack left seed 45 without a result: a squad of four
   walked into an enemy tower, turned back, waited, and did it again; that is why a patient attack does not retreat.
   The shipped `mods/holdfast` is unchanged.
+- Ties and the sweep (API 0.2.36, no new field). A tie never leaves a squad with no order. Two remembered enemy units at one point have
+  an equal rank, and the same destination: the squad takes it. (Before 0.2.36 it took none. Two supply trucks stood on one spot of the
+  `mods/hvm` map, seeds 606 and 607, and a computer army of 20 units stayed at home from tick 39,301 for ever.) Two equal visible targets
+  need a seeded choice: a rule with `patience_secs` above 0 always lets the seed choose; a rule with no patience still refuses unless the
+  profile has `variation.choose_ties: true`, as before.
+  A squad rule with `patience_secs` above 0 also never stays with no order. When it has nothing in sight, nothing remembered and no enemy
+  start location left to search, it sweeps the map, one point at a time: first the places where it remembers enemy buildings and units (any
+  type, a neutral unit never), then the enemy start locations (also the explored ones), then a lattice of points over the box of those points,
+  two steps wider on each side (the step is the larger of `defend_radius` and two times `assemble_radius`, and at least 8; the lattice has at
+  most 256 points). The nearest point that the squad has not visited comes first. A point is visited when a unit comes within
+  `assemble_radius` of it, when all the units stand with no order two seconds after the order, or after 90 seconds. When every point is visited
+  the round starts again. It uses `move_order` and reads only what the slot knows. A rule with no patience keeps its old behaviour.
+  Proof (2026-11-30, release build, a scratch copy of `mods/hvm` at ade9d37c with `start_when: MatchRunning`, `--max-speed`): seeds 606 and 607
+  with the Machines in slot 0 stood at tick 45,000 with 46 entities and no end (the last order change was at tick 39,301); with the repair the
+  match ends at tick 38,879. Seeds (s, s + 1) for s = 101, 202, 303, 404, 505, 606, in both faction orders: 12 of 12 ended, between tick 13,279
+  and tick 38,879.
 
 #### Terrain work and logistics: not built (a design note)
 
@@ -501,6 +517,10 @@ second) and the server exited with 0. The result is in the stats file:
 - `match_end_tick`: the tick of the end (`null` while the match runs). The tick counter stops there.
 - `match_outcomes`: one record for each slot with `outcome` (`Victory`, `Defeat` or `Draw`), `reason` and `tick`.
   The three fields are `null` until the slot is decided.
+- `unit_types` (API 0.2.36 build): one row for each owner that has an entity: `{"slot": 1, "alive": {"hvm:hauler": 7, ...},
+  "under_construction": {"hvm:assembler": 1}}`. `alive` counts each unit type id; a building that is still a construction site counts in
+  `under_construction` and not in `alive`. The neutral owner is slot 255. The server builds it once a second with the rest of the line. Use it to
+  read a match that does not end: `jq -c '.unit_types[]' "$S/stats.json"` tells who is left, and with `--tick-log` where.
 
 For `mods/outpost` the file held `"match_end_tick":5277`, slot 0 `Defeat` (`KeyUnitsLost`) and slot 1 `Victory`
 (`OpponentsDefeated`). The package has a script (see "A scripted match" below). To read it for many seeds, run the server again for each seed (one match at a time; two
@@ -1861,7 +1881,7 @@ Likely mistakes and the real messages:
 
 What it is for: how the match ends. See also [Lobby start policies](../mod-api/lobby.md).
 
-Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`, and (API 0.2.27) `options`, `start_sets` and `neutral` (see below). Without `victory` the engine never ends the match.
+Fields: `start` (default `Immediate`), `victory`, `open_sites_per_slot`, (API 0.2.27) `options`, `start_sets` and `neutral`, and (API 0.2.36) `stalemate_draw` (see below). Without `victory` the engine never ends the match.
 `victory: Some(LastTeamStanding(defeat: [...]))` takes the clause `KeyUnitsLost(units: [...])` and the clause `DisconnectedFor(secs: N)`
 (see below). Each `KeyUnitsLost` clause is one group of units. A team is defeated when any group has no living unit.
 A player who surrenders (see "orders/"), or who is away from a match of two humans for longer than the grace time,
@@ -1886,6 +1906,52 @@ A unit that is still a building site does not count. A unit in a group needs `he
 The likely mistake and the real message:
 
     template/match.ron: victory.defeat[0].units[0]: unknown unit `template:hqq`; did you mean `template:hq`? (allowed: template:barracks, template:fighter, template:hq, template:worker)
+
+### A draw when nobody fights (API 0.2.36)
+
+Two players with no ore and no army cannot win. A match like that never ends. A package can ask the engine to end it as a draw
+when no unit and no building of a slot has taken damage for a time. The field `stalemate_draw` is in `match.ron`, next to
+`victory`. Without it nothing changes: the engine does not know the rule, and a match has no state for it.
+
+```ron
+(
+    victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["pack:hq"])])),
+    stalemate_draw: Some((no_damage_secs: 600, reason: "no_fight_for_10_minutes",
+        warn_secs: 60, warning: Some("No shot for 9 minutes. The match is a draw in {secs} seconds."))),
+)
+```
+
+- `no_damage_secs` (1 to 86,400): the seconds with no damage that end the match. The engine counts ticks (`no_damage_secs` times the tick
+  rate), so the same package, seed and orders give the same end tick. The count starts at the start of the match, and starts again in each
+  tick in which a unit or a building of a slot takes damage, from any source: a weapon, or the `damage` operation of a script. Damage on a
+  neutral unit does not count (a fight with a creature is not a fight between the sides). Damage on a unit of a slot counts, whoever gives
+  it. A repair, a heal and a field repair do not start the count again.
+- `reason`: the reason key of the Draw (1 to 24 characters of `a-z`, `0-9` and `_`; `draw` and `end_match` are the keys of the script
+  operations and are refused). Each slot that has no result gets `Draw` with the reason `Scripted(reason)`. The result screen shows it with
+  `Bind(OutcomeReason)`, with a capital and spaces: `no_fight_for_10_minutes` reads "No fight for 10 minutes". A HUD can also test it with
+  `OutcomeScriptKeyIs("no_fight_for_10_minutes")`. A script gets the event `OutcomeChanged` for each slot, as for any result.
+- A result of the `victory` rule in the same tick wins over the draw (a team that lost its last key unit in the tick of the limit loses). A match
+  that is over does not fire again.
+- `warn_secs` (default 60; 0: no warning; below `no_damage_secs`) and `warning` (a text, 1 to 200 characters; `{secs}` stands for
+  `warn_secs`): when `warn_secs` seconds are left, the engine puts the text as a message on the notices of each slot of the match. The HUD
+  shows it with the list `List(source: Messages, ...)` (see "scripts/", "Messages and objectives on the screen"). The message goes away at the
+  next damage, and when the match ends. Without `warning` there is no message. A package that has no such list shows no warning.
+- The packer refuses a rule with no `victory` rule, a `no_damage_secs` of 0 or above 86,400, a reason that is not a reason key, a warning time
+  that is not below the limit, and a `warning` with `warn_secs: 0`. The field needs `engine_api: "^0.2.36"`.
+- The audit (`--audit`) checks the rule at the end of each tick against the events of the tick: a draw before its time, a draw that does not
+  come, a clock that does not start again after damage, a clock that moves with no damage, and a warning that is on or off at the wrong tick are
+  each a violation. A match with the rule records and replays like any other (`--record`, `--replay`).
+- Not built: an alert trigger or a HUD predicate for the warning. The client would need the tick of the draw, and that is one more field of
+  `MatchState` on the wire (at least 1 byte in each snapshot and each delta that carries the match state, and a new protocol version). The
+  message list is the way today.
+
+Industry: I found no shipped RTS with a timer for a quiet match (NOT TRACED: no search of sources was made); players end such a match by
+leaving, and the board games end it by a count of moves with no capture. The rule here is a choice of the game design session (2026-11-30). A
+person who builds for the whole time and does not fight gets a draw too.
+
+Proof on the server path (`crates/turts_server/tests/stalemate_draw.rs`, release build): two idle sides on a copy of `mods/skirmish` with
+`no_damage_secs: 60` ended at tick 1,200 (60 seconds at 20 ticks each second) with `Draw` for both slots, `--audit` and `--record` then
+`--replay` accepted the match; three engine faults (a draw one tick early, one tick late, a clock that ignores damage) each stop the audit.
 
 ### Lobby options and start sets (API 0.2.27)
 
