@@ -982,6 +982,152 @@ fn a_building_that_appears_after_the_field_was_built_is_gone_round() {
     }
 }
 
+// ---------- standing units in the only gap of a ring ----------
+
+/// 14 turrets round (96, 96) at radius 10, with a gap of two turret places that faces east.
+fn gate_ring() -> Vec<(&'static str, f32, f32)> {
+    (2..16)
+        .map(|k| {
+            let angle = k as f32 / 16.0 * std::f32::consts::TAU;
+            (
+                "turret",
+                96.0 + 10.0 * angle.cos(),
+                96.0 + 10.0 * angle.sin(),
+            )
+        })
+        .collect()
+}
+
+/// Three places in the gap of the ring.
+fn gap_positions() -> Vec<(f32, f32)> {
+    let step = 11.5f32.to_radians();
+    let middle = 11.25f32.to_radians();
+    (0..3)
+        .map(|k| {
+            let angle = middle + (k as f32 - 1.0) * step;
+            (96.0 + 10.0 * angle.cos(), 96.0 + 10.0 * angle.sin())
+        })
+        .collect()
+}
+
+/// 12 own troopers east of the ring go to (96, 96) inside it; three units of the enemy (or three own units on Hold) stand in the only
+/// gap. The end of each order and its tick after `ticks` ticks, with a line for each 400 ticks when `trace` is set.
+fn crowd_at_a_shut_gap(
+    kind: Kind,
+    hold_own: bool,
+    ticks: u32,
+    trace: bool,
+) -> Vec<(End, u32, f32)> {
+    let mut placed = gate_ring();
+    let mut enemy = Vec::new();
+    for (x, y) in gap_positions() {
+        if hold_own {
+            placed.push(("trooper", x, y));
+        } else {
+            enemy.push(("trooper", x, y));
+        }
+    }
+    for column in 0..3 {
+        for row in 0..4 {
+            placed.push((
+                "trooper",
+                122.0 + 2.4 * column as f32,
+                90.0 + 3.0 * row as f32,
+            ));
+        }
+    }
+    let mut app = start(
+        kind,
+        &Scene {
+            placed,
+            enemy,
+            ..Default::default()
+        },
+    );
+    let all = units_of(&app, "path:trooper", None);
+    let group: Vec<u32> = all
+        .iter()
+        .filter(|(_, p)| p.x > 118.0)
+        .map(|u| u.0)
+        .collect();
+    let holders: Vec<u32> = all
+        .iter()
+        .filter(|(_, p)| p.x <= 118.0)
+        .map(|u| u.0)
+        .collect();
+    assert_eq!(group.len(), 12);
+    if hold_own {
+        hold(&mut app, holders);
+    }
+    let goal = at(96.0, 96.0);
+    move_to(&mut app, group.clone(), goal);
+    let mut ended: Vec<Option<u32>> = vec![None; group.len()];
+    for tick in 1..=ticks {
+        app.update();
+        for (i, id) in group.iter().enumerate() {
+            if ended[i].is_none() && tick > 3 && end_of(&app, *id) != End::Running {
+                ended[i] = Some(tick);
+            }
+        }
+        if trace && tick % 400 == 0 {
+            let running = ended.iter().filter(|e| e.is_none()).count();
+            let mean = group
+                .iter()
+                .map(|id| position_of(&app, *id).distance(goal))
+                .sum::<f32>()
+                / 12.0;
+            eprintln!(
+                "  {kind:?} hold {hold_own}: tick {tick}: running {running}, mean distance {mean:.1}"
+            );
+        }
+    }
+    group
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            (
+                end_of(&app, *id),
+                ended[i].unwrap_or(ticks),
+                position_of(&app, *id).distance(goal),
+            )
+        })
+        .collect()
+}
+
+/// RED when an order of a crowd runs on for ever at a gap that standing units shut (the clock of "no progress" of 5a548e7c kept 11 of 12 orders
+/// running after 12,000 ticks: units that go in and out of the line of a body change the source of the figure of the clock, and that was taken for a
+/// better figure that kept the clock of the units near them at zero). Three enemy units, or three own units on Hold, stand in the only gap of a ring of
+/// turrets; 12 troopers go to a goal inside the ring. Every order must have ended after 4,000 ticks (200 s), as Failed(Blocked) or as Done within two
+/// goal areas (11 m) of the goal, on the flat map and on the relief map.
+#[test]
+fn a_crowd_at_a_gap_that_standing_units_shut_ends_every_order() {
+    for kind in KINDS {
+        for hold_own in [false, true] {
+            let ends = crowd_at_a_shut_gap(kind, hold_own, 4000, false);
+            let running = ends.iter().filter(|end| end.0 == End::Running).count();
+            let last = ends.iter().map(|end| end.1).max().unwrap();
+            let failed = ends
+                .iter()
+                .filter(|end| matches!(end.0, End::Failed(_)))
+                .count();
+            eprintln!(
+                "{kind:?} own units on Hold {hold_own}: running {running}, failed {failed}, last order ended at tick {last}"
+            );
+            assert_eq!(
+                running, 0,
+                "{kind:?} hold {hold_own}: orders still run after 4000 ticks"
+            );
+            for (end, _, distance) in &ends {
+                assert!(
+                    matches!(end, End::Failed(RejectReason::Blocked))
+                        || (*end == End::Done && *distance <= 11.2),
+                    "{kind:?} hold {hold_own}: {end:?} at {distance:.1} m"
+                );
+            }
+        }
+    }
+}
+
 // ---------- a crowd past one large body: no order fails that has a path ----------
 
 /// `count` troopers (8 columns) at x 72 to 86 go to (135, 96) past a headquarters (radius 6) at (124, 96) and a turret. The

@@ -124,7 +124,7 @@ slides along it. A move ends as Done only when the unit is within two goal areas
 about 1.7 footprint radii for one unit). When no path exists round the static bodies (the goal is inside a ring of buildings), the unit
 walks to the nearest point and the order fails with the reason `blocked` after about 2 seconds; a gather trip waits and tries again, and keeps its cargo.
 A move also fails with `blocked` when the cost of its path to the goal has not fallen for 20 seconds and no own unit near it has made progress in the last 5 seconds (a unit that
-standing bodies hold); a crowd that queues at a gap is not stuck while its units still move on. A long way round a wall is progress.
+standing bodies hold); a crowd that queues at a gap is not stuck while its units still move on. A long way round a wall is progress. An order that has made no progress for 60 seconds far from its goal fails with `blocked` also when the units near it move.
 When the terrain alone shuts the way, the unit waits and keeps its order, so that a dig can open the way (design 2026-11-24, rule 5).
 Place buildings with a gap of at least the diameter of your widest unit if you want a passage between them.
 

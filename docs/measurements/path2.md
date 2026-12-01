@@ -134,10 +134,10 @@ all 12 failed by the 400-tick "no approach" rule (`stalled`), 28 to 36 m from th
 
 | Crowd of N troopers to (135, 96), last order ended at tick | build 3493f680 | build 34c7a15b | now |
 | --- | --- | --- | --- |
-| flat, 32 | 481 | 494 (0 failed) | 486 (0 failed) |
-| flat, 56 | 561 | 546 (0 failed) | 541 (0 failed) |
-| relief, 32 | 542 (12 Done 20 to 22 m short) | 1,325 (12 failed) | 709 (0 failed) |
-| relief, 56 | 690 | 1,386 (23 failed) | 789 (0 failed) |
+| flat, 32 | 481 | 494 (0 failed) | 474 (0 failed) |
+| flat, 56 | 561 | 546 (0 failed) | 531 (0 failed) |
+| relief, 32 | 542 (12 Done 20 to 22 m short) | 1,325 (12 failed) | 626 (0 failed) |
+| relief, 56 | 690 | 1,386 (23 failed) | 806 (0 failed) |
 
 The old build ends 12 of 32 units Done far from the goal (the defect of the first report), so its tick is early. The test allows 1.4 times its tick plus 60 ticks.
 
@@ -152,9 +152,10 @@ guard allows from a contact is only a step away from the body. Now: (a) a standi
 (b) the part of the heading that goes into a standing unit that the unit touches is taken off, so it slides along it. A static body, a unit that moves, an own idle unit, a unit that digs and a body that holds the goal keep the old rules (the M4b rules V2 and V3, the gather golden
 and the terrain group tests stay green). The truck passes the unit in 130 to 140 ticks on both maps. Red runs: `M6` (no slide: the own unit on Hold) and `M7` (no coin: both).
 
-**Low 6.** With the current code the showcase bot trains 17 units in 3000 ticks in both builds (at tick 1,499: 8 and 8; 2,099: 12 and 12), and gathers 1,283 metal and 400 glass against 1,281 and 410 (glass 2.4 % less). The workers walk 1,765 m against 1,698 m
-(4 % more). NOT TRACED: which trips are longer, and the cause of the difference of 10 against 12 units that the review saw on 34c7a15b (I did not run that build for this figure; the 400-tick distance rule that I repaired fails orders, and a failed trip makes a worker wait). The original lancer test passes again
-(1700 ticks). The `over_repair` row now checks the stock field of 9 units (see above).
+**Low 6.** (Corrected in round 3: the first text of this paragraph was wrong.) The showcase bot (seed 42, `showcase_app`), slot 1, measured by the test `zz_figures` (a throw-away test, not kept) on the engine of d5e218ba and on this build:
+the figures are equal at ticks 499, 999, 1,499, 1,699 (3 Lancers, 1 Rifleman, 9 units trained), 1,999 and 2,499. At tick 2,999 the engine of d5e218ba has 6 Lancers and 6 Riflemen (12 combat units, 17 trained), and this build has 6 Lancers and 5 Riflemen (11 combat units, 16 trained).
+I looked at 500-tick steps only: the tick of the first difference is NOT TRACED (the review says it is 20 ticks later from the first Rifleman). The lancer test (`the_computer_trains_the_counter_to_the_enemy_units_it_has_seen`, 1700 ticks) shows 3 Lancers with the rule and 1 without on both builds, and passes. NOT TRACED: the reason of the small delay of the
+sixth Rifleman (worker trips are 4 % longer in round 2's diagnostic: 1,765 m against 1,698 m, 1,283 against 1,281 metal and 400 against 410 glass at tick 2,999). The `over_repair` row now checks the stock field of 9 units (see above).
 
 ### Proof of round 2
 
@@ -173,3 +174,29 @@ and the terrain group tests stay green). The truck passes the unit in 130 to 140
 
 - Tick time (us, p50 / p99 / max). Bot match 1037/1044: flat before 477 / 875 / 1,910, after 443 / 943 / 1,597; relief before 609 / 2,626 / 9,303, after 604 / 1,523 / 5,793. Synthetic load on flat, 60 units, 3 runs each: before 654 to 671 / 1,117 to 1,128, after 734 to 853 / 1,608 to 1,641
   (a rise of 12 to 28 %); 1,000 units: before 34,807 / 54,228, after 35,147 / 58,645 (1 % in p50).
+
+## Round 3: the clock of a jam that never clears (review of 5a548e7c)
+
+Case: a ring of 14 turrets with a gap of two places, three enemy troopers (or three own troopers on Hold) stand in the only gap, 12 own troopers go to a goal inside the ring
+(`crowd_at_a_shut_gap` in `static_path.rs`). On 5a548e7c, on the flat map with enemy troopers, 11 of 12 orders were still Running after 4,000 ticks (1 Done 12 m short).
+
+Trace (a temporary line of the flock for each unit and 200 ticks: mode, `stuck`, `since_better`, best figure, figure, source, flowing): the units that the crowd pushes in and out of the line of a body change the source of the figure of the clock
+(`src (false, 0)`, the distance to the goal, when the line is free; `src (true, 0)`, the cost of the field, when a body shuts the line). Each change of the source reset `stuck` and `since_better` to 0
+(for example unit 26: `since_better 1`, `src true` at tick 1,000, and `since_better 0`, `src false` at tick 1,400). A unit with `since_better` below 100 keeps the clock of its neighbours at zero, so one unit that changed its source kept the clock of the others at zero in turn.
+Nobody got nearer: the mean distance stayed at 12.7 to 13.0 m.
+
+Repair: a new source gives a new best figure but is not a better figure: the counters go on. The mode Waiting (V2) still resets them. As a second bound, an order fails with the reason Blocked when its `since_better`
+passes 1,200 ticks (60 s) far from the goal, whether the units near it move or not (`HARD_STUCK_TICKS`); it bounds a jam in which small better figures come again and again.
+
+| Ring with standing units in the only gap, 12 orders | 5a548e7c | now |
+| --- | --- | --- |
+| flat, enemy troopers | 11 Running at 4,000 (the review: also at 12,000) | 12 Failed (blocked), the last at tick 3,201 |
+| flat, own troopers on Hold | 12 Failed, last at tick 44 | 12 Failed, last at tick 44 |
+| relief, enemy troopers | 12 Failed, last at tick 1,410 | 12 Failed, last at tick 1,946 |
+| relief, own troopers on Hold | 12 Failed, last at tick 888 | 12 Failed, last at tick 888 |
+
+(All four figures for 5a548e7c are from the first trace of this round on that build, 4,000 ticks; the flat figure is also the red run of the new test, `lane-path2-scratch/r3-head.log`.)
+The test `a_crowd_at_a_gap_that_standing_units_shut_ends_every_order` demands that no order runs after 4,000 ticks and that each one is Failed(blocked) or Done within 11 m of the goal. With the old reset of the counters put back (mutation), it is red (2 of 12 Running at 4,000).
+With `HARD_STUCK_TICKS` put to the maximum the test stays green (all 12 failed, the last at tick 2,772): the cause is the reset on a source change, and the hard bound has **no test of its own** (NOT TESTED).
+The crowd test (32 and 56 on both maps) is green: the last orders end at ticks 474 and 531 (flat) and 626 and 806 (relief), with 0 failed. The gather golden, the terrain group tests, the group movement tests, and the full tests of
+`turts_sim`, `turts_pack`, `turts_server`, `turts_audit` and `turts_bot` are green.

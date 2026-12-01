@@ -135,6 +135,9 @@ const NO_PATH_TICKS: u16 = 40;
 const STUCK_TICKS: u16 = 400;
 /// An own unit that made a better figure in the last 100 ticks (5 s) keeps the stuck clock of the units near it at zero.
 const FLOW_TICKS: u16 = 100;
+/// Ticks with no better figure, whether the units near it move or not, far from the goal, before the order of a unit fails with the
+/// reason Blocked (60 s). It bounds the time of an order in a jam that never clears. The longest queue of the crowd tests waits 40 s.
+const HARD_STUCK_TICKS: u16 = 1200;
 /// The gap that the path keeps between a body on its way and a static body, in addition to the dip of the chord
 /// (see `static_margin`), in metres.
 const STATIC_MARGIN: f32 = 0.005;
@@ -3046,22 +3049,31 @@ fn step_inner(
         }
         member.velocity = (positions[row] - start[row]) / dt;
         let (measure, source) = progress_now[row];
-        if member.mode != Mode::Moving || member.stuck_source != source {
+        if member.mode != Mode::Moving {
             member.stuck_source = source;
             member.stuck_best = measure;
             member.stuck = 0;
             member.since_better = 0;
-        } else if measure < member.stuck_best - 0.1 * unit.radius {
-            member.stuck_best = measure;
-            member.stuck = 0;
-            member.since_better = 0;
         } else {
-            member.since_better = member.since_better.saturating_add(1);
-            member.stuck = if flowing[row] {
-                0
+            // A new source of the figure (the unit got a field, or lost it) gives a new best figure, and it is not a better figure: the
+            // clock goes on. (A unit that the shut gap pushes in and out of the line of a body changes its source again and again.)
+            let rebased = member.stuck_source != source;
+            if rebased {
+                member.stuck_source = source;
+                member.stuck_best = measure;
+            }
+            if !rebased && measure < member.stuck_best - 0.1 * unit.radius {
+                member.stuck_best = measure;
+                member.stuck = 0;
+                member.since_better = 0;
             } else {
-                member.stuck.saturating_add(1)
-            };
+                member.since_better = member.since_better.saturating_add(1);
+                member.stuck = if flowing[row] {
+                    0
+                } else {
+                    member.stuck.saturating_add(1)
+                };
+            }
         }
         member.no_path_ticks = if no_path[row] {
             member.no_path_ticks.saturating_add(1)
@@ -3088,7 +3100,7 @@ fn step_inner(
         if !settle[row]
             && ((member.no_path_ticks >= NO_PATH_TICKS && member.bodies_shut == Some(true))
                 || (member.mode == Mode::Moving
-                    && member.stuck >= STUCK_TICKS
+                    && (member.stuck >= STUCK_TICKS || member.since_better >= HARD_STUCK_TICKS)
                     && !near_goal_now[row]))
         {
             outputs[row].target = None;
