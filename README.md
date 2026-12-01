@@ -17,6 +17,8 @@
 
 </div>
 
+**Play it now in the browser: <https://turts.leap-forward.ca>** (Chrome or Edge with WebGPU; a small test server, at most three matches at one time).
+
 ## What is TuRTS?
 
 TuRTS is an RTS engine where **the game is a mod**. A game is a package of data files (units, orders, maps, HUD,
@@ -134,7 +136,7 @@ The full specification is the larger target: [RTS-Engine-Project-Specifications.
 | ⬜ | Machine lithium chain: haulers bring e-waste to a depot; arms and belts carry it to a recycler, and lithium cells to the Assembler for tanks, drones and the Hacker | Designed ([section 8](docs/superpowers/specs/2026-11-29-humans-against-machines-design.md)); next stage |
 | ⬜ | Drones, research and the rest of the roster | Next stage |
 | ⬜ | Final sound effects | Not started |
-| 🚧 | Public address (domain, TLS, public machine) | The machine runs the match host with a certificate; the public name waits for a DNS setting |
+| ✅ | Public address (domain, TLS, public machine) | Built: <https://turts.leap-forward.ca>; the readiness probes pass through the public address |
 
 Not in release 1 (the specification keeps them): rooms inside one server, spectators, replays as a product, saves, a
 package registry, the scale milestones. The full state of each part, the measurements and the evidence are in
