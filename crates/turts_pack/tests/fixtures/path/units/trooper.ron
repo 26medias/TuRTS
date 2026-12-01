@@ -1,0 +1,1 @@
+(id: "trooper", name: "Trooper", footprint: Circle(radius: 0.95), movement: Some((speed: 3.45)), inventory: Some((capacity: 10, accepts: ["path:ore"])), gatherer: Some((items: ["path:ore"], gather_per_second: 2, unload_per_second: 20, interaction_range: 2.5)), drop_off: None, producer: None)

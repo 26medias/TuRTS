@@ -1,0 +1,1 @@
+(id: "hq", name: "Headquarters", footprint: Circle(radius: 6), movement: None, inventory: None, gatherer: None, drop_off: Some((rules: [(item: "path:ore", effect: Convert(balance: "path:metals", per_item: 1))])), producer: None)

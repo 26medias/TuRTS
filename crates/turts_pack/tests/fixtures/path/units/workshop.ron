@@ -1,0 +1,1 @@
+(id: "workshop", name: "Workshop", footprint: Circle(radius: 5), movement: None, inventory: None, gatherer: None, drop_off: None, producer: None)

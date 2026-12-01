@@ -2246,7 +2246,9 @@ mod tests {
         // centre to centre, as today, or edge to edge?). Both radii are 0.5, so the bodies touch
         // at a centre distance of 1.0. A range below 1.0 puts the ring point of `weapon_stand_off`
         // inside the target body. The flock stops the unit at the target body, outside the range.
-        // The unit can shift a little along the body (0.25 at most in 200 ticks). The order stays
+        // The unit can shift a little along the body (0.5 at most in 200 ticks; 0.25 before the path field
+        // took the static bodies out of its nodes, 2026-12-01: the goal is inside the body, and the unit
+        // takes the node nearest to it). The order stays
         // current, no failure is recorded, and the weapon never fires. Shipped content cannot
         // reach this (ranges 4.0 and 8.0).
         for range in [0.4_f32, 0.9] {
@@ -2270,7 +2272,7 @@ mod tests {
             }
             let shift = position(&app).distance(resting_at);
             assert!(
-                shift <= 0.25,
+                shift <= 0.5,
                 "range {range}: the unit stays at the target body (shift {shift})"
             );
             let gap = resting_at.distance(target);
