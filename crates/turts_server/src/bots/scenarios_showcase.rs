@@ -272,24 +272,21 @@ fn own_count(app: &App, local: &str) -> usize {
 /// rule: it trains the authored 1. Red when the rule is ignored or the sightings are not counted.
 #[test]
 fn the_computer_trains_the_counter_to_the_enemy_units_it_has_seen() {
-    // 3000 ticks, not 1700 (2026-12-01): the workers go round the buildings with a path, the income moved by a few
-    // percent, and the bot then trains a Rifleman where it trained the third Lancer before. The count of the
-    // Lancers after 3000 ticks does not depend on that order.
     let with = {
         let mut app = showcase_app(42, |_| {});
-        for _ in 0..3000 {
+        for _ in 0..1700 {
             step(&mut app);
         }
         own_count(&app, "lancer")
     };
     let without = {
         let mut app = showcase_app(42, |bot| bot.knowledge.counters.clear());
-        for _ in 0..3000 {
+        for _ in 0..1700 {
             step(&mut app);
         }
         own_count(&app, "lancer")
     };
-    eprintln!("lancers after 3000 ticks: with the counter rule {with}, without {without}");
+    eprintln!("lancers after 1700 ticks: with the counter rule {with}, without {without}");
     assert!(without <= 1, "the authored target is 1: {without}");
     // One barracks trains one unit at a time, so the count grows by a Lancer every 7 seconds.
     assert!(

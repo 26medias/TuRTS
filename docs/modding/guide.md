@@ -116,11 +116,15 @@ Pack and play. The other numbers in this file:
 How units go round buildings (engine rule, no field to write; since 2026-12-01). A unit with `movement: None` (a building, a
 construction site, a resource node) is a static body. A unit that walks goes round it: on a map with no `terrain` block the engine
 searches a path round the static bodies of the owner that the owner can see, when a straight line to the goal passes through one; on a map
-with `terrain` the path field has the static bodies in it. A unit that fits the gap between two bodies (its footprint diameter, plus 0.1 m)
-goes through it; the same size of gap that is too narrow is shut. A unit on Hold is a static body on a map with no `terrain` block only.
-A move order ends as Done only when the unit is within two goal areas of its goal (a goal area is the disc that holds the units of the order,
+with `terrain` the path field has the static bodies in it. A body that the owner cannot see (fog of war) is not in the path until the owner sees it.
+A unit goes through a gap between two bodies, or between a body and a cliff, when the gap is at least its footprint diameter; a gap that is
+exactly as wide as the unit is open. A unit on Hold is a static body on a map with no `terrain` block only; on a map with `terrain` it is a
+holder of a passage (the others wait at the mouth). A unit that stands in the way (an enemy unit, an own unit on Hold) is gone round: the unit
+slides along it. A move ends as Done only when the unit is within two goal areas of its goal (a goal area is the disc that holds the units of the order,
 about 1.7 footprint radii for one unit). When no path exists round the static bodies (the goal is inside a ring of buildings), the unit
-walks to the nearest point and the order fails with the reason `blocked` after about 3 seconds; a gather trip waits and tries again, and keeps its cargo.
+walks to the nearest point and the order fails with the reason `blocked` after about 2 seconds; a gather trip waits and tries again, and keeps its cargo.
+A move also fails with `blocked` when the cost of its path to the goal has not fallen for 20 seconds and no own unit near it has made progress in the last 5 seconds (a unit that
+standing bodies hold); a crowd that queues at a gap is not stuck while its units still move on. A long way round a wall is progress.
 When the terrain alone shuts the way, the unit waits and keeps its order, so that a dig can open the way (design 2026-11-24, rule 5).
 Place buildings with a gap of at least the diameter of your widest unit if you want a passage between them.
 

@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use bevy_app::App;
 use turts_mod_runtime::{archive::PackageArchive, pack::pack_files};
 use turts_pack::load_package_with_options;
+use turts_sim::Position;
 use turts_sim::{
     Command, CommandKind, GatherStage, NodeId, OrderCommand, OrderPolicyAudit, OrderTargetSim,
     QueueMode, RejectReason, SlotId, UnitOrders, Vec2, apply_command, audit_state, completed_world,
@@ -57,6 +58,10 @@ struct Scene {
     placed: Vec<(&'static str, f32, f32)>,
     /// (x, y): an ore node. A scene with nodes drops the nodes of the map.
     nodes: Vec<(f32, f32)>,
+    /// (unit, x, y): buildings and units of slot 1.
+    enemy: Vec<(&'static str, f32, f32)>,
+    /// The map gets a visibility block (fog of war, cell 4, own slot) and every unit of the fixture this vision radius.
+    fog: Option<f32>,
 }
 
 fn package(kind: Kind, scene: &Scene) -> PackageArchive {
@@ -110,7 +115,7 @@ fn package(kind: Kind, scene: &Scene) -> PackageArchive {
             ),
         );
     }
-    let placed: Vec<String> = scene
+    let mut placed: Vec<String> = scene
         .placed
         .iter()
         .map(|(unit, x, y)| {
@@ -119,6 +124,11 @@ fn package(kind: Kind, scene: &Scene) -> PackageArchive {
             )
         })
         .collect();
+    for (unit, x, y) in &scene.enemy {
+        placed.push(format!(
+            "(unit: \"path:{unit}\", owner_slot: 1, pos: (x: {x:.1}, y: {y:.1}), contents: [])"
+        ));
+    }
     if !placed.is_empty() {
         edit(
             &mut source,
@@ -141,6 +151,22 @@ fn package(kind: Kind, scene: &Scene) -> PackageArchive {
         let mut text = text;
         text.replace_range(from..to, &format!("nodes: [{}], ", nodes.join(", ")));
         source.insert("maps/field.ron".into(), text.into_bytes());
+    }
+    if let Some(radius) = scene.fog {
+        for unit in ["truck", "trooper", "hq", "barracks", "workshop", "turret"] {
+            edit(
+                &mut source,
+                &format!("units/{unit}.ron"),
+                "footprint:",
+                &format!("vision: Some((radius: {radius})), footprint:"),
+            );
+        }
+        edit(
+            &mut source,
+            "maps/field.ron",
+            "slot_economy",
+            "visibility: Some((cell_size: 4.0, sharing: OwnSlot, memory_limit: Some(4096), start_locations: [(slot: 0, pos: (x: 32.0, y: 96.0)), (slot: 1, pos: (x: 224.0, y: 96.0))])), slot_economy",
+        );
     }
     let bytes =
         pack_files(&source).unwrap_or_else(|error| panic!("the scene does not pack: {error}"));
@@ -407,7 +433,7 @@ fn truck_run(kind: Kind, placed: &[(&'static str, f32, f32)], goal: Vec2) -> Out
         kind,
         &Scene {
             placed: all,
-            nodes: vec![],
+            ..Default::default()
         },
     );
     let truck = units_of(&app, "path:truck", Some((76.0, 96.0)))[0].0;
@@ -543,7 +569,7 @@ fn twelve_infantry_pass_a_base() {
             kind,
             &Scene {
                 placed: placed.clone(),
-                nodes: vec![],
+                ..Default::default()
             },
         );
         let mut ids: Vec<u32> = units_of(&app, "path:trooper", None)
@@ -591,6 +617,7 @@ fn a_gatherer_reaches_a_node_behind_a_building() {
             &Scene {
                 placed: vec![("truck", 76.0, 96.0), ("barracks", 94.0, 96.0)],
                 nodes: vec![(112.0, 96.0)],
+                ..Default::default()
             },
         );
         let truck = units_of(&app, "path:truck", Some((76.0, 96.0)))[0].0;
@@ -690,7 +717,7 @@ fn a_move_with_no_body_in_the_way_keeps_its_trace() {
             kind,
             &Scene {
                 placed,
-                nodes: vec![],
+                ..Default::default()
             },
         );
         let truck = units_of(&app, "path:truck", Some((76.0, 96.0)))[0].0;
@@ -721,3 +748,522 @@ fn a_move_with_no_body_in_the_way_keeps_its_trace() {
 
 /// The trace hashes (flat, relief) of the build before the change (commit 3493f680, measured with this test).
 const GOLDEN_FREE_TRACE: [u64; 2] = [0xad06_a394_11f2_1ee0, 0x2137_2b47_e5dd_486f];
+
+// ---------- standing bodies that are not static: a unit goes round them, or the order fails ----------
+
+fn teleport(app: &mut App, id: u32, to: Vec2) {
+    let entity = unit_entity(app.world(), id).expect("the unit");
+    app.world_mut()
+        .get_mut::<Position>(entity)
+        .expect("a position")
+        .0 = to;
+}
+
+fn owned(app: &App, owner: u8, content: &str) -> Vec<(u32, Vec2)> {
+    let mut found: Vec<(u32, Vec2)> = completed_world(app.world())
+        .units
+        .iter()
+        .filter(|unit| unit.owner_slot == owner && unit.content_id == content)
+        .map(|unit| (unit.unit_id, unit.pos))
+        .collect();
+    found.sort_by_key(|unit| unit.0);
+    found
+}
+
+/// The hold order of the fixture (the unit stands where it is and does not move).
+fn hold(app: &mut App, unit_ids: Vec<u32>) {
+    let before = audit_state(app.world_mut());
+    let definition = before
+        .catalog
+        .as_ref()
+        .unwrap()
+        .order_definitions
+        .iter()
+        .find(|order| order.id.local == "order_hold")
+        .expect("the hold order")
+        .clone();
+    order(
+        app,
+        CommandKind::Order(Box::new(OrderCommand {
+            order: definition.id.clone(),
+            behaviour: definition.behaviour,
+            target_kind: definition.target,
+            policy: Some(OrderPolicyAudit {
+                id: definition.id.clone(),
+                behaviour: definition.behaviour,
+                target: definition.target,
+                fire: definition.fire,
+                engage: definition.engage,
+                units: definition.units.clone(),
+                queue_depth: definition.queue_depth,
+                unit_capabilities: definition.unit_capabilities.clone(),
+            }),
+            units: unit_ids,
+            target: OrderTargetSim::None,
+            queue: QueueMode::Replace,
+            group: 0,
+            allowed_units: definition.units.clone(),
+            queue_depth: definition.queue_depth,
+        })),
+    );
+}
+
+/// One truck from (76, 96) to `goal` in `scene` (the scene holds the truck). The end of its order.
+fn truck_scene(kind: Kind, scene: Scene, goal: Vec2, ticks: u32, discs: &[(Vec2, f32)]) -> Outcome {
+    let mut app = start(kind, &scene);
+    let truck = units_of(&app, "path:truck", Some((76.0, 96.0)))[0].0;
+    move_to(&mut app, vec![truck], goal);
+    run(&mut app, &[truck], goal, discs, 2.0, ticks).remove(0)
+}
+
+/// A move ends as Done only within `tolerance` of its goal, or fails: it never ends far from the goal as Done, and
+/// it does not run on after `ticks`.
+fn assert_done_near_or_failed(label: &str, outcome: &Outcome, tolerance: f32) {
+    assert!(
+        outcome.end != End::Running,
+        "{label}: the order still runs: {}",
+        outcome.summary()
+    );
+    assert!(
+        outcome.end != End::Done || outcome.distance <= tolerance,
+        "{label}: Done far from the goal: {}",
+        outcome.summary()
+    );
+}
+
+/// RED when an arrival rule ends a move at a standing body far from the goal (the near-goal limit of `at_solid`, or a rule
+/// that is like it) or when a truck that a standing unit stops presses on it for ever (the side step of a body dead ahead).
+/// An enemy unit stands in the line of a truck, and the goal is 6 m behind it (and nearer).
+#[test]
+fn a_standing_enemy_unit_dead_ahead_is_gone_round() {
+    for kind in KINDS {
+        let scene = Scene {
+            placed: vec![("truck", 76.0, 96.0)],
+            enemy: vec![("trooper", 106.0, 96.0)],
+            ..Default::default()
+        };
+        let outcome = truck_scene(kind, scene, at(112.0, 96.0), 600, &[]);
+        eprintln!("{kind:?} enemy trooper dead ahead: {}", outcome.summary());
+        assert_reaches(&outcome, 1.0, 100.0);
+        assert!(
+            outcome.ticks <= 250,
+            "{kind:?}: the truck is late: {}",
+            outcome.summary()
+        );
+    }
+}
+
+/// The same with an own unit on Hold in the line.
+#[test]
+fn an_own_unit_on_hold_dead_ahead_is_gone_round() {
+    for kind in KINDS {
+        let mut app = start(
+            kind,
+            &Scene {
+                placed: vec![("truck", 76.0, 96.0), ("trooper", 106.0, 96.0)],
+                ..Default::default()
+            },
+        );
+        let truck = units_of(&app, "path:truck", Some((76.0, 96.0)))[0].0;
+        let holder = units_of(&app, "path:trooper", None)[0].0;
+        hold(&mut app, vec![holder]);
+        app.update();
+        let goal = at(112.0, 96.0);
+        move_to(&mut app, vec![truck], goal);
+        let outcome = run(&mut app, &[truck], goal, &[], 2.0, 600).remove(0);
+        eprintln!(
+            "{kind:?} own trooper on Hold dead ahead: {}",
+            outcome.summary()
+        );
+        assert_reaches(&outcome, 1.0, 100.0);
+        assert!(
+            outcome.ticks <= 250,
+            "{kind:?}: the truck is late: {}",
+            outcome.summary()
+        );
+    }
+}
+
+/// RED when a standing unit near the goal stops the move far from the goal as Done: an enemy unit at 100, 106, 109, 111 or
+/// 112 m on the line to the goal (112, 96), and an own unit on Hold at 100, 106 or 109. Done is allowed within 6.6 m of the goal
+/// (two goal areas of a truck). A failure is allowed; a move that still runs after 75 s is not.
+#[test]
+fn a_standing_unit_near_the_goal_does_not_end_the_move_far_from_it() {
+    for kind in KINDS {
+        for x in [100.0f32, 106.0, 109.0, 111.0, 112.0] {
+            let scene = Scene {
+                placed: vec![("truck", 76.0, 96.0)],
+                enemy: vec![("trooper", x, 96.0)],
+                ..Default::default()
+            };
+            let outcome = truck_scene(kind, scene, at(112.0, 96.0), 1500, &[]);
+            eprintln!("{kind:?} enemy trooper at {x}: {}", outcome.summary());
+            assert_done_near_or_failed(&format!("{kind:?} enemy at {x}"), &outcome, 6.6);
+        }
+        for x in [100.0f32, 106.0, 109.0] {
+            let mut app = start(
+                kind,
+                &Scene {
+                    placed: vec![("truck", 76.0, 96.0), ("trooper", x, 96.0)],
+                    ..Default::default()
+                },
+            );
+            let truck = units_of(&app, "path:truck", Some((76.0, 96.0)))[0].0;
+            let holder = units_of(&app, "path:trooper", None)[0].0;
+            hold(&mut app, vec![holder]);
+            app.update();
+            let goal = at(112.0, 96.0);
+            move_to(&mut app, vec![truck], goal);
+            let outcome = run(&mut app, &[truck], goal, &[], 2.0, 1500).remove(0);
+            eprintln!("{kind:?} own trooper on Hold at {x}: {}", outcome.summary());
+            assert_done_near_or_failed(&format!("{kind:?} hold at {x}"), &outcome, 6.6);
+        }
+    }
+}
+
+/// RED when an enemy wall of units across the whole row ends the move of a truck far from its goal as Done, or leaves it
+/// running: the wall is shut (the troopers stand 2 m apart, the truck is 4 m wide); the move fails after a bounded try.
+#[test]
+fn an_enemy_wall_across_the_row_fails_the_move_and_does_not_end_it_as_done() {
+    for kind in KINDS {
+        let mut enemy = Vec::new();
+        let mut y = 58.0;
+        while y < 136.0 {
+            enemy.push(("trooper", 100.0, y));
+            y += 2.0;
+        }
+        let scene = Scene {
+            placed: vec![("truck", 76.0, 96.0)],
+            enemy,
+            ..Default::default()
+        };
+        let outcome = truck_scene(kind, scene, at(112.0, 96.0), 1500, &[]);
+        eprintln!("{kind:?} enemy wall at x 100: {}", outcome.summary());
+        assert_done_near_or_failed(&format!("{kind:?} wall"), &outcome, 6.6);
+    }
+}
+
+/// A building that comes where the truck must pass after the field of the truck was built (a body is moved to (100, 96) 25 ticks after the
+/// order): the field is rebuilt for the new body and the truck goes round it. RED when a static body that comes later is not taken into account.
+#[test]
+fn a_building_that_appears_after_the_field_was_built_is_gone_round() {
+    for kind in KINDS {
+        for (label, reach) in [("turret", 1.8f32), ("barracks", 4.5)] {
+            let mut app = start(
+                kind,
+                &Scene {
+                    placed: vec![("truck", 70.0, 96.0), (label, 100.0, 64.0)],
+                    ..Default::default()
+                },
+            );
+            let truck = units_of(&app, "path:truck", Some((70.0, 96.0)))[0].0;
+            let body = units_of(&app, &format!("path:{label}"), Some((100.0, 64.0)))[0].0;
+            let goal = at(116.0, 96.0);
+            move_to(&mut app, vec![truck], goal);
+            for _ in 0..25 {
+                app.update();
+            }
+            teleport(&mut app, body, at(100.0, 96.0));
+            let outcome = run(
+                &mut app,
+                &[truck],
+                goal,
+                &[(at(100.0, 96.0), reach)],
+                2.0,
+                1500,
+            )
+            .remove(0);
+            eprintln!(
+                "{kind:?} {label} appears on the line: {}",
+                outcome.summary()
+            );
+            assert_reaches(&outcome, 1.0, 1.3);
+        }
+    }
+}
+
+// ---------- a crowd past one large body: no order fails that has a path ----------
+
+/// `count` troopers (8 columns) at x 72 to 86 go to (135, 96) past a headquarters (radius 6) at (124, 96) and a turret. The
+/// relief map has a corridor there (y 88 to 104) in which the headquarters leaves a gap of exactly one trooper on each side,
+/// and a long way round through a ramp. Returns the end of each order and its tick.
+fn crowd_past_a_headquarters(kind: Kind, count: usize, ticks: u32) -> Vec<(End, u32, f32)> {
+    let mut placed = vec![("turret", 112.0, 112.0), ("hq", 124.0, 96.0)];
+    let rows = count / 8;
+    for column in 0..8 {
+        for row in 0..rows {
+            placed.push((
+                "trooper",
+                72.0 + 2.0 * column as f32,
+                96.0 - rows as f32 + 2.0 * row as f32,
+            ));
+        }
+    }
+    let mut app = start(
+        kind,
+        &Scene {
+            placed,
+            ..Default::default()
+        },
+    );
+    let ids: Vec<u32> = units_of(&app, "path:trooper", None)
+        .iter()
+        .filter(|(_, at)| at.x > 70.0 && at.x < 90.0)
+        .map(|unit| unit.0)
+        .collect();
+    assert_eq!(ids.len(), count);
+    let goal = at(135.0, 96.0);
+    move_to(&mut app, ids.clone(), goal);
+    let mut ended: Vec<Option<u32>> = vec![None; ids.len()];
+    for tick in 1..=ticks {
+        app.update();
+        for (i, id) in ids.iter().enumerate() {
+            if ended[i].is_none() && tick > 3 && end_of(&app, *id) != End::Running {
+                ended[i] = Some(tick);
+            }
+        }
+        if ended.iter().all(Option::is_some) && tick > ended.iter().flatten().max().unwrap() + 3 {
+            break;
+        }
+    }
+    ids.iter()
+        .enumerate()
+        .map(|(i, id)| {
+            (
+                end_of(&app, *id),
+                ended[i].unwrap_or(ticks),
+                position_of(&app, *id).distance(goal),
+            )
+        })
+        .collect()
+}
+
+/// The ticks at which the last order of a crowd ended, on the build before the stuck clock measured the cost of the field
+/// (commit 34c7a15b, which failed 12 of 32 units on the relief map) and on the build before the path fields had static bodies
+/// (commit 3493f680): (kind, count, ticks on 3493f680).
+const CROWD_BASELINE: [(Kind, usize, u32); 4] = [
+    (Kind::Flat, 32, 481),
+    (Kind::Flat, 56, 561),
+    (Kind::Relief, 32, 542),
+    (Kind::Relief, 56, 690),
+];
+
+/// RED when a unit of a crowd fails with the reason Blocked while a way exists (the build 34c7a15b: 12 of 32 on the relief
+/// map: the way round the headquarters is long, so the distance to the goal does not fall for 20 s, and the clock took that for
+/// a shut way), or when the crowd is slow: the last unit must be Done in 1.4 times the ticks of the build before the path
+/// fields took static bodies, plus 3 s (that build ended 12 of 32 units far from the goal, so it is early).
+#[test]
+fn a_crowd_past_one_large_body_has_no_failed_order_and_is_not_slow() {
+    let mut broken = Vec::new();
+    for (kind, count, baseline) in CROWD_BASELINE {
+        let ends = crowd_past_a_headquarters(kind, count, 2400);
+        let failed = ends
+            .iter()
+            .filter(|(end, ..)| matches!(end, End::Failed(_)))
+            .count();
+        let running = ends.iter().filter(|(end, ..)| *end == End::Running).count();
+        let last = ends.iter().map(|(_, tick, _)| *tick).max().unwrap();
+        let farthest = ends
+            .iter()
+            .map(|(_, _, distance)| *distance)
+            .fold(0.0, f32::max);
+        eprintln!(
+            "{kind:?} crowd of {count}: failed {failed}, running {running}, last order ended at tick {last} (build 3493f680: {baseline}), farthest from the goal {farthest:.1} m"
+        );
+        if failed > 0 || running > 0 {
+            broken.push(format!(
+                "{kind:?} {count}: failed {failed}, running {running}"
+            ));
+        }
+        if f64::from(last) > f64::from(baseline) * 1.4 + 60.0 {
+            broken.push(format!(
+                "{kind:?} {count}: slow, {last} ticks against {baseline}"
+            ));
+        }
+    }
+    assert!(broken.is_empty(), "{broken:#?}");
+}
+
+/// A long way round: a wall of 14 headquarters (x 100, y 20 to 180, closed) between a trooper at (76, 96) and its goal (112, 96). The
+/// way round is about 200 m long, and the distance to the goal grows for the first 25 s of it. RED when a rule takes "no progress to
+/// the goal" for "no way" (the stuck clock of 34c7a15b measured the distance, and ended the order after 20 s): the move must end Done
+/// at the goal, in a path that is at most 1.1 times the shortest path. A flat map: the map of the relief has trenches in the way.
+#[test]
+fn a_long_way_round_a_wall_is_no_failure() {
+    let mut discs = Vec::new();
+    let mut placed = vec![("trooper", 76.0, 96.0)];
+    let mut y = 20.0f32;
+    while y < 181.0 {
+        placed.push(("hq", 100.0, y));
+        discs.push((at(100.0, y), 6.0));
+        y += 12.2;
+    }
+    let mut app = start(
+        Kind::Flat,
+        &Scene {
+            placed,
+            ..Default::default()
+        },
+    );
+    let trooper = units_of(&app, "path:trooper", Some((76.0, 96.0)))[0].0;
+    let goal = at(112.0, 96.0);
+    move_to(&mut app, vec![trooper], goal);
+    let outcome = run(&mut app, &[trooper], goal, &discs, 0.95, 3000).remove(0);
+    eprintln!(
+        "a trooper round a wall of 14 headquarters: {}",
+        outcome.summary()
+    );
+    assert_reaches(&outcome, 1.0, 1.1);
+}
+
+// ---------- fog of war: the owner's path knows only the bodies that the owner may see ----------
+
+fn visible_to_zero(app: &App, id: u32) -> bool {
+    turts_sim::visibility::active_basis(app.world()).is_none_or(|basis| basis.unit_permitted(0, id))
+}
+
+/// A truck from (76, 96) to `goal` with an enemy barracks at `enemy_at` and a sight of `fog` m for every unit. The positions
+/// of the truck in each tick, the tick at which the barracks comes in sight, the end and the distance to the goal.
+fn fog_trace(
+    kind: Kind,
+    enemy_at: (f32, f32),
+    fog: f32,
+    goal: Vec2,
+    ticks: u32,
+) -> (Vec<Vec2>, Option<usize>, End, f32) {
+    let mut app = start(
+        kind,
+        &Scene {
+            placed: vec![("truck", 76.0, 96.0)],
+            enemy: vec![("barracks", enemy_at.0, enemy_at.1)],
+            fog: Some(fog),
+            ..Default::default()
+        },
+    );
+    let truck = units_of(&app, "path:truck", Some((76.0, 96.0)))[0].0;
+    let enemy = owned(&app, 1, "path:barracks")[0].0;
+    move_to(&mut app, vec![truck], goal);
+    let mut trace = Vec::new();
+    let mut first_visible = None;
+    let mut end = End::Running;
+    let mut ended_at: Option<usize> = None;
+    for tick in 0..ticks as usize {
+        app.update();
+        if first_visible.is_none() && visible_to_zero(&app, enemy) {
+            first_visible = Some(tick);
+        }
+        trace.push(position_of(&app, truck));
+        end = end_of(&app, truck);
+        if tick > 5 && end != End::Running && ended_at.is_none() {
+            ended_at = Some(tick);
+        }
+        if ended_at.is_some_and(|at| tick >= at + 3) {
+            break;
+        }
+    }
+    let distance = position_of(&app, truck).distance(goal);
+    (trace, first_visible, end, distance)
+}
+
+/// RED when the path of a unit knows an enemy building that the owner cannot see (the filter `unit_permitted` of the static
+/// bodies of the owner in `flock.rs`): a hidden barracks on the line of a truck (96, 96) and the same barracks off the line (96, 64)
+/// give the same positions of the truck until the first one comes in sight, and then the truck goes round it and arrives. The sight
+/// is 12 m; the fixture has a visibility block.
+#[test]
+fn a_hidden_enemy_building_does_not_shape_the_path_until_it_is_seen() {
+    for kind in KINDS {
+        let goal = at(116.0, 96.0);
+        let (on_line, seen_on_line, end, distance) = fog_trace(kind, (96.0, 96.0), 12.0, goal, 900);
+        let (off_line, seen_off_line, ..) = fog_trace(kind, (96.0, 64.0), 12.0, goal, 900);
+        let first = seen_on_line.expect("the building comes in sight in the run");
+        assert!(
+            seen_off_line.is_none(),
+            "the far building is never in sight"
+        );
+        let diverge = (0..first.min(on_line.len()).min(off_line.len()))
+            .find(|&tick| on_line[tick] != off_line[tick]);
+        eprintln!(
+            "{kind:?}: sight at tick {first}, first difference {diverge:?}, end {end:?} {distance:.2} m"
+        );
+        assert!(
+            diverge.is_none(),
+            "{kind:?}: a hidden building changed the path at tick {diverge:?}, before sight at tick {first}"
+        );
+        assert_eq!(
+            end,
+            End::Done,
+            "{kind:?}: the path must repair itself: {distance}"
+        );
+        assert!(distance < 2.5, "{kind:?}: {distance}");
+    }
+}
+
+/// An enemy building in sight is a body (no fog: all visible) and so is a neutral ore node.
+#[test]
+fn a_visible_enemy_building_and_a_neutral_node_are_bodies() {
+    for kind in KINDS {
+        let scene = Scene {
+            placed: vec![("truck", 76.0, 96.0)],
+            enemy: vec![("barracks", 94.0, 96.0)],
+            ..Default::default()
+        };
+        let outcome = truck_scene(kind, scene, at(116.0, 96.0), 900, &[(at(94.0, 96.0), 4.5)]);
+        eprintln!("{kind:?} enemy barracks: {}", outcome.summary());
+        assert_reaches(&outcome, 1.0, 1.1);
+        let scene = Scene {
+            placed: vec![("truck", 76.0, 96.0)],
+            nodes: vec![(94.0, 96.0)],
+            ..Default::default()
+        };
+        let outcome = truck_scene(kind, scene, at(116.0, 96.0), 900, &[(at(94.0, 96.0), 2.5)]);
+        eprintln!("{kind:?} ore node: {}", outcome.summary());
+        assert_reaches(&outcome, 1.0, 1.1);
+    }
+}
+
+/// The owner saw an enemy barracks, left its sight, and the barracks died out of sight: the next move goes straight (RED when the
+/// path keeps a body that the owner no longer sees).
+#[test]
+fn a_building_that_died_out_of_sight_is_no_more_a_body() {
+    for kind in KINDS {
+        let mut app = start(
+            kind,
+            &Scene {
+                placed: vec![("truck", 90.0, 96.0)],
+                enemy: vec![("barracks", 96.0, 100.0)],
+                fog: Some(12.0),
+                ..Default::default()
+            },
+        );
+        let truck = units_of(&app, "path:truck", Some((90.0, 96.0)))[0].0;
+        let enemy = owned(&app, 1, "path:barracks")[0].0;
+        for _ in 0..4 {
+            app.update();
+        }
+        let seen = visible_to_zero(&app, enemy);
+        move_to(&mut app, vec![truck], at(76.0, 60.0));
+        run(&mut app, &[truck], at(76.0, 60.0), &[], 2.0, 900);
+        let after_leaving = visible_to_zero(&app, enemy);
+        assert!(
+            seen && !after_leaving,
+            "the scene: seen {seen}, then {after_leaving}"
+        );
+        let entity = unit_entity(app.world(), enemy).unwrap();
+        app.world_mut().despawn(entity);
+        app.update();
+        let goal = at(116.0, 96.0);
+        move_to(&mut app, vec![truck], goal);
+        let second = run(&mut app, &[truck], goal, &[], 2.0, 900).remove(0);
+        eprintln!(
+            "{kind:?} second move after the building died: {}",
+            second.summary()
+        );
+        assert_eq!(second.end, End::Done);
+        assert!(second.distance < 2.5);
+        assert!(
+            second.path <= second.shortest * 1.02 + 1.0,
+            "the path round a dead building: {}",
+            second.summary()
+        );
+    }
+}

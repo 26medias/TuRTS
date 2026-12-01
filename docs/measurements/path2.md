@@ -33,7 +33,8 @@ Cause, with the code of 3493f680:
   The goals of a group are rounded to a 6 m grid on a flat map, so one field serves the group.
 - The arrival rule: `at_solid` and the crowd rule `touches_standing` need the unit to be within two goal areas of its goal (`near_goal`).
 - A move that has no path for 40 ticks fails with the reason `blocked` (an existing reason key; the client already has its text), when the terrain alone would let the unit reach the goal
-  (the static bodies shut the way). When the terrain shuts the way too, the unit waits as before (rule 5, M4b: a dig can open the way). A move that makes no approach for 400 ticks far from its goal also fails.
+  (the static bodies shut the way). When the terrain shuts the way too, the unit waits as before (rule 5, M4b: a dig can open the way). A move also fails when the cost of its path has not fallen for 400 ticks, far from its goal,
+  while no own unit near it has made a better figure in the last 100 ticks (round 2; see below).
   A goal that no node can reach (the nearest free node is outside the ring) is the same case: `Advice::Terminus`.
   A gather trip that fails waits and tries again (existing rule); the cargo is kept.
 
@@ -113,9 +114,62 @@ All 48 matches ended (one match of the relief set before the change ended as a d
 
 - `crates/turts_sim/src/economy/combat.rs`, `a_range_below_the_two_radii_never_fires...`: the shift of the unit along the body of its target is at most 0.5 m (was 0.25 m): the goal is inside
   the body of the target and the unit takes the node nearest to it.
-- `crates/turts_server/src/bots/scenarios_showcase.rs`, `the_computer_trains_the_counter_to_the_enemy_units_it_has_seen`: 3000 ticks instead of 1700. The income of the bot moved by a few percent
-  (the workers go round the buildings), and at tick 1,500 the bot trained a Rifleman where it trained the third Lancer. After 3000 ticks: 5 Lancers with the rule, 1 without.
-- `crates/turts_server/tests/engine_audit_stream.rs`, row `over_repair`: the field of the Grid Pylons reaches 20 units in that row (was 9). The machines of the match go round the Pylons and the wall now, and
-  no hurt machine stood in a field of 9 units at a repair tick, so the planted fault was not reached.
+- `crates/turts_server/tests/engine_audit_stream.rs`, row `over_repair` (round 2): the Grid Pylons heal 7 health a second in that row (was 5); the field keeps its stock 9 units. The fault heals past the maximum only when the
+  damage of a machine is not a multiple of the heal, and since the change every machine that a field healed had lost a multiple of 5. (Round 1 had made the field 20 units wide in that row.)
+- `crates/turts_server/src/bots/scenarios_showcase.rs` is as it was (round 2): the lancer test passes again with 1700 ticks (4 Lancers with the rule, 1 without). Round 1 had set 3000 ticks.
 - The trace hashes of a match with no static body on any path did not change (flat 0xad06a39411f21ee0, relief 0x21372b47e5dd486f, measured on 3493f680 and on the change).
 - The gather instrument `crates/turts_pack/tests/gather_approach.rs` (lane gather2) is green with its golden hashes unchanged.
+
+## Round 2: the review of 34c7a15b (2 High, 2 Medium, 1 Low)
+
+Merged release/v1 (d5e218ba) into lane/path2 first.
+
+**High 2, a crowd failed orders that had a path (relief map, 32 troopers past a headquarters at (124, 96): 12 failed, 56: 23 failed).** Traced with the failure line of the flock (rule, tick, unit):
+all 12 failed by the 400-tick "no approach" rule (`stalled`), 28 to 36 m from the goal, `no_path_ticks 0`. Two causes:
+1. The clock measured the straight distance to the goal. The relief corridor (y 88 to 104) leaves a gap of exactly one trooper (2.0 m) on each side of the headquarters. The first build shut that gap with its margin of 0.1 m
+   (the node at 7.00 m from the centre of the headquarters, the two radii 6.95 m, the margin 0.1), so the field routed round through a ramp 50 m long, and the distance to the goal did not fall for 20 s. The margin is now the dip of the
+   diagonal chord of the lattice below the circle (`cell^2 / (4 reach)`, 0.036 m for the headquarters on the 1 m lattice of this map) and 0.005 m: the gap is open.
+2. A way that is long is not a shut way. The stuck clock now measures the cost of the field at the unit (metres of path; the distance to the goal when the unit has no field), and it does not count while an own unit within `4 r + 2` m made a
+   better figure in the last 100 ticks (a queue that flows). The unit fails only after 400 ticks with no better figure and no flowing neighbour. A wall of 14 headquarters with a way round of 184 m (the distance to the goal grows for 25 s) ends Done in 1,066 ticks, path 1.04 times the shortest.
+
+| Crowd of N troopers to (135, 96), last order ended at tick | build 3493f680 | build 34c7a15b | now |
+| --- | --- | --- | --- |
+| flat, 32 | 481 | 494 (0 failed) | 486 (0 failed) |
+| flat, 56 | 561 | 546 (0 failed) | 541 (0 failed) |
+| relief, 32 | 542 (12 Done 20 to 22 m short) | 1,325 (12 failed) | 709 (0 failed) |
+| relief, 56 | 690 | 1,386 (23 failed) | 789 (0 failed) |
+
+The old build ends 12 of 32 units Done far from the goal (the defect of the first report), so its tick is early. The test allows 1.4 times its tick plus 60 ticks.
+
+**High 1.** Three cases of the review are now in `static_path.rs`: a standing enemy unit and an own unit on Hold in the line of a truck, with the goal 6 m behind them (`a_standing_enemy_unit_dead_ahead_is_gone_round`,
+`an_own_unit_on_hold_dead_ahead_is_gone_round`, `a_standing_unit_near_the_goal_does_not_end_the_move_far_from_it`), and an enemy wall across the row (`an_enemy_wall_across_the_row_fails_the_move_and_does_not_end_it_as_done`). With the near-goal limit removed the wall
+test and the long-way test go red (run `M3`). The two dead-ahead cases do not go red: since round 2 the truck goes round the unit, so the limit is not what ends them.
+
+**Medium 3.** A fixture variant with a visibility block (`Scene.fog`): `a_hidden_enemy_building_does_not_shape_the_path_until_it_is_seen`, `a_building_that_died_out_of_sight_is_no_more_a_body`, and the bodies in sight. With the fog filter replaced by `true` the first test goes red (`M4`).
+
+**Medium 4.** On the relief map one standing unit dead ahead held a truck for 486 ticks and then failed it. The path field goes through the middle of the way (a lattice node), the side force of the unit is zero there or swings with each step, and the step that the
+guard allows from a contact is only a step away from the body. Now: (a) a standing unit that is a quarter lane off the middle of the way or less (an enemy unit that does not move, an own unit on Hold, not a unit that digs) gives the coin of the seed of the map and the place of the unit as its side, the same for every unit and tick (the unit id never decides);
+(b) the part of the heading that goes into a standing unit that the unit touches is taken off, so it slides along it. A static body, a unit that moves, an own idle unit, a unit that digs and a body that holds the goal keep the old rules (the M4b rules V2 and V3, the gather golden
+and the terrain group tests stay green). The truck passes the unit in 130 to 140 ticks on both maps. Red runs: `M6` (no slide: the own unit on Hold) and `M7` (no coin: both).
+
+**Low 6.** With the current code the showcase bot trains 17 units in 3000 ticks in both builds (at tick 1,499: 8 and 8; 2,099: 12 and 12), and gathers 1,283 metal and 400 glass against 1,281 and 410 (glass 2.4 % less). The workers walk 1,765 m against 1,698 m
+(4 % more). NOT TRACED: which trips are longer, and the cause of the difference of 10 against 12 units that the review saw on 34c7a15b (I did not run that build for this figure; the 400-tick distance rule that I repaired fails orders, and a failed trip makes a worker wait). The original lancer test passes again
+(1700 ticks). The `over_repair` row now checks the stock field of 9 units (see above).
+
+### Proof of round 2
+
+- The red runs of the new tests on 34c7a15b: `lane-path2-scratch/red-34c7a15b.log` (crowd 12 of 32 and 23 of 56 failed on relief, the truck on relief fails after 486 ticks, the long way round fails). Mutations of this build (each one test goes red): the stuck clock on the distance (`M1`: the long way round),
+  the margin of 0.09 (`M2`: the crowd), no near-goal limit (`M3`: the wall, the long way), the fog filter `true` (`M4`), no slide (`M6`), no coin (`M7`).
+- The record of one match twice (seeds 1037 and 1044, flat and relief): the 886 (relief) and 700 (flat) lines of the record after its header are byte for byte equal (`cmp`); the header holds a random match id.
+- `--audit` OK on flat and relief with seeds 1037/1044 and 1044/1037 (378,397; 482,153; 333,023 and 513,457 records).
+- 12 matches (pairs 101/202, 303/404, 505/606, 101/404, 202/505, 303/606, both orders) on the merged `mods/hvm` (d5e218ba), engine of d5e218ba (before) and this build (after). All 48 ended.
+
+| Map | | slot 0 wins / slot 1 wins / draws | mean ticks | ore per minute (slot 0 / slot 1) |
+| --- | --- | --- | --- | --- |
+| relief | before | 8 / 2 / 2 | 19,289 | 260.9 / 205.3 |
+| relief | after | 8 / 4 / 0 | 13,861 | 307.5 / 239.3 |
+| flat | before | 4 / 8 / 0 | 17,883 | 260.6 / 270.3 |
+| flat | after | 6 / 6 / 0 | 16,735 | 303.6 / 268.7 |
+
+- Tick time (us, p50 / p99 / max). Bot match 1037/1044: flat before 477 / 875 / 1,910, after 443 / 943 / 1,597; relief before 609 / 2,626 / 9,303, after 604 / 1,523 / 5,793. Synthetic load on flat, 60 units, 3 runs each: before 654 to 671 / 1,117 to 1,128, after 734 to 853 / 1,608 to 1,641
+  (a rise of 12 to 28 %); 1,000 units: before 34,807 / 54,228, after 35,147 / 58,645 (1 % in p50).

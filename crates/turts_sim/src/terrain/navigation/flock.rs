@@ -129,14 +129,21 @@ const SETTLE_TICKS: u16 = 20;
 /// fails with the reason Blocked. The field is complete when it says there is no path, so the
 /// time is a bounded try, not a guess: it lets a building that is going down open a way.
 const NO_PATH_TICKS: u16 = 40;
-/// Ticks with no approach, far from the goal and not waiting for a reason, before the order of a
-/// unit fails with the reason Blocked (a unit that a ring of bodies holds, with a path that the
-/// bodies keep shut).
+/// Ticks with no progress to the goal (the cost of the field, else the distance), far from the goal, while no own
+/// unit near it moves and it is not waiting for a reason, before the order of a unit fails with the reason Blocked (a unit
+/// that standing bodies hold, with a way that they keep shut). A queue that still flows is not stuck.
 const STUCK_TICKS: u16 = 400;
-/// The gap that the path keeps between a body on its way and a static body (metres). The node
-/// lattice is half a metre on a map with terrain and one metre on a flat map, and the chord of a step between
-/// two nodes cuts a round body by less (0.07 m for the smallest building of the games).
-const STATIC_MARGIN: f32 = 0.1;
+/// An own unit that made a better figure in the last 100 ticks (5 s) keeps the stuck clock of the units near it at zero.
+const FLOW_TICKS: u16 = 100;
+/// The gap that the path keeps between a body on its way and a static body, in addition to the dip of the chord
+/// (see `static_margin`), in metres.
+const STATIC_MARGIN: f32 = 0.005;
+/// The margin for a body of the reach `reach` (the two radii) on a lattice with nodes `cell` apart: the dip of the longest
+/// chord of a step between two nodes below the circle of the reach (the diagonal, `cell^2 / (4 reach)`), and `STATIC_MARGIN`. So a gap
+/// that is exactly as wide as the body is open on a map with terrain.
+fn static_margin(cell: f32, reach: f32) -> f32 {
+    cell * cell / (4.0 * reach) + STATIC_MARGIN
+}
 /// On a map with no editable terrain, the grid (metres) on which the goals of the units are rounded to
 /// give the goal of their field. A group has one goal for each unit, a few metres apart; one field serves
 /// them all.
@@ -215,6 +222,15 @@ struct Member {
     /// so only the static bodies shut the way (`true`: the order fails), or the terrain shuts it too
     /// (`false`: the unit waits for an edit of the terrain, rule 5). Cleared with `no_path_ticks`.
     bodies_shut: Option<bool>,
+    /// The best progress to the goal that the stuck clock saw (metres: the cost of the field at the
+    /// unit, else the distance to the goal), the source of that figure (a field, and its revision), and the ticks with no
+    /// better figure while no own unit near it moves.
+    stuck_best: f32,
+    stuck_source: (bool, u64),
+    stuck: u16,
+    /// Ticks since the last better figure (the stuck clock does not count while an own unit near this one made a better figure
+    /// in the last `FLOW_TICKS`).
+    since_better: u16,
 }
 
 impl Member {
@@ -440,7 +456,8 @@ impl ClassGrid {
         let mut passable = self.passable.clone();
         let mut blocked: Vec<(i64, i64)> = Vec::new();
         for body in statics {
-            let reach = body.radius + radius + STATIC_MARGIN;
+            let reach = body.radius + radius;
+            let reach = reach + static_margin(cell, reach);
             let span = (reach / cell).ceil() as i64 + 1;
             let (cx, cy) = (
                 (body.position.x / cell).round() as i64,
@@ -922,6 +939,12 @@ impl Field {
             None => Advice::NotReady,
         }
     }
+    /// The cost of the field at `point`, in metres of path: None when the node is not reached.
+    fn cost_metres(&self, point: Vec2) -> Option<f32> {
+        let (x, y) = self.cell_of(point)?;
+        let cost = self.cost[self.index(x, y)];
+        (cost != UNREACHED).then(|| cost as f32 / ORTHOGONAL as f32 * self.cell)
+    }
     fn in_zone(&self, point: Vec2) -> bool {
         self.cell_of(point)
             .is_some_and(|(x, y)| self.zone[self.index(x, y)])
@@ -1372,6 +1395,14 @@ fn goes_to_an_area(world: &World, unit: u32) -> bool {
         })
 }
 
+/// An own unit on a Hold order (not a unit that digs): it stands where it is and does not move.
+fn on_hold(world: &World, unit: u32) -> bool {
+    crate::unit_entity(world, unit)
+        .and_then(|entity| world.get::<crate::UnitOrders>(entity))
+        .and_then(|orders| orders.current.as_ref())
+        .is_some_and(|order| order.behaviour == turts_mod_api::Behaviour::Hold)
+}
+
 /// An own unit that other own units do not push and do not step into: a unit on Hold, and a
 /// unit with a terrain work order, in its cells and on the short walks between them (Clara,
 /// "Busy own unit", 2026-11-24). It still takes its own steps.
@@ -1614,6 +1645,10 @@ fn step_inner(
                     field_goal,
                     no_path_ticks: 0,
                     bodies_shut: None,
+                    stuck_best: f32::MAX,
+                    stuck_source: (false, 0),
+                    stuck: 0,
+                    since_better: 0,
                 },
             );
         }
@@ -1871,6 +1906,8 @@ fn step_inner(
     // Stage B: advice velocities, all from the snapshot.
     let mut advice = vec![Vec2::ZERO; units.len()];
     let mut no_path = vec![false; units.len()];
+    // The progress of each unit to its goal for the stuck clock: (metres, source).
+    let mut progress_now: Vec<(f32, (bool, u64))> = vec![(f32::MAX, (false, 0)); units.len()];
     let mut kept_out = vec![false; units.len()];
     let mut yielding = vec![false; units.len()];
     let mut at_mouth = vec![false; units.len()];
@@ -1889,6 +1926,14 @@ fn step_inner(
         // On a map with no editable terrain only a unit with a static body on its line has a field.
         let field = field_of(row, member).filter(|_| phase.is_some() || detours[row]);
         let mut exact_node = false;
+        progress_now[row] = match field.and_then(|field| {
+            field
+                .cost_metres(unit.position)
+                .map(|metres| (metres, (true, field.revision)))
+        }) {
+            Some(progress) => progress,
+            None => (unit.position.distance(member.goal), (false, 0)),
+        };
         // A unit that stands within `NODE_REACHED` of a tight node is on it: the exact step
         // can be refused there (a node at a terrain contact), and the unit then turns round
         // the node with no approach. It takes the advice of the node and goes on.
@@ -2211,6 +2256,7 @@ fn step_inner(
             }
         });
         let mut avoid = Vec2::ZERO;
+        let mut into_bodies = Vec2::ZERO;
         // The part of `avoid` from bodies that can move: a waiting unit side-steps only
         // these (a body that never moves keeps the way shut on each side).
         let mut avoid_movable = Vec2::ZERO;
@@ -2221,9 +2267,36 @@ fn step_inner(
             let side = heading.perp_dot(offset);
             let lane = unit.radius + body.radius + 0.5 * unit.radius;
             let gap = offset.length() - unit.radius - body.radius;
-            if ahead > 0.0 && side != 0.0 && side.abs() < lane && gap < look {
+            // A unit that stands exactly dead ahead has no side that the position says: the side is a coin of the seed of the map and
+            // the place of the unit, the same for every unit (the unit id never decides). A static body is not gone round here (the path
+            // field has it), and a body that holds the goal is not gone round: the unit goes up to it.
+            let goal_body = member.goal.distance(body.position) < body.radius + unit.radius + 1.0;
+            // A unit that stands in the way (an enemy unit, an own unit on Hold): a quarter lane off the middle of the way or less, the side
+            // is the coin, so that the unit does not swing between the two sides with every step of the field.
+            let standing = units[body.row].speed.is_some()
+                && units[body.row].target.is_none()
+                && ((body.fixed && on_hold(world, units[body.row].unit_id))
+                    || body.owner != unit.owner_slot);
+            let side_sign = if side.abs() >= 0.25 * lane && side != 0.0
+                || (!standing && side != 0.0)
+            {
+                side.signum()
+            } else if goal_body || !standing {
+                0.0
+            } else if crate::terrain::mix64(
+                tie_key
+                    ^ crate::terrain::mix64(u64::from(body.position.x.to_bits()))
+                    ^ crate::terrain::mix64(u64::from(body.position.y.to_bits())).rotate_left(21),
+            ) & 1
+                == 0
+            {
+                1.0
+            } else {
+                -1.0
+            };
+            if ahead > 0.0 && side_sign != 0.0 && side.abs() < lane && gap < look {
                 let force = heading.perp()
-                    * side.signum()
+                    * side_sign
                     * (1.0 - side.abs() / lane)
                     * (1.0 - (gap / look).clamp(0.0, 1.0));
                 avoid -= force;
@@ -2231,8 +2304,22 @@ fn step_inner(
                     avoid_movable -= force;
                 }
             }
+            // A unit that stands (an enemy unit, an own unit on Hold) and that the unit touches or nearly touches, dead
+            // ahead or not: the unit does not push into it; the part of its heading that goes into the body is taken off, so it
+            // slides along the body (the force above gives the side). A field of a map with terrain wants the middle of the
+            // way, and the side force alone then holds the unit at the body.
+            if ahead > 0.0
+                && !goal_body
+                && standing
+                && gap < 0.5 * unit.radius
+                && offset.length() > 0.0
+            {
+                let into = offset / offset.length();
+                into_bodies += into * heading.dot(into).max(0.0);
+            }
         }
-        let mut wish = heading * speed + separation * speed * 0.6 + avoid * speed * 1.5;
+        let mut wish =
+            heading * speed + separation * speed * 0.6 + avoid * speed * 1.5 - into_bodies * speed;
         if flockmates > 0.0 {
             wish += (alignment / flockmates - member.velocity) * 0.15;
             wish += (centroid / flockmates - unit.position).clamp_length_max(1.0) * speed * 0.05;
@@ -2904,6 +2991,40 @@ fn step_inner(
             member.bodies_shut = Some(shut);
         }
     }
+    // A unit that has made no progress for a while is not stuck while an own unit near it still moves: the way is
+    // full, not shut. The progress is the cost of the field, so a long way round a body is progress.
+    let flowing: Vec<bool> = (0..units.len())
+        .map(|row| {
+            let Some(member) = state.members.get(&units[row].unit_id) else {
+                return false;
+            };
+            let (measure, source) = progress_now[row];
+            if member.mode != Mode::Moving
+                || member.stuck_source != source
+                || measure < member.stuck_best - 0.1 * units[row].radius
+            {
+                return false;
+            }
+            if member.since_better < FLOW_TICKS {
+                return false;
+            }
+            let reach = 4.0 * units[row].radius + 2.0;
+            let mut moves = false;
+            snapshot.near(start[row], reach + max_radius, |other| {
+                let body = &snapshot.bodies[other];
+                moves |= other != row
+                    && body.owner == units[row].owner_slot
+                    && start[row].distance(start[other]) <= reach
+                    && state
+                        .members
+                        .get(&units[other].unit_id)
+                        .is_some_and(|other| {
+                            other.mode == Mode::Moving && other.since_better < FLOW_TICKS
+                        });
+            });
+            moves
+        })
+        .collect();
     // Units whose move fails in this tick: they leave the flock and keep no entry.
     let mut failed = Vec::new();
     for (row, unit) in units.iter().enumerate() {
@@ -2924,6 +3045,24 @@ fn step_inner(
             continue;
         }
         member.velocity = (positions[row] - start[row]) / dt;
+        let (measure, source) = progress_now[row];
+        if member.mode != Mode::Moving || member.stuck_source != source {
+            member.stuck_source = source;
+            member.stuck_best = measure;
+            member.stuck = 0;
+            member.since_better = 0;
+        } else if measure < member.stuck_best - 0.1 * unit.radius {
+            member.stuck_best = measure;
+            member.stuck = 0;
+            member.since_better = 0;
+        } else {
+            member.since_better = member.since_better.saturating_add(1);
+            member.stuck = if flowing[row] {
+                0
+            } else {
+                member.stuck.saturating_add(1)
+            };
+        }
         member.no_path_ticks = if no_path[row] {
             member.no_path_ticks.saturating_add(1)
         } else {
@@ -2949,7 +3088,7 @@ fn step_inner(
         if !settle[row]
             && ((member.no_path_ticks >= NO_PATH_TICKS && member.bodies_shut == Some(true))
                 || (member.mode == Mode::Moving
-                    && member.stalled >= STUCK_TICKS
+                    && member.stuck >= STUCK_TICKS
                     && !near_goal_now[row]))
         {
             outputs[row].target = None;
