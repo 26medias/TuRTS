@@ -126,6 +126,45 @@ fn local_refusal_names_the_unit_and_reason_text() {
     assert!(grouped.contains("Cannot move"));
 }
 
+/// HUD4, defect 1. Red when a refusal of a unit whose type has no name gives a line that starts with
+/// ": ". Each builder of a unit notice must keep the name out, not leave an empty one.
+#[test]
+fn a_refusal_of_a_unit_with_no_name_has_no_empty_prefix() {
+    let (state, mut acquired) = alert_state();
+    // The unit 7 is "muster:post": its package gives it an empty name.
+    acquired
+        .0
+        .unit_names
+        .insert("muster:post".into(), String::new());
+    let mut app = feedback_app(state, acquired);
+    app.update();
+    app.world_mut().resource_mut::<NoticesFeed>().0.clear();
+    app.world_mut()
+        .resource_mut::<CommandResults>()
+        .0
+        .push(CommandResult::Order {
+            seq: 1,
+            tick: 2,
+            accepted: Vec::new(),
+            refused: vec![turts_net_protocol::UnitRefusal {
+                unit: UnitId(7),
+                reason: CommandRejectReason::NotApplicable,
+            }],
+            envelope: None,
+            job_id: None,
+        });
+    app.update();
+    let notices = app.world().resource::<NoticesFeed>().0.clone();
+    assert!(!notices.is_empty(), "the refusal gives a notice");
+    for notice in &notices {
+        let text = notice["text"].as_str().unwrap();
+        assert!(
+            !text.trim_start().starts_with(':') && !text.contains(" : "),
+            "a notice never starts with a colon: {text:?}"
+        );
+    }
+}
+
 #[test]
 fn a_per_unit_refusal_uses_its_authored_error_response_sound() {
     let (state, acquired) = alert_state();

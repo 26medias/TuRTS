@@ -491,21 +491,23 @@ fn command_card(context: SourceContext<'_>) -> SourceData {
             .into_iter()
             // A route needs a utility type: the `UtilityRoutes` list holds it, not the card (M6).
             .filter(|(_, order)| order.behaviour != Behaviour::UtilityRoute)
-            .filter(|(_, order)| {
-                selected.iter().any(|(_, unit)| {
-                    unit.owner_slot == context.owner_slot
-                        && order_unit_matches(order, &unit.content_id)
-                })
-            })
-            .map(|(id, order)| {
-                let eligible = selected.iter().any(|(_, unit)| {
-                    unit.owner_slot == context.owner_slot
-                        && order_unit_matches(order, &unit.content_id)
-                        && ContentId::parse(&unit.content_id)
-                            .ok()
-                            .and_then(|content_id| context.content.catalog.units.get(&content_id))
-                            .is_some_and(|definition| capability_matches(order, definition))
-                });
+            // HUD4: an order that can never apply to any selected unit in its present state is not on
+            // the card (`OrderFit::Never`). An order that has nothing to do now is on the card and
+            // dim, with its reason.
+            .filter_map(|(id, order)| {
+                let fits = selected
+                    .iter()
+                    .filter(|(_, unit)| {
+                        unit.owner_slot == context.owner_slot
+                            && order_unit_matches(order, &unit.content_id)
+                    })
+                    .map(|(unit_id, unit)| order_fit(context, *unit_id, unit, order))
+                    .collect::<Vec<_>>();
+                if fits.iter().all(|fit| *fit == OrderFit::Never) {
+                    return None;
+                }
+                let eligible = fits.contains(&OrderFit::Ready);
+                let idle = fits.contains(&OrderFit::Idle);
                 let mut item = ItemData::default();
                 item.set(ItemField::Icon, qualify_asset(&id.package.0, &order.icon));
                 item.set(ItemField::Name, order.name.clone());
@@ -519,6 +521,12 @@ fn command_card(context: SourceContext<'_>) -> SourceData {
                     ItemField::Reason,
                     if eligible {
                         String::new()
+                    } else if idle {
+                        reason(
+                            context.interface,
+                            "unknown_job",
+                            "There is nothing queued to cancel.",
+                        )
                     } else {
                         reason(
                             context.interface,
@@ -529,10 +537,68 @@ fn command_card(context: SourceContext<'_>) -> SourceData {
                 );
                 item.set(ItemField::Title, current_hotkey(context, &order.hotkey));
                 item.set(ItemField::CardCell, order.card);
-                item
+                Some(item)
             })
             .collect(),
     }
+}
+
+/// What an order can do for one selected unit in its present state (HUD4). The server stays the
+/// authority: it refuses what this rule hides, with a reason for the unit (D65). The rule only keeps
+/// a button from offering what the engine knows cannot work. Shipped RTS games do the same: a
+/// finished building has no "cancel construction" button, and a cancel button of an empty queue is
+/// grey (StarCraft II, Age of Empires II).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OrderFit {
+    /// The order can never apply to this unit in its present state: the cancel of a site on a
+    /// finished building, and any order but a rally on a site (the server refuses it:
+    /// `validate_member`, `turts_sim/src/orders/apply.rs`, "A site takes no order, except a rally").
+    Never,
+    /// The unit type lacks the capability. The button is dim (the rule before HUD4).
+    Incapable,
+    /// The order could apply, and there is nothing to do now: the queue of the producer is empty.
+    Idle,
+    Ready,
+}
+
+fn order_fit(
+    context: SourceContext<'_>,
+    unit_id: u32,
+    unit: &crate::replica::UnitReplica,
+    order: &turts_mod_api::OrderDef,
+) -> OrderFit {
+    let site = context.replica.is_site(unit_id);
+    match (order.behaviour, site) {
+        (Behaviour::CancelConstruction, false) => return OrderFit::Never,
+        // A site takes a rally and its own cancel; the server refuses every other order on it.
+        (Behaviour::CancelConstruction | Behaviour::SetRally, true) => {}
+        (_, true) => return OrderFit::Never,
+        _ => {}
+    }
+    let Some(definition) = ContentId::parse(&unit.content_id)
+        .ok()
+        .and_then(|content_id| context.content.catalog.units.get(&content_id))
+    else {
+        return OrderFit::Incapable;
+    };
+    if !capability_matches(order, definition) {
+        return OrderFit::Incapable;
+    }
+    // A machine keeps its jobs in the same queue map, but the replica rows of a machine are not
+    // traced (NOT TRACED): only a producer or a research station can be idle here.
+    if order.behaviour == Behaviour::CancelProduction
+        && definition.machine.is_none()
+        && (definition.producer.is_some() || definition.research.is_some())
+        && !context
+            .replica
+            .economy
+            .queues
+            .iter()
+            .any(|queue| queue.producer.0 == unit_id && !queue.jobs.is_empty())
+    {
+        return OrderFit::Idle;
+    }
+    OrderFit::Ready
 }
 
 fn build_menu(context: SourceContext<'_>) -> SourceData {
@@ -1350,6 +1416,19 @@ pub fn produce_order<'a>(
 }
 
 pub fn current_hotkey(context: SourceContext<'_>, action: &str) -> String {
+    hotkey_text(context, action, crate::client_shell::binding_label)
+}
+
+/// The same bindings with the short key names (`Del`, not `Delete`): the label of a command button.
+pub fn current_hotkey_short(context: SourceContext<'_>, action: &str) -> String {
+    hotkey_text(context, action, crate::client_shell::binding_label_short)
+}
+
+fn hotkey_text(
+    context: SourceContext<'_>,
+    action: &str,
+    label: fn(&Binding, Option<&crate::client_shell::BindingLabels>) -> String,
+) -> String {
     turts_interaction::input_map::effective_actions_with_runtime(
         context.input_map,
         context.bindings,
@@ -1357,7 +1436,7 @@ pub fn current_hotkey(context: SourceContext<'_>, action: &str) -> String {
     .get(action)
     .into_iter()
     .flatten()
-    .map(|binding| crate::client_shell::binding_label(binding, context.binding_labels))
+    .map(|binding| label(binding, context.binding_labels))
     .collect::<Vec<_>>()
     .join(", ")
 }
@@ -3311,6 +3390,197 @@ mod tests {
             .len(),
             0
         );
+    }
+
+    /// HUD4, defect 3. The card of a finished building has no "cancel the site" button; the card of a
+    /// site has it; a site takes no other order but a rally; the cancel of an empty queue is dim with
+    /// its reason. Red when the cancel-site button shows on a finished building (the capability
+    /// rule alone looks at the unit type: both a site and a finished building have a placement).
+    #[test]
+    fn the_card_hides_an_order_that_cannot_apply_to_a_unit_in_its_present_state() {
+        use turts_net_protocol::{SlotId, Snapshot, UnitSnapshot};
+        let order = |name: &str, behaviour, target, column: u8, units: &[&str]| OrderDef {
+            id: name.into(),
+            name: name.into(),
+            behaviour,
+            target,
+            fire: None,
+            engage: None,
+            icon: format!("{name}_icon"),
+            hotkey: name.into(),
+            cursor: None,
+            card: Some(CardCell { row: 0, column }),
+            units: units.iter().map(|unit| (*unit).to_owned()).collect(),
+            description: String::new(),
+        };
+        let mut content = ClientContent::default();
+        let placement = turts_mod_api::SitePlacementDef {
+            gap: 0.0,
+            node_clearance: 0.0,
+            in_build_area: false,
+            site_health: turts_mod_api::RefundRatio::one(),
+        };
+        let mut turret = resolved_unit("muster:turret", None);
+        turret.placement = Some(placement);
+        let mut barracks = resolved_unit("muster:barracks", None);
+        barracks.placement = Some(placement);
+        barracks.producer = Some(turts_mod_api::ResolvedProducer {
+            when_short: Vec::new(),
+            recipes: Vec::new(),
+            queue_capacity: 3,
+            spawn_offsets: vec![],
+        });
+        for definition in [turret, barracks] {
+            content
+                .catalog
+                .units
+                .insert(definition.id.clone(), definition);
+        }
+        for definition in [
+            order(
+                "cancel_site",
+                Behaviour::CancelConstruction,
+                TargetKind::None,
+                0,
+                &["muster:turret", "muster:barracks"],
+            ),
+            order(
+                "cancel",
+                Behaviour::CancelProduction,
+                TargetKind::Job,
+                1,
+                &["muster:barracks"],
+            ),
+            order(
+                "rally",
+                Behaviour::SetRally,
+                TargetKind::Point,
+                2,
+                &["muster:barracks"],
+            ),
+        ] {
+            content.catalog.orders.insert(
+                ContentId::parse(&format!("muster:{}", definition.id)).unwrap(),
+                definition,
+            );
+        }
+        let mut replica = Replica::new(20);
+        replica.set_context(crate::replica::ReplicaContext::new(content.clone(), 1));
+        let unit_row = |id: u32, content_id: &str, site: bool| UnitSnapshot {
+            unit_id: UnitId(id),
+            content_id: content_id.into(),
+            owner_slot: SlotId(1),
+            facing: None,
+            pos: Pos {
+                x: id as f32,
+                y: 0.0,
+            },
+            site,
+        };
+        let snapshot = Snapshot {
+            tick: 2,
+            units: vec![
+                unit_row(10, "muster:turret", false),
+                unit_row(11, "muster:turret", true),
+                unit_row(12, "muster:barracks", false),
+                unit_row(13, "muster:barracks", true),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            replica.apply_snapshot(&snapshot, bevy::platform::time::Instant::now()),
+            crate::replica::SnapshotOutcome::Applied { replayed: 0 }
+        );
+        assert!(replica.is_site(11) && replica.is_site(13) && !replica.is_site(10));
+        let groups = BTreeMap::new();
+        let bindings = BTreeMap::new();
+        let alerts = [];
+        let input = InputMapDef {
+            actions: vec![],
+            engine_overrides: vec![],
+        };
+        let guide = [];
+        // The names of the rows, and whether each is enabled, for a selection.
+        let card = |replica: &Replica, selection: &[u32]| -> Vec<(String, bool, String)> {
+            read_source(
+                &Source::CommandCard,
+                context(
+                    replica, &content, selection, &groups, &alerts, &bindings, &input, &guide,
+                ),
+            )
+            .items
+            .iter()
+            .map(|row| {
+                (
+                    row.get(ItemField::Name)
+                        .and_then(|name| name.as_str())
+                        .unwrap()
+                        .to_owned(),
+                    row.get(ItemField::Enabled) == Some(&serde_json::json!(true)),
+                    row.get(ItemField::Reason)
+                        .and_then(|reason| reason.as_str())
+                        .unwrap()
+                        .to_owned(),
+                )
+            })
+            .collect()
+        };
+        let names = |rows: &[(String, bool, String)]| {
+            rows.iter().map(|row| row.0.clone()).collect::<Vec<_>>()
+        };
+        // A finished turret: nothing can apply (no cancel of a site), so the card is empty.
+        assert!(
+            card(&replica, &[10]).is_empty(),
+            "no cancel-site on a finished turret"
+        );
+        // A turret site: the cancel, enabled.
+        assert_eq!(
+            card(&replica, &[11]),
+            vec![("cancel_site".into(), true, String::new())]
+        );
+        // A finished barracks: its cancel of production is dim (empty queue) with the reason; the
+        // rally is on; there is no cancel-site.
+        let finished = card(&replica, &[12]);
+        assert_eq!(names(&finished), ["cancel", "rally"]);
+        assert_eq!(
+            finished[0],
+            (
+                "cancel".into(),
+                false,
+                "There is nothing queued to cancel.".into()
+            )
+        );
+        assert!(finished[1].1);
+        // A site of a barracks: the cancel-site and the rally (the server takes a rally on a site);
+        // the cancel of production can never apply to it, so it is not on the card.
+        assert_eq!(
+            card(&replica, &[13]),
+            vec![
+                ("cancel_site".into(), true, String::new()),
+                ("rally".into(), true, String::new())
+            ]
+        );
+        // A queued job turns the cancel of production on.
+        replica.economy.queues.push(QueueState {
+            producer: UnitId(12),
+            enabled: true,
+            jobs: vec![turts_net_protocol::JobState {
+                id: JobId(1),
+                recipe: "muster:unit".into(),
+                stage: JobStage::Queued,
+                duration_ticks: 10,
+                charged: vec![],
+                reserved: vec![],
+            }],
+        });
+        assert_eq!(
+            card(&replica, &[12])[0],
+            ("cancel".into(), true, String::new())
+        );
+        // A mixed selection (a site and a finished barracks): each order that one unit can take.
+        let mixed = card(&replica, &[12, 13]);
+        assert_eq!(names(&mixed), ["cancel_site", "cancel", "rally"]);
+        assert!(mixed.iter().all(|row| row.1));
     }
 
     #[test]

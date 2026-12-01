@@ -358,10 +358,97 @@ fn icon_only_hotkey_button_still_renders_effective_binding_and_tracks_hover() {
         &test_tooltip_style(),
         None,
     );
-    assert_eq!(world.get::<Text>(entity).unwrap().0, " [C]");
+    // A button with no label shows the key alone: no space before it.
+    assert_eq!(world.get::<Text>(entity).unwrap().0, "[C]");
     assert_eq!(
         world.get::<bevy::picking::hover::Hovered>(entity),
         Some(&bevy::picking::hover::Hovered(false))
+    );
+}
+
+/// The text of an icon-only hotkey button of `width` pixels that the key `code` triggers.
+fn hotkey_button_text(code: &str, width: f32) -> String {
+    let mut world = World::new();
+    let replica = crate::replica::Replica::new(20);
+    let content = crate::content::ClientContent::default();
+    let selection = Vec::new();
+    let groups = Default::default();
+    let alerts = Vec::new();
+    let bindings = Default::default();
+    let input_map = turts_mod_api::InputMapDef {
+        actions: vec![turts_mod_api::ActionDef {
+            name: "centre_selection".into(),
+            default: vec![turts_mod_api::Binding::Key {
+                code: code.into(),
+                mods: Vec::new(),
+            }],
+        }],
+        engine_overrides: Vec::new(),
+    };
+    let context = sources::SourceContext {
+        binding_labels: None,
+        replica: &replica,
+        content: &content,
+        selection: &selection,
+        owner_slot: 0,
+        interface: None,
+        interface_package: Some("test"),
+        control_groups: &groups,
+        alerts: &alerts,
+        bindings: &bindings,
+        input_map: &input_map,
+        guide: &[],
+        guide_open: false,
+        sound_on: false,
+        last_notice: None,
+        core: sources::CoreFeed::empty(),
+    };
+    let widget = Widget {
+        id: "card/key".into(),
+        at: None,
+        size: Size {
+            w: turts_mod_api::Dimension::Px(width),
+            h: turts_mod_api::Dimension::Px(56.0),
+        },
+        layer: 0,
+        visible: Vec::new(),
+        tooltip: None,
+        widget: Primitive::Button {
+            icon: None,
+            label: None,
+            action: ButtonAction::Input("centre_selection".into()),
+            hotkey_label: true,
+            font: Default::default(),
+            size: Default::default(),
+        },
+    };
+    let entity = spawn_widget(
+        &mut world,
+        None,
+        &widget,
+        Vec2::new(400.0, 400.0),
+        &context,
+        "test",
+        &test_tooltip_style(),
+        None,
+    );
+    world.get::<Text>(entity).unwrap().0.clone()
+}
+
+/// HUD4, defect 2. Red when a long key name ("Delete") is the label of a 56 pixel command button:
+/// the label of the screenshot was "[Delete" with the bracket cut off.
+#[test]
+fn a_command_button_shows_the_short_key_name_and_never_a_word_wider_than_itself() {
+    // A long name has a short form, so the whole label shows: "[Del]", not " [Delete]".
+    assert_eq!(hotkey_button_text("Delete", 56.0), "[Del]");
+    assert_eq!(hotkey_button_text("PageDown", 56.0), "[PgDn]");
+    assert_eq!(hotkey_button_text("Escape", 56.0), "[Esc]");
+    assert_eq!(hotkey_button_text("KeyQ", 56.0), "[Q]");
+    // A button too small for the short form cuts the word, it does not let it out of the button.
+    let narrow = hotkey_button_text("Backspace", 40.0);
+    assert!(
+        narrow.chars().count() as f32 * 0.6 * 14.0 <= 40.0,
+        "the label {narrow:?} is wider than a 40 pixel button"
     );
 }
 

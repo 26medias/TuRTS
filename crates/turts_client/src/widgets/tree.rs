@@ -572,6 +572,7 @@ pub(super) fn spawn_widget(
                     *hotkey_label,
                     source_context,
                     item,
+                    button_fit(widget.size, parent_size, *button_size.value()),
                 );
                 if !text.is_empty() {
                     // `font` and `size` of the button (API 0.2.4, row H13). With none, the label
