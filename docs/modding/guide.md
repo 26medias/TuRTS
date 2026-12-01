@@ -1912,12 +1912,12 @@ ran over the whole wall, so a wall of 3 m looked a little dark everywhere). The 
 no longer a plain box. The rim has no field: every wall with its own material has it. A wall of the old look (no `cliff` and no ground layers) keeps one quad and the colour of the cell.
 API 0.2.38 also makes the height read from the game camera on every side of a plateau, with these looks (no field: every map with a `terrain` and a wall with its own material gets them; shipped RTS games use the same means):
 - *A leaning face.* The wall is not vertical. Its foot leans out over the lower cells by 0.55 m for each metre of height (about 61 degrees from the level), at most 1.6 m. The cell edges of the simulation do not change, so the skirt lies on the lower cell: a building or a
-  unit can stand in the strip that the skirt covers. Keep decoration and your start places 2 m off the foot of a wall. Two walls that meet at a convex corner are closed by a triangle.
+  unit can stand in the strip that the skirt covers. Decoration keeps off the skirt by itself (the client adds its reach to the keep-out). The server's rule for a building is unchanged (the footprint circle must lie on cells of one height), so a building can still stand with its edge at the foot of a wall: its ghost and the build overlay then lie partly under the skirt. This is a known limit; keep start places 2 m off the foot of a wall. Two walls that meet at a convex corner are closed by a triangle.
 - *A rough top edge.* The top edge of the wall is lifted by up to 0.12 m, by a hash of the place, in columns of 0.5 m. It is no ruler line.
 - *A lip.* The cell top is darker (half, a little rough) within 1.2 m of every height edge, also on the side and the back of a plateau where the camera sees no wall.
 - *A shade at the foot.* The lower ground is darker along the foot of a wall: 60 percent at the foot, over 1.2 to 3.5 m by the height of the wall.
 - *A tint by height.* Higher ground is a little lighter and warmer, low ground (a river bed) darker and colder (plus or minus 26 percent over 6 m).
-- *Unexplored ground.* A wall in ground that nobody has explored is drawn in a dark tone (the same fog, with its own floor), never as a black box. The relief layout is visible from the start.
+- *Unexplored ground.* A wall in ground that nobody has explored is drawn in a dark tone (the same fog, with its own floor of 0.34 of its colour, so a face that points away from the sun is not black), never as a black box. The relief layout is visible from the start.
 - *Test hook.* `?terrain_look_off=skirt,jitter,lip,foot,tint` at the end of the web address (or the environment variable `TURTS_TERRAIN_LOOK_OFF` for a native client) switches the looks off, to compare pictures from one camera.
 - *Bigger strata.* `ground.cliff.tile_size` is the size of the rock image on the wall in metres: a larger value gives larger strata (`mods/hvm` uses 10).
 
@@ -1955,7 +1955,7 @@ ramps: [(cells: (min: (x: 31, y: 44), max: (x: 34, y: 52)))],
 - *An edit.* A row of the ramp whose cells are no longer between the two outer elevations, or no longer climb, is drawn as steps again.
 
 **Decoration on a terrain (`ground.decoration`).** The same entries as before. The client places each object at the surface height of its place (and at the slope height on a ramp), with the same seed, so all clients agree. An object is dropped when
-a cell of another elevation lies inside its clearance circle: it never stands on a step and never stands in a wall. The clearance is the larger of `step_clearance` and the scaled half-size of the model. An object that is not small never stands on a ramp
+a cell of another elevation lies inside its clearance circle: it never stands on a step and never stands in a wall. The clearance is the larger of `step_clearance` and the scaled half-size of the model. API 0.2.38: on the lower side of a wall the object also keeps off the leaning foot of the wall (the skirt): the clearance is then the radius of the object plus the reach of the skirt (0.55 m for each metre of rise, at most 1.6 m). An object that is not small never stands on a ramp
 cell, and never within its clearance of one. Each entry can write the rule:
 
 ```ron

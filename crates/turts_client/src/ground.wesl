@@ -240,7 +240,7 @@ fn fragment(
         // API 0.2.38: the walls (settings.w is 2) of ground that nobody has explored get a higher floor than the ground:
         // the rock image is darker than the ground image, so with the ground floor a wall there was a black box.
         if layer.settings.w > 1.5 {
-            before = mix(0.24, 0.3529, seen.y);
+            before = mix(0.34, 0.3529, seen.y);
         }
         let level = before + (1.0 - before) * seen.x;
         let rgb = pbr_input.material.base_color.rgb;
