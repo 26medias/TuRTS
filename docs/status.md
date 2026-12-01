@@ -30,6 +30,7 @@ Release 1 is the aim. The full project specification is the larger target:
 | Solo play | Built (native) | `turts_client --solo` and the desktop menu start the server as a child process. A browser form with no server is not built. |
 | Match host | Built; not deployed | One `turts_server` for each match, secret match token, Caddy file and systemd unit, and tests in `tests/host`. The daily report of 2026-11-28 records browser joins through the proxy on one computer. No domain, no TLS certificate and no public machine yet. |
 | Modding path | Built | The guide, `mods/template`, the proof game `mods/outpost`, and `turts-pack` warnings for unlisted files, HUD gaps, bad colours and bad Format texts. |
+| Public address | Built | <https://turts.leap-forward.ca>: one small machine with the match host bundle (`scripts/host/`), Caddy and a certificate; at most three matches at one time. The readiness probes pass through the public address (2026-12-01). |
 | Start orders | Built | A unit can begin the match with an order, or leave its producer with one (`start_order`, `spawn_order`); Holdfast does not use them. |
 
 Milestones of spec section 14, in short: M1, M2, M3, QA0, M4, M4b, MS and M6 are accepted; MC, MP1 and MP2 delivered
@@ -59,16 +60,13 @@ These rows keep the evidence of earlier work. Each report states its own API and
 
 ## Not built
 
-- **The public address.** The match host runs on one computer. There is no domain, no TLS certificate and no
-  public machine.
 - **Cut from release 1 by the CEO (2026-11-28; the spec keeps them, and no work starts until the CEO asks):** rooms
   inside one server, spectators, replays as a product, saves (no save exists in the engine), a package registry and index
   (M8 to M11), the scale milestones (M7 and M12), and the compiled asset pipeline (M13). Discovery by geology (the rest of
   M5) is cut except where the skirmish needs it.
 - **Beyond the signed-off demo.** The CEO played Humans against Machines on 2026-11-30, gave play notes, played
   the build with the changes for them (package `game/hvm` at ade9d37c, engine 1680a047) and reported "what is there
-  works, no notes on that demo". That sign-off covers what the demo has. Known gaps: drones cannot be built, the map had no relief at that date (relief came after it), one computer
-  match in a batch did not end (a stalemate; no rule ends it yet), the selection
+  works, no notes on that demo". That sign-off covers what the demo has. Known gaps: drones cannot be built, the map had no relief at that date (relief came after it), the selection
   ring of a unit behind a building is hidden.
 - **Holdfast art and sound are placeholders.** The models of Holdfast are third-party CC0 models
   ([credits](../mods/holdfast/assets/CREDITS.md)); its music, stingers, click and voice lines are placeholders. The fog look and the HUD skin are
