@@ -220,6 +220,10 @@ fn fragment(
         // The painted detail (tracks, aprons, patches) fades out on ground that nobody has explored, so that
         // the layers do not show where the map leads through the fog.
         c = mix(flat_ground, c, smoothstep(0.0, 0.4, seen.y));
+        // API 0.2.38: the vertex colour of the cell tops (the tint by height, the lip along a height edge, the shade at the foot of a
+        // wall) works on a ground with layers too; the layers replaced the whole colour before.
+@if(VERTEX_COLORS)
+        c = c * in.color.rgb;
         pbr_input.material.base_color = vec4<f32>(c, pbr_input.material.base_color.a);
     }
 

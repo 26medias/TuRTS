@@ -83,11 +83,11 @@ impl WallLook {
     pub const SKIRT_CAP: f32 = 1.6;
     pub const TOP_JITTER: f32 = 0.12;
     /// The lip of the cell top along a height edge: the width, and how dark it is at the edge.
-    pub const LIP_WIDTH: f32 = 0.8;
-    pub const LIP_DARK: f32 = 0.34;
+    pub const LIP_WIDTH: f32 = 1.2;
+    pub const LIP_DARK: f32 = 0.5;
     /// The shade on the lower ground at the foot of a wall: the widest reach, and how dark it is at the foot.
     pub const FOOT_REACH: f32 = 3.5;
-    pub const FOOT_DARK: f32 = 0.5;
+    pub const FOOT_DARK: f32 = 0.6;
 }
 
 /// The two meshes of one tile: the cell tops, and the walls (none when no wall stands in the tile).
@@ -410,8 +410,10 @@ pub fn build(
                         corners.map(|(u, v)| [x0 + u * width, height_at(u, v), z0 + v * width]);
                     let colours = points.map(|p| {
                         if walls.own_material {
+                            // The colour of the cell does not go into the vertex colour of a map with its own wall material:
+                            // the ground layers set the colour, and the vertex colour only shades it (API 0.2.38).
                             let f = top_shade([p[0], p[2]], p[1], &near_walls);
-                            [color[0] * f[0], color[1] * f[1], color[2] * f[2], color[3]]
+                            [f[0], f[1], f[2], color[3]]
                         } else {
                             color
                         }

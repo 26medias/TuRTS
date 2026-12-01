@@ -21,19 +21,11 @@ else
     python3 -I -B "$ROOT/scripts/hvm/make_cliff_texture.py" "$PKG/assets/ground"
     CLIFF_CREDIT='Cliff texture (API 0.2.37): `assets/ground/cliff_rock.png` is made by `scripts/hvm/make_cliff_texture.py` (procedural: strata, wandering joints and filtered noise, seamless, 1024 by 1024; no image model and no outside file).'
 fi
-# The ground of the ramps (API 0.2.38): a lighter packed earth made from the road image of the package.
-python3 -I -B "$ROOT/scripts/hvm/make_ramp_texture.py" "$PKG/assets/ground"
 python3 -I -B "$ROOT/scripts/hvm/make_ground_map.py" --map "$PKG/maps/front.ron"
 if ! grep -q '"cliff_rock"' "$PKG/assets/assets.ron"; then
     sed -i '/"ground_gravel", path: "assets\/ground\/ground_gravel.png", nine_slice: None),/a\        (id: "cliff_rock", path: "assets/ground/cliff_rock.png", nine_slice: None),' "$PKG/assets/assets.ron"
 fi
-if ! grep -q '"ground_ramp"' "$PKG/assets/assets.ron"; then
-    sed -i '/"cliff_rock", path: "assets\/ground\/cliff_rock.png", nine_slice: None),/a\        (id: "ground_ramp", path: "assets/ground/ground_ramp.png", nine_slice: None),' "$PKG/assets/assets.ron"
-fi
 sed -i 's/engine_api: "^0\.2\.[0-9]*"/engine_api: "^0.2.37"/' "$PKG/manifest.ron"
 if ! grep -q "cliff_rock.png" "$PKG/assets/CREDITS.md"; then
     printf '%s\n' "$CLIFF_CREDIT" >> "$PKG/assets/CREDITS.md"
-fi
-if ! grep -q "ground_ramp.png" "$PKG/assets/CREDITS.md"; then
-    printf '%s\n' 'Ramp ground (API 0.2.38): `assets/ground/ground_ramp.png` is made by `scripts/hvm/make_ramp_texture.py` from `road_dirt.png` (a brighter and warmer copy of the same pixels; no image model and no outside file).' >> "$PKG/assets/CREDITS.md"
 fi
