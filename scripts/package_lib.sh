@@ -6,7 +6,7 @@
 # Needs ROOT (the repository). Each game of RELEASE_GAMES is copied from mods/ to a scratch folder and packed
 # there with the given turts-pack, so no .tar is ever left in mods/. The archives go to OUT_GAMES_DIR as
 # <name>.tar. The release games are the games that the desktop folder and the server bundle both carry.
-RELEASE_GAMES=(holdfast outpost)
+RELEASE_GAMES=(hvm holdfast outpost)
 
 pack_release_games() {
     local packer="$1" out="$2" scratch game

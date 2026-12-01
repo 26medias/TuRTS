@@ -1246,7 +1246,7 @@ class Bundle(unittest.TestCase):
         for name in ("install.sh", "uninstall.sh", "bin/turts_server", "bin/turts-pack"):
             self.assertTrue(os.access(self.out / name, os.X_OK), name)
         games = json.loads((self.out / "games/games.json").read_text())["games"]
-        self.assertEqual([g["name"] for g in games], ["holdfast", "outpost"])
+        self.assertEqual([g["name"] for g in games], ["hvm", "holdfast", "outpost"])
         self.assertTrue(all(g["title"] == "" and 0 < len(g["description"]) <= 200 and g["package"] == g["name"] + ".tar"
                             for g in games))
         version = json.loads((self.out / "version.json").read_text())
@@ -1266,8 +1266,8 @@ class Bundle(unittest.TestCase):
         # Red if games.json is a shape that --games-file cannot read, or an existing non-empty OUT is overwritten.
         self.assertEqual(self.package().returncode, 0)
         args = th.parse_args(["--prepared", str(self.out), "--games-file", str(self.out / "games/games.json")])
-        self.assertEqual([g.name for g in args.games], ["holdfast", "outpost"])
-        self.assertEqual(args.games[0].package, (self.out / "games/holdfast.tar").resolve())
+        self.assertEqual([g.name for g in args.games], ["hvm", "holdfast", "outpost"])
+        self.assertEqual(args.games[0].package, (self.out / "games/hvm.tar").resolve())
         again = self.package()
         self.assertEqual(again.returncode, 2, again.stdout)
         self.assertIn("not empty", again.stdout)
