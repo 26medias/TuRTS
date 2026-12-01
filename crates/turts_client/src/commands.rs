@@ -94,6 +94,34 @@ impl OrderMarkerFeed {
     }
 }
 
+/// The orders that the client sent, by sequence number, for the words of a refusal. The marker feed
+/// (`OrderMarkerFeed::sent`) cannot serve: the visuals drain it each frame, before the server
+/// answers, and it holds click orders only. This ledger takes every envelope and is never drained.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct SentOrderLedger {
+    sent: VecDeque<(u32, OrderEnvelope)>,
+}
+
+impl SentOrderLedger {
+    const MAX_RETAINED: usize = 256;
+
+    pub(crate) fn record(&mut self, seq: u32, order: OrderEnvelope) {
+        self.sent.push_back((seq, order));
+        while self.sent.len() > Self::MAX_RETAINED {
+            self.sent.pop_front();
+        }
+    }
+
+    /// The newest order sent with `seq`. A new connection restarts the sequence, so the newest wins.
+    pub(crate) fn find(&self, seq: u32) -> Option<&OrderEnvelope> {
+        self.sent
+            .iter()
+            .rev()
+            .find(|(sent, _)| *sent == seq)
+            .map(|(_, order)| order)
+    }
+}
+
 #[derive(Debug, Default, Resource)]
 pub struct PendingCommands(pub VecDeque<PendingCommand>);
 
@@ -301,6 +329,7 @@ pub(crate) fn send_commands_traced(
     mut scenario: ResMut<ScenarioState>,
     results: Res<CommandResults>,
     mut order_marker_feed: Option<ResMut<OrderMarkerFeed>>,
+    mut ledger: Option<ResMut<SentOrderLedger>>,
     #[cfg(test)] mut sent_capture: Option<ResMut<SentCommandCapture>>,
 ) {
     if !matches!(*phase, Phase::Joined { .. }) || senders.is_empty() || status.reconnect_required {
@@ -364,6 +393,9 @@ pub(crate) fn send_commands_traced(
                         seq: envelope.seq,
                         order: envelope.order.clone(),
                     });
+                }
+                if let Some(ledger) = ledger.as_deref_mut() {
+                    ledger.record(envelope.seq, envelope.order.clone());
                 }
                 sender.send::<ReliableChannel>(envelope.clone());
                 #[cfg(test)]
@@ -436,6 +468,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(PendingCommands::default())
             .insert_resource(OrderMarkerFeed::default())
+            .insert_resource(SentOrderLedger::default())
             .insert_resource(CommandSequence {
                 next: next_sequence,
             })
@@ -614,6 +647,40 @@ mod tests {
             ["acme:order_move", "acme:order_move", "acme:order_move"]
         );
         assert_eq!(app.world().resource::<CommandSequence>().next, Some(4));
+    }
+
+    /// The ledger holds every sent order by sequence number, also an order with no click marker, and
+    /// it keeps it after the visuals drain the marker feed. Red when the sender does not record
+    /// into the ledger: a later refusal then has no order to name.
+    #[test]
+    fn every_sent_order_is_kept_in_the_ledger_after_the_marker_feed_drains() {
+        let produce = OrderEnvelope {
+            order: "acme:order_move".into(),
+            units: vec![UnitId(5)],
+            target: OrderTarget::Content("acme:scout_recipe".into()),
+            queue: QueueMode::Replace,
+            group: 0,
+        };
+        let click = OrderEnvelope {
+            target: OrderTarget::Point(Pos { x: 1.0, y: 2.0 }),
+            ..produce.clone()
+        };
+        let mut app = sender_test_app(Some(30));
+        {
+            let mut pending = app.world_mut().resource_mut::<PendingCommands>();
+            submit_order(&mut pending, produce.clone());
+            submit_visual_order(&mut pending, click.clone(), 5);
+        }
+        app.update();
+        // The visuals drain the marker feed in the same frame that the order leaves.
+        app.world_mut()
+            .resource_mut::<OrderMarkerFeed>()
+            .sent
+            .clear();
+        let ledger = app.world().resource::<SentOrderLedger>();
+        assert_eq!(ledger.find(30), Some(&produce));
+        assert_eq!(ledger.find(31), Some(&click));
+        assert_eq!(ledger.find(32), None);
     }
 
     #[test]

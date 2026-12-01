@@ -249,8 +249,11 @@ fn fragment(
         pbr_input.material.base_color = vec4<f32>(faded * level, pbr_input.material.base_color.a);
     }
 
-    // The placement overlay: only on the cell tops (a wall faces sideways), over the surface.
-    if placement.z > 0.5 && pbr_input.world_normal.y > 0.5 {
+    // The placement overlay: on the cell tops (a face that looks up), over the surface, and on the walls of the own
+    // cliff material (layer.settings.w is 2). The foot of such a wall leans out over the lower ground (API 0.2.38), so
+    // it covers the first metres of the ground there: the map is painted on the wall by world X and Z, as a projection
+    // from above, so that the map has no gap at the foot of a cliff. The old cell-top wall faces sideways and stays clear.
+    if placement.z > 0.5 && (pbr_input.world_normal.y > 0.5 || layer.settings.w > 1.5) {
         let p = textureSampleLevel(placement_map, placement_map_sampler, in.world_position.xz / placement.xy, 0.0);
         pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, p.rgb, p.a), pbr_input.material.base_color.a);
         pbr_input.material.emissive = pbr_input.material.emissive + vec4<f32>(p.rgb * p.a * 0.35, 0.0);

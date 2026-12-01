@@ -1577,32 +1577,77 @@ fn missing_requirement(
     context: SourceContext<'_>,
     recipe: &turts_mod_api::ResolvedProduction,
 ) -> Option<String> {
-    let catalog = &context.content.catalog;
+    missing_in(
+        &context.content.catalog,
+        context.replica,
+        context.owner_slot,
+        recipe,
+    )
+}
+
+fn missing_in(
+    catalog: &turts_mod_api::ContentCatalog,
+    replica: &Replica,
+    owner_slot: u8,
+    recipe: &turts_mod_api::ResolvedProduction,
+) -> Option<String> {
     recipe
         .requires
         .iter()
         .find(|required| {
             let id = required.to_string();
             if catalog.technologies.contains_key(*required) {
-                !context.replica.research.iter().any(|record| {
-                    record.slot.0 == context.owner_slot && record.completed.contains(&id)
-                })
+                !replica
+                    .research
+                    .iter()
+                    .any(|record| record.slot.0 == owner_slot && record.completed.contains(&id))
             } else {
-                !context.replica.units.iter().any(|(unit_id, unit)| {
-                    unit.owner_slot == context.owner_slot
+                !replica.units.iter().any(|(unit_id, unit)| {
+                    unit.owner_slot == owner_slot
                         && unit.content_id == id
-                        && !context.replica.is_site(*unit_id)
+                        && !replica.is_site(*unit_id)
                 })
             }
         })
-        .map(|required| {
-            catalog
-                .technologies
-                .get(required)
-                .map(|technology| technology.name.clone())
-                .or_else(|| catalog.units.get(required).map(|unit| unit.name.clone()))
-                .unwrap_or_else(|| required.to_string())
+        .map(|required| display_name(catalog, required))
+}
+
+/// The package name of a unit or technology, else its content id.
+fn display_name(catalog: &turts_mod_api::ContentCatalog, id: &ContentId) -> String {
+    catalog
+        .technologies
+        .get(id)
+        .map(|technology| technology.name.clone())
+        .or_else(|| catalog.units.get(id).map(|unit| unit.name.clone()))
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// The name of the first building or research that the owner lacks for the recipe or technology
+/// `content` (the content of a refused order). `None` when nothing is missing, or when `content`
+/// is neither a recipe nor a technology. The refusal on the wire names no prerequisite, so the
+/// client computes it from the order it sent and from the replica, as the menu rows do.
+pub(crate) fn missing_prerequisite_name(
+    catalog: &turts_mod_api::ContentCatalog,
+    replica: &Replica,
+    owner_slot: u8,
+    content: &str,
+) -> Option<String> {
+    let id = ContentId::parse(content).ok()?;
+    if let Some(recipe) = catalog.production.get(&id) {
+        return missing_in(catalog, replica, owner_slot, recipe);
+    }
+    let technology = catalog.technologies.get(&id)?;
+    technology
+        .prerequisites
+        .iter()
+        .find(|required| {
+            let done = required.to_string();
+            !replica
+                .research
+                .iter()
+                .any(|record| record.slot.0 == owner_slot && record.completed.contains(&done))
         })
+        .map(|required| display_name(catalog, required))
 }
 
 fn requires_reason(context: SourceContext<'_>, name: &str) -> String {
@@ -3715,6 +3760,83 @@ mod tests {
             Some(&serde_json::json!("Ctrl+A, Left, Space")),
             "empty or whitespace LayoutMap values fall back to renderable US labels"
         );
+    }
+
+    /// A refusal `prerequisites_missing` names the missing building or research, from the content of
+    /// the refused order and the replica. Red when `missing_prerequisite_name` returns `None` for a
+    /// recipe whose building is missing (the notice then says "Needs" with no name), or when it counts a
+    /// building of another slot, or a site that is not finished.
+    #[test]
+    fn a_refusal_names_the_missing_building_or_research() {
+        let recipe_id = ContentId::parse("muster:scout_recipe").unwrap();
+        let armory_id = ContentId::parse("muster:armory").unwrap();
+        let tier_one = ContentId::parse("muster:tier_one").unwrap();
+        let tier_two = ContentId::parse("muster:tier_two").unwrap();
+        let mut content = ClientContent::default();
+        let mut armory = resolved_unit("muster:armory", None);
+        armory.name = "Armory".into();
+        content.catalog.units.insert(armory_id.clone(), armory);
+        content.catalog.production.insert(
+            recipe_id.clone(),
+            ResolvedProduction {
+                requires: vec![armory_id],
+                id: recipe_id,
+                name: "Scout".into(),
+                output_unit: ContentId::parse("muster:scout").unwrap(),
+                duration_ms: 4_000,
+                costs: vec![],
+                payment: PaymentPolicy::ChargeOnQueue,
+                cancel_refunds: refunds(),
+            },
+        );
+        for (id, name, prerequisites) in [
+            (&tier_one, "Tier one", vec![]),
+            (&tier_two, "Tier two", vec![tier_one.clone()]),
+        ] {
+            content.catalog.technologies.insert(
+                id.clone(),
+                turts_mod_api::ResolvedTechnology {
+                    id: id.clone(),
+                    name: name.into(),
+                    prerequisites,
+                    duration_ms: 1_000,
+                    costs: vec![],
+                    payment: PaymentPolicy::ChargeOnQueue,
+                    cancel_refunds: refunds(),
+                    effects: vec![],
+                },
+            );
+        }
+        let name = |replica: &Replica, content_id: &str| {
+            missing_prerequisite_name(&content.catalog, replica, 1, content_id)
+        };
+        let mut replica = Replica::new(20);
+        assert_eq!(
+            name(&replica, "muster:scout_recipe").as_deref(),
+            Some("Armory")
+        );
+        // A building of another slot does not count.
+        replica.units.insert(9, unit("muster:armory", 2));
+        assert_eq!(
+            name(&replica, "muster:scout_recipe").as_deref(),
+            Some("Armory")
+        );
+        replica.units.insert(10, unit("muster:armory", 1));
+        assert_eq!(name(&replica, "muster:scout_recipe"), None);
+        // A technology names its first missing prerequisite.
+        assert_eq!(
+            name(&replica, "muster:tier_two").as_deref(),
+            Some("Tier one")
+        );
+        replica.research.push(turts_net_protocol::ResearchRecord {
+            armour_order: vec![],
+            slot: turts_net_protocol::SlotId(1),
+            completed: vec!["muster:tier_one".into()],
+        });
+        assert_eq!(name(&replica, "muster:tier_two"), None);
+        // A content that is neither a recipe nor a technology names nothing.
+        assert_eq!(name(&replica, "muster:unknown"), None);
+        assert_eq!(name(&replica, "not a content id"), None);
     }
 
     /// G3. A job that a `BlockStart` rule holds shows the state `supply_blocked`: the text of the mod

@@ -77,8 +77,8 @@ impl WallLook {
     pub const RIM_SHADE: f32 = 0.3;
     pub const RIM_HEIGHT: f32 = 0.4;
     /// The lean of the wall: 0.55 m of run for each metre of height is a face of about 61 degrees from the level; the run is cut
-    /// at 1.6 m, so that the skirt of a tall wall covers less than one cell of the lower ground (the build overlay and the keep-out
-    /// of the decoration do not know the skirt).
+    /// at 1.6 m, so that the skirt of a tall wall covers less than one cell of the lower ground (the keep-out of the decoration does not know the skirt; the
+    /// build overlay paints on it, see `ground.wesl`).
     pub const SKIRT_PER_HEIGHT: f32 = 0.55;
     pub const SKIRT_CAP: f32 = 1.6;
     pub const TOP_JITTER: f32 = 0.12;

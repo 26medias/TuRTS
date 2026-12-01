@@ -926,7 +926,7 @@ resource name, for example `Not enough: Food`. The state key is new in 0.2.25. T
 A unit counts when the owner has a finished one that is alive (a site does not count; a unit of another slot does not count). A
 technology counts when the owner has researched it. The server refuses a queued job (`Produce`) and a placement (`Construct`) with the
 reason `prerequisites_missing`. The build menu shows the entry disabled; its `Item(Reason)` is `reasons["prerequisites_missing"]` (default
-`Needs`) and the name of the first missing unit or technology, for example `Needs: Armory`. A job that is already queued is not checked again:
+`Needs`) and the name of the first missing unit or technology, for example `Needs: Armory`. The notice line of a refused order has the same words (the wire refusal names no prerequisite, so the client finds the name from the order it sent and from its replica), and it starts with the name of the order: `Train fighter - Needs: Armory`. A job that is already queued is not checked again:
 if the Armory dies later, the queued Fighter still trains. The packer refuses an entry that is neither a unit nor a technology, the output of
 the recipe itself (the first one could never be made), and a name that appears twice. The bot interface shows the missing entries in
 `CostQuote.missing` (the answer of `Query::Affordability`) and refuses a building place (`Query::Placement`) that lacks them. The shipped
@@ -1972,7 +1972,8 @@ ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0
 
 - `base_colour`: an image of `assets.images`. It must tile in both directions. `tile_size` (metres, 0.1 to 1000, default 4), `tint` (`#RRGGBB`, default white),
   `foot_shade` (0 to 1, default 0.45: how dark the foot of the wall is) and `foot_height` (metres, default 1.2: the height over which the shade fades out).
-- *The default.* A map with a `terrain` and ground layers but no `cliff` gets the engine rock: a small grey-brown image with strata, made by the client. With no `cliff` and no ground layers the walls keep the ground texture (the old look).
+- *The default.* A map with a `terrain` and ground layers but no `cliff` gets the engine rock: a small grey-brown image with faint strata and long vertical cracks (a wall is vertical, so the cracks run down it), made by the client. With no `cliff` and no ground layers the walls keep the ground texture (the old look).
+- *The minimap on a map with relief.* A map with a `terrain` that has at least two heights gets a height shade on its minimap with no package field: the ground level (the height that most cells have) keeps its look, higher ground is lighter, lower ground is darker, and the lower cell at the foot of a step is a dark line (a ramp has no line). The client makes it once for a map (again only when the terrain changes), under the fog and the markers. A flat map has none. The fog image and this image now fill the whole minimap (the old mode kept the aspect ratio of the image and left a strip at the sides of a minimap of another shape). The ground layers are still not on the minimap.
 - The packer refuses a `cliff` on a map with no `terrain`, an unknown image, a bad tint and a value out of range. `mods/hvm` makes its image with `scripts/hvm/make_cliff_texture.py` (procedural, seamless).
 
 **Ramps (`ground.ramps`).** The engine draws a stair of steps as a stair. A map can mark rectangles of cells as ramps, and the client then draws each as a slope.

@@ -18,9 +18,10 @@ use bevy::{
 /// The side of the engine rock image, in texels.
 const ROCK_SIDE: usize = 128;
 
-fn hash(x: i32, y: i32, period: i32) -> f32 {
-    let (x, y) = (x.rem_euclid(period) as u32, y.rem_euclid(period) as u32);
-    let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77) ^ (period as u32) << 20;
+/// A hash of a lattice point that repeats every `period_x` cells along x and `period_y` along y.
+fn hash_xy(x: i32, y: i32, period_x: i32, period_y: i32) -> f32 {
+    let (x, y) = (x.rem_euclid(period_x) as u32, y.rem_euclid(period_y) as u32);
+    let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77) ^ (period_x as u32) << 20;
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^= h >> 12;
@@ -31,16 +32,25 @@ fn hash(x: i32, y: i32, period: i32) -> f32 {
 
 /// Smooth value noise that repeats every `period` cells in both directions.
 fn tile_noise(x: f32, y: f32, period: i32) -> f32 {
+    tile_noise_xy(x, y, period, period)
+}
+
+/// Smooth value noise that repeats every `period_x` cells along x and `period_y` along y. With a
+/// small `period_y` and a large `period_x` the features are long along y.
+fn tile_noise_xy(x: f32, y: f32, period_x: i32, period_y: i32) -> f32 {
     let (fx, fy) = (x.floor(), y.floor());
     let (tx, ty) = (x - fx, y - fy);
     let (sx, sy) = (tx * tx * (3. - 2. * tx), ty * ty * (3. - 2. * ty));
     let (ix, iy) = (fx as i32, fy as i32);
-    let top = hash(ix, iy, period) * (1. - sx) + hash(ix + 1, iy, period) * sx;
-    let bottom = hash(ix, iy + 1, period) * (1. - sx) + hash(ix + 1, iy + 1, period) * sx;
+    let at = |dx: i32, dy: i32| hash_xy(ix + dx, iy + dy, period_x, period_y);
+    let top = at(0, 0) * (1. - sx) + at(1, 0) * sx;
+    let bottom = at(0, 1) * (1. - sx) + at(1, 1) * sx;
     top * (1. - sy) + bottom * sy
 }
 
-/// The engine rock: grey-brown stone with horizontal strata and cracks. It tiles in both directions.
+/// The engine rock: grey-brown stone with faint horizontal strata, cracks, and long vertical cracks
+/// (a wall is vertical, and a shipped game draws a cliff face with cracks that run down it). It tiles in
+/// both directions.
 pub(crate) fn rock_image() -> Image {
     let mut bytes = Vec::with_capacity(ROCK_SIDE * ROCK_SIDE * 4);
     for row in 0..ROCK_SIDE {
@@ -57,13 +67,19 @@ pub(crate) fn rock_image() -> Image {
             let band = ((v * 6. + coarse * 1.5) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
             // Cracks: dark thin lines where a ridged noise is near zero.
             let crack =
-                1. - (1. - ((tile_noise(u * 6., v * 6., 6) - 0.5).abs() * 9.).min(1.)) * 0.55;
+                1. - (1. - ((tile_noise(u * 6., v * 6., 6) - 0.5).abs() * 9.).min(1.)) * 0.35;
+            // Vertical cracks: the same ridged noise, with 10 cells across the image and 2 down it, so that
+            // each line runs about five times longer down the wall than it is wide. The medium noise bends
+            // the lines, so that no crack is ruler straight.
+            let line = tile_noise_xy(u * 10. + (medium - 0.5) * 0.9, v * 2., 10, 2);
+            let vertical = 1. - (1. - ((line - 0.5).abs() * 18.).min(1.)) * 0.8;
             let value = (0.46
                 + 0.26 * (coarse - 0.5)
                 + 0.2 * (medium - 0.5)
                 + 0.12 * (fine - 0.5)
-                + 0.1 * (band - 0.5))
-                * crack;
+                + 0.06 * (band - 0.5))
+                * crack
+                * vertical;
             let value = value.clamp(0.05, 0.95);
             // A grey with a little warmth, in sRGB.
             let channel = |k: f32| ((value * k).clamp(0., 1.) * 255.) as u8;
@@ -228,5 +244,38 @@ mod tests {
             .chunks(4)
             .fold((255u8, 0u8), |(lo, hi), p| (lo.min(p[0]), hi.max(p[0])));
         assert!(max - min > 60, "{min}..{max}");
+    }
+
+    /// Red when the engine rock has no vertical cracks. A crack is a texel that is darker than both
+    /// of its neighbours 3 texels away on one axis: a vertical crack is dark against its left and
+    /// right neighbours, a horizontal one against the texels above and below. The rock of a wall
+    /// must have more vertical cracks than horizontal ones (the strata are not cracks: they change
+    /// slowly, so no texel is much darker than the texels 3 away).
+    #[test]
+    fn the_engine_rock_has_vertical_cracks() {
+        let image = rock_image();
+        let data = image.data.as_ref().unwrap();
+        let at = |x: i32, y: i32| {
+            let side = ROCK_SIDE as i32;
+            i32::from(
+                data[(y.rem_euclid(side) as usize * ROCK_SIDE + x.rem_euclid(side) as usize) * 4],
+            )
+        };
+        let (mut vertical, mut horizontal) = (0u32, 0u32);
+        for y in 0..ROCK_SIDE as i32 {
+            for x in 0..ROCK_SIDE as i32 {
+                let here = at(x, y);
+                if here + 20 < at(x - 3, y) && here + 20 < at(x + 3, y) {
+                    vertical += 1;
+                }
+                if here + 20 < at(x, y - 3) && here + 20 < at(x, y + 3) {
+                    horizontal += 1;
+                }
+            }
+        }
+        assert!(
+            vertical > horizontal * 2 && vertical > 150,
+            "vertical {vertical} against horizontal {horizontal}"
+        );
     }
 }
