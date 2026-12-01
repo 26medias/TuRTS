@@ -862,7 +862,10 @@ A recipe can have a key: `hotkey: Some("key_train_fighter")`. The text is the na
 When the player selects a producer that has the recipe, the key trains the unit (the same order as the button). When the
 player selects a constructor that has the recipe, the key starts the placement of the building (the same as the button). The key works
 for the first unit of the selection, and the server still checks the cost: a key for a unit that the slot cannot pay shows the
-text `reasons["insufficient_balance"]`. A button with `hotkey_label: true` shows the key, for example `Crossbowman [X]`.
+text `reasons["insufficient_balance"]`. A button with `hotkey_label: true` shows the key, for example `Crossbowman [X]`. The key shows in a short form of four characters or fewer
+(`Del` for `Delete`, `Bksp`, `PgUp`, `PgDn`, `Ins`, `Esc`, `Spc`; `C+Q` for `Ctrl+Q`) so that it fits a small button. The settings page keeps the full name.
+A button with no label shows the key alone (`[Del]`). A word of the text that is wider than the button (an estimate of 0.6 em for each letter, from the width of the
+button in pixels and its font size) is cut with `...`, so the label never leaves the button. A button with a width of `Fill` or `Fit` is not cut.
 Each recipe has its own action, so the default keys are unique, as for every action. A recipe with no `hotkey` keeps only its button.
 Shipped RTS games use one of two ways: a fixed key for each button place (StarCraft II grid keys), or a key for each unit
 (Age of Empires II). The engine uses a key for each recipe, because the mod then keeps the same key when it moves the button.
@@ -1162,6 +1165,21 @@ gives `order` to a selected unit that has the capability `needs`.
     (target: Content, needs: Producer, order: "template:order_produce"),
 ])
 ```
+
+**What the command card shows (HUD4, no new field).** The `CommandCard` list shows an order for the selected own units that its `units` list names.
+The engine then reads the state of each unit that it can see (a site is public) and puts the order in one of three states:
+
+- Hidden: the order can never apply to any of those units in its present state. A `CancelConstruction` order is hidden for a finished building
+  and shown for a site. A site takes no other order but `SetRally` and its own `CancelConstruction` (the server refuses the rest), so every other order is hidden for a site.
+  A selection of a site and a finished building shows the orders that one of them can take.
+- Dim: the unit type can do the order, and there is nothing to do now. A `CancelProduction` order of a producer or a research station with an empty
+  queue is dim. A unit type that lacks the capability is dim too (the rule before HUD4). The reason is the item field `Reason`:
+  `reasons["unknown_job"]` for an empty queue (default `There is nothing queued to cancel.`), else `reasons["not_applicable"]`.
+  A dim button takes no click. Show `Item(Reason)` in the tooltip of the card to tell the player why.
+- Shown and on: at least one selected unit can take the order now.
+
+The server stays the authority and still refuses an order that the card hid, with a reason for each unit (D65): a hotkey of a hidden order sends it.
+Shipped RTS games do the same (StarCraft II and Age of Empires II show no cancel-construction button on a finished building, and a grey cancel button for an empty queue).
 
 A rally point. A `SetRally` order sets where the units of a producer go. With `target: Point` the rally is a point on
 the ground, and a new unit walks there. With `target: Node` the rally is a resource node. A new unit that leaves the
@@ -1559,6 +1577,11 @@ of any slot: the values below read `null` and the list has no rows until the mat
         ])))),
 ```
 
+**Text alignment.** A `Text` with `align: Centre` or `align: Right` is aligned inside its box also with `wrap: false` (HUD4; before, a text with
+`wrap: false` sat at the left edge of its box whatever `align` said, because Bevy gives a text that does not wrap no width to align in). The engine gives the text the free
+room of its box as a left padding, one frame after the text changes. A text that is wider than its box starts at the left edge and runs past the right edge.
+Two widgets that overlap hide each other by their `layer` (the higher layer is on top): keep the notice line and the alert list apart, or a long notice loses its first letters.
+
 **An opponent who is away** (API 0.2.4 `Connection`; `Predicate::SlotAway` API 0.2.24). In a match of two or more humans the server tells each client when another
 human lost the connection and when the host will defeat that slot. `SlotAway` is true while a human is away and the host has not yet defeated the slot
 (always false in a match against the computer). `Bind(Connection)` is the whole seconds that are left, `null` when nobody is away. `mods/holdfast` shows
@@ -1742,6 +1765,10 @@ under a unit in the same way; StarCraft II and Age of Empires IV tint a mask in 
 that the client shows (a unit in the fog has none), and a shape-only unit has none.
 
 ### Alerts and notices
+
+A notice about a refused order names the unit and the order: `Gun turret: Cancel building site - That unit cannot do this.` With many units of one type
+it reads `Gun turret (x2): ...`. A unit type with no name (an empty `name`) gives the line with no name and no colon: `Cancel building site - That unit cannot do this.`
+A notice never starts with `: `.
 
 An alert is a line in the `List(source: Alerts, ...)` of your HUD. A click on it moves the camera to the place of the event.
 Each alert rule has a `trigger`, a `text`, a `sound` (or `None`), a `cooldown`, a `priority` and a `minimap_ping`. The triggers that

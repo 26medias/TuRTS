@@ -41,8 +41,20 @@ impl BindingLabels {
     }
 }
 
-/// Format one binding for display while preserving the physical code used by dispatch.
+/// Format one binding for display while preserving the physical code used by dispatch. This is the
+/// full name that the settings page shows ("Delete", "Ctrl+Q", "Right click").
 pub(crate) fn binding_label(binding: &Binding, labels: Option<&BindingLabels>) -> String {
+    binding_text(binding, labels, false)
+}
+
+/// The short form of a binding for a command button ("Del", "C+Q", "RMB"): the key name is four
+/// characters or fewer (`short_key_name`), so that the label fits a small button. The physical
+/// code is the same; only the words change.
+pub(crate) fn binding_label_short(binding: &Binding, labels: Option<&BindingLabels>) -> String {
+    binding_text(binding, labels, true)
+}
+
+fn binding_text(binding: &Binding, labels: Option<&BindingLabels>, short: bool) -> String {
     let modifiers = |mods: &[turts_mod_api::Mod]| {
         [
             turts_mod_api::Mod::Ctrl,
@@ -51,15 +63,37 @@ pub(crate) fn binding_label(binding: &Binding, labels: Option<&BindingLabels>) -
         ]
         .into_iter()
         .filter(|modifier| mods.contains(modifier))
-        .map(|modifier| match modifier {
-            turts_mod_api::Mod::Ctrl => "Ctrl+",
-            turts_mod_api::Mod::Shift => "Shift+",
-            turts_mod_api::Mod::Alt => "Alt+",
+        .map(|modifier| match (modifier, short) {
+            (turts_mod_api::Mod::Ctrl, false) => "Ctrl+",
+            (turts_mod_api::Mod::Shift, false) => "Shift+",
+            (turts_mod_api::Mod::Alt, false) => "Alt+",
+            (turts_mod_api::Mod::Ctrl, true) => "C+",
+            (turts_mod_api::Mod::Shift, true) => "S+",
+            (turts_mod_api::Mod::Alt, true) => "A+",
         })
         .collect::<String>()
     };
     match binding {
-        Binding::Key { code, mods } => format!("{}{}", modifiers(mods), key_label(code, labels)),
+        Binding::Key { code, mods } => format!(
+            "{}{}",
+            modifiers(mods),
+            if short {
+                short_key_label(code, labels)
+            } else {
+                key_label(code, labels)
+            }
+        ),
+        Binding::Pointer { button, mods } if short => format!(
+            "{}{}",
+            modifiers(mods),
+            match button {
+                turts_mod_api::Button::Left => "LMB",
+                turts_mod_api::Button::Right => "RMB",
+                turts_mod_api::Button::Middle => "MMB",
+                turts_mod_api::Button::Back => "Back",
+                turts_mod_api::Button::Forward => "Fwd",
+            }
+        ),
         Binding::Pointer { button, mods } => format!(
             "{}{} click",
             modifiers(mods),
@@ -72,13 +106,144 @@ pub(crate) fn binding_label(binding: &Binding, labels: Option<&BindingLabels>) -
             }
         ),
         Binding::Wheel(direction) => format!(
-            "Wheel {}",
+            "{} {}",
+            if short { "Whl" } else { "Wheel" },
             match direction {
                 turts_mod_api::WheelDirection::Up => "up",
                 turts_mod_api::WheelDirection::Down => "down",
             }
         ),
     }
+}
+
+/// The short key name for a command button: the label of the keyboard layout (one printable
+/// character) when the web entry gave one, else `short_key_name`.
+fn short_key_label(code: &str, labels: Option<&BindingLabels>) -> String {
+    match labels.and_then(|map| map.0.get(code)) {
+        Some(label) if label.chars().count() <= 4 => label.clone(),
+        _ => short_key_name(code),
+    }
+}
+
+/// A name of four characters or fewer for each code of `KNOWN_KEY_CODES` (the ASCII glyphs of the
+/// default font; the test `every_known_key_has_a_short_name_of_four_characters_or_fewer` checks
+/// each code). A code that this table does not know gets its first four characters.
+fn short_key_name(code: &str) -> String {
+    let named = match code {
+        code if code.starts_with("Key") && code.len() == 4 => return code[3..].to_owned(),
+        code if code.starts_with("Digit") && code.len() == 6 => return code[5..].to_owned(),
+        code if code.starts_with("Numpad")
+            && code.len() == 7
+            && code.as_bytes()[6].is_ascii_digit() =>
+        {
+            return format!("Num{}", &code[6..]);
+        }
+        "Space" => "Spc",
+        "Escape" => "Esc",
+        "Enter" => "Ent",
+        "Backspace" => "Bksp",
+        "Delete" => "Del",
+        "Insert" => "Ins",
+        "PageUp" => "PgUp",
+        "PageDown" => "PgDn",
+        "ArrowUp" => "Up",
+        "ArrowDown" => "Dn",
+        "ArrowLeft" => "Lft",
+        "ArrowRight" => "Rgt",
+        "Backquote" => "`",
+        "Backslash" | "IntlBackslash" => "\\",
+        "BracketLeft" => "[",
+        "BracketRight" => "]",
+        "Comma" => ",",
+        "Equal" => "=",
+        "Minus" => "-",
+        "Period" => ".",
+        "Quote" => "'",
+        "Semicolon" => ";",
+        "Slash" => "/",
+        "IntlRo" => "Ro",
+        "IntlYen" => "Yen",
+        "Convert" => "Conv",
+        "NonConvert" => "NCnv",
+        "KanaMode" => "Kana",
+        "Lang1" => "Ln1",
+        "Lang2" => "Ln2",
+        "Lang3" => "Ln3",
+        "Lang4" => "Ln4",
+        "Lang5" => "Ln5",
+        "AltLeft" => "LAlt",
+        "AltRight" => "RAlt",
+        "ControlLeft" => "LCtl",
+        "ControlRight" => "RCtl",
+        "ShiftLeft" => "LShf",
+        "ShiftRight" => "RShf",
+        "MetaLeft" => "LMet",
+        "MetaRight" => "RMet",
+        "SuperLeft" => "LSup",
+        "SuperRight" => "RSup",
+        "Hyper" => "Hypr",
+        "Turbo" => "Trbo",
+        "Abort" => "Abrt",
+        "Resume" => "Resm",
+        "Suspend" => "Susp",
+        "Again" => "Agn",
+        "Paste" => "Pste",
+        "Props" => "Prop",
+        "Select" => "Sel",
+        "Hiragana" => "Hira",
+        "Katakana" => "Kata",
+        "CapsLock" => "Caps",
+        "NumLock" => "NumL",
+        "ScrollLock" => "ScrL",
+        "PrintScreen" => "PrtS",
+        "ContextMenu" => "Menu",
+        "Pause" => "Paus",
+        "NumpadAdd" => "Num+",
+        "NumpadSubtract" => "Num-",
+        "NumpadMultiply" => "Num*",
+        "NumpadDivide" => "Num/",
+        "NumpadDecimal" => "Num.",
+        "NumpadEnter" => "NEnt",
+        "NumpadEqual" => "Num=",
+        "NumpadComma" => "Num,",
+        "NumpadBackspace" => "NBks",
+        "NumpadClear" => "NClr",
+        "NumpadClearEntry" => "NCE",
+        "NumpadMemoryAdd" => "NM+",
+        "NumpadMemoryClear" => "NMC",
+        "NumpadMemoryRecall" => "NMR",
+        "NumpadMemoryStore" => "NMS",
+        "NumpadMemorySubtract" => "NM-",
+        "NumpadHash" => "N#",
+        "NumpadStar" => "N*",
+        "NumpadParenLeft" => "N(",
+        "NumpadParenRight" => "N)",
+        "LaunchApp1" => "App1",
+        "LaunchApp2" => "App2",
+        "LaunchMail" => "Mail",
+        "MediaSelect" => "MSel",
+        "Sleep" => "Slp",
+        "AudioVolumeDown" => "Vol-",
+        "AudioVolumeMute" => "Mute",
+        "AudioVolumeUp" => "Vol+",
+        "MediaPlayPause" => "Play",
+        "MediaStop" => "Stop",
+        "MediaTrackNext" => "Next",
+        "MediaTrackPrevious" => "Prev",
+        "BrowserBack" => "Back",
+        "BrowserFavorites" => "Favs",
+        "BrowserForward" => "Fwd",
+        "BrowserHome" => "BHom",
+        "BrowserRefresh" => "Rfsh",
+        "BrowserSearch" => "Srch",
+        "BrowserStop" => "BStp",
+        "Eject" => "Ejct",
+        "FnLock" => "FnLk",
+        "Power" => "Pwr",
+        "WakeUp" => "Wake",
+        other => return other.chars().take(4).collect(),
+    };
+    named.to_owned()
 }
 
 fn key_label(code: &str, labels: Option<&BindingLabels>) -> String {
@@ -1100,5 +1265,83 @@ pub(super) fn sync_binding_feedback(
         for prompt in &prompts {
             commands.entity(prompt).despawn();
         }
+    }
+}
+
+#[cfg(test)]
+mod short_key_tests {
+    use super::*;
+    use turts_mod_api::{Binding, Mod};
+
+    fn key(code: &str, mods: &[Mod]) -> Binding {
+        Binding::Key {
+            code: code.into(),
+            mods: mods.to_vec(),
+        }
+    }
+
+    /// HUD4, defect 2. Red when a code of `KNOWN_KEY_CODES` has a short name of more than four
+    /// characters (or none), so that a command button shows a label that does not fit.
+    #[test]
+    fn every_known_key_has_a_short_name_of_four_characters_or_fewer() {
+        for code in turts_mod_api::input::KNOWN_KEY_CODES {
+            let short = short_key_label(code, None);
+            assert!(
+                (1..=4).contains(&short.chars().count()),
+                "{code} has the short name {short:?}"
+            );
+        }
+        // The names that the screenshot and the brief name, and the ones that are longer than 4.
+        for (code, short) in [
+            ("Delete", "Del"),
+            ("Backspace", "Bksp"),
+            ("PageUp", "PgUp"),
+            ("PageDown", "PgDn"),
+            ("Insert", "Ins"),
+            ("Escape", "Esc"),
+            ("Enter", "Ent"),
+            ("Space", "Spc"),
+            ("ArrowRight", "Rgt"),
+            ("ControlLeft", "LCtl"),
+            ("Numpad7", "Num7"),
+            ("KeyQ", "Q"),
+            ("Digit5", "5"),
+            ("F11", "F11"),
+        ] {
+            assert_eq!(short_key_label(code, None), short, "{code}");
+        }
+    }
+
+    /// The settings page keeps the full name: only the button label is short.
+    #[test]
+    fn the_settings_label_keeps_the_full_key_name() {
+        assert_eq!(binding_label(&key("Delete", &[]), None), "Delete");
+        assert_eq!(
+            binding_label(&key("PageDown", &[Mod::Ctrl]), None),
+            "Ctrl+PageDown"
+        );
+        assert_eq!(binding_label(&key("Escape", &[]), None), "Esc");
+        assert_eq!(binding_label_short(&key("Delete", &[]), None), "Del");
+        assert_eq!(
+            binding_label_short(&key("PageDown", &[Mod::Ctrl, Mod::Shift]), None),
+            "C+S+PgDn"
+        );
+        assert_eq!(
+            binding_label_short(
+                &Binding::Pointer {
+                    button: turts_mod_api::Button::Right,
+                    mods: Vec::new()
+                },
+                None
+            ),
+            "RMB"
+        );
+    }
+
+    /// A layout label from the browser (one printable character) is used in the short form too.
+    #[test]
+    fn a_layout_label_wins_for_the_short_form() {
+        let labels = BindingLabels::from_layout_entries([("KeyA".to_owned(), "q".to_owned())]);
+        assert_eq!(binding_label_short(&key("KeyA", &[]), Some(&labels)), "Q");
     }
 }
