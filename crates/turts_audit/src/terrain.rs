@@ -64,6 +64,54 @@ fn definition(state: &AuditState, unit: u32) -> Result<&CatalogUnitAudit, String
         .find(|row| row.id.is_text(&*content))
         .ok_or_else(|| "terrain actor definition missing".into())
 }
+/// The foundation rule of a building on a map with a heightfield (guide: "A building on two heights"): the
+/// footprint circle lies on cells of one height (`flat_foundation` of the rules crate, `max_step` 0). A map with
+/// no terrain has no such rule. Returns whether the site is refused: a cell that the columns do not hold
+/// (outside the grid) refuses the site as well. The server refuses such a site with `SiteBlocked`, and it checks
+/// the foundation before every other part of the placement.
+pub(crate) fn foundation_refused(
+    state: &AuditState,
+    point: bevy::math::Vec2,
+    radius: f32,
+) -> Result<bool, String> {
+    use turts_rules::terrain::geometry::{Budget, Cell, Grid, Point};
+    let Some(terrain) = state.raw_terrain.as_ref() else {
+        return Ok(false);
+    };
+    if terrain.columns_state.is_empty() {
+        return Err("foundation check: the columns of the terrain are missing".into());
+    }
+    let grid = Grid {
+        columns: terrain.columns,
+        rows: terrain.rows,
+        length_scale: terrain.length_scale,
+        cell_width: terrain.cell_width,
+        elevation_step: terrain.elevation_step,
+        floor: terrain.floor,
+        ceiling: terrain.ceiling,
+    };
+    let surface = |cell: Cell| {
+        column_at(
+            terrain,
+            turts_mod_api::TerrainCell {
+                x: cell.x,
+                y: cell.y,
+            },
+        )
+        .map(|column| column.surface)
+    };
+    Ok(grid
+        .flat_foundation(
+            &surface,
+            Point {
+                x: f64::from(point.x),
+                y: f64::from(point.y),
+            },
+            f64::from(radius),
+            &mut Budget::new(2_097_168),
+        )
+        .is_err())
+}
 fn terrain(state: &AuditState) -> Result<&TerrainAudit, String> {
     state
         .raw_terrain
