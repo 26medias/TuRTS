@@ -71,6 +71,9 @@ Options:
                   match_end_tick (a tick number, or null while the match runs) and
                   match_outcomes (one record for each slot: slot, outcome, reason, tick; the
                   outcome is null until the slot is decided).
+                  `unit_types` (API 0.2.36 build): one row for each owner that has an entity, with the
+                  count of each unit type id that is alive (`alive`) and of each building that is
+                  still a construction site (`under_construction`); the neutral owner is slot 255.
                   Also enable private session observations in the sibling PATH.sessions.jsonl (mode 0600).
                   This option is a local test hook; the file is not served over HTTP.
   --send-trace PATH

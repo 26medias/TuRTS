@@ -10,6 +10,10 @@
 //! `match_outcomes` (one record for each slot), and `match_statistics` (`null` while the match runs; at
 //! the end the `MatchResult` record: slots, outcomes, and the statistics of each slot). A package
 //! with no victory rule has no result: the state stays `"running"` and the list is empty.
+//! It also holds `unit_types`: for each slot that owns an entity, `alive` (the count of each unit type id, a
+//! building under construction not included) and `under_construction` (the count of each building type
+//! that is still a site). The neutral owner has its own row (`slot` 255). The rows are built once for each
+//! write (once a second), from the unit list that the write already counts.
 //! The explicit local hook also creates a private mode-0600 sibling JSONL session observer;
 //! it is not exposed by the HTTP statistics endpoint.
 //!
@@ -26,8 +30,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevy::app::{AppExit, FixedFirst, FixedLast, Last};
 use bevy::prelude::*;
+use turts_sim::economy::construction::ConstructionState;
 use turts_sim::outcome::MatchOutcomes;
-use turts_sim::{Tick, UnitId};
+use turts_sim::{Owner, Tick, UnitId, UnitType, UnitTypes};
 
 use crate::config::Cli;
 use crate::outbound::{send_command_results, send_deltas};
@@ -184,7 +189,9 @@ fn write_when_due(
     stats: Res<Stats>,
     match_id: Res<MatchId>,
     tick: Res<Tick>,
-    units: Query<(), With<UnitId>>,
+    units: Query<(&UnitId, Option<&Owner>, Option<&UnitType>)>,
+    types: Option<Res<UnitTypes>>,
+    sites: Option<Res<ConstructionState>>,
     outcomes: Option<Res<MatchOutcomes>>,
     script: Option<Res<crate::script_host::ScriptStatus>>,
     counters: Option<Res<turts_sim::MatchStatistics>>,
@@ -220,6 +227,18 @@ fn write_when_due(
         object.insert(
             "match_statistics".into(),
             result.map_or(serde_json::Value::Null, |result| serde_json::json!(result)),
+        );
+    }
+    if let Some(object) = json.as_object_mut() {
+        object.insert(
+            "unit_types".into(),
+            unit_type_counts(
+                units
+                    .iter()
+                    .filter_map(|(id, owner, unit_type)| Some((id.0, owner?.0.0, unit_type?.0))),
+                types.as_deref(),
+                sites.as_deref(),
+            ),
         );
     }
     // A package with a script: the seed of the match and the state of the script, with the errors
@@ -277,6 +296,37 @@ fn render(
         "match_end_tick": outcomes.and_then(|state| state.end_tick),
         "match_outcomes": slot_outcomes(outcomes),
     })
+}
+
+/// The unit types of each slot: one row `{"slot", "alive", "under_construction"}` for each owner that has
+/// an entity, in the order of the slot number (the neutral owner is slot 255). `alive` counts each unit
+/// type id; a building that is still a construction site is counted in `under_construction` and not in
+/// `alive`. A unit of a type that the registry does not know is counted under `unknown`.
+fn unit_type_counts(
+    units: impl Iterator<Item = (u32, u8, turts_mod_api::UnitTypeId)>,
+    types: Option<&UnitTypes>,
+    sites: Option<&ConstructionState>,
+) -> serde_json::Value {
+    use std::collections::BTreeMap;
+    type Counts = BTreeMap<String, u32>;
+    let mut rows: BTreeMap<u8, (Counts, Counts)> = BTreeMap::new();
+    for (unit, owner, unit_type) in units {
+        let name = types
+            .and_then(|types| types.get(unit_type))
+            .map_or_else(|| "unknown".to_owned(), |entry| entry.content_id.clone());
+        let (alive, building) = rows.entry(owner).or_default();
+        let counts = if sites.is_some_and(|sites| sites.sites.contains_key(&unit)) {
+            building
+        } else {
+            alive
+        };
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    rows.into_iter()
+        .map(|(slot, (alive, building))| {
+            serde_json::json!({"slot": slot, "alive": alive, "under_construction": building})
+        })
+        .collect()
 }
 
 /// One record for each slot: `slot`, and `outcome`, `reason` and `tick` of the decision. The
@@ -551,6 +601,105 @@ mod tests {
             json["ticks"].is_u64() && json["hellos"].is_u64() && json["tick_p99_us"].is_u64(),
             "the older fields stay: {json}"
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A unit definition with the fields that the registry reads. Nothing else matters here.
+    fn unit_def(id: &str) -> turts_mod_api::UnitDef {
+        turts_mod_api::UnitDef {
+            upkeep: Vec::new(),
+            powered_by: None,
+            terrain_class: None,
+            terrain_cargo: None,
+            terrain_foundation: None,
+            terrain_tools: Vec::new(),
+            vision: None,
+            id: id.to_string(),
+            name: id.to_string(),
+            movement: None,
+            inventory: None,
+            gatherer: None,
+            drop_off: None,
+            producer: None,
+            footprint: turts_mod_api::Footprint::Circle { radius: 1.0 },
+            output_inventory: None,
+            extractor: None,
+            conveyor: None,
+            inserter: None,
+            machine: None,
+            research: None,
+            health: None,
+            weapon: None,
+            removal: None,
+            armour: None,
+            acquire: None,
+            provides: Vec::new(),
+            consumes: Vec::new(),
+            income: None,
+            spawn_order: None,
+            constructor: None,
+            placement: None,
+            build_area: None,
+            repairer: None,
+            field: None,
+        }
+    }
+
+    /// The file holds a count for each unit type of each slot, and a building that is a site
+    /// counts apart. Red when the `unit_types` field is missing, when a site counts as alive, or
+    /// when one slot reads the units of another.
+    #[test]
+    fn the_file_counts_the_unit_types_of_each_slot_with_the_sites_apart() {
+        use turts_mod_api::{PackageId, UnitRegistry};
+        let dir = test_dir("unit_types");
+        let path = dir.join("stats.json");
+        let mut app = stats_app(Some(&path), false);
+        app.world_mut().resource_mut::<TickTimer>().every = Duration::ZERO;
+        let package = PackageId::parse("t").unwrap();
+        let mut types = UnitTypes::default();
+        let worker = types
+            .register_unit_type(&package, unit_def("worker"))
+            .unwrap();
+        let tower = types
+            .register_unit_type(&package, unit_def("tower"))
+            .unwrap();
+        app.insert_resource(types);
+        let spawn = |app: &mut App, id: u32, slot: u8, unit_type| {
+            app.world_mut().spawn((
+                UnitId(id),
+                Owner(turts_sim::SlotId(slot)),
+                UnitType(unit_type),
+            ));
+        };
+        spawn(&mut app, 1, 0, worker);
+        spawn(&mut app, 2, 0, worker);
+        spawn(&mut app, 3, 0, tower);
+        spawn(&mut app, 4, 1, worker);
+        spawn(&mut app, 5, 1, tower);
+        spawn(&mut app, 6, turts_mod_api::NEUTRAL_OWNER, worker);
+        // Unit 5 is a tower that is still a construction site.
+        let mut state = ConstructionState::default();
+        state.sites.insert(
+            5,
+            serde_json::from_value(serde_json::json!({
+                "constructor": 4, "owner_slot": 1, "job": 1, "done": 0, "total": 10, "charged": [],
+                "recipe": serde_json::to_value(turts_mod_api::ContentId::parse("t:tower").unwrap()).unwrap(),
+            }))
+            .unwrap(),
+        );
+        app.insert_resource(state);
+        app.update();
+        let json = read_json(&path);
+        assert_eq!(
+            json["unit_types"],
+            serde_json::json!([
+                {"slot": 0, "alive": {"t:worker": 2, "t:tower": 1}, "under_construction": {}},
+                {"slot": 1, "alive": {"t:worker": 1}, "under_construction": {"t:tower": 1}},
+                {"slot": 255, "alive": {"t:worker": 1}, "under_construction": {}},
+            ]),
+            "{json}"
+        );
+        assert_eq!(json["gameplay_entity_count"], 6, "the older field stays");
         fs::remove_dir_all(&dir).unwrap();
     }
 
