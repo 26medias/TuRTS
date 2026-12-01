@@ -129,11 +129,12 @@ The full specification is the larger target: [RTS-Engine-Project-Specifications.
 | ✅ | Gatherer movement at the drop-off: own gatherers pass each other and take their own place (API 0.2.35) | Built |
 | ✅ | Stalemate draw: a match with no damage for a time can end as a draw; a computer army never waits for ever (API 0.2.36) | Built |
 | ✅ | Ground look: blended ground layers and decoration (API 0.2.34) | Built; first pass (flat map, generated textures) |
-| 🚧 | Relief on the release map: plateaus, ramps, ridges | Prototype; the server cost is too high |
+| ✅ | Relief on the game map: plateaus, ramps, cliff faces with their own rock, vehicles that tilt on a slope (API 0.2.37, 0.2.38) | Built; tick p99 1.9 to 3.0 ms in a fight on relief |
+| ✅ | Units go round buildings and standing units; a move that cannot get nearer ends with a reason | Built; figures in `docs/measurements/path2.md` |
 | ⬜ | Machine lithium chain: haulers bring e-waste to a depot; arms and belts carry it to a recycler, and lithium cells to the Assembler for tanks, drones and the Hacker | Designed ([section 8](docs/superpowers/specs/2026-11-29-humans-against-machines-design.md)); next stage |
 | ⬜ | Drones, research and the rest of the roster | Next stage |
 | ⬜ | Final sound effects | Not started |
-| ⬜ | Public address (domain, TLS, public machine) | Not deployed |
+| 🚧 | Public address (domain, TLS, public machine) | The machine runs the match host with a certificate; the public name waits for a DNS setting |
 
 Not in release 1 (the specification keeps them): rooms inside one server, spectators, replays as a product, saves, a
 package registry, the scale milestones. The full state of each part, the measurements and the evidence are in
