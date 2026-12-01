@@ -5,6 +5,8 @@
 (
     open_sites_per_slot: Some(4),
     victory: Some(LastTeamStanding(defeat: [KeyUnitsLost(units: ["hvm:field_hq", "hvm:compute_core"]), DisconnectedFor(secs: 60)])),
+    // A match with no damage on a unit or building of a slot for 10 minutes ends as a draw. A warning shows 60 seconds before.
+    stalemate_draw: Some((no_damage_secs: 600, reason: "no_fight_for_10_minutes", warn_secs: 60, warning: Some("No shot for 9 minutes. The match is a draw in {secs} seconds."))),
     options: [
         (key: "faction", label: "Faction", choices: [
             (key: "humans", label: "Humans"),
