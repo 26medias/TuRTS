@@ -366,6 +366,109 @@ fn icon_only_hotkey_button_still_renders_effective_binding_and_tracks_hover() {
     );
 }
 
+/// HUD4, defect 1 (found in the browser). Red when a `Text` widget of `wrap: false` and
+/// `align: Centre` stays at the left edge of its box: the alert row of the HUD then hid the first
+/// letters (the unit name) of a notice. The padding is the free room: half for Centre, all for Right.
+#[test]
+fn unwrapped_centre_and_right_text_gets_the_free_room_as_left_padding() {
+    use turts_mod_api::TextAlign;
+    let mut world = World::new();
+    let replica = crate::replica::Replica::new(20);
+    let content = crate::content::ClientContent::default();
+    let selection = Vec::new();
+    let groups = Default::default();
+    let alerts = Vec::new();
+    let bindings = Default::default();
+    let input_map = turts_mod_api::InputMapDef {
+        actions: Vec::new(),
+        engine_overrides: Vec::new(),
+    };
+    let context = sources::SourceContext {
+        binding_labels: None,
+        replica: &replica,
+        content: &content,
+        selection: &selection,
+        owner_slot: 0,
+        interface: None,
+        interface_package: Some("test"),
+        control_groups: &groups,
+        alerts: &alerts,
+        bindings: &bindings,
+        input_map: &input_map,
+        guide: &[],
+        guide_open: false,
+        sound_on: false,
+        last_notice: None,
+        core: sources::CoreFeed::empty(),
+    };
+    let text_widget = |align, wrap| Widget {
+        id: "notice".into(),
+        at: None,
+        size: Size {
+            w: turts_mod_api::Dimension::Px(700.0),
+            h: turts_mod_api::Dimension::Px(24.0),
+        },
+        layer: 0,
+        visible: Vec::new(),
+        tooltip: None,
+        widget: Primitive::Text {
+            text: turts_mod_api::TextValue::Literal("Gun turret: That unit cannot do this.".into()),
+            font: None,
+            size: 17,
+            colour: "#ffffff".into(),
+            align,
+            wrap,
+        },
+    };
+    let spawn = |world: &mut World, align, wrap| {
+        let entity = spawn_widget(
+            world,
+            None,
+            &text_widget(align, wrap),
+            Vec2::new(1280.0, 720.0),
+            &context,
+            "test",
+            &test_tooltip_style(),
+            None,
+        );
+        // The layout of the last frame: a node of 700 pixels and a text of 300 pixels.
+        world.entity_mut(entity).insert((
+            ComputedNode {
+                size: Vec2::new(700.0, 24.0),
+                ..default()
+            },
+            bevy::text::TextLayoutInfo {
+                scale_factor: 1.0,
+                size: Vec2::new(300.0, 17.0),
+                ..default()
+            },
+        ));
+        entity
+    };
+    let centre = spawn(&mut world, TextAlign::Centre, false);
+    let right = spawn(&mut world, TextAlign::Right, false);
+    let left = spawn(&mut world, TextAlign::Left, false);
+    let wrapped = spawn(&mut world, TextAlign::Centre, true);
+    align_unwrapped_text(&mut world);
+    let padding = |world: &World, entity| world.get::<Node>(entity).unwrap().padding.left;
+    assert_eq!(padding(&world, centre), Val::Px(200.0));
+    assert_eq!(padding(&world, right), Val::Px(400.0));
+    assert_eq!(padding(&world, left), Val::ZERO);
+    assert_eq!(
+        padding(&world, wrapped),
+        Val::ZERO,
+        "a wrapped text is laid out in the width of its box by Bevy"
+    );
+    // A text wider than its box gets no padding.
+    world.entity_mut(centre).insert(bevy::text::TextLayoutInfo {
+        scale_factor: 1.0,
+        size: Vec2::new(900.0, 17.0),
+        ..default()
+    });
+    align_unwrapped_text(&mut world);
+    assert_eq!(padding(&world, centre), Val::ZERO);
+}
+
 /// The text of an icon-only hotkey button of `width` pixels that the key `code` triggers.
 fn hotkey_button_text(code: &str, width: f32) -> String {
     let mut world = World::new();

@@ -1577,6 +1577,11 @@ of any slot: the values below read `null` and the list has no rows until the mat
         ])))),
 ```
 
+**Text alignment.** A `Text` with `align: Centre` or `align: Right` is aligned inside its box also with `wrap: false` (HUD4; before, a text with
+`wrap: false` sat at the left edge of its box whatever `align` said, because Bevy gives a text that does not wrap no width to align in). The engine gives the text the free
+room of its box as a left padding, one frame after the text changes. A text that is wider than its box starts at the left edge and runs past the right edge.
+Two widgets that overlap hide each other by their `layer` (the higher layer is on top): keep the notice line and the alert list apart, or a long notice loses its first letters.
+
 **An opponent who is away** (API 0.2.4 `Connection`; `Predicate::SlotAway` API 0.2.24). In a match of two or more humans the server tells each client when another
 human lost the connection and when the host will defeat that slot. `SlotAway` is true while a human is away and the host has not yet defeated the slot
 (always false in a match against the computer). `Bind(Connection)` is the whole seconds that are left, `null` when nobody is away. `mods/holdfast` shows

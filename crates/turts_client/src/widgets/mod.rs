@@ -88,6 +88,7 @@ impl Plugin for WidgetsPlugin {
                     observe_guide_phase,
                     sync_widget_tree,
                     update_fit_layout,
+                    align_unwrapped_text,
                     update_widget_button_states,
                 )
                     .chain()

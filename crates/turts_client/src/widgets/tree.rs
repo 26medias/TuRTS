@@ -3,6 +3,51 @@
 
 use super::*;
 
+/// A `Text` widget with `wrap: false` and `align: Centre` or `Right` sits at the left edge of its box:
+/// Bevy lays a `NoWrap` text out with no width bound (`bevy_ui-0.20.0/src/widget/text.rs:412-414`), so
+/// the justification has no room to work in. This gives the text the free room of its box as a left
+/// padding (half of it for `Centre`, all of it for `Right`); the text is drawn at the left edge of the
+/// content box (`bevy_ui_render-0.20.0/src/lib.rs:1525`). A text that is wider than its box gets no
+/// padding. The measure is the layout of the last frame, so a changed text moves one frame late.
+/// Seen in the browser (HUD4): a notice of 700 pixels sat at its left edge, under an alert row, and
+/// the unit name of the notice was hidden (": Cancel building site - ...").
+pub(super) fn align_unwrapped_text(world: &mut World) {
+    let rows = snapshot::entities_with::<WidgetBinding>(world)
+        .filter_map(|entity| {
+            let Primitive::Text {
+                align, wrap: false, ..
+            } = &entity.get::<WidgetBinding>()?.primitive
+            else {
+                return None;
+            };
+            let share = match align {
+                turts_mod_api::TextAlign::Left => return None,
+                turts_mod_api::TextAlign::Centre => 0.5,
+                turts_mod_api::TextAlign::Right => 1.0,
+            };
+            let info = entity.get::<bevy::text::TextLayoutInfo>()?;
+            let node = entity.get::<ComputedNode>()?;
+            if !(info.scale_factor.is_finite() && info.scale_factor > 0.0) {
+                return None;
+            }
+            let free = (node.size().x - info.size.x) / info.scale_factor;
+            Some((entity.id(), free.max(0.0) * share))
+        })
+        .collect::<Vec<_>>();
+    for (entity, padding) in rows {
+        if let Some(mut node) = world.get_mut::<Node>(entity) {
+            let current = match node.padding.left {
+                Val::Px(px) => px,
+                _ => 0.0,
+            };
+            // Set only on a real change: a changed `Node` lays the text out again.
+            if (current - padding).abs() > 0.5 {
+                node.padding.left = Val::Px(padding);
+            }
+        }
+    }
+}
+
 /// Resolve Fit axes after the content layout has been measured at least once. Bevy measures
 /// text and ordinary images intrinsically; absolute Box/List/Grid children need their measured
 /// bounds folded into the container explicitly. This keeps Fit content driven by actual UI
