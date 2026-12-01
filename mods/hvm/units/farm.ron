@@ -1,4 +1,4 @@
-(id: "farm", name: "Farm", vision: Some((radius: 16)), footprint: Circle(radius: 4.0),
+(id: "farm", terrain_foundation: Some(ForbidEdit), name: "Farm", vision: Some((radius: 16)), footprint: Circle(radius: 4.0),
  movement: None,
  inventory: None,
  gatherer: None,

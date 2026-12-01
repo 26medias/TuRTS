@@ -1,5 +1,6 @@
 (id: "sentient_tank", name: "Sentient tank", vision: Some((radius: 24)), footprint: Circle(radius: 2.3),
  movement: Some((speed: 4.8)),
+ terrain_class: Some("hvm:ground"),
  inventory: None,
  gatherer: None,
  drop_off: None,

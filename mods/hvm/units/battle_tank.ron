@@ -1,5 +1,6 @@
 (id: "battle_tank", name: "Battle tank", vision: Some((radius: 24)), footprint: Circle(radius: 2.2),
  movement: Some((speed: 5.1)),
+ terrain_class: Some("hvm:ground"),
  inventory: None,
  gatherer: None,
  drop_off: None,

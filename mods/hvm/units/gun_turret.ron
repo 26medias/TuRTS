@@ -1,4 +1,4 @@
-(id: "gun_turret", name: "Gun turret", vision: Some((radius: 28)), footprint: Circle(radius: 1.8),
+(id: "gun_turret", terrain_foundation: Some(ForbidEdit), name: "Gun turret", vision: Some((radius: 28)), footprint: Circle(radius: 1.8),
  movement: None,
  inventory: None,
  gatherer: None,

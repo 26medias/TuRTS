@@ -1,4 +1,4 @@
-(id: "power_plant", name: "Power plant", vision: Some((radius: 16)), footprint: Circle(radius: 4.5),
+(id: "power_plant", terrain_foundation: Some(ForbidEdit), name: "Power plant", vision: Some((radius: 16)), footprint: Circle(radius: 4.5),
  movement: None,
  inventory: None,
  gatherer: None,

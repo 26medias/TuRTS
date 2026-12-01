@@ -1,4 +1,4 @@
-(id: "compute_core", name: "Compute core", vision: Some((radius: 52)), footprint: Circle(radius: 6.0),
+(id: "compute_core", terrain_foundation: Some(ForbidEdit), name: "Compute core", vision: Some((radius: 52)), footprint: Circle(radius: 6.0),
  movement: None,
  inventory: None,
  gatherer: None,

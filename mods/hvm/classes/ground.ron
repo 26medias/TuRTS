@@ -1,0 +1,4 @@
+// Every ground unit of hvm: it climbs one elevation step (2 m) between two cells of 2 m; two steps are a cliff.
+// The steps are 2 m (not 1 m) so that the relief shows from the game camera. The bot results are the same tick for
+// tick as with 1 m steps and a grade of 1/2.
+(id: "ground", name: "Ground", max_step: 1, max_grade: (numerator: 1, denominator: 1))

@@ -1,4 +1,4 @@
-(id: "vehicle_workshop", name: "Vehicle workshop", vision: Some((radius: 20)), footprint: Circle(radius: 5.0),
+(id: "vehicle_workshop", terrain_foundation: Some(ForbidEdit), name: "Vehicle workshop", vision: Some((radius: 20)), footprint: Circle(radius: 5.0),
  movement: None,
  inventory: None,
  gatherer: None,
