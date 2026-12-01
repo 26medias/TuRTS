@@ -3451,6 +3451,11 @@ fn construct_placement_refusal(
     let Some(placement) = output.placement else {
         return Ok(Some(R::MissingCapability));
     };
+    // The server checks the foundation first (`construction::check_placement`): a footprint over a height
+    // step is `SiteBlocked`, before the map edge and before every unit, held order and node.
+    if crate::terrain::foundation_refused(before, point, output.radius)? {
+        return Ok(Some(R::SiteBlocked));
+    }
     let bounds = before
         .bounds
         .as_ref()
