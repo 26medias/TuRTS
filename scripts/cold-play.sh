@@ -79,7 +79,8 @@ if [[ -n "$PREP" ]]; then
     play_args=(--prepared "$PREP")
     [[ -z "$PACKAGE" ]] || play_args+=(--package "$PACKAGE")
 else
-    play_args=(--url "$URL_ARG")
+    # A public game is an HTTPS address: mp1-play.sh takes it with --join (the same Chrome, another address check).
+    if [[ "$URL_ARG" == https://* ]]; then play_args=(--join "$URL_ARG"); else play_args=(--url "$URL_ARG"); fi
 fi
 # The Chrome of a session runs on its own X display (2026-11-24): on the shared desktop a pointer outside the probe
 # selected a unit and armed a placement in the game window. Nothing but the session reaches this display.
