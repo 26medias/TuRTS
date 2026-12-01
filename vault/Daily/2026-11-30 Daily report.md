@@ -30,3 +30,19 @@
 - `--audit` refuses terrain packages (about two days of work; note in the audit spec, section 11.4). The audit
   speed target of 10 times was not met on one machine (7.7 times).
 - Not done: the public address (no gcloud configuration named), the merge to `main` (needs the CEO).
+
+## Evening: the CEO played; the play-notes milestone
+
+- The CEO played Humans against Machines and gave five notes (rally before completion, a queued building that
+  shows at once, turrets closer, a build-zone overlay, the gatherer wiggle) and one more (the ground is uniform).
+- All six are built and in the play folder: the package changes by the design session, and in the engine a rally
+  on a site, the ghost of a queued building, the build overlay with the reason at the pointer,
+  `pass_own_gatherers` (API 0.2.35), ground layers and decoration (API 0.2.34).
+- CEO decision: completed milestones merge to `main` with a README update (see Decisions). `main` moved to
+  dc0b8470 (the Humans against Machines milestone) and then to 772b4ccc (the play-notes milestone). Hosted CI
+  passed all four jobs on 772b4ccc.
+- Another session committed a new README and two docs directly on `main`; the branches diverged and the hosted
+  checks of `release/v1` did not start for five hours. Merged and kept.
+- In work: lane "bot 3" (a computer squad that gets no order for ever in rare matches; unit types in `--stats`;
+  a stalemate draw rule chosen by the design session).
+- Open: the sign-off of the player check; relief on the map; the public address.
