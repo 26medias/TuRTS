@@ -185,8 +185,13 @@ pub(super) fn sync_props(
     for unit in &presented.units {
         let at = Vec2::new(unit.pos.x, unit.pos.y);
         let site = replica.is_site(unit.unit_id);
-        let ground = crate::terrain::render::live_height(replica.terrain.as_ref(), unit.unit_id)
-            .unwrap_or(0.0);
+        let ground = crate::terrain::render::live_height_at(
+            replica.terrain.as_ref(),
+            unit.unit_id,
+            unit.pos.x,
+            unit.pos.y,
+        )
+        .unwrap_or(0.0);
         seen_now.insert(unit.unit_id);
         if !site {
             props

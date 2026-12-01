@@ -65,6 +65,7 @@ fn decoration() -> DecorationDef {
         },
         sink: 0.0,
         shadow: false,
+        terrain: Default::default(),
     }
 }
 fn archive(api: &str, edit: impl FnOnce(&mut MapDef)) -> PackageArchive {
@@ -279,4 +280,50 @@ fn the_largest_accepted_values_pack() {
         map.ground.as_mut().unwrap().decoration = vec![d];
     });
     both_accept(&a);
+}
+
+/// API 0.2.37: the cliff look, the ramps and the terrain rules of the decoration each have a row of the
+/// version table. Red when a row is missing: the package then packs at `^0.2.36`. (The map is flat here,
+/// so the models check refuses it after the version check: the order shows in the message.)
+#[test]
+fn cliff_ramps_and_decoration_terrain_need_api_0_2_37() {
+    let cliff = |map: &mut MapDef| {
+        map.ground.as_mut().unwrap().cliff = Some(turts_mod_api::CliffDef {
+            base_colour: "skirmish:ground_grass".into(),
+            tile_size: 4.0,
+            tint: "#ffffff".into(),
+            foot_shade: 0.4,
+            foot_height: 1.0,
+        });
+    };
+    let ramps = |map: &mut MapDef| {
+        map.ground.as_mut().unwrap().ramps = vec![turts_mod_api::RampDef {
+            cells: turts_mod_api::TerrainRect {
+                min: turts_mod_api::TerrainCell { x: 1, y: 1 },
+                max: turts_mod_api::TerrainCell { x: 2, y: 2 },
+            },
+        }];
+    };
+    let rule = |map: &mut MapDef| {
+        let mut value = decoration();
+        value.terrain.step_clearance = 2.5;
+        map.ground.as_mut().unwrap().decoration = vec![value];
+    };
+    type Edit<'a> = &'a dyn Fn(&mut MapDef);
+    let cases: [(&str, Edit); 3] = [
+        ("ground.cliff", &cliff),
+        ("ground.ramps", &ramps),
+        ("ground.decoration.terrain", &rule),
+    ];
+    for (name, edit) in cases {
+        let error = archive("^0.2.36", edit).content().unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("`{name}` needs engine api 0.2.37")),
+            "{name}: {error}"
+        );
+        // At 0.2.37 the row passes; the flat map then fails the check of the field itself.
+        let a = archive("^0.2.37", edit);
+        let error = a.content().err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(!error.contains("needs engine api"), "{name}: {error}");
+    }
 }

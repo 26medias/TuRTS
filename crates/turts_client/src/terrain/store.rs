@@ -29,6 +29,8 @@ pub struct Layout {
     pub grid: Grid,
     pub chunk_width: u32,
     initial: Arc<[i32]>,
+    /// API 0.2.37: the terrain rectangles that the client draws as a slope (presentation only).
+    pub ramps: Arc<[TerrainRect]>,
 }
 impl Layout {
     pub fn new(map: ContentId, definition: &TerrainDef) -> Result<Self, Invalid> {
@@ -72,7 +74,22 @@ impl Layout {
             grid,
             chunk_width: definition.chunk_width,
             initial: initial.into(),
+            ramps: Arc::from([]),
         })
+    }
+    /// The same layout with the ramps of the map (`ground.ramps`, API 0.2.37). A ramp outside the grid
+    /// is dropped: the packer refuses it, so this holds only for a bad test input.
+    pub fn with_ramps(mut self, ramps: impl IntoIterator<Item = TerrainRect>) -> Self {
+        self.ramps = ramps
+            .into_iter()
+            .filter(|rect| {
+                rect.min.x < rect.max.x
+                    && rect.min.y < rect.max.y
+                    && rect.max.x <= self.grid.columns
+                    && rect.max.y <= self.grid.rows
+            })
+            .collect();
+        self
     }
     pub fn initial_elevation(&self, cell: TerrainCell) -> Option<i32> {
         self.index(cell).map(|index| self.initial[index])
@@ -457,6 +474,10 @@ impl PermittedTerrain {
     pub fn revision(&self, chunk: TerrainCell) -> u64 {
         self.revisions.get(&chunk).copied().unwrap_or(0)
     }
+    /// A number that changes when any chunk changes (the sum of the revisions).
+    pub fn revision_total(&self) -> u64 {
+        self.revisions.values().sum()
+    }
     fn validate_surface(
         &self,
         row: &TerrainSurfaceRecord,
@@ -514,6 +535,24 @@ impl PermittedTerrain {
     }
     fn dirty_neighbors(&self, cell: TerrainCell, dirty: &mut BTreeSet<TerrainCell>) {
         dirty.insert(self.layout.chunk(cell));
+        // API 0.2.37: a cell next to a ramp, or in it, changes the slope of the whole ramp.
+        for ramp in self.layout.ramps.iter() {
+            if cell.x + 1 >= ramp.min.x
+                && cell.x <= ramp.max.x
+                && cell.y + 1 >= ramp.min.y
+                && cell.y <= ramp.max.y
+            {
+                for corner in [
+                    ramp.min,
+                    TerrainCell {
+                        x: ramp.max.x - 1,
+                        y: ramp.max.y - 1,
+                    },
+                ] {
+                    dirty.insert(self.layout.chunk(corner));
+                }
+            }
+        }
         for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
             let (x, y) = (i64::from(cell.x) + dx, i64::from(cell.y) + dy);
             if x >= 0
@@ -560,7 +599,7 @@ pub(crate) mod tests {
     use super::*;
     use turts_mod_api::{ObservationPhase, TerrainGenerationDef};
     use turts_net_protocol::TerrainMaterialId;
-    struct Public;
+    pub(crate) struct Public;
     impl Authority for Public {
         fn surface(&self, _: TerrainCell, _: u32, _: bool) -> bool {
             true
@@ -596,7 +635,7 @@ pub(crate) mod tests {
             .unwrap(),
         )
     }
-    fn basis(tick: u32) -> KnowledgeBasis {
+    pub(crate) fn basis(tick: u32) -> KnowledgeBasis {
         KnowledgeBasis {
             match_id: 7,
             map: ContentId::parse("test:map").unwrap(),
@@ -604,7 +643,7 @@ pub(crate) mod tests {
             phase: ObservationPhase::Completed,
         }
     }
-    fn row(x: u32, y: u32, elevation: i32, tick: u32) -> TerrainSurfaceRecord {
+    pub(crate) fn row(x: u32, y: u32, elevation: i32, tick: u32) -> TerrainSurfaceRecord {
         TerrainSurfaceRecord {
             cell: TerrainCell { x, y },
             elevation,

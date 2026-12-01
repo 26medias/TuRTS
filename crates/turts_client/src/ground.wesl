@@ -62,6 +62,12 @@ struct Splat {
 @group(3) @binding(109) var splat_mask: texture_2d<f32>;
 @group(3) @binding(110) var splat_mask_sampler: sampler;
 
+// API 0.2.37: the map of the legal ground of the placement mode (placement_overlay.rs) on a map with terrain.
+// placement.xy is the size of the map in metres, placement.z is 1 while the overlay is on.
+@group(3) @binding(111) var<uniform> placement: vec4<f32>;
+@group(3) @binding(112) var placement_map: texture_2d<f32>;
+@group(3) @binding(113) var placement_map_sampler: sampler;
+
 fn lattice(p: vec2<i32>) -> f32 {
     var h = (bitcast<u32>(p.x) * 2654435761u) ^ (bitcast<u32>(p.y) * 2246822519u);
     h = h ^ (h >> 15u);
@@ -232,6 +238,13 @@ fn fragment(
         let grey = vec3<f32>(dot(rgb, vec3<f32>(0.299, 0.587, 0.114)));
         let faded = mix(rgb, grey, 0.5 * clamp(seen.y - seen.x, 0.0, 1.0));
         pbr_input.material.base_color = vec4<f32>(faded * level, pbr_input.material.base_color.a);
+    }
+
+    // The placement overlay: only on the cell tops (a wall faces sideways), over the surface.
+    if placement.z > 0.5 && pbr_input.world_normal.y > 0.5 {
+        let p = textureSampleLevel(placement_map, placement_map_sampler, in.world_position.xz / placement.xy, 0.0);
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, p.rgb, p.a), pbr_input.material.base_color.a);
+        pbr_input.material.emissive = pbr_input.material.emissive + vec4<f32>(p.rgb * p.a * 0.35, 0.0);
     }
 
     // alpha discard

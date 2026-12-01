@@ -1508,10 +1508,16 @@ pub struct GroundDef {
     /// API 0.2.34: up to four layers painted over the base ground, with anti-tiling. Client only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<crate::ground_layers::GroundLayersDef>,
-    /// API 0.2.34: models that the client scatters over the ground. Client only. A map with a terrain
-    /// heightfield cannot have decoration (the objects would not follow the surface).
+    /// API 0.2.34: models that the client scatters over the ground. Client only. API 0.2.37: a map with
+    /// a terrain heightfield can have decoration too; the objects follow the surface (`DecorTerrainDef`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decoration: Vec<crate::ground_layers::DecorationDef>,
+    /// API 0.2.37: the look of the cliff walls of a map with a terrain heightfield. Client only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cliff: Option<crate::ground_layers::CliffDef>,
+    /// API 0.2.37: terrain rectangles that the client draws as a slope. Client only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ramps: Vec<crate::ground_layers::RampDef>,
     pub base_colour: ContentRef,
     #[serde(default)]
     pub normal: Option<ContentRef>,

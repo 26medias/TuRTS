@@ -77,8 +77,13 @@ pub(super) fn draw_queued_targets(
         }
         let mut previous = Vec3::new(
             unit.pos.x,
-            0.04 + crate::terrain::render::live_height(replica.terrain.as_ref(), unit.unit_id)
-                .unwrap_or(0.),
+            0.04 + crate::terrain::render::live_height_at(
+                replica.terrain.as_ref(),
+                unit.unit_id,
+                unit.pos.x,
+                unit.pos.y,
+            )
+            .unwrap_or(0.),
             unit.pos.y,
         );
         if let Some(turts_net_protocol::RallyTarget::Point(Pos { x, y })) = record.rally {

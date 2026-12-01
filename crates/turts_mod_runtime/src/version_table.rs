@@ -1471,6 +1471,40 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Maps,
         &["ground", "decoration"],
     ),
+    // API 0.2.37: the look of the cliff walls, ramps drawn as a slope, and the terrain rules of the
+    // decoration. (Decoration on a map with terrain, with no new field written, has no row: a row
+    // reads one written field.)
+    raw(
+        "ground.cliff",
+        "0.2.37",
+        RawGroup::Maps,
+        &["ground", "cliff"],
+    ),
+    raw(
+        "ground.ramps",
+        "0.2.37",
+        RawGroup::Maps,
+        &["ground", "ramps"],
+    ),
+    // API 0.2.37: two new reason keys (the placement ghost on a map with terrain).
+    raw(
+        "reasons.placement_nonflat",
+        "0.2.37",
+        RawGroup::Interface,
+        &["reasons", "placement_nonflat"],
+    ),
+    raw(
+        "reasons.placement_terrain_refused",
+        "0.2.37",
+        RawGroup::Interface,
+        &["reasons", "placement_terrain_refused"],
+    ),
+    raw(
+        "ground.decoration.terrain",
+        "0.2.37",
+        RawGroup::Maps,
+        &["ground", "decoration", "terrain"],
+    ),
 ];
 
 impl Detect {

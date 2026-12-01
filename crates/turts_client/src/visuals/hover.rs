@@ -89,7 +89,12 @@ pub(super) fn resolve_hover(
                         position,
                         shape,
                         model_state.and_then(|m| m.yaw(unit.unit_id)).unwrap_or(yaw),
-                        crate::terrain::render::live_height(replica.terrain.as_ref(), unit.unit_id),
+                        crate::terrain::render::live_height_at(
+                            replica.terrain.as_ref(),
+                            unit.unit_id,
+                            unit.pos.x,
+                            unit.pos.y,
+                        ),
                     )
                     .map(|distance| (unit.unit_id, distance, position, mobile))
                 })
@@ -110,7 +115,12 @@ pub(super) fn resolve_hover(
                         ray,
                         position,
                         *radius,
-                        crate::terrain::render::live_height(replica.terrain.as_ref(), unit.unit_id),
+                        crate::terrain::render::live_height_at(
+                            replica.terrain.as_ref(),
+                            unit.unit_id,
+                            unit.pos.x,
+                            unit.pos.y,
+                        ),
                     )
                     .map(|distance| (unit.unit_id, distance, position))
                 })
@@ -178,9 +188,11 @@ pub(super) fn draw_hover_ring(
                         Transform {
                             translation: world_to_scene(shown_unit.pos)
                                 + Vec3::Y
-                                    * crate::terrain::render::live_height(
+                                    * crate::terrain::render::live_height_at(
                                         replica.terrain.as_ref(),
                                         shown_unit.unit_id,
+                                        shown_unit.pos.x,
+                                        shown_unit.pos.y,
                                     )
                                     .unwrap_or(0.)
                                 + Vec3::Y * 0.028,
@@ -204,9 +216,11 @@ pub(super) fn draw_hover_ring(
                     Transform {
                         translation: world_to_scene(shown_unit.pos)
                             + Vec3::Y
-                                * crate::terrain::render::live_height(
+                                * crate::terrain::render::live_height_at(
                                     replica.terrain.as_ref(),
                                     shown_unit.unit_id,
+                                    shown_unit.pos.x,
+                                    shown_unit.pos.y,
                                 )
                                 .unwrap_or(0.)
                             + Vec3::Y * 0.032,

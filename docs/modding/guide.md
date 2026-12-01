@@ -1132,10 +1132,10 @@ decoration: [
   (the object itself is not drawn there). `mods/hvm` sets no shadow for this reason.
 - *What a decoration object is not:* it is not simulated, is not on the wire, blocks nothing (no collision, no placement rule, no line of sight), cannot be selected or clicked, and has no unit id. Under the fog of war it darkens as the ground does, and it is not
   drawn at all on ground that nobody has explored. The painted layers also fade to the base ground there, so that tracks and patches do not show where the map leads through the fog.
-  The objects use the ground material, so one model draws in one batch. On Low the client draws every second object. A map with a terrain (`terrain`) cannot have decoration, because the objects do not follow the surface (the packer refuses it).
+  The objects use the ground material, so one model draws in one batch. On Low the client draws every second object. API 0.2.37: a map with a terrain (`terrain`) can have decoration too (see "Ground on a map with relief" below); before 0.2.37 the packer refused it.
 - The packer refuses an unknown model asset, a model with clips, `count` out of range, a `weight` or a `scale` that is not positive, `scale_range` that is not ordered, a negative distance, and an id that is empty or used twice.
 
-The version table names `ground.layers` and `ground.decoration` (API 0.2.34). Tools: `scripts/hvm/make_ground_textures.py` (two seamless textures), `scripts/hvm/make_decor_models.py` (the models)
+The version table names `ground.layers` and `ground.decoration` (API 0.2.34), and `ground.cliff`, `ground.ramps` and `ground.decoration.terrain` (API 0.2.37). Tools: `scripts/hvm/make_ground_textures.py` (two seamless textures), `scripts/hvm/make_decor_models.py` (the models)
 and `scripts/hvm/make_ground_map.py` (the block of shapes of the map `front`) show how a package makes its ground data with a script.
 
 ## orders/
@@ -1665,12 +1665,15 @@ When the player starts a building (a button or the `hotkey` of the recipe), a gh
 - `gap_ring: Some((colour: "#ff9f40", width: 1.0))`: the ghost footprint grown by the `placement.gap` of the recipe.
 - `width` is in pixels, about: a line wider than 1 is drawn as up to four rings.
 
-While the player places a building the engine also paints the ground (release 1, API 0.2.33; no field to write, it needs a map with no terrain heightfield):
+While the player places a building the engine also paints the ground (release 1, API 0.2.33; no field to write; API 0.2.37: it also works on a map with a terrain heightfield):
 the ground where the centre of the building cannot stand is darkened by the cause that the placement rule gives, and the legal ground stays clear.
 Dark and hatched: the player does not see well enough (`placement_unknown`). Dark blue: outside the build area (`site_out_of_area`). Red: under a building (`site_blocked`).
 Orange: in the `placement.gap` of a building (`site_near_building`, the margin round a building). Yellow: by a resource field (`site_near_resource`). The picture runs the same rule as the
 ghost for the centre of each cell (one metre), so it cannot disagree with the colour of the ghost or with the server. A mobile unit is not painted: it moves away.
 It is one quad and one texture, written again at most four times a second and only when the buildings, the build areas, the fields or the observed cells change.
+On a map with a terrain heightfield (API 0.2.37) there is no quad: the ground shader paints the same texture over the cell tops, so the colours follow the surface (never on a wall). The ground that the footprint of the building
+cannot use because it lies over a height step is a seventh class, grey-violet: the cause `placement_nonflat`. The cause of the terrain comes before the other causes, as it does for the ghost, and the picture
+calls the same function as the ghost (`terrain::foundation`, which is `flat_foundation` of the rules crate).
 While the ghost is refused, a line of text by the pointer gives the cause: `reasons["site_near_building"]` and the other keys of the refusal. Write `{name}` in such a text and the engine puts the name of the
 building that is in the way there ("Too close to the {name}." becomes "Too close to the Barracks."). A text of `site_blocked` or `site_near_building` with no `{name}`
 gets the name at its end ("Too close to another building. (Barracks)"). With no text in `reasons`, the engine words are used
@@ -1679,8 +1682,10 @@ StarCraft II and Age of Empires II paint the ground that refuses a building whil
 
 A `visible: [Placing]` widget shows only while the ghost follows the pointer (use it for a one-line help). A click on a refused spot shows the
 notice of the cause: `reasons["site_blocked"]` and the other `site_*` keys. The key `placement_unknown` is for a spot whose area the player
-has not seen yet (fog of war): the client cannot check it, so it refuses the click and shows `reasons["placement_unknown"]`. With no text
-in `reasons`, the engine words are used ("Something is in the way", "You cannot see that spot well enough to build there").
+has not seen yet (fog of war): the client cannot check it, so it refuses the click and shows `reasons["placement_unknown"]`. The key `placement_nonflat` (API 0.2.37) is for a spot on a map with a terrain heightfield
+where the footprint of the building lies over a height step; with no text in `reasons` the pointer says "The ground is not flat here." With no text
+in `reasons`, the engine words are used ("Something is in the way", "You cannot see that spot well enough to build there"). `reasons` may write `placement_nonflat` and `placement_terrain_refused` (the footprint leaves the grid) for `engine_api` `^0.2.37`; the version table has a row for each (`reasons.placement_nonflat needs engine api 0.2.37`).
+The keys that the ghost can give are `Reason::ALL` of the rules crate and `turts_interaction::placement::GHOST_KEYS`; a client test checks each against the list of the allowed keys (`turts_mod_api::keys::REASON_KEYS`) and against the engine words.
 The checks use the rules of the server, never the mesh that the player sees.
 
 ### Cursors
@@ -1888,12 +1893,59 @@ from the packer and the engine code. The last row of the table is a measurement,
 | A moving unit | It needs `terrain_class: Some("pack:class")`. A unit with no class has `max_step` 0: it cannot cross any height step. | `turts_sim/src/terrain/navigation/geometry.rs` (`profile`) |
 | A movement class | One file in `terrain_movement_classes`: `id`, `name`, `max_step` (steps that a unit climbs between two cells) and `max_grade` (rise over run, as a ratio). On cells of 2 m with a step of 1 m, `max_grade: (numerator: 1, denominator: 2)` lets a unit climb one step; two steps are a cliff. | `turts_mod_runtime/src/terrain.rs` |
 | A static unit (no `movement`) | It needs `terrain_foundation: Some(ForbidEdit)`. The packer refuses it with `static terrain placement requires explicit ForbidEdit foundation`. | `turts_mod_runtime/src/terrain.rs:828` |
-| A building on two heights | Not legal. The footprint circle must lie on cells of one height (`flat_foundation`, `max_step` 0). The server refuses the order with `site_blocked` (engine words: "Something is in the way"). The ghost shows the key `placement_nonflat`; give it a text in `reasons` of `interface/hud.ron` (see "The placement ghost"), else the pointer says "Order unavailable". | `turts_sim/src/economy/construction.rs:125`, `turts_client/src/core_adapter.rs:361` |
+| A building on two heights | Not legal. The footprint circle must lie on cells of one height (`flat_foundation`, `max_step` 0). The server refuses the order with `site_blocked` (engine words: "Something is in the way"). The ghost shows the key `placement_nonflat` (API 0.2.37: the pointer says "The ground is not flat here."; a text in `reasons` of `interface/hud.ron` replaces it, see "The placement ghost"; the build overlay paints these cells). | `turts_sim/src/economy/construction.rs:125`, `turts_client/src/core_adapter.rs:361` |
 | The last band | The bands of `generation` must cover `floor` up to the highest initial surface, with no gap. | `turts_mod_runtime/src/terrain.rs:569` |
-| Decoration | A map with a `terrain` cannot have `ground.decoration`. The packer refuses it: `decoration needs a flat map`. Ground layers (`ground.layers`) are allowed. | `turts_mod_runtime/src/models.rs:845` |
-| The look | The client draws each cell as a flat top at its height, and a vertical wall wherever the next cell is lower. A ramp of one step is a stair. The walls use the base ground texture on its own coordinates. The painted ground layers use the world X and Z coordinates (`ground.rs`), so on a wall they smear down the face; this was not seen in a browser. | `turts_client/src/terrain/mesh.rs`, `turts_client/src/ground.rs` |
+| Decoration | API 0.2.37: a map with a `terrain` can have `ground.decoration` (the objects stand on the surface and keep off the steps and the ramps). Before 0.2.37 the packer refused it. Ground layers (`ground.layers`) are allowed. | `turts_client/src/decor.rs` (`terrain_place`), `turts_mod_runtime/src/models.rs` |
+| The look | The client draws each cell as a flat top at its height, and a vertical wall wherever the next cell is lower. API 0.2.37: the walls are a separate mesh with their own material (`ground.cliff`, or the engine rock when the map has ground layers), a rectangle named in `ground.ramps` is drawn as a slope, and the painted layers and the macro variation work on the cell tops. See "Ground on a map with relief". | `turts_client/src/terrain/mesh.rs`, `turts_client/src/terrain/ramp.rs`, `turts_client/src/terrain/cliff.rs` |
 | The cost | The navigation of a unit group is a field of four nodes for each cell. Use the fewest cells that the design needs: a field of a map with 128 x 96 cells has 49,601 nodes, and a field of 64 x 48 cells has a quarter of that. On 128 x 96 cells (2 m) with about 40 to 60 units, computer against computer, the tick p99 was 2.0 to 3.1 ms (12.7 to 16.9 ms before the repair of lane terrain 2). A group that goes to one point needs one field; a goal that walks (a chase) keeps its field for one terrain cell. | `docs/measurements/terrain-cost.md` |
 
+### Ground on a map with relief (API 0.2.37)
+
+Four things for a map with a `terrain`. All four are client presentation only: the simulation never reads them, nothing is on the wire, and no rule changes. A package that writes
+`ground.cliff`, `ground.ramps` or `ground.decoration[].terrain` for `^0.2.36` is refused (`engine_api: \`ground.cliff\` needs engine api 0.2.37`). A package with no new field draws as before. How shipped RTS games do this:
+StarCraft II and Age of Empires II draw a cliff with its own rock texture, a ramp is a smooth slope over steps of the path grid, and a doodad never stands on a cliff edge or on a ramp.
+
+**The cliff walls (`ground.cliff`).** The wall is the vertical face between a cell and a lower neighbour. It has its own mesh and its own material. The image maps by the distance along the wall and by the height (in metres, over
+`tile_size`), so it never smears like the ground layers would. The wall is darker at its foot, so that the height reads from the camera.
+
+```ron
+ground: Some((base_colour: "hvm:ground_wasteland", normal: None, tile_size: 16.0,
+    cliff: Some((base_colour: "hvm:cliff_rock", tile_size: 6.0, tint: "#ffffff", foot_shade: 0.5, foot_height: 1.6)),
+    ...
+)),
+```
+
+- `base_colour`: an image of `assets.images`. It must tile in both directions. `tile_size` (metres, 0.1 to 1000, default 4), `tint` (`#RRGGBB`, default white),
+  `foot_shade` (0 to 1, default 0.45: how dark the foot of the wall is) and `foot_height` (metres, default 1.2: the height over which the shade fades out).
+- *The default.* A map with a `terrain` and ground layers but no `cliff` gets the engine rock: a small grey-brown image with strata, made by the client. With no `cliff` and no ground layers the walls keep the ground texture (the old look).
+- The packer refuses a `cliff` on a map with no `terrain`, an unknown image, a bad tint and a value out of range. `mods/hvm` makes its image with `scripts/hvm/make_cliff_texture.py` (procedural, seamless).
+
+**Ramps (`ground.ramps`).** The engine draws a stair of steps as a stair. A map can mark rectangles of cells as ramps, and the client then draws each as a slope.
+
+```ron
+ramps: [(cells: (min: (x: 31, y: 44), max: (x: 34, y: 52)))],
+```
+
+- The slope runs between the cells just outside the rectangle, on the two sides that differ in elevation (the longer difference counts; the X axis on a tie). The surface is level at the two ends, so no wall stands at the ends,
+  and a wall at the side of the ramp follows the slope. The packer refuses a rectangle with no two such sides (a ramp at the edge of the grid, or on level ground), an empty rectangle, a rectangle outside the grid, two ramps that overlap, more than 256 ramps, and a ramp on a map with no `terrain`.
+- *The simulation does not change.* The cells keep their elevation, and the movement class (`max_step`, `max_grade`) decides what climbs the ramp. A ramp rectangle that you want a vehicle to climb needs steps of one `max_step`
+  between the cells, as before.
+- *Units, markers and decoration follow the slope.* The client already puts a unit on the surface by the record of contact that the server gives (the elevation of its cell). On a ramp it uses that record to know that the unit touches the ground, and
+  then puts the unit on the slope at the plan position of the unit (`terrain::render::live_height_at`), so a vehicle does not jump one step. If the record does not match the elevation that the client knows for that cell (an edit that the client has not seen), the unit
+  stays on the step. Orders and picking read the flat cell (the ray hit of the rules crate): on a ramp the cursor can be off by less than one step of height.
+- *An edit.* A row of the ramp whose cells are no longer between the two outer elevations, or no longer climb, is drawn as steps again.
+
+**Decoration on a terrain (`ground.decoration`).** The same entries as before. The client places each object at the surface height of its place (and at the slope height on a ramp), with the same seed, so all clients agree. An object is dropped when
+a cell of another elevation lies inside its clearance circle: it never stands on a step and never stands in a wall. The clearance is the larger of `step_clearance` and the scaled half-size of the model. An object that is not small never stands on a ramp
+cell, and never within its clearance of one. Each entry can write the rule:
+
+```ron
+(id: "boulders", models: [...], count: 34, seed: 13, ..., terrain: (step_clearance: 2.5, ramp_max_radius: 0.4)),
+```
+
+- `step_clearance` (metres, 0 to 50, default 1) and `ramp_max_radius` (metres, 0 to 50, default 0.4: the largest footprint radius of an object that may stand on a ramp; only the smallest rocks pass it). The footprint radius is half of the larger horizontal side of the scaled model.
+- The objects are hidden under the fog as before. A terrain edit (an excavation or a fill) that changes a chunk puts the objects within 60 m of the chunk through the rule again: an object that now stands on a step goes, and an object that has ground again returns. The plan itself does not change.
+- A map with no `terrain` ignores the field. `scripts/hvm/make_ground_map.py --map FILE` writes the layers, the decoration with the keep-outs of the height rectangles, the ramps and the cliff block for a map with a terrain, and `scripts/hvm/add_relief_ground.sh DIR` does all the steps for a copy of `mods/hvm`.
 
 ## match.ron
 

@@ -299,6 +299,14 @@ impl ClientContent {
                         ContentId::new(&archive.id(), &map.id),
                         definition,
                     )
+                    // API 0.2.37: the ramps that the client draws as a slope.
+                    .map(|layout| {
+                        layout.with_ramps(
+                            map.ground
+                                .iter()
+                                .flat_map(|ground| ground.ramps.iter().map(|ramp| ramp.cells)),
+                        )
+                    })
                     .map(std::sync::Arc::new)
                     .map_err(|error| {
                         ModError::new(

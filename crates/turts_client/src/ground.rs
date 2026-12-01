@@ -99,6 +99,14 @@ pub struct GroundExtension {
     #[texture(109)]
     #[sampler(110)]
     pub splat_mask: Option<Handle<Image>>,
+    /// API 0.2.37: the map of the legal ground of the placement mode on a map with terrain. The ground
+    /// shader paints it on the cell tops by world X and Z, so it follows the surface. `placement` is the
+    /// size of the map in metres (x, y), and 1 in `z` while the overlay is on.
+    #[uniform(111)]
+    pub placement: Vec4,
+    #[texture(112)]
+    #[sampler(113)]
+    pub placement_map: Option<Handle<Image>>,
 }
 impl GroundExtension {
     /// The material of a decoration object (API 0.2.34): the ground material with the fog of war, and the

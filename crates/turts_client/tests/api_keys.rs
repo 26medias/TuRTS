@@ -7,13 +7,16 @@ use turts_mod_api::keys::{REASON_KEYS, STATE_KEYS};
 use turts_net_protocol::economy::{GatherStage, GatherWaitReason};
 use turts_net_protocol::{Activity, CommandRejectReason};
 
-/// The four keys that only the client writes (design 6.10 row H1; `placement_unknown` is the key of
-/// a ghost whose area is in the fog).
-const CLIENT_REASON_KEYS: [&str; 4] = [
+/// The five keys that only the client writes (design 6.10 row H1; `placement_unknown` is the key of
+/// a ghost whose area is in the fog; `placement_nonflat`, API 0.2.37, is the key of a ghost over a
+/// height step).
+const CLIENT_REASON_KEYS: [&str; 6] = [
     "no_applicable_order",
     "queue_disabled",
     "already_researching",
     "placement_unknown",
+    "placement_nonflat",
+    "placement_terrain_refused",
 ];
 /// The wire keys that protocol 5 adds (6.1, 6.7.7); `L0-WIRE` adds the variants.
 const NEW_WIRE_REASON_KEYS: [&str; 11] = [

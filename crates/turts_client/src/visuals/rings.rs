@@ -47,8 +47,13 @@ pub(super) fn draw_selection_rings(
         let Some(mesh) = mesh else { continue };
         let position = world_to_scene(shown_unit.pos)
             + Vec3::Y
-                * crate::terrain::render::live_height(replica.terrain.as_ref(), shown_unit.unit_id)
-                    .unwrap_or(0.)
+                * crate::terrain::render::live_height_at(
+                    replica.terrain.as_ref(),
+                    shown_unit.unit_id,
+                    shown_unit.pos.x,
+                    shown_unit.pos.y,
+                )
+                .unwrap_or(0.)
             + Vec3::Y * 0.025;
         let id = VisualId {
             kind: VisualKind::Selected,
@@ -76,9 +81,11 @@ pub(super) fn draw_selection_rings(
                     Transform {
                         translation: world_to_scene(shown_unit.pos)
                             + Vec3::Y
-                                * crate::terrain::render::live_height(
+                                * crate::terrain::render::live_height_at(
                                     replica.terrain.as_ref(),
                                     shown_unit.unit_id,
+                                    shown_unit.pos.x,
+                                    shown_unit.pos.y,
                                 )
                                 .unwrap_or(0.)
                             + Vec3::Y * 0.021,
@@ -122,9 +129,11 @@ pub(super) fn draw_selection_rings(
             };
             let range_position = world_to_scene(shown_unit.pos)
                 + Vec3::Y
-                    * crate::terrain::render::live_height(
+                    * crate::terrain::render::live_height_at(
                         replica.terrain.as_ref(),
                         shown_unit.unit_id,
+                        shown_unit.pos.x,
+                        shown_unit.pos.y,
                     )
                     .unwrap_or(0.)
                 + Vec3::Y * 0.018;

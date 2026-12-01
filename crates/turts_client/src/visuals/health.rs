@@ -118,7 +118,13 @@ pub(super) fn sync_health_bars(
         let position = world_to_scene(unit.pos)
             + Vec3::Y
                 * (2.2
-                    + crate::terrain::render::live_height(terrain, unit.unit_id).unwrap_or(0.)
+                    + crate::terrain::render::live_height_at(
+                        terrain,
+                        unit.unit_id,
+                        unit.pos.x,
+                        unit.pos.y,
+                    )
+                    .unwrap_or(0.)
                     + def
                         .movement
                         .as_ref()

@@ -37,6 +37,12 @@ pub(super) struct PlacementOverlay {
     computed_at: f64,
     /// The map size (metres) of the quad.
     quad: Vec2,
+    /// API 0.2.37, a map with terrain: the verdict of the terrain under a footprint, for each point of
+    /// the map that was asked, for footprints on ground that the player sees now. It depends on the terrain
+    /// and the recipe only, so it is kept until the terrain or the recipe changes. The key is the content id
+    /// and the sum of the revisions of the terrain.
+    verdicts: std::collections::HashMap<(i32, i32), Result<f32, &'static str>>,
+    verdict_key: Option<(String, u64)>,
     /// For the log and the measure: how many maps were made, and how long the last one took (ms).
     pub(super) maps_made: u32,
     pub(super) last_map_ms: f32,
@@ -54,6 +60,7 @@ pub(super) fn class_colour(class: u8) -> [u8; 4] {
         ground::BLOCKED => [230, 40, 40, 125],
         ground::NEAR_BUILDING => [255, 140, 30, 95],
         ground::NEAR_RESOURCE => [235, 205, 50, 95],
+        ground::NONFLAT => [150, 90, 210, 125],
         _ => [120, 120, 120, 100],
     }
 }
@@ -85,6 +92,11 @@ pub(super) fn sync_overlay(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut quads: Query<&mut Visibility, With<PlacementOverlayQuad>>,
+    mut ground_materials: ResMut<Assets<crate::ground::GroundMaterial>>,
+    tiles: Query<
+        &MeshMaterial3d<crate::ground::GroundMaterial>,
+        With<crate::terrain::render::TerrainTile>,
+    >,
 ) {
     let armed = runtime
         .core()
@@ -94,16 +106,25 @@ pub(super) fn sync_overlay(
         (armed, state.replica.as_ref(), state.welcome, acquired)
     else {
         hide(&mut overlay, &mut quads);
+        set_terrain_overlay(&mut ground_materials, &tiles, &overlay, false);
         return;
     };
-    // A map with terrain has uneven ground: a flat quad would cut through it.
-    if replica.terrain.is_some() {
+    // A map with terrain has uneven ground: a flat quad would cut through it, so the ground shader
+    // paints the map over the cell tops (API 0.2.37). Before the terrain has come, there is no map.
+    let terrain = replica.terrain.as_ref();
+    if acquired.0.content.terrain.is_some() && terrain.is_none() {
         hide(&mut overlay, &mut quads);
+        set_terrain_overlay(&mut ground_materials, &tiles, &overlay, false);
         return;
     }
     let map = Vec2::new(acquired.0.map_size.0, acquired.0.map_size.1);
     let facts = runtime.placement_facts_now();
-    let signature = turts_interaction::placement::ground_signature(facts, &content, welcome.slot);
+    let signature = turts_interaction::placement::ground_signature(facts, &content, welcome.slot)
+        .wrapping_add(
+            terrain
+                .map_or(0, |terrain| terrain.revision_total())
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        );
     let now = time.elapsed_secs_f64();
     let current = overlay
         .shown
@@ -116,12 +137,94 @@ pub(super) fn sync_overlay(
         || now - overlay.computed_at >= MIN_SECS_BETWEEN;
     if !current && due {
         let started = Instant::now();
-        let Some(ground) =
-            turts_interaction::placement::ground_map(facts, &content, welcome.slot, map, MAX_CELLS)
-        else {
+        // The terrain check is the one of the ghost (`crate::terrain::foundation`). Two things keep it cheap:
+        // the fog test of each terrain cell is made once here, and the verdict of a footprint on cells that
+        // the player sees all now (the verdict does not depend on the fog then) is kept between maps.
+        let layout = terrain.map(|terrain| terrain.layout.clone());
+        let (columns, rows) = layout
+            .as_ref()
+            .map_or((0, 0), |layout| (layout.grid.columns, layout.grid.rows));
+        let current: Vec<bool> = terrain.map_or_else(Vec::new, |terrain| {
+            let mut budget = turts_rules::terrain::geometry::Budget::new(usize::MAX);
+            (0..rows)
+                .flat_map(|y| (0..columns).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    crate::terrain::cell_current(
+                        &terrain.geometry,
+                        replica.knowledge.as_deref(),
+                        turts_mod_api::TerrainCell { x, y },
+                        &mut budget,
+                    )
+                })
+                .collect()
+        });
+        // Prefix sums of the cells that are not observed, to count them in a box in one step.
+        let stride = columns as usize + 1;
+        let mut unseen = vec![0u32; stride * (rows as usize + 1)];
+        for y in 0..rows as usize {
+            for x in 0..columns as usize {
+                let own = u32::from(!current[y * columns as usize + x]);
+                unseen[(y + 1) * stride + x + 1] =
+                    own + unseen[y * stride + x + 1] + unseen[(y + 1) * stride + x]
+                        - unseen[y * stride + x];
+            }
+        }
+        let key = (
+            content.clone(),
+            terrain.map_or(0, |terrain| terrain.revision_total()),
+        );
+        if overlay.verdict_key.as_ref() != Some(&key) {
+            overlay.verdicts.clear();
+            overlay.verdict_key = Some(key);
+        }
+        let verdicts = std::cell::RefCell::new(std::mem::take(&mut overlay.verdicts));
+        let check = |point: Vec2, radius: f32| {
+            let terrain = terrain.ok_or("placement_unknown")?;
+            let width = terrain.layout.cell_width();
+            let (low_x, high_x) = ((point.x - radius) / width, (point.x + radius) / width);
+            let (low_y, high_y) = ((point.y - radius) / width, (point.y + radius) / width);
+            let inside =
+                low_x >= 0.0 && low_y >= 0.0 && high_x < columns as f32 && high_y < rows as f32;
+            let seen = inside && {
+                let (x0, x1) = (low_x.floor() as usize, high_x.floor() as usize + 1);
+                let (y0, y1) = (low_y.floor() as usize, high_y.floor() as usize + 1);
+                unseen[y1 * stride + x1] + unseen[y0 * stride + x0]
+                    == unseen[y0 * stride + x1] + unseen[y1 * stride + x0]
+            };
+            if !seen {
+                return crate::terrain::foundation(
+                    &terrain.geometry,
+                    &|cell| {
+                        current
+                            .get(cell.y as usize * columns as usize + cell.x as usize)
+                            .copied()
+                            .unwrap_or(false)
+                    },
+                    point,
+                    radius,
+                );
+            }
+            let at = ((point.x * 4.0) as i32, (point.y * 4.0) as i32);
+            if let Some(verdict) = verdicts.borrow().get(&at) {
+                return *verdict;
+            }
+            let verdict = crate::terrain::foundation(&terrain.geometry, &|_| true, point, radius);
+            verdicts.borrow_mut().insert(at, verdict);
+            verdict
+        };
+        let Some(ground) = turts_interaction::placement::ground_map_on(
+            facts,
+            &content,
+            welcome.slot,
+            map,
+            MAX_CELLS,
+            terrain.is_some().then_some(&check),
+        ) else {
             hide(&mut overlay, &mut quads);
+            set_terrain_overlay(&mut ground_materials, &tiles, &overlay, false);
             return;
         };
+        overlay.verdicts = verdicts.into_inner();
         let pixels = paint(&ground);
         let size = Extent3d {
             width: ground.columns,
@@ -151,30 +254,33 @@ pub(super) fn sync_overlay(
                 image.sampler = ImageSampler::nearest();
                 let handle = images.add(image);
                 overlay.image = Some(handle.clone());
-                let material = materials.add(StandardMaterial {
-                    base_color_texture: Some(handle),
-                    unlit: true,
-                    alpha_mode: AlphaMode::Blend,
-                    cull_mode: None,
-                    ..default()
-                });
-                overlay.material = Some(material.clone());
-                if let Some(entity) = overlay.entity.take() {
-                    commands.entity(entity).despawn();
+                // A map with terrain has no quad: the ground shader paints the map (API 0.2.37).
+                if terrain.is_none() {
+                    let material = materials.add(StandardMaterial {
+                        base_color_texture: Some(handle),
+                        unlit: true,
+                        alpha_mode: AlphaMode::Blend,
+                        cull_mode: None,
+                        ..default()
+                    });
+                    overlay.material = Some(material.clone());
+                    if let Some(entity) = overlay.entity.take() {
+                        commands.entity(entity).despawn();
+                    }
+                    let mesh = meshes.add(PlaneMeshBuilder::from_size(map).build());
+                    let entity = commands
+                        .spawn((
+                            PlacementOverlayQuad,
+                            Mesh3d(mesh),
+                            MeshMaterial3d(material),
+                            Transform::from_xyz(map.x * 0.5, LIFT, map.y * 0.5),
+                            Visibility::Visible,
+                            bevy::light::NotShadowCaster,
+                            bevy::picking::Pickable::IGNORE,
+                        ))
+                        .id();
+                    overlay.entity = Some(entity);
                 }
-                let mesh = meshes.add(PlaneMeshBuilder::from_size(map).build());
-                let entity = commands
-                    .spawn((
-                        PlacementOverlayQuad,
-                        Mesh3d(mesh),
-                        MeshMaterial3d(material),
-                        Transform::from_xyz(map.x * 0.5, LIFT, map.y * 0.5),
-                        Visibility::Visible,
-                        bevy::light::NotShadowCaster,
-                        bevy::picking::Pickable::IGNORE,
-                    ))
-                    .id();
-                overlay.entity = Some(entity);
                 overlay.quad = map;
             }
         }
@@ -193,10 +299,42 @@ pub(super) fn sync_overlay(
             );
         }
     }
+    if terrain.is_some() {
+        set_terrain_overlay(&mut ground_materials, &tiles, &overlay, true);
+    }
     for mut visibility in &mut quads {
         if *visibility != Visibility::Visible {
             *visibility = Visibility::Visible;
         }
+    }
+}
+
+/// Switch the map of the legal ground on or off in the ground material of the cell tops (a map with
+/// terrain). A material is written only when its settings differ, so a still frame marks none changed.
+fn set_terrain_overlay(
+    materials: &mut Assets<crate::ground::GroundMaterial>,
+    tiles: &Query<
+        &MeshMaterial3d<crate::ground::GroundMaterial>,
+        With<crate::terrain::render::TerrainTile>,
+    >,
+    overlay: &PlacementOverlay,
+    on: bool,
+) {
+    let Some(handle) = tiles.iter().next() else {
+        return;
+    };
+    let want = if on {
+        Vec4::new(overlay.quad.x, overlay.quad.y, 1.0, 0.0)
+    } else {
+        Vec4::ZERO
+    };
+    let image = if on { overlay.image.clone() } else { None };
+    let stale = materials
+        .get(&handle.0)
+        .is_some_and(|m| m.extension.placement != want || m.extension.placement_map != image);
+    if stale && let Some(mut material) = materials.get_mut(&handle.0) {
+        material.extension.placement = want;
+        material.extension.placement_map = image;
     }
 }
 
@@ -415,8 +553,8 @@ mod tests {
     #[test]
     fn each_class_has_its_own_colour_and_the_unseen_ground_is_hatched() {
         let colours: std::collections::BTreeSet<[u8; 4]> =
-            (0..=ground::OTHER).map(class_colour).collect();
-        assert_eq!(colours.len(), usize::from(ground::OTHER) + 1);
+            (0..=ground::NONFLAT).map(class_colour).collect();
+        assert_eq!(colours.len(), usize::from(ground::NONFLAT) + 1);
         assert_eq!(class_colour(ground::FREE)[3], 0, "legal ground is clear");
         let map = GroundMap {
             cell: 1.0,
