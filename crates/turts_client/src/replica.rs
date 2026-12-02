@@ -3040,7 +3040,9 @@ fn valid_m3_records(
         return false;
     }
     for record in candidate.belts {
-        let Some(definition) = unit_definition(context, units, record.piece.0, true)
+        // Belt decision 7 (2026-12-02): the record of a belt piece comes for each piece that this slot is
+        // permitted to see, whoever owns it. The piece must be a unit of the same state.
+        let Some(definition) = unit_definition(context, units, record.piece.0, false)
             .and_then(|unit| unit.conveyor.as_ref())
         else {
             return false;

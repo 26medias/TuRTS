@@ -243,6 +243,9 @@ pub(super) fn delta(
     // Raw changes involving censored endpoints must not become duplicate wire rows:
     // their frequency or serialized size would otherwise disclose hidden activity.
     retain_changed(&mut wire.economy.orders, &old.economy.orders, |r| r.unit);
+    // A line that changed gives a record for each of its pieces. A piece that the slot sees can be
+    // unchanged while a hidden piece of its line changed.
+    retain_changed(&mut wire.belts, &old.belts, |r| r.piece);
     retain_changed(&mut wire.inserters, &old.inserters, |r| r.unit);
     retain_changed(&mut wire.extractors, &old.extractors, |r| r.unit);
     retain_changed(&mut wire.weapons, &old.weapons, |r| r.unit);

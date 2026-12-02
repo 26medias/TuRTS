@@ -43,6 +43,20 @@ impl Uses {
     }
 }
 
+/// The uses of the variants in the files that only the client reads (the visuals), in file order.
+/// The server path has no parsed value of these files, so they have their own list (API 0.2.39).
+pub(crate) fn presentation(visuals: &[(String, turts_mod_api::VisualDef)]) -> Vec<VariantUse> {
+    visuals
+        .iter()
+        .filter(|(_, visual)| matches!(visual.target, turts_mod_api::VisualTarget::Resource(_)))
+        .map(|(file, _)| VariantUse {
+            name: "visual.target.Resource",
+            file: file.clone(),
+            path: "target".into(),
+        })
+        .collect()
+}
+
 /// Every use of a 0.2.4 variant or combination in `content`, in file order.
 pub(crate) fn collect(_manifest: &Manifest, content: &ParsedMcContent) -> Vec<VariantUse> {
     let mut uses = Uses { list: Vec::new() };

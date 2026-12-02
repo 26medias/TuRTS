@@ -553,6 +553,16 @@ fn validate_visual_references(
                     .map_err(|e| pkgerr(dir, format!("{file}: target: {e}")))?;
                 (id.to_string(), "node", content.nodes.contains_key(&id))
             }
+            // API 0.2.39: the visual of an item.
+            VisualTarget::Resource(text) => {
+                let id = ContentId::parse(text)
+                    .map_err(|e| pkgerr(dir, format!("{file}: target: {e}")))?;
+                (
+                    id.to_string(),
+                    "resource",
+                    content.resources.contains_key(&id),
+                )
+            }
         };
         if !exists {
             return Err(pkgerr(
@@ -651,6 +661,10 @@ fn add_visual(c: &mut TokenCatalog, p: &str, path: &str, d: &VisualDef) {
         }
         turts_mod_api::VisualTarget::Node(i) => {
             add_id(c, p, path, "target.node", i, "visual-node-ref")
+        }
+        // API 0.2.39: the visual of an item.
+        turts_mod_api::VisualTarget::Resource(i) => {
+            add_id(c, p, path, "target.resource", i, "visual-resource-ref")
         }
     }
 }

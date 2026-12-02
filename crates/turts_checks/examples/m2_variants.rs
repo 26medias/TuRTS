@@ -1803,6 +1803,7 @@ fn visual(v: &mut VisualDef, z: &Plan) -> Result<(), String> {
     match &mut v.target {
         VisualTarget::Unit(x) => *x = ref_id(z, "units", x)?,
         VisualTarget::Node(x) => *x = ref_id(z, "nodes", x)?,
+        VisualTarget::Resource(x) => *x = ref_id(z, "resources", x)?,
     }
     Ok(())
 }

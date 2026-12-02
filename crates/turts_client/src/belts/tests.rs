@@ -1,0 +1,483 @@
+use super::*;
+
+const KIND: BeltKind = BeltKind {
+    pitch: 1.0,
+    slots_per_piece: 4,
+    slots_per_second: 4,
+    top: 0.25,
+};
+const HZ: u16 = 20;
+
+fn kind_of(kind: &str) -> Option<BeltKind> {
+    (kind == "t:belt").then_some(KIND)
+}
+
+/// A test belt: the pieces and their slots.
+#[derive(Default)]
+struct Belt {
+    pieces: Vec<(u32, u8, Vec2, Facing)>,
+    slots: Vec<Vec<Option<String>>>,
+}
+
+impl Belt {
+    fn piece(mut self, id: u32, owner: u8, x: f32, y: f32, facing: Facing) -> Self {
+        self.pieces.push((id, owner, Vec2::new(x, y), facing));
+        self.slots.push(vec![None; 4]);
+        self
+    }
+    /// `count` pieces along +x from (0, 0), with the ids 1, 2, 3...
+    fn straight(count: u32) -> Self {
+        (0..count).fold(Self::default(), |belt, index| {
+            belt.piece(index + 1, 0, index as f32, 0.0, Facing::PosX)
+        })
+    }
+    fn put(&mut self, slot: usize, item: &str) {
+        self.slots[slot / 4][slot % 4] = Some(item.into());
+    }
+    fn take(&mut self, slot: usize) {
+        self.slots[slot / 4][slot % 4] = None;
+    }
+    /// One step of the simulation on a belt whose pieces are one line in the order of `pieces`
+    /// (`turts_sim::economy::conveyor::step_line`): from the downstream end, each item goes to the next
+    /// slot when that slot is free. The last slot never moves.
+    fn step(&mut self) {
+        let count = self.slots.len() * 4;
+        for slot in (0..count - 1).rev() {
+            if self.slots[(slot + 1) / 4][(slot + 1) % 4].is_none()
+                && let Some(item) = self.slots[slot / 4][slot % 4].take()
+            {
+                self.slots[(slot + 1) / 4][(slot + 1) % 4] = Some(item);
+            }
+        }
+    }
+    fn pieces(&self) -> Vec<Piece<'_>> {
+        self.pieces
+            .iter()
+            .zip(&self.slots)
+            .map(|(&(id, owner, at, facing), slots)| Piece {
+                id,
+                kind: "t:belt",
+                owner,
+                at,
+                facing: Some(facing),
+                slots,
+            })
+            .collect()
+    }
+    fn chains(&self) -> Vec<Vec<u32>> {
+        let mut chains: Vec<Vec<u32>> = build_chains(&self.pieces(), &kind_of)
+            .iter()
+            .map(|chain| chain.path.iter().map(|piece| piece.id).collect())
+            .collect();
+        chains.sort();
+        chains
+    }
+}
+
+fn shown(items: &mut BeltItems, belt: &Belt, tick: u32) {
+    items.ingest(tick, HZ, &belt.pieces(), &kind_of);
+    items.refresh_poses();
+}
+
+fn item(slot: u32, kind: u16, lag: f32) -> Item {
+    Item { slot, kind, lag }
+}
+
+fn lags(old: &[Item], new: &[Item], max_move: u32) -> Vec<f32> {
+    let mut new = new.to_vec();
+    carry_lag(old, &mut new, max_move);
+    new.iter().map(|item| item.lag).collect()
+}
+
+/// Red when a corner breaks the chain (an item would jump at each corner) or when the corner piece does
+/// not know the direction that the items come from.
+#[test]
+fn a_run_with_a_corner_is_one_chain() {
+    let belt =
+        Belt::straight(2)
+            .piece(3, 0, 2.0, 0.0, Facing::PosY)
+            .piece(4, 0, 2.0, 1.0, Facing::PosY);
+    assert_eq!(belt.chains(), [[1, 2, 3, 4]]);
+    let chain = &build_chains(&belt.pieces(), &kind_of)[0];
+    assert_eq!((chain.path[1].from, chain.path[1].dir), (Vec2::X, Vec2::X));
+    assert_eq!((chain.path[2].from, chain.path[2].dir), (Vec2::X, Vec2::Y));
+    assert_eq!((chain.path[3].from, chain.path[3].dir), (Vec2::Y, Vec2::Y));
+}
+
+/// The join rule of the simulation: the same owner, one piece before each piece, no piece against
+/// another. Each case is red when its rule is removed.
+#[test]
+fn only_pieces_that_follow_each_other_for_one_owner_join() {
+    // Two owners.
+    let belt = Belt::straight(2).piece(3, 1, 2.0, 0.0, Facing::PosX);
+    assert_eq!(belt.chains(), [vec![1, 2], vec![3]]);
+    // Two pieces face the piece 12: the piece with the same facing is before it, also when the piece
+    // from the side has the lower unit id.
+    let belt = Belt::default()
+        .piece(10, 0, 1.0, -1.0, Facing::PosY)
+        .piece(11, 0, 0.0, 0.0, Facing::PosX)
+        .piece(12, 0, 1.0, 0.0, Facing::PosX);
+    assert_eq!(belt.chains(), [vec![10], vec![11, 12]]);
+    // Two pieces that face each other.
+    let belt =
+        Belt::default()
+            .piece(1, 0, 0.0, 0.0, Facing::PosX)
+            .piece(2, 0, 1.0, 0.0, Facing::NegX);
+    assert_eq!(belt.chains(), [vec![1], vec![2]]);
+    // A gap of one piece.
+    let belt =
+        Belt::default()
+            .piece(1, 0, 0.0, 0.0, Facing::PosX)
+            .piece(2, 0, 2.0, 0.0, Facing::PosX);
+    assert_eq!(belt.chains(), [vec![1], vec![2]]);
+    // A ring has each piece one time and starts at its lowest unit id.
+    let belt = Belt::default()
+        .piece(7, 0, 0.0, 0.0, Facing::PosX)
+        .piece(5, 0, 1.0, 0.0, Facing::PosY)
+        .piece(6, 0, 1.0, 1.0, Facing::NegX)
+        .piece(8, 0, 0.0, 1.0, Facing::NegY);
+    assert_eq!(belt.chains(), [[5, 6, 8, 7]]);
+}
+
+/// The four slots of a piece are four separate places along it, and an item at rest is exactly there.
+#[test]
+fn an_item_at_rest_is_at_the_centre_of_its_slot() {
+    let mut belt = Belt::straight(2);
+    for slot in [0, 3, 4, 7] {
+        belt.put(slot, "t:ore");
+    }
+    let mut items = BeltItems::default();
+    shown(&mut items, &belt, 1);
+    let places: Vec<(u32, f32, f32)> = items
+        .poses()
+        .iter()
+        .map(|pose| (pose.piece, pose.at.x, pose.at.y))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            (1, -0.375, 0.0),
+            (1, 0.375, 0.0),
+            (2, 0.625, 0.0),
+            (2, 1.375, 0.0)
+        ]
+    );
+    assert!(items.poses().iter().all(|pose| pose.top == 0.25));
+    assert!(
+        items
+            .poses()
+            .iter()
+            .all(|pose| (pose.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6),
+        "an item looks along the belt"
+    );
+    assert_eq!(items.types(), ["t:ore"]);
+}
+
+/// The path of a corner piece starts at the middle of its entry edge and ends at the middle of its exit
+/// edge, so the path of the chain has no step. Red when a corner piece has the straight path.
+#[test]
+fn the_path_has_no_step_at_a_corner() {
+    let belt =
+        Belt::straight(1)
+            .piece(2, 0, 1.0, 0.0, Facing::PosY)
+            .piece(3, 0, 1.0, 1.0, Facing::PosY);
+    let chain = &build_chains(&belt.pieces(), &kind_of)[0];
+    // Slot positions -0.5 and 11.5 are the two ends of the chain; 3.5 and 7.5 are the edges of the corner.
+    let at = |position: f32| chain.place(position).1;
+    assert!(at(3.5 - 1e-3).distance(Vec2::new(0.5, 0.0)) < 1e-3);
+    assert!(at(3.5 + 1e-3).distance(Vec2::new(0.5, 0.0)) < 1e-3);
+    assert!(at(7.5 - 1e-3).distance(Vec2::new(1.0, 0.5)) < 1e-3);
+    assert!(at(7.5 + 1e-3).distance(Vec2::new(1.0, 0.5)) < 1e-3);
+    let mut before = at(-0.5);
+    for step in 1..=1200 {
+        let here = at(-0.5 + step as f32 * 0.01);
+        assert!(
+            before.distance(here) < 0.0026,
+            "step {step}: {before} to {here}"
+        );
+        before = here;
+    }
+    // The middle of the corner is on the quarter circle about the inner corner of the piece.
+    assert!((at(5.5).distance(Vec2::new(0.5, 0.5)) - 0.5).abs() < 1e-5);
+    let (_, _, direction) = chain.place(5.5);
+    assert!(direction.distance(Vec2::new(1.0, 1.0).normalize()) < 1e-5);
+}
+
+/// The matching of two states. Each case names the wrong result that it guards against.
+#[test]
+fn the_items_of_two_states_match_in_order() {
+    // A belt that moves: each item went one slot.
+    assert_eq!(
+        lags(
+            &[item(3, 0, 0.0), item(4, 0, 0.0)],
+            &[item(4, 0, 0.0), item(5, 0, 0.0)],
+            1
+        ),
+        [1.0, 1.0]
+    );
+    // A full belt that does not move: no item moves. (Not: each item came from the slot before it.)
+    assert_eq!(
+        lags(
+            &[item(7, 0, 0.0), item(8, 0, 0.0), item(9, 0, 0.0)],
+            &[item(7, 0, 0.0), item(8, 0, 0.0), item(9, 0, 0.0)],
+            1
+        ),
+        [0.0, 0.0, 0.0]
+    );
+    // A belt that moves while an arm takes the item of slot 5: the items behind it went on. (Not: the
+    // row stood still and its last item went away.)
+    assert_eq!(
+        lags(
+            &[
+                item(3, 0, 0.0),
+                item(4, 0, 0.0),
+                item(5, 0, 0.0),
+                item(6, 0, 0.0)
+            ],
+            &[item(4, 0, 0.0), item(5, 0, 0.0), item(7, 0, 0.0)],
+            1
+        ),
+        [1.0, 1.0, 1.0]
+    );
+    // An arm takes the item of slot 7 from a belt that does not move: the others stay.
+    assert_eq!(
+        lags(
+            &[item(5, 0, 0.3), item(7, 0, 0.0), item(9, 0, 0.0)],
+            &[item(5, 0, 0.0), item(9, 0, 0.0)],
+            1
+        ),
+        [0.3, 0.0]
+    );
+    // An arm takes the item nearest to the exit of its piece (`turts_sim::economy::inserter`). So here the
+    // item of slot 9 went away and the item of slot 8 went to slot 9. (Not: the item of slot 8 went away.)
+    assert_eq!(
+        lags(
+            &[item(7, 0, 0.0), item(8, 0, 0.0), item(9, 0, 0.0)],
+            &[item(7, 0, 0.0), item(9, 0, 0.0)],
+            1
+        ),
+        [0.0, 1.0]
+    );
+    // An item that an arm put two slots ahead of a moving item is new. (Not: the old item went two slots.)
+    assert_eq!(
+        lags(&[item(5, 0, 0.0)], &[item(6, 0, 0.0), item(7, 0, 0.0)], 1),
+        [1.0, 0.0]
+    );
+    // An arm puts an item on slot 4, which the item ahead left in the same step. That item is drawn on
+    // slot 4 still, so the new item starts one slot behind it. (Not: two items at one place.)
+    assert_eq!(
+        lags(&[item(4, 0, 0.0)], &[item(4, 0, 0.0), item(5, 0, 0.0)], 1),
+        [1.0, 1.0]
+    );
+    // The item ahead left two slots free: the new item is on its slot at once.
+    assert_eq!(
+        lags(&[item(6, 0, 0.0)], &[item(4, 0, 0.0), item(7, 0, 0.0)], 1),
+        [0.0, 1.0]
+    );
+    // An item of another type is another item.
+    assert_eq!(lags(&[item(5, 0, 0.0)], &[item(6, 1, 0.0)], 1), [0.0]);
+    // The lag that is left adds to the new travel, up to the cap.
+    assert_eq!(lags(&[item(5, 0, 0.4)], &[item(6, 0, 0.0)], 1), [1.4]);
+    assert_eq!(lags(&[item(5, 0, 2.9)], &[item(6, 0, 0.0)], 1), [3.0]);
+}
+
+/// The main result of T-71: an item goes along the belt at the speed of the belt and never jumps at a
+/// tick. The belt of the test steps one slot each 5 ticks (4 slots in a second at 20 Hz), the frames come
+/// at 60 Hz. Red when the item is drawn on its slot (a jump of 0.25 at each step), and when the item
+/// goes faster than the belt and then waits.
+#[test]
+fn a_moving_item_goes_at_the_speed_of_the_belt_with_no_jump() {
+    let mut belt = Belt::straight(3);
+    belt.put(0, "t:ore");
+    let mut items = BeltItems::default();
+    shown(&mut items, &belt, 0);
+    let frame = 1.0 / 60.0;
+    let mut xs = vec![items.poses()[0].at.x];
+    for frame_index in 1..=180u32 {
+        // Three frames for each tick.
+        if frame_index % 3 == 0 {
+            let tick = frame_index / 3;
+            if tick % 5 == 0 {
+                belt.step();
+            }
+            items.advance(frame);
+            shown(&mut items, &belt, tick);
+        } else {
+            items.advance(frame);
+            items.refresh_poses();
+        }
+        xs.push(items.poses()[0].at.x);
+    }
+    // 4 slots of 0.25 in a second.
+    let speed = 1.0;
+    let steps: Vec<f32> = xs.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let longest = steps.iter().copied().fold(0.0, f32::max);
+    assert!(
+        longest <= speed * frame * 1.01,
+        "the longest step of a frame is {longest}"
+    );
+    assert!(
+        steps.iter().all(|&step| step >= -1e-6),
+        "an item never goes back"
+    );
+    // The belt steps 12 times in 3 seconds. The last slot never moves, so the item goes 11 slots, and it
+    // is there one step time after its last step.
+    let travel = xs[xs.len() - 1] - xs[0];
+    assert!((travel - 2.75).abs() < 1e-4, "the travel is {travel}");
+    // After the first step the item moves in each frame: it does not go and wait.
+    let still = steps[15..]
+        .iter()
+        .filter(|&&step| step < speed * frame * 0.5)
+        .count();
+    assert!(still <= 2, "{still} frames with no motion");
+}
+
+/// A belt whose end is blocked fills from the end: each item stops exactly on its slot, the items stay
+/// in their order and do not go through each other. Then nothing moves and the view writes no new poses.
+/// Each new item comes on slot 0 in the step in which the item before it leaves that slot: red when the
+/// new item is drawn on its slot at once (two items at one place).
+#[test]
+fn a_blocked_belt_queues_slot_by_slot() {
+    let mut belt = Belt::straight(2);
+    let mut items = BeltItems::default();
+    shown(&mut items, &belt, 0);
+    let frame = 1.0 / 60.0;
+    for tick in 1..=200u32 {
+        if tick % 5 == 0 {
+            belt.step();
+            if tick <= 20 {
+                belt.put(0, "t:ore");
+            }
+        }
+        for _ in 0..2 {
+            items.advance(frame);
+            items.refresh_poses();
+            let xs: Vec<f32> = items.poses().iter().map(|pose| pose.at.x).collect();
+            assert!(
+                xs.windows(2).all(|pair| pair[1] - pair[0] > 0.2),
+                "tick {tick}: the items keep their order and their distance: {xs:?}"
+            );
+        }
+        items.advance(frame);
+        shown(&mut items, &belt, tick);
+    }
+    let xs: Vec<f32> = items.poses().iter().map(|pose| pose.at.x).collect();
+    assert_eq!(xs, [0.625, 0.875, 1.125, 1.375], "the last four slots");
+    let version = items.version();
+    items.advance(frame);
+    items.refresh_poses();
+    assert_eq!(
+        items.version(),
+        version,
+        "a belt at rest gives no new poses"
+    );
+}
+
+/// An item that leaves the belt goes away at once, and the items behind it go on with no jump.
+#[test]
+fn a_taken_item_goes_away_and_the_others_go_on() {
+    let mut belt = Belt::straight(3);
+    for slot in [2, 3, 4, 5] {
+        belt.put(slot, "t:ore");
+    }
+    let mut items = BeltItems::default();
+    shown(&mut items, &belt, 0);
+    let frame = 1.0 / 60.0;
+    belt.step();
+    belt.take(5);
+    items.advance(frame);
+    let before: Vec<f32> = items.poses().iter().map(|pose| pose.at.x).collect();
+    shown(&mut items, &belt, 1);
+    let after: Vec<f32> = items.poses().iter().map(|pose| pose.at.x).collect();
+    // The item that was on slot 4 went to slot 5 and was taken there. The three others are where they were.
+    assert_eq!(after, [before[0], before[1], before[3]]);
+}
+
+/// After a long gap between two states the view shows the new state at once: no item slides over the map.
+#[test]
+fn a_long_gap_shows_the_new_state_at_once() {
+    let mut belt = Belt::straight(3);
+    belt.put(0, "t:ore");
+    let mut items = BeltItems::default();
+    shown(&mut items, &belt, 10);
+    belt.take(0);
+    belt.put(7, "t:ore");
+    shown(&mut items, &belt, 200);
+    assert_eq!(items.poses()[0].at.x, 1.375);
+    // The same for a state that is older than the one before it (a new match).
+    belt.take(7);
+    belt.put(8, "t:ore");
+    shown(&mut items, &belt, 3);
+    assert_eq!(items.poses()[0].at.x, 1.625);
+}
+
+/// `clear` starts a new view: the draw system makes its entities again (`epoch`).
+#[test]
+fn clear_forgets_the_items_and_starts_a_new_epoch() {
+    let mut belt = Belt::straight(1);
+    belt.put(1, "t:ore");
+    let mut items = BeltItems::default();
+    shown(&mut items, &belt, 1);
+    let (version, epoch) = (items.version(), items.epoch());
+    items.clear();
+    assert!(items.poses().is_empty() && items.types().is_empty());
+    assert!(items.version() > version && items.epoch() > epoch);
+    let epoch = items.epoch();
+    items.clear();
+    assert_eq!(
+        items.epoch(),
+        epoch,
+        "a view with nothing in it stays as it is"
+    );
+}
+
+/// Not a check: prints the time of one ingest and of one frame for a large belt count. Run with
+/// `cargo test -p turts_client --release belts::tests::cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn cost_of_2000_pieces() {
+    let mut belt = Belt::default();
+    for row in 0..20u32 {
+        for column in 0..100u32 {
+            belt = belt.piece(
+                row * 100 + column + 1,
+                0,
+                column as f32,
+                row as f32 * 2.0,
+                Facing::PosX,
+            );
+        }
+    }
+    for slot in (0..8000).step_by(2) {
+        belt.put(slot, "t:ore");
+    }
+    let mut items = BeltItems::default();
+    shown(&mut items, &belt, 0);
+    let start = std::time::Instant::now();
+    for tick in 1..=100u32 {
+        if tick % 5 == 0 {
+            for row in 0..20 {
+                let line = &mut belt.slots[row * 100..(row + 1) * 100];
+                for slot in (0..399).rev() {
+                    if line[(slot + 1) / 4][(slot + 1) % 4].is_none()
+                        && let Some(item) = line[slot / 4][slot % 4].take()
+                    {
+                        line[(slot + 1) / 4][(slot + 1) % 4] = Some(item);
+                    }
+                }
+            }
+        }
+        items.ingest(tick, HZ, &belt.pieces(), &kind_of);
+    }
+    let ingest = start.elapsed() / 100;
+    let start = std::time::Instant::now();
+    for _ in 0..100 {
+        items.advance(1.0 / 6000.0);
+        items.refresh_poses();
+    }
+    let frame = start.elapsed() / 100;
+    println!(
+        "2000 pieces, {} items: one ingest {ingest:?}, one frame {frame:?}",
+        items.poses().len()
+    );
+}

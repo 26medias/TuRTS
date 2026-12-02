@@ -635,13 +635,7 @@ fn model_material(
     slot: Option<u8>,
     quality: Quality,
 ) -> Handle<crate::fx::flash::ModelMaterial> {
-    let key = (source.id(), slot, quality);
-    if let Some(handle) = state.materials.get(&key) {
-        return handle.clone();
-    }
-    let raw = sources.materials.get(source).cloned().unwrap_or_default();
-    let mut material = bevy::pbr::gltf::standard_material_from_gltf_material(&raw);
-    if let Some(slot) = slot
+    let owner_colour = slot
         .and_then(|slot| {
             sources.palette.0.get(crate::palette::owner_palette_index(
                 slot,
@@ -649,8 +643,60 @@ fn model_material(
             ))
         })
         .and_then(|h| material_assets.get(h))
-    {
-        material.base_color = slot.base_color;
+        .map(|material| material.base_color);
+    shared_model_material(
+        state,
+        &sources.materials,
+        model_materials,
+        images,
+        source,
+        slot,
+        owner_colour,
+        quality,
+    )
+}
+
+/// The shared render material of one glTF material with no owner colour, for a look that belongs to no
+/// slot (an item on a belt). It is the material of `model_material` with no slot.
+pub(crate) fn unowned_model_material(
+    state: &mut ModelState,
+    gltf_materials: &Assets<GltfMaterial>,
+    model_materials: &mut Assets<crate::fx::flash::ModelMaterial>,
+    images: &mut Assets<Image>,
+    source: &Handle<GltfMaterial>,
+    quality: Quality,
+) -> Handle<crate::fx::flash::ModelMaterial> {
+    shared_model_material(
+        state,
+        gltf_materials,
+        model_materials,
+        images,
+        source,
+        None,
+        None,
+        quality,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shared_model_material(
+    state: &mut ModelState,
+    gltf_materials: &Assets<GltfMaterial>,
+    model_materials: &mut Assets<crate::fx::flash::ModelMaterial>,
+    images: &mut Assets<Image>,
+    source: &Handle<GltfMaterial>,
+    slot: Option<u8>,
+    owner_colour: Option<Color>,
+    quality: Quality,
+) -> Handle<crate::fx::flash::ModelMaterial> {
+    let key = (source.id(), slot, quality);
+    if let Some(handle) = state.materials.get(&key) {
+        return handle.clone();
+    }
+    let raw = gltf_materials.get(source).cloned().unwrap_or_default();
+    let mut material = bevy::pbr::gltf::standard_material_from_gltf_material(&raw);
+    if let Some(colour) = owner_colour {
+        material.base_color = colour;
     }
     for texture in [
         &mut material.base_color_texture,

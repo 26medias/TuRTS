@@ -123,7 +123,7 @@ fn snapshot_projected_reusing(
         units: view
             .units
             .iter()
-            .filter(|unit| permitted.is_none_or(|p| p.unit(unit.unit_id)))
+            .filter(|unit| unit_shown(permitted, unit.unit_id))
             .map(|unit| {
                 let content = if reusable {
                     reuse
@@ -198,7 +198,7 @@ fn snapshot_projected_reusing(
             .m3
             .raw_belts
             .iter()
-            .flat_map(|record| belt_records(record, view, slot))
+            .flat_map(|record| belt_records(record, view, permitted))
             .collect(),
         inserters: view
             .m3
@@ -225,7 +225,7 @@ fn snapshot_projected_reusing(
             .m3
             .raw_healths
             .iter()
-            .filter(|row| permitted.is_none_or(|p| p.unit(row.unit)))
+            .filter(|row| unit_shown(permitted, row.unit))
             .map(health_state)
             .collect(),
         research: research_records(&view.m3.research, Some(slot)),
@@ -293,7 +293,7 @@ fn status_rows(
         statuses
             .rows
             .iter()
-            .filter(|row| permitted.is_none_or(|p| p.unit(row.unit)))
+            .filter(|row| unit_shown(permitted, row.unit))
             .map(|row| wire::StatusRecord {
                 unit: wire::UnitId(row.unit),
                 effect: match row.effect {
@@ -384,7 +384,7 @@ fn delta_projected(batch: &CommittedTick, view: &WorldView, slot: SlotId) -> wir
         belts: batch
             .belts
             .iter()
-            .flat_map(|record| belt_records(record, view, slot))
+            .flat_map(|record| belt_records(record, view, None))
             .collect(),
         inserters: batch
             .inserters
@@ -678,14 +678,25 @@ fn output_inventory_state(
     }
 }
 
+/// True when the receiver gets the unit record of `unit`: the visible set of design 6.8. With no
+/// permitted geometry (all units are public, or the view is projected already) that is each unit of
+/// the view. The records that follow a unit (its health, the contents of its belt piece) use this
+/// one rule.
+fn unit_shown(permitted: Option<&export_permitted::Geometry>, unit: u32) -> bool {
+    permitted.is_none_or(|p| p.unit(unit))
+}
+
+/// The contents of the belt pieces that the receiver gets the unit record of, whoever owns them
+/// (belt decision 7 of 2026-12-02: a player sees the items on a belt piece where the player sees
+/// the piece).
 fn belt_records<'a>(
     row: &'a RawBeltAudit,
     view: &'a WorldView,
-    slot: SlotId,
+    permitted: Option<&'a export_permitted::Geometry>,
 ) -> impl Iterator<Item = wire::BeltPieceRecord> + 'a {
     row.pieces
         .iter()
-        .filter(move |piece| owner_of(view, piece.unit) == Some(slot.0))
+        .filter(move |piece| unit_exists(view, piece.unit) && unit_shown(permitted, piece.unit))
         .map(|piece| wire::BeltPieceRecord {
             piece: messages::UnitId(piece.unit),
             slots: piece

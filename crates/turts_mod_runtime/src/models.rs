@@ -1190,6 +1190,15 @@ pub fn validate_models(archive: &PackageArchive) -> Result<Vec<String>, ModError
                 .iter()
                 .find(|(k, _)| k.to_string() == *id)
                 .map(|(_, n)| n.radius),
+            // API 0.2.39: an item has no footprint. Its model is fitted to its shape.
+            VisualTarget::Resource(id) => content
+                .resources
+                .keys()
+                .any(|k| k.to_string() == *id)
+                .then(|| match visual.shape {
+                    turts_mod_api::Shape::Capsule { radius, .. } => radius,
+                    turts_mod_api::Shape::Cuboid { x, y, .. } => 0.5 * x.hypot(y),
+                }),
         }
         .ok_or_else(|| {
             error(

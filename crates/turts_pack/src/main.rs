@@ -29,7 +29,8 @@ client check it:
   - The units and the map follow the server rules: speed and radius in range, owner
     slot is a real slot, positions inside the map, exactly one map. An error message
     gives the limit that the value broke.
-  - Every unit has exactly one visual. Every visual names a unit of the package.
+  - Every unit has exactly one visual. Every visual names a unit, a node, or (engine API
+    0.2.39) an item of the package: a resource of `kind: Item`, which has at most one visual.
   - The version rule: the manifest `engine_api` must exclude every engine API that lacks a
     feature the package writes; a field written empty (`orders: []`) counts; leave it out
     for an older API.

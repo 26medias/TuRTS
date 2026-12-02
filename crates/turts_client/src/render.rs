@@ -859,6 +859,7 @@ impl Plugin for UnitRenderPlugin {
         app.init_resource::<crate::environment::EnvironmentObservation>()
             .init_resource::<SlotMaterials>()
             .init_resource::<crate::models::ModelState>()
+            .init_resource::<crate::belts::draw::BeltItemsDrawn>()
             .init_resource::<crate::models::GraphicsSettings>()
             .init_resource::<crate::animation::AnimationLibrary>()
             .init_resource::<crate::animation::VisualEvents>()
@@ -915,6 +916,13 @@ impl Plugin for UnitRenderPlugin {
         app.add_systems(
             Update,
             crate::decor::sync_decor.after(crate::models::sync_models),
+        );
+        // API 0.2.39: the items on the belts, as instances of the look of each item type.
+        app.add_systems(
+            Update,
+            crate::belts::draw::draw_belt_items
+                .after(crate::belts::update_belt_items)
+                .after(crate::models::sync_models),
         );
         // API 0.2.32: the turrets that turn and the rotors that spin.
         app.add_systems(

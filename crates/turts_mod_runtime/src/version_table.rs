@@ -36,6 +36,9 @@ pub(crate) enum Detect {
     /// path where the value knows them. A `Written` field of a variant (`Button.font`) is
     /// listed there too.
     Variant(&'static str),
+    /// A VAR row of a file that only the client reads (a visual). `variants::presentation` lists the uses
+    /// from the parsed visuals, and the client path gives them to `check_rows`.
+    PresentationVariant(&'static str),
 }
 
 /// Where a row found its feature: the file and the field path. Both are empty for a row of the
@@ -84,14 +87,13 @@ pub(crate) fn locate(
             file: String::new(),
             path: String::new(),
         }),
-        Detect::Variant(variant) => {
-            uses.iter()
-                .find(|used| used.name == *variant)
-                .map(|used| Located {
-                    file: used.file.clone(),
-                    path: used.path.clone(),
-                })
-        }
+        Detect::Variant(variant) | Detect::PresentationVariant(variant) => uses
+            .iter()
+            .find(|used| used.name == *variant)
+            .map(|used| Located {
+                file: used.file.clone(),
+                path: used.path.clone(),
+            }),
     }
 }
 
@@ -1493,6 +1495,12 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Visuals,
         &["model", "slope_tilt"],
     ),
+    // API 0.2.39: the look of one item (an item on a belt).
+    VersionTableRow {
+        name: "visual.target.Resource",
+        detect: Detect::PresentationVariant("visual.target.Resource"),
+        since_api: "0.2.39",
+    },
     // API 0.2.37: two new reason keys (the placement ghost on a map with terrain).
     raw(
         "reasons.placement_nonflat",
@@ -1518,6 +1526,7 @@ impl Detect {
     /// True for a RAW detector on a file that only the client reads.
     pub(crate) fn is_presentation(&self) -> bool {
         matches!(self, Detect::Raw { group, .. } | Detect::RawSequence {group,..} if group.is_presentation())
+            || matches!(self, Detect::PresentationVariant(_))
     }
 }
 
@@ -1534,7 +1543,7 @@ pub(crate) fn rows_for(presentation: bool) -> Vec<VersionTableRow> {
 pub(crate) fn raw_groups(rows: &[VersionTableRow]) -> impl Iterator<Item = RawGroup> + '_ {
     rows.iter().filter_map(|row| match row.detect {
         Detect::Raw { group, .. } | Detect::RawSequence { group, .. } => Some(group),
-        Detect::Parsed(_) | Detect::Variant(_) => None,
+        Detect::Parsed(_) | Detect::Variant(_) | Detect::PresentationVariant(_) => None,
     })
 }
 
@@ -1565,6 +1574,37 @@ pub(crate) fn check_version_table(
     raw: &RawDocuments,
     rows: &[VersionTableRow],
 ) -> Result<(), ModError> {
+    check_rows(
+        manifest,
+        content,
+        raw,
+        rows,
+        &variant_uses(manifest, content),
+    )
+}
+
+/// The VAR rows of the files that only the client reads (API 0.2.39): the same refusal as
+/// `check_version_table`, on the uses that `variants::presentation` lists from the parsed visuals.
+pub(crate) fn check_presentation_variants(
+    manifest: &Manifest,
+    raw: &RawDocuments,
+    visuals: &[(String, turts_mod_api::VisualDef)],
+) -> Result<(), ModError> {
+    let rows: Vec<VersionTableRow> = VERSION_TABLE
+        .iter()
+        .filter(|row| matches!(row.detect, Detect::PresentationVariant(_)))
+        .copied()
+        .collect();
+    check_rows(manifest, None, raw, &rows, &variants::presentation(visuals))
+}
+
+fn check_rows(
+    manifest: &Manifest,
+    content: Option<&ParsedMcContent>,
+    raw: &RawDocuments,
+    rows: &[VersionTableRow],
+    uses: &[VariantUse],
+) -> Result<(), ModError> {
     let requirement = VersionReq::parse(&manifest.engine_api).map_err(|error| {
         ModError::new(
             &manifest.id,
@@ -1577,9 +1617,8 @@ pub(crate) fn check_version_table(
         .with_file(MANIFEST_PATH)
     })?;
 
-    let uses = variant_uses(manifest, content);
     for row in rows {
-        let Some(written_in) = row.used(manifest, content, raw, &uses) else {
+        let Some(written_in) = row.used(manifest, content, raw, uses) else {
             continue;
         };
         let since_api = Version::parse(row.since_api).expect("version table API is valid");
@@ -2023,7 +2062,7 @@ mod tests {
     fn every_variant_row_names_a_use_that_the_collector_lists() {
         let collector = include_str!("variants.rs");
         for row in VERSION_TABLE {
-            if let Detect::Variant(name) = row.detect {
+            if let Detect::Variant(name) | Detect::PresentationVariant(name) = row.detect {
                 assert_eq!(name, row.name, "a row finds the use of its own name");
                 assert!(
                     collector.contains(&format!("\"{name}\"")),

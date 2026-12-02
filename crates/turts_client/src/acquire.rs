@@ -41,6 +41,13 @@ pub struct VerifiedRootMod {
     pub version: String,
 }
 /// Authored interface and immutable accepted package payloads.
+/// API 0.2.39: the look of one item (`VisualTarget::Resource`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemVisual {
+    pub shape: turts_mod_api::Shape,
+    pub model: Option<turts_mod_api::ModelDef>,
+}
+
 /// Metadata clones share raw bytes. Decoders own their derived buffers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PresentationContent {
@@ -48,6 +55,9 @@ pub struct PresentationContent {
     pub effect_visuals: BTreeMap<String, turts_mod_api::VisualEffectRefs>,
     pub models: BTreeMap<String, std::sync::Arc<[u8]>>,
     pub model_visuals: BTreeMap<String, turts_mod_api::ModelDef>,
+    /// API 0.2.39: the look of one item, by the qualified id of its resource. An item with no entry gets
+    /// the default box (`belts::DEFAULT_ITEM_SHAPE`).
+    pub item_visuals: BTreeMap<String, ItemVisual>,
     /// API 0.2.28: the work prop, the site look and the wreck of each unit, by qualified id.
     pub props: BTreeMap<String, UnitProps>,
     pub model_bounds: BTreeMap<String, ([f32; 3], [f32; 3])>,
@@ -245,6 +255,16 @@ fn presentation_from_archives(
         for (_, visual) in archive.visuals().map_err(|e| e.to_string())? {
             let target = match visual.target {
                 turts_mod_api::VisualTarget::Unit(id) | turts_mod_api::VisualTarget::Node(id) => id,
+                turts_mod_api::VisualTarget::Resource(id) => {
+                    presentation.item_visuals.insert(
+                        id,
+                        ItemVisual {
+                            shape: visual.shape,
+                            model: visual.model,
+                        },
+                    );
+                    continue;
+                }
             };
             if visual.work_prop.is_some() || visual.site.is_some() || visual.wreck.is_some() {
                 presentation.props.insert(

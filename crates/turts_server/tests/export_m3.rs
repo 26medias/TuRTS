@@ -108,10 +108,6 @@ fn snapshot_for_slot1_has_no_owner_only_records() {
             .collect::<Vec<_>>(),
         vec![wire::UnitId(90)]
     );
-    assert_eq!(
-        slot1.belts.iter().map(|row| row.piece).collect::<Vec<_>>(),
-        vec![wire::UnitId(80)]
-    );
     let slot0 = export::snapshot_for(&view, SlotId(0));
     assert!(
         !slot0
@@ -119,14 +115,8 @@ fn snapshot_for_slot1_has_no_owner_only_records() {
             .iter()
             .any(|row| row.unit == wire::UnitId(90))
     );
-    assert!(slot0.belts.iter().all(|row| row.piece != wire::UnitId(80)));
-    assert!(slot1.belts.iter().all(|record| {
-        view.m3
-            .raw_belts
-            .iter()
-            .find(|belt| belt.pieces.iter().any(|piece| piece.unit == record.piece.0))
-            .is_some_and(|belt| belt.owner_slot == 1)
-    }));
+    // The contents of a belt piece are not owner-only (belt decision 7): see
+    // `each_slot_gets_the_belt_record_of_each_piece_in_its_view`.
     assert!(slot1.extractors.iter().all(|row| {
         view.units
             .iter()
@@ -386,8 +376,144 @@ fn output_inventory_delta_retains_owner_and_output_port() {
     assert!(opponent.economy.inventories.is_empty());
 }
 
+/// A belt line of slot 0 with the pieces 81, 83 and 82, and one item on each piece. The units 81 and
+/// 83 are in the view; the unit 82 is not (a piece with no unit record).
+fn view_with_a_line_of_slot_0() -> (turts_sim::WorldView, RawBeltAudit) {
+    let mut view = mixed_owner_view();
+    for unit_id in [81, 83] {
+        view.units.push(UnitState {
+            unit_id,
+            content_id: "forge:belt".into(),
+            owner_slot: 0,
+            facing: None,
+            pos: Vec2::new(24.0 + unit_id as f32, 8.0),
+        });
+    }
+    // A `WorldView` is sorted by unit id (`turts_sim::world::snapshot`); the export reads it by
+    // binary search.
+    view.units.sort_by_key(|unit| unit.unit_id);
+    let piece = |unit| RawBeltPieceAudit {
+        unit,
+        slots: vec![RawBeltSlotAudit {
+            item_index: 1,
+            item: Some(turts_mod_api::ContentId::parse("forge:shell").unwrap()),
+        }],
+    };
+    let line = RawBeltAudit {
+        first_piece: 81,
+        definition: turts_mod_api::ContentId::parse("forge:belt").unwrap(),
+        owner_slot: 0,
+        slots_per_piece: 1,
+        slots_per_second: 2,
+        rate_carry: 0,
+        raw_slots: vec![],
+        pieces: vec![piece(81), piece(83), piece(82)],
+    };
+    view.m3.raw_belts.push(line.clone());
+    (view, line)
+}
+
+fn pieces(records: &[wire::BeltPieceRecord]) -> Vec<u32> {
+    let mut ids: Vec<u32> = records.iter().map(|row| row.piece.0).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// Belt decision 7 (2026-12-02): a player sees the items on a belt piece where the player sees the
+/// piece. With no fog each slot gets the record of each piece that has a unit record, also a piece
+/// of the other slot. Red on the rule "owner only": slot 1 then gets no record of 81 and 83, and
+/// slot 0 no record of 80.
 #[test]
-fn snapshot_omits_belt_pieces_without_authoritative_owner() {
+fn each_slot_gets_the_belt_record_of_each_piece_in_its_view() {
+    let (view, line) = view_with_a_line_of_slot_0();
+    let mut batch = test_batch(view.tick);
+    batch.belts.push(line);
+    for slot in [SlotId(0), SlotId(1)] {
+        let snapshot = export::snapshot_for(&view, slot);
+        let ids = pieces(&snapshot.belts);
+        for piece in [80, 81, 83] {
+            assert!(ids.contains(&piece), "slot {} piece {piece}", slot.0);
+        }
+        assert!(!ids.contains(&82), "a piece with no unit record");
+        assert!(
+            snapshot
+                .belts
+                .iter()
+                .all(|row| snapshot.units.iter().any(|unit| unit.unit_id == row.piece)),
+            "a belt record never names a unit that the snapshot does not hold"
+        );
+        assert_eq!(
+            pieces(&export::delta_for(&batch, &view, slot).belts),
+            [81, 83],
+            "the delta of slot {}",
+            slot.0
+        );
+    }
+}
+
+/// The belt record follows the unit record under a visibility policy: slot 1 sees its own units and
+/// the unit 81 of slot 0, and does not see the unit 83 of slot 0. Both export paths (the projected
+/// view and the permitted geometry) use the rule of the unit record. Red when the belt record has
+/// its own rule: with "owner only" slot 1 gets no record of 81; with "all pieces" it gets 83.
+#[test]
+fn a_slot_gets_the_belt_record_of_a_foreign_piece_only_when_it_sees_the_piece() {
+    use permissions::{ObservationArea, ObservationPermissions};
+    struct SeesUnit81;
+    impl ObservationPermissions for SeesUnit81 {
+        fn unit_visible(&self, viewer: u8, id: u32, owner: u8) -> bool {
+            viewer == owner || id == 81
+        }
+        fn node_visible(&self, _: u8, _: u32) -> bool {
+            true
+        }
+        fn area_observed(&self, _: u8, _: ObservationArea) -> bool {
+            false
+        }
+    }
+    let (view, line) = view_with_a_line_of_slot_0();
+    let slot = SlotId(1);
+    let (projected, history) = export::snapshot_for_with_permissions(&view, slot, &SeesUnit81);
+    let permitted = export::PermittedBaseline::capture(&view, slot, &SeesUnit81).state;
+    for (path, snapshot) in [("projected view", &projected), ("geometry", &permitted)] {
+        let units: Vec<u32> = snapshot.units.iter().map(|unit| unit.unit_id.0).collect();
+        assert!(units.contains(&81) && !units.contains(&83), "{path}");
+        assert_eq!(pieces(&snapshot.belts), [80, 81], "{path}");
+    }
+    // The owner still gets all its pieces, and not the piece 80 of slot 1 that it does not see.
+    let owner = export::snapshot_for_with_permissions(&view, SlotId(0), &SeesUnit81).0;
+    let owner_pieces = pieces(&owner.belts);
+    assert!(owner_pieces.contains(&81) && owner_pieces.contains(&83));
+    assert!(!owner_pieces.contains(&80));
+
+    // A change of the line: the item of the hidden piece 83 goes away, the piece 81 does not change.
+    // Slot 1 gets no belt record: a second copy of the record of 81 would show hidden activity.
+    let mut next = view.clone();
+    next.tick += 1;
+    let mut changed = line.clone();
+    changed.pieces[1].slots[0].item = None;
+    *next.m3.raw_belts.last_mut().unwrap() = changed.clone();
+    let mut batch = test_batch(next.tick);
+    batch.belts.push(changed.clone());
+    let (delta, history) =
+        export::delta_for_with_permissions(&batch, &next, slot, &SeesUnit81, &history)
+            .expect("the visible units did not change");
+    assert!(delta.belts.is_empty(), "{:?}", delta.belts);
+
+    // A change of the piece 81: slot 1 gets its record, and no record of 83.
+    let mut last = next.clone();
+    last.tick += 1;
+    changed.pieces[0].slots[0].item = None;
+    *last.m3.raw_belts.last_mut().unwrap() = changed.clone();
+    let mut batch = test_batch(last.tick);
+    batch.belts.push(changed);
+    let (delta, _) = export::delta_for_with_permissions(&batch, &last, slot, &SeesUnit81, &history)
+        .expect("the visible units did not change");
+    assert_eq!(pieces(&delta.belts), [81]);
+    assert_eq!(delta.belts[0].slots, [None]);
+}
+
+#[test]
+fn snapshot_omits_belt_pieces_without_unit_record() {
     let mut view = mixed_owner_view();
     view.units.retain(|unit| unit.unit_id != 80);
     let snapshot = export::snapshot_for(&view, SlotId(1));
@@ -396,110 +522,6 @@ fn snapshot_omits_belt_pieces_without_authoritative_owner() {
             .belts
             .iter()
             .all(|row| row.piece != wire::UnitId(80))
-    );
-}
-
-#[test]
-fn snapshot_omits_foreign_piece_even_when_raw_belt_owner_matches_receiver() {
-    let mut view = mixed_owner_view();
-    let belt = view
-        .m3
-        .raw_belts
-        .iter_mut()
-        .find(|row| row.first_piece == 80)
-        .unwrap();
-    belt.owner_slot = 0;
-    belt.pieces[0].slots[0].item = Some(turts_mod_api::ContentId::parse("forge:shell").unwrap());
-    let snapshot = export::snapshot_for(&view, SlotId(0));
-    assert!(
-        snapshot
-            .belts
-            .iter()
-            .all(|row| row.piece != wire::UnitId(80))
-    );
-}
-
-#[test]
-fn split_owner_belt_exports_only_authoritatively_owned_pieces() {
-    let mut view = mixed_owner_view();
-    view.units.push(UnitState {
-        unit_id: 81,
-        content_id: "forge:belt".into(),
-        owner_slot: 0,
-        facing: None,
-        pos: Vec2::new(24.0, 8.0),
-    });
-    // A `WorldView` is sorted by unit id (`turts_sim::world::snapshot`); the export reads it by
-    // binary search.
-    view.units.sort_by_key(|unit| unit.unit_id);
-    let belt = &mut view.m3.raw_belts[0];
-    belt.owner_slot = 0;
-    belt.pieces.push(RawBeltPieceAudit {
-        unit: 81,
-        slots: vec![RawBeltSlotAudit {
-            item_index: 0,
-            item: Some(turts_mod_api::ContentId::parse("forge:coal").unwrap()),
-        }],
-    });
-
-    let slot0 = export::snapshot_for(&view, SlotId(0));
-    assert!(slot0.belts.iter().any(|row| row.piece == wire::UnitId(81)));
-    assert!(slot0.belts.iter().all(|row| row.piece != wire::UnitId(80)));
-    let slot1 = export::snapshot_for(&view, SlotId(1));
-    assert_eq!(
-        slot1.belts.iter().map(|row| row.piece).collect::<Vec<_>>(),
-        vec![wire::UnitId(80)]
-    );
-}
-
-#[test]
-fn delta_filters_belt_pieces_by_authoritative_owner() {
-    let mut view = mixed_owner_view();
-    view.units.push(UnitState {
-        unit_id: 81,
-        content_id: "forge:belt".into(),
-        owner_slot: 0,
-        facing: None,
-        pos: Vec2::new(24.0, 8.0),
-    });
-    view.units.sort_by_key(|unit| unit.unit_id);
-    let mut belt = view
-        .m3
-        .raw_belts
-        .iter()
-        .find(|belt| belt.pieces.iter().any(|piece| piece.unit == 80))
-        .unwrap()
-        .clone();
-    belt.owner_slot = 0;
-    belt.pieces.push(RawBeltPieceAudit {
-        unit: 81,
-        slots: vec![RawBeltSlotAudit {
-            item_index: 0,
-            item: Some(turts_mod_api::ContentId::parse("forge:coal").unwrap()),
-        }],
-    });
-    belt.pieces.push(RawBeltPieceAudit {
-        unit: 82,
-        slots: vec![RawBeltSlotAudit {
-            item_index: 0,
-            item: Some(turts_mod_api::ContentId::parse("forge:shell").unwrap()),
-        }],
-    });
-    let mut batch = test_batch(view.tick);
-    batch.belts.push(belt);
-
-    let slot0 = export::delta_for(&batch, &view, SlotId(0));
-    assert!(slot0.belts.iter().any(|row| row.piece == wire::UnitId(81)));
-    assert!(
-        slot0
-            .belts
-            .iter()
-            .all(|row| row.piece != wire::UnitId(80) && row.piece != wire::UnitId(82))
-    );
-    let slot1 = export::delta_for(&batch, &view, SlotId(1));
-    assert_eq!(
-        slot1.belts.iter().map(|row| row.piece).collect::<Vec<_>>(),
-        vec![wire::UnitId(80)]
     );
 }
 

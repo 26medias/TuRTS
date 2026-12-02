@@ -1000,7 +1000,7 @@ fn stale_replayed_delta_does_not_duplicate_health_trace() {
 }
 
 #[test]
-fn owner_capability_and_content_validation_fail_closed_while_health_is_public() {
+fn capability_and_content_validation_fail_closed_while_health_and_belt_items_are_public() {
     let now = Instant::now();
     let mut initial = snapshot(
         1,
@@ -1022,13 +1022,25 @@ fn owner_capability_and_content_validation_fail_closed_while_health_is_public() 
     );
     assert_eq!(base.healths, initial.healths, "foreign health is public");
 
+    // Belt decision 7 (2026-12-02): the items on a belt piece of another slot show where the piece
+    // shows. Red when the replica accepts only the belt records of its own slot.
+    let foreign = BeltPieceRecord {
+        piece: UnitId(2),
+        slots: vec![Some("forge:ore".into()), None, None, None],
+    };
+    let mut seen = delta(2, 1);
+    seen.belts = vec![foreign.clone()];
+    assert_eq!(base.apply_delta(&seen, now), DeltaOutcome::Applied);
+    assert_eq!(base.belts, [foreign]);
+
     for invalid_record in [
+        // A unit that is not a belt, and a unit that the state does not hold.
         BeltPieceRecord {
-            piece: UnitId(2),
+            piece: UnitId(3),
             slots: vec![None; 4],
         },
         BeltPieceRecord {
-            piece: UnitId(3),
+            piece: UnitId(99),
             slots: vec![None; 4],
         },
         BeltPieceRecord {

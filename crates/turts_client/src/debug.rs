@@ -422,6 +422,7 @@ pub fn debug_json(world: &World) -> String {
         "ingest": ingest,
         "replicated_world": replicated_world,
     });
+    result["belt_items"] = belt_items_json(world);
     result["lobby"] = json!(
         world
             .get_resource::<crate::lobby::ClientLobby>()
@@ -686,6 +687,7 @@ pub fn report_json(world: &World) -> Value {
         "health_trace": state.replica.as_ref().map(|replica| health_trace_json(&replica.health_trace)).unwrap_or_default(),
         "research_completed_tick": world.get_resource::<crate::scenario::ProduceHook>().and_then(|hook| hook.research_completed_tick),
         "replicated_world": replicated_world,
+        "belt_items": belt_items_json(world),
         "match": match_json(state),
         "snapshots_applied": counters.snapshots_applied,
         "deltas_received": counters.deltas_received,
@@ -1146,6 +1148,21 @@ mod weapon_debug_tests {
 }
 
 /// Diagnostics copy only the already activated public terrain store.
+/// The items on the belts (T-71). `shown` is the count of the view. The other counts come from the
+/// draw system and are `null` with no window: `drawn` items have entities, `instances` is the number of
+/// entities that the renderer gets, and `in_view` items were in the view of a camera in the frame before.
+fn belt_items_json(world: &World) -> Value {
+    let drawn = world.get_resource::<crate::belts::draw::BeltItemsDrawn>();
+    json!({
+        "shown": world
+            .get_resource::<crate::belts::BeltItems>()
+            .map(|items| items.poses().len()),
+        "drawn": drawn.map(|drawn| drawn.items),
+        "instances": drawn.map(|drawn| drawn.parts),
+        "in_view": drawn.map(|drawn| drawn.in_view),
+    })
+}
+
 fn terrain_json(replica: &crate::replica::Replica) -> Option<serde_json::Value> {
     let terrain = replica.terrain.as_ref()?;
     Some(serde_json::json!({

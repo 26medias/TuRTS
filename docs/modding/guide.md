@@ -2299,7 +2299,7 @@ The packer knows only the stock factories of the engine host. It refuses the nam
 
 What it is for: how a unit or a node looks. Each unit has exactly one visual file.
 
-Fields: `target` (`Unit("pkg:id")` or `Node("pkg:id")`), `shape` (`Capsule(radius, height)` or `Cuboid(x, y, z)`),
+Fields: `target` (`Unit("pkg:id")` or `Node("pkg:id")`; API 0.2.39 adds `Resource("pkg:id")`, see "The look of an item"), `shape` (`Capsule(radius, height)` or `Cuboid(x, y, z)`),
 and optional `model` and `effects`. A shape alone is a complete visual: the game draws the solid shape in the team colour.
 No art file is needed. `mods/skirmish/visuals/soldier.ron` shows a model with animations.
 
@@ -2400,6 +2400,27 @@ Likely mistakes and the real messages:
     template/visuals/fighter.ron: target: visual target `template:fighterr` is not defined as a unit by the archives (allowed: template:barracks, template:fighter, template:hq, template:worker)
     skirmish/visuals/soldier.ron: model.asset: unknown model asset `skirmish:soldier_gl`
     skirmish/visuals/soldier.ron: model.animations.idle.clip: unknown name `Idl`; did you mean `Idle`?; names: 1H_Melee_Attack_Chop, 2H_Ranged_Aiming, 2H_Ranged_Reload, 2H_Ranged_Shoot, Death_A, Hit_A, Idle, Interact, PickUp, Running_A, Walking_A
+
+### The look of an item (API 0.2.39)
+
+The game draws each item on a belt as its own object. A visual with the target `Resource("pkg:id")` gives the look of
+one item of that resource. The resource must have `kind: Item`. The visual is optional: an item with no visual is a small
+box (0.18 by 0.18 by 0.12) in a colour that the game makes from the id of the resource. A resource has at most one visual.
+
+```ron
+(target: Resource("template:ore"), shape: Cuboid(x: 0.3, y: 0.3, z: 0.2), model: Some((asset: "template:ore_glb", scale: 0.4)))
+```
+
+Only these fields apply to an item: `shape`, and `model` with `asset`, `scale`, `yaw_deg` and `lift`. The packer
+refuses each other field (`effects`, `work_prop`, `site`, `wreck`, and the other fields of `model`), and it refuses
+the target in a package whose `engine_api` admits an API older than 0.2.39. The game draws the `shape` until the model
+is loaded. An item has no owner colour: a `shape` gets the colour of the id, and a model keeps its own materials.
+
+The item stands on the top of the `shape` of the belt unit under it (for `Cuboid` the `z`, for `Capsule` the `height`), so
+give the belt unit a `shape` as high as the surface of its model. A belt piece has `slots_per_piece` places in one row
+along its facing. An item moves between two places at the speed `slots_per_second`, and it goes round a corner where
+the next piece has another facing. A player sees the items on each belt piece that the player sees, also on a piece of
+another player.
 
 ## assets/
 

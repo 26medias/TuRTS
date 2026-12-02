@@ -454,6 +454,13 @@ impl PackageArchive {
             |path| self.file(path),
         )?;
         crate::version_table::check_version_table(&self.manifest, None, &raw, &rows)?;
+        // The raw document drops the name of an enum variant, so a variant of a visual is read from the
+        // parsed visuals (API 0.2.39).
+        crate::version_table::check_presentation_variants(
+            &self.manifest,
+            &raw,
+            &self.visuals_unchecked()?,
+        )?;
         crate::unbuilt::check_unbuilt(
             &self.manifest,
             None,

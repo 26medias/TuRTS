@@ -5,6 +5,7 @@ pub mod actions;
 pub mod animation;
 pub mod audio;
 pub mod audio_policy;
+pub mod belts;
 pub mod camera;
 pub(crate) mod client_preferences;
 pub mod client_screens;
@@ -146,6 +147,7 @@ impl Plugin for ClientPlugin {
             .init_resource::<crate::rejoin::RejoinController>()
             .init_resource::<Acquisition>()
             .init_resource::<Presented>()
+            .init_resource::<crate::belts::BeltItems>()
             .init_resource::<DebugState>()
             .init_resource::<DebugRequest>()
             .init_resource::<PendingCommands>()
@@ -176,6 +178,7 @@ impl Plugin for ClientPlugin {
                 advance_rejoin,
                 start_connection,
                 update_presented,
+                crate::belts::update_belt_items,
                 write_frame_log,
             )
                 .chain(),

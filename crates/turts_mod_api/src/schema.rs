@@ -1221,6 +1221,10 @@ where
 pub enum VisualTarget {
     Unit(ContentRef),
     Node(ContentRef),
+    /// API 0.2.39: one item of a resource of `kind: Item`, where the client draws single items (an item on
+    /// a belt). The visual is optional: an item with no visual gets a small box. Only `shape`, and `model`
+    /// with `asset`, `scale`, `yaw_deg` and `lift`, apply to an item.
+    Resource(ContentRef),
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
