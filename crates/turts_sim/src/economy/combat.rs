@@ -40,6 +40,9 @@
 //! - A unit that was spawned in this tick is not a target in this tick (the engine refuses to remove
 //!   a unit in the tick of its spawn, so a lethal hit could not land). It can be hit from the next
 //!   tick.
+//! - A hit that cannot land (the engine refuses the health write or the removal of the dead unit) is
+//!   a broken invariant of the engine, not a result of the match: the engine stops with a message
+//!   (`land_damage`).
 //! - The order of the records inside a tick is by unit id. It changes no result.
 
 use std::collections::BTreeMap;
@@ -545,6 +548,11 @@ fn killer_of(shots: &[Landing]) -> u32 {
 /// Apply the damage of all shots of the tick (part 2 of the combat phase): the hits on one target
 /// are summed and taken from its health once, in one transaction for each target, and a target
 /// with no health left is removed. The order of the targets is the order of the records only.
+///
+/// A hit that cannot land is not an input error. Each target was alive at the start of the phase
+/// and its shots are spent, so a refused health write or a refused removal is a broken invariant
+/// of the engine, and the engine stops with a message at once. A silent failure would leave a
+/// target that cannot die and a shooter that spends ammo on it in each tick.
 fn land_damage(world: &mut World, landings: Vec<(u32, Landing)>) {
     let mut by_target: BTreeMap<u32, Vec<Landing>> = BTreeMap::new();
     for (target, landing) in landings {
@@ -554,7 +562,7 @@ fn land_damage(world: &mut World, landings: Vec<(u32, Landing)>) {
         let total = shots
             .iter()
             .fold(0_u64, |sum, shot| sum.saturating_add(shot.hit));
-        let _ = transaction::transact(world, |tx| {
+        let landed = transaction::transact(world, |tx| {
             tx.mark_m3();
             let remaining = tx.health(target)?.saturating_sub(total);
             tx.stage_health(target, remaining);
@@ -569,6 +577,13 @@ fn land_damage(world: &mut World, landings: Vec<(u32, Landing)>) {
             }
             Ok(())
         });
+        if let Err(reason) = landed {
+            panic!(
+                "the damage on unit {target} cannot land in tick {}: {reason:?} (the shots at it \
+                 are spent and their damage is lost; a target whose removal fails cannot die)",
+                world.resource::<crate::Tick>().0
+            );
+        }
     }
 }
 
@@ -1464,6 +1479,38 @@ mod tests {
             "the shot comes in the next tick"
         );
         assert!(!app.world().resource::<Healths>().0.contains_key(&2));
+    }
+
+    /// A killing hit whose removal fails is an engine error. The removal of a unit with reserved
+    /// stock in its inventory is refused (`remove_unit`), so the transaction of the hit fails as a
+    /// whole. Red on a build that drops the failure: no panic, the target keeps its 5 health, and
+    /// the shooter spends 1 ammo in each tick.
+    #[test]
+    #[should_panic(expected = "the damage on unit 2 cannot land in tick 1: IntegrityViolation")]
+    fn a_killing_hit_whose_removal_fails_stops_the_engine() {
+        let mut app = unremovable_target();
+        app.update();
+    }
+
+    /// A weapon (unit 1) in range of a target (unit 2) that one shot kills. The target holds
+    /// reserved stock, so the engine refuses its removal.
+    fn unremovable_target() -> bevy_app::App {
+        let mut target = unit(TARGET, Some(5));
+        target.inventory = Some(ResolvedInventory {
+            capacity: 10,
+            accepts: vec![cid(AMMO)],
+        });
+        let mut app = app_with_units(
+            20,
+            vec![weapon(0, 10), target],
+            vec![
+                placement(WEAPON, 0, 5.0, 5.0),
+                placement(TARGET, 1, 6.0, 5.0),
+            ],
+            BTreeMap::new(),
+        );
+        set_ammo(&mut app, 2, 1, 1);
+        app
     }
 
     /// A stun that a hit puts on a target does not stop the shot that the target fires in the same
