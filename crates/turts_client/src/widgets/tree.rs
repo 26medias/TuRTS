@@ -791,9 +791,21 @@ fn configure_scroll_area(world: &mut World, entity: Entity, primitive: &Primitiv
         .insert(bevy::ui_widgets::ScrollArea);
 }
 
+/// True when the content of a list or a grid is larger than its rectangle: it can scroll.
+fn scroll_area_overflows(world: &World, entity: Entity) -> bool {
+    world.get::<bevy::ui_widgets::ScrollArea>(entity).is_some()
+        && world.get::<ComputedNode>(entity).is_some_and(|node| {
+            node.content_size.x > node.size.x + 0.5 || node.content_size.y > node.size.y + 0.5
+        })
+}
+
+/// Mark the widgets that take the pointer from the world. A list or a grid takes it in its whole
+/// rectangle only while it can scroll (the wheel then moves its rows). A list with few rows, or
+/// with none, lets a click in its empty part go to the world: its rows take the pointer for
+/// themselves when they show something.
 pub(super) fn refresh_capture_marker(world: &mut World, entity: Entity, primitive: &Primitive) {
     let captures_world = world.get::<Button>(entity).is_some()
-        || world.get::<bevy::ui_widgets::ScrollArea>(entity).is_some()
+        || scroll_area_overflows(world, entity)
         || world.get::<ImageNode>(entity).is_some()
         || world
             .get::<Text>(entity)
@@ -1142,4 +1154,49 @@ fn entity_insert_image(
         });
     }
     world.entity_mut(entity).insert(node);
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    /// T-79, rule 6: a list takes the pointer from the world in its whole rectangle only while
+    /// it can scroll. Red when each list takes it: a click in the empty part of a list with no
+    /// rows (the alert list of a HUD) does not come to the world, and a building is not placed.
+    #[test]
+    fn a_list_takes_the_pointer_only_while_its_content_overflows() {
+        let mut world = World::new();
+        let primitive: Primitive =
+            ron::from_str("Box(fill: None, border: None, children: [])").unwrap();
+        let list = |content: Vec2| {
+            (
+                bevy::ui_widgets::ScrollArea,
+                ComputedNode {
+                    size: Vec2::new(380.0, 160.0),
+                    content_size: content,
+                    ..default()
+                },
+            )
+        };
+        let cases = [
+            (Vec2::ZERO, false),
+            (Vec2::new(380.0, 28.0), false),
+            (Vec2::new(380.0, 160.0), false),
+            (Vec2::new(380.0, 196.0), true),
+            (Vec2::new(420.0, 28.0), true),
+        ];
+        for (content, captures) in cases {
+            let entity = world.spawn(list(content)).id();
+            refresh_capture_marker(&mut world, entity, &primitive);
+            assert_eq!(
+                world.get::<UiCaptureRoot>(entity).is_some(),
+                captures,
+                "content {content}"
+            );
+        }
+        // A row of the list takes the pointer for itself when it shows something.
+        let row = world.spawn(Text::new("Base under attack")).id();
+        refresh_capture_marker(&mut world, row, &primitive);
+        assert!(world.get::<UiCaptureRoot>(row).is_some());
+    }
 }

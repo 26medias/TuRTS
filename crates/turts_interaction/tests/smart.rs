@@ -189,7 +189,7 @@ fn smart_command_omits_selected_subject_when_no_rule_applies() {
         vec![UnitId(1)],
         "a static subject with no applicable smart rule must not be sent"
     );
-    assert!(effects.iter().any(|effect| matches!(effect, turts_interaction::Effect::Notice { text_key, units } if text_key == "no_applicable_order" && units == &[UnitId(3)])), "the omitted unit must receive the local no_applicable_order notice");
+    assert!(effects.iter().any(|effect| matches!(effect, turts_interaction::Effect::Notice { text_key, units, .. } if text_key == "no_applicable_order" && units == &[UnitId(3)])), "the omitted unit must receive the local no_applicable_order notice");
 }
 
 #[test]

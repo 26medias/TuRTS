@@ -538,10 +538,18 @@ fn run_stalemate(world: &mut World) {
         next.warned =
             next.warn_ticks > 0 && !draw && idle >= next.idle_ticks.saturating_sub(next.warn_ticks);
     }
+    let draw_tick = u64::from(next.last_damage_tick) + u64::from(next.idle_ticks);
+    // The seconds to the draw, as the warning shows them: 60 at its start, then one less each second.
+    let hz = u64::from(world.resource::<MatchConfig>().tick_hz).max(1);
+    let left = draw_tick.saturating_sub(u64::from(tick));
+    let seconds = u32::try_from(left.div_ceil(hz)).unwrap_or(u32::MAX);
     if next == old && !draw {
+        // The warning counts down: when a whole second went by, the line gets the new number.
+        if next.warned && left % hz == 0 {
+            set_warning(world, true, next.warning.clone(), seconds, draw_tick, tick);
+        }
         return;
     }
-    let draw_tick = u64::from(next.last_damage_tick) + u64::from(next.idle_ticks);
     let reason = OutcomeReason::Scripted(next.reason);
     let participants = world
         .get_resource::<MatchRules>()
@@ -549,7 +557,6 @@ fn run_stalemate(world: &mut World) {
         .unwrap_or_default();
     let (warned_before, warned_after) = (old.warned, next.warned);
     let text = next.warning.clone();
-    let seconds = next.warn_ticks / u32::from(world.resource::<MatchConfig>().tick_hz).max(1);
     crate::economy::transaction::capture_outcome_operation(world, |world| {
         world.insert_resource(next);
         if draw {
@@ -572,7 +579,9 @@ fn run_stalemate(world: &mut World) {
     }
 }
 
-/// Put the warning message on the notices of each claimed slot, or take it away.
+/// Put the warning message on the notices of each claimed slot, or take it away. A message that
+/// is there already is replaced, so each slot has at most one warning line: the countdown writes
+/// the line again each second with the seconds that are left.
 fn set_warning(
     world: &mut World,
     on: bool,
@@ -582,28 +591,24 @@ fn set_warning(
     tick: u32,
 ) {
     use crate::gameops::notices::Notices;
-    if on {
-        let Some(text) = text else {
-            return;
-        };
-        let text = text.replace("{secs}", &seconds.to_string());
-        let slots = participants(world);
-        let mut notices = world.remove_resource::<Notices>().unwrap_or_default();
-        let mut mine = Vec::new();
-        for slot in slots {
-            let serial = notices.push_message(slot, &text, expires_tick, tick);
-            mine.push((slot, serial));
-        }
-        world.insert_resource(notices);
-        world.insert_resource(StalemateMessages(mine));
-    } else if let Some(mine) = world.remove_resource::<StalemateMessages>()
-        && let Some(mut notices) = world.remove_resource::<Notices>()
-    {
-        for (slot, serial) in mine.0 {
-            notices.remove_message(slot, serial, tick);
-        }
-        world.insert_resource(notices);
+    let text = text.filter(|_| on);
+    let shown = world.remove_resource::<StalemateMessages>();
+    if shown.is_none() && text.is_none() {
+        return;
     }
+    let mut notices = world.remove_resource::<Notices>().unwrap_or_default();
+    for (slot, serial) in shown.into_iter().flat_map(|mine| mine.0) {
+        notices.remove_message(slot, serial, tick);
+    }
+    if let Some(text) = text {
+        let text = text.replace("{secs}", &seconds.to_string());
+        let mine = participants(world)
+            .into_iter()
+            .map(|slot| (slot, notices.push_message(slot, &text, expires_tick, tick)))
+            .collect();
+        world.insert_resource(StalemateMessages(mine));
+    }
+    world.insert_resource(notices);
 }
 
 fn run_victory_rule(world: &mut World) {

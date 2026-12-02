@@ -601,6 +601,71 @@ fn order_fit(
     OrderFit::Ready
 }
 
+/// One tile of the build menu of a unit, as the key of its recipe reads it (T-79, rule 5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RecipeTile {
+    /// The recipe or the technology of the tile.
+    pub content: String,
+    pub name: String,
+    pub enabled: bool,
+    /// Why the tile is not enabled: the text of its tooltip. Empty for an enabled tile.
+    pub reason: String,
+}
+
+/// The tiles of the build menu of `unit`, from the function that fills `Source::BuildMenu`. The
+/// key of a recipe and its tile agree because they read the same rows.
+pub(crate) fn recipe_tiles(
+    replica: &Replica,
+    content: &ClientContent,
+    interface: Option<&InterfaceDef>,
+    owner_slot: u8,
+    unit: u32,
+) -> Vec<RecipeTile> {
+    let (groups, bindings) = (BTreeMap::new(), BTreeMap::new());
+    let context = SourceContext {
+        binding_labels: None,
+        replica,
+        content,
+        selection: &[unit],
+        owner_slot,
+        interface,
+        interface_package: None,
+        control_groups: &groups,
+        alerts: &[],
+        bindings: &bindings,
+        input_map: &content.input_map,
+        guide: &[],
+        guide_open: false,
+        sound_on: false,
+        last_notice: None,
+        core: CoreFeed::empty(),
+    };
+    let text = |row: &ItemData, field| {
+        row.get(field)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    build_menu(context)
+        .items
+        .iter()
+        .filter_map(|row| {
+            let action = serde_json::from_value(row.get(ItemField::Action)?.clone()).ok()?;
+            let content = match action {
+                WidgetAction::Place { content, .. } => content,
+                WidgetAction::Produce { content_id, .. } => content_id,
+                _ => return None,
+            };
+            Some(RecipeTile {
+                content,
+                name: text(row, ItemField::Name),
+                enabled: row.get(ItemField::Enabled) != Some(&serde_json::Value::Bool(false)),
+                reason: text(row, ItemField::Reason),
+            })
+        })
+        .collect()
+}
+
 fn build_menu(context: SourceContext<'_>) -> SourceData {
     let Some(primary) = context
         .selection
@@ -2033,7 +2098,7 @@ fn item_field_key(field: ItemField) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::replica::UnitReplica;
     use std::collections::HashMap;
@@ -2249,7 +2314,10 @@ mod tests {
         }
     }
 
-    fn resolved_unit(id: &str, movement: Option<MovementDef>) -> turts_mod_api::ResolvedUnit {
+    pub(crate) fn resolved_unit(
+        id: &str,
+        movement: Option<MovementDef>,
+    ) -> turts_mod_api::ResolvedUnit {
         turts_mod_api::ResolvedUnit {
             upkeep: Vec::new(),
             powered_by: None,
@@ -3945,6 +4013,19 @@ mod tests {
             read(&replica)[0].get(ItemField::Enabled),
             Some(&serde_json::json!(false))
         );
+        // T-79, rule 5: the key of the recipe reads the same row (`recipe_tiles`). Red when the
+        // tiles do not come from the rows of the build menu: the key then starts a recipe that
+        // its tile shows as dim.
+        let tiles = |replica: &Replica| recipe_tiles(replica, &content, None, 1, 6);
+        assert_eq!(
+            tiles(&replica),
+            vec![RecipeTile {
+                content: "muster:scout_recipe".into(),
+                name: "Scout".into(),
+                enabled: false,
+                reason: "Needs: Armory".into(),
+            }]
+        );
         // An own, finished armory turns the entry on.
         replica.units.insert(8, unit("muster:armory", 1));
         let rows = read(&replica);
@@ -3953,6 +4034,7 @@ mod tests {
             Some(&serde_json::json!(true))
         );
         assert_eq!(rows[0].get(ItemField::Reason), Some(&serde_json::json!("")));
+        assert!(tiles(&replica)[0].enabled && tiles(&replica)[0].reason.is_empty());
     }
 
     #[test]

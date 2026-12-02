@@ -65,12 +65,33 @@ pub(super) fn apply_marker(point: Vec2, kind: String, runtime: &mut CoreRuntime)
     });
 }
 
-/// `Effect::Notice`: a local notice with its units.
-pub(super) fn apply_notice(text_key: String, units: Vec<UnitId>, runtime: &mut CoreRuntime) {
-    let value = serde_json::json!({"text_key":text_key,"units":units.iter().map(|id|id.0).collect::<Vec<_>>()});
+/// `Effect::Notice`: a local notice with its units, the order that the player asked for, and
+/// the building that is in the way (each `null` when the core names none).
+pub(super) fn apply_notice(
+    text_key: String,
+    units: Vec<UnitId>,
+    order: Option<String>,
+    blocker: Option<String>,
+    runtime: &mut CoreRuntime,
+) {
+    let units = units.iter().map(|id| id.0).collect::<Vec<_>>();
+    let value = serde_json::json!({
+        "text_key": text_key,
+        "units": units,
+        "order": order,
+        "blocker": blocker,
+    });
     runtime.last_effects.push(ValueEffect {
         kind: "notice".into(),
         value,
+    });
+}
+
+/// `Effect::RecipeRefused`: the key of a recipe that the build menu shows as not available.
+pub(super) fn apply_recipe_refused(unit: UnitId, recipe: String, runtime: &mut CoreRuntime) {
+    runtime.last_effects.push(ValueEffect {
+        kind: "recipe_refused".into(),
+        value: serde_json::json!({"unit": unit.0, "recipe": recipe}),
     });
 }
 

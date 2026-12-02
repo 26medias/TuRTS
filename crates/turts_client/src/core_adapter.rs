@@ -38,7 +38,8 @@ use crate::{
 mod effects;
 mod facts;
 use effects::{
-    apply_cursor, apply_marker, apply_notice, apply_send, apply_shell_action, apply_sound,
+    apply_cursor, apply_marker, apply_notice, apply_recipe_refused, apply_send, apply_shell_action,
+    apply_sound,
 };
 
 static CLEAR_FRAMES_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -326,6 +327,8 @@ struct FrameWorld {
     pick_budget: std::cell::RefCell<turts_rules::terrain::geometry::Budget>,
     index: ContentIndex,
     producible: HashSet<(u32, String)>,
+    /// The recipes of the primary selected unit that its build menu shows as not available.
+    blocked_recipes: HashSet<(u32, String)>,
     jobs: HashSet<(u32, u64)>,
     damaged_complete: HashSet<u32>,
     site_units: HashSet<u32>,
@@ -595,6 +598,10 @@ impl WorldView for FrameWorld {
         self.producible
             .contains(&(unit.id.0, content_id.to_owned()))
     }
+    fn recipe_blocked(&self, unit: &UnitView, recipe: &str) -> bool {
+        self.blocked_recipes
+            .contains(&(unit.id.0, recipe.to_owned()))
+    }
     fn has_job(&self, unit: &UnitView, job: turts_net_protocol::JobId) -> bool {
         self.jobs.contains(&(unit.id.0, job.0))
     }
@@ -769,6 +776,33 @@ fn content_index(state: &ReplicaState, acquired: Option<&AcquiredPackages>) -> C
             .map(|(id, tool)| (id.to_string(), tool.clone()))
             .collect(),
     }
+}
+
+/// The recipes of the primary selected unit that its build menu shows as not available
+/// (`WorldView::recipe_blocked`). The rows of the build menu give the answer
+/// (`sources::recipe_tiles`), so the key of a recipe and its tile agree.
+fn blocked_recipes(
+    core: Option<&Core>,
+    state: &ReplicaState,
+    acquired: Option<&AcquiredPackages>,
+) -> HashSet<(u32, String)> {
+    let found = || {
+        let unit = core?.selected_units().first()?.0;
+        let (welcome, replica) = (state.welcome?, state.replica.as_ref()?);
+        let content = state
+            .content
+            .as_ref()
+            .or_else(|| acquired.map(|a| &a.0.content))?;
+        let interface = acquired.and_then(|a| a.0.presentation.interface.as_ref());
+        Some(
+            crate::widgets::sources::recipe_tiles(replica, content, interface, welcome.slot, unit)
+                .into_iter()
+                .filter(|tile| !tile.enabled)
+                .map(|tile| (unit, tile.content))
+                .collect(),
+        )
+    };
+    found().unwrap_or_default()
 }
 
 fn frame_world(
@@ -969,6 +1003,7 @@ fn frame_world(
         )),
         index,
         producible,
+        blocked_recipes: HashSet::new(),
         jobs,
         damaged_complete,
         site_units: replica.sites().collect(),
@@ -1220,6 +1255,9 @@ fn drive_core_adapter(
     };
     if let Some(models) = input.model_state.as_deref() {
         world.model_yaws = models.yaws();
+    }
+    if !world.recipe_hotkeys().is_empty() {
+        world.blocked_recipes = blocked_recipes(runtime.core(), &state, acquired.as_deref());
     }
     if runtime.core.is_none() {
         if !state
@@ -1519,8 +1557,16 @@ fn drive_core_adapter(
             Effect::Marker { point, kind } => {
                 apply_marker(point, kind, &mut runtime);
             }
-            Effect::Notice { text_key, units } => {
-                apply_notice(text_key, units, &mut runtime);
+            Effect::Notice {
+                text_key,
+                units,
+                order,
+                blocker,
+            } => {
+                apply_notice(text_key, units, order, blocker, &mut runtime);
+            }
+            Effect::RecipeRefused { unit, recipe } => {
+                apply_recipe_refused(unit, recipe, &mut runtime);
             }
             Effect::Sound { id, category } => {
                 apply_sound(id, category, &mut runtime);

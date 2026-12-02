@@ -2698,7 +2698,12 @@ fn effect_arm_notice_records_the_units_with_no_applicable_order() {
         value_effects(&app),
         vec![(
             "notice".to_string(),
-            serde_json::json!({"text_key": "no_applicable_order", "units": [1]})
+            serde_json::json!({
+                "text_key": "no_applicable_order",
+                "units": [1],
+                "order": null,
+                "blocker": null,
+            })
         )],
         "the Notice arm"
     );

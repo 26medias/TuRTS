@@ -487,5 +487,19 @@ fn an_order_that_no_selected_unit_can_give_is_not_armed_and_says_so() {
         notice_keys(&effects),
         vec!["no_applicable_order".to_owned()]
     );
+    // T-79, rule 3: the notice names the order that the player asked for. Red when it does not:
+    // the client then shows "<unit>: <reason>" with no order name.
+    let asked = world
+        .orders
+        .iter()
+        .find(|order| order.hotkey == "key_order_attack")
+        .map(|order| order.id.clone());
+    assert!(asked.is_some());
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Notice { order, .. } if *order == asked)),
+        "{effects:?}"
+    );
     assert_eq!(core.pending_order_id(), None);
 }

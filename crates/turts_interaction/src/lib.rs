@@ -1000,8 +1000,10 @@ impl Core {
 
     /// API 0.2.4, row O8: the key of a production recipe. The primary selected own unit starts the
     /// recipe that names this action: the placement mode for a constructor (the same path as the
-    /// build button), a train order for a producer (the same path as the train button). The server
-    /// checks the cost, so a key for a recipe that the slot cannot pay gives the refusal notice.
+    /// build button), a train order for a producer (the same path as the train button). The key
+    /// and the button agree: a recipe that the build menu shows as not available
+    /// (`WorldView::recipe_blocked`) starts nothing, and the player gets the reason of the tile as
+    /// a notice (`Effect::RecipeRefused`).
     fn dispatch_recipe_hotkey(
         &mut self,
         action: &str,
@@ -1024,13 +1026,16 @@ impl Core {
             .filter(|(_, name)| name.as_str() == action)
             .map(|(recipe, _)| recipe.clone())
             .collect();
+        let mut refused = None;
         for recipe in recipes {
             let constructs = world
                 .placement_facts()
                 .constructors
                 .get(&primary.0)
                 .is_some_and(|recipes| recipes.contains(&recipe));
-            if constructs {
+            if world.recipe_blocked(unit, &recipe) {
+                refused.get_or_insert(recipe);
+            } else if constructs {
                 let input = placement::Input {
                     constructor: primary.0,
                     content: recipe,
@@ -1055,6 +1060,12 @@ impl Core {
                 );
                 return;
             }
+        }
+        if let Some(recipe) = refused {
+            effects.push(Effect::RecipeRefused {
+                unit: primary,
+                recipe,
+            });
         }
     }
 
@@ -1083,6 +1094,8 @@ impl Core {
             effects.push(Effect::Notice {
                 text_key: "no_applicable_order".into(),
                 units: self.selected.clone(),
+                order: Some(order.id.clone()),
+                blocker: None,
             });
             return;
         }
@@ -1247,6 +1260,18 @@ impl Default for CameraState {
     }
 }
 
+impl Effect {
+    /// A local refusal that names no order and no building.
+    pub fn notice(text_key: impl Into<String>, units: Vec<UnitId>) -> Self {
+        Self::Notice {
+            text_key: text_key.into(),
+            units,
+            order: None,
+            blocker: None,
+        }
+    }
+}
+
 /// An output for the client adapter to apply or present.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
@@ -1262,9 +1287,20 @@ pub enum Effect {
         id: String,
         category: String,
     },
+    /// A local refusal. `order` is the order that the player asked for, when there is one: the
+    /// notice names it, as the notice of a server refusal does. `blocker` is the content id of
+    /// the building that is in the way of a placement, when the cause names one.
     Notice {
         text_key: String,
         units: Vec<UnitId>,
+        order: Option<String>,
+        blocker: Option<String>,
+    },
+    /// The key of a recipe that the build menu shows as not available (`WorldView::recipe_blocked`).
+    /// Nothing starts. The notice gives the reason that the tile gives.
+    RecipeRefused {
+        unit: UnitId,
+        recipe: String,
     },
     Cursor {
         context: String,

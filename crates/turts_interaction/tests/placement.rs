@@ -115,9 +115,16 @@ fn preview_and_placement_use_the_same_point_and_do_not_change_selection() {
     assert!(!core.placement_state().taking_input);
 }
 
+/// T-79, rules 1 and 3: the notice of a refused click names the order of the placement and the
+/// building that is in the way. Red when the notice loses one of them: the client then shows no
+/// order name, or a text with `{name}` that it cannot fill.
 #[test]
 fn blocked_placement_stays_armed_and_right_click_cancels_without_an_order() {
-    let world = world();
+    let mut world = world();
+    world
+        .placement
+        .obstacle_content
+        .insert(1, "forge:tower".into());
     let mut core = Core::default();
     enter(&mut core, &world);
     let before = core.selected_units().to_vec();
@@ -125,9 +132,15 @@ fn blocked_placement_stays_armed_and_right_click_cancels_without_an_order() {
     let effects = click(&mut core, &world, Button::Left, blocked, vec![], 40);
     assert!(sent(&effects).is_empty());
     assert!(core.placement_state().taking_input);
-    assert!(effects.iter().any(
-        |effect| matches!(effect, Effect::Notice { text_key, .. } if text_key == "site_blocked")
-    ));
+    assert!(
+        effects.contains(&Effect::Notice {
+            text_key: "site_blocked".into(),
+            units: vec![UnitId(1)],
+            order: Some("forge:build".into()),
+            blocker: Some("forge:tower".into()),
+        }),
+        "{effects:?}"
+    );
     let effects = click(&mut core, &world, Button::Right, blocked, vec![], 60);
     assert!(sent(&effects).is_empty());
     assert!(!core.placement_state().taking_input);

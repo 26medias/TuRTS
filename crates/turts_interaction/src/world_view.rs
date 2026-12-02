@@ -185,6 +185,11 @@ pub trait WorldView {
             std::sync::LazyLock::new(BTreeMap::new);
         &EMPTY
     }
+    /// Whether the build menu shows this recipe of this unit as not available now (no
+    /// prerequisite, a full queue, not enough resources). The key of such a recipe starts nothing.
+    fn recipe_blocked(&self, _unit: &UnitView, _recipe: &str) -> bool {
+        false
+    }
     /// The world data of the hint conditions (`UI-HINT` fills `hints::Facts`).
     fn hint_facts(&self) -> &hints::Facts {
         static EMPTY: std::sync::LazyLock<hints::Facts> =

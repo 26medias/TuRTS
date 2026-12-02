@@ -2290,6 +2290,57 @@ fn the_warning_comes_before_the_draw_and_goes_with_the_next_damage() {
     );
 }
 
+/// T-79, rule 2: the warning counts down. Each second the line of each slot gets the seconds that
+/// are left, and each slot has one line only. A hit takes the line away in the middle of the count.
+/// Red when the number stays at its first value (the text is written one time), when the lines pile
+/// up, or when the line stays after damage.
+#[test]
+fn the_warning_counts_down_each_second_and_goes_with_the_next_damage() {
+    let hz = u32::from(
+        scene(options())
+            .world()
+            .resource::<crate::MatchConfig>()
+            .tick_hz,
+    );
+    let mut app = stalemate_app(10 * hz, 3 * hz);
+    run_to(&mut app, 7 * hz - 1);
+    assert!(warning_lines(&app, 0).is_empty());
+    for (second, left) in [(7, 3), (8, 2), (9, 1)] {
+        run_to(&mut app, second * hz);
+        for slot in 0..2 {
+            assert_eq!(
+                warning_lines(&app, slot),
+                vec![format!("Draw in {left} ticks")],
+                "at second {second}"
+            );
+        }
+        assert_eq!(
+            app.world().resource::<Notices>().changed_at[1],
+            second * hz,
+            "the wire sends the new number"
+        );
+        // The number stays for the whole second.
+        run_to(&mut app, second * hz + hz - 1);
+        assert_eq!(
+            warning_lines(&app, 0),
+            vec![format!("Draw in {left} ticks")]
+        );
+        assert!(outcomes(&app).end_tick.is_none());
+    }
+    app.update();
+    assert_eq!(outcomes(&app).end_tick, Some(10 * hz));
+    assert!(warning_lines(&app, 0).is_empty() && warning_lines(&app, 1).is_empty());
+
+    // A hit in the middle of the count takes the line away.
+    let mut app = stalemate_app(10 * hz, 3 * hz);
+    run_to(&mut app, 8 * hz + 1);
+    assert_eq!(warning_lines(&app, 0), vec!["Draw in 2 ticks".to_string()]);
+    assert_eq!(one(&mut app, GameOp::Damage { unit: 5, amount: 1 }), None);
+    assert!(warning_lines(&app, 0).is_empty() && warning_lines(&app, 1).is_empty());
+    run_to(&mut app, 9 * hz + 2);
+    assert!(warning_lines(&app, 0).is_empty(), "no number comes back");
+}
+
 /// A result that another rule gives in the same tick wins over the draw: the script ends the match
 /// for team 0 in the tick in which the draw is due. Red when the draw is written over it.
 #[test]

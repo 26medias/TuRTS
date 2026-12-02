@@ -77,10 +77,7 @@ pub(crate) fn cancel(core: &mut Core, effects: &mut Vec<Effect>) {
 /// A refused drag keeps the tool armed; the reason shows with the hint and goes to the notices.
 fn refuse(core: &mut Core, reason: &'static str, effects: &mut Vec<Effect>) {
     core.terrain.refused = Some(reason);
-    effects.push(Effect::Notice {
-        text_key: reason.into(),
-        units: vec![],
-    });
+    effects.push(Effect::notice(reason, vec![]));
 }
 pub(crate) fn on_input(
     core: &mut Core,
@@ -93,17 +90,17 @@ pub(crate) fn on_input(
     }
     cancel(core, effects);
     let Some(identity) = world.terrain_identity() else {
-        effects.push(Effect::Notice {
-            text_key: "Waiting for permitted terrain state".into(),
-            units: vec![],
-        });
+        effects.push(Effect::notice(
+            "Waiting for permitted terrain state",
+            vec![],
+        ));
         return;
     };
     if eligible(core, input, world).is_empty() {
-        effects.push(Effect::Notice {
-            text_key: "No selected worker can use this tool".into(),
-            units: vec![],
-        });
+        effects.push(Effect::notice(
+            "No selected worker can use this tool",
+            vec![],
+        ));
         return;
     }
     core.placement = Default::default();

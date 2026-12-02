@@ -897,8 +897,9 @@ The producer lists the recipe in its `producer.recipes`. A cost can name more th
 A recipe can have a key: `hotkey: Some("key_train_fighter")`. The text is the name of an action of `input/bindings.ron`.
 When the player selects a producer that has the recipe, the key trains the unit (the same order as the button). When the
 player selects a constructor that has the recipe, the key starts the placement of the building (the same as the button). The key works
-for the first unit of the selection, and the server still checks the cost: a key for a unit that the slot cannot pay shows the
-text `reasons["insufficient_balance"]`. A button with `hotkey_label: true` shows the key, for example `Crossbowman [X]`. The key shows in a short form of four characters or fewer
+for the first unit of the selection. The key and the button agree: while the button of the recipe is dim (a missing building or research,
+a full queue, not enough resources), the key starts nothing, and the player gets the reason of the button as a notice
+("Field headquarters: Gun turret - Needs: Barracks"). The server still checks each order that goes out. A button with `hotkey_label: true` shows the key, for example `Crossbowman [X]`. The key shows in a short form of four characters or fewer
 (`Del` for `Delete`, `Bksp`, `PgUp`, `PgDn`, `Ins`, `Esc`, `Spc`; `C+Q` for `Ctrl+Q`) so that it fits a small button. The settings page keeps the full name.
 A button with no label shows the key alone (`[Del]`). A word of the text that is wider than the button (an estimate of 0.6 em for each letter, from the width of the
 button in pixels and its font size) is cut with `...`, so the label never leaves the button. A button with a width of `Fill` or `Fit` is not cut.
@@ -1771,7 +1772,10 @@ cannot use because it lies over a height step is a seventh class, grey-violet: t
 calls the same function as the ghost (`terrain::foundation`, which is `flat_foundation` of the rules crate).
 While the ghost is refused, a line of text by the pointer gives the cause: `reasons["site_near_building"]` and the other keys of the refusal. Write `{name}` in such a text and the engine puts the name of the
 building that is in the way there ("Too close to the {name}." becomes "Too close to the Barracks."). A text of `site_blocked` or `site_near_building` with no `{name}`
-gets the name at its end ("Too close to another building. (Barracks)"). With no text in `reasons`, the engine words are used
+gets the name at its end ("Too close to another building. (Barracks)"). `{name}` is the only placeholder of a `reasons` text, and only
+`site_blocked` and `site_near_building` can have it: the packer refuses each other `{...}` in a `reasons` text (``reasons.queue_full: unknown placeholder `{name}` ``),
+because the game cannot fill it. A click on a refused spot gives the same text as a notice, in the form "<unit>: <order> - <reason>"
+("Field headquarters: Build - Too close to the Barracks."). With no text in `reasons`, the engine words are used
 ("Too close to the Barracks", "The Pylon is in the way", "Too far from your base"). The text hangs left of the pointer in the right part of the window. A held order of the own slot counts as a building for the check.
 StarCraft II and Age of Empires II paint the ground that refuses a building while the player places it.
 
@@ -2122,7 +2126,8 @@ when no unit and no building of a slot has taken damage for a time. The field `s
 - A result of the `victory` rule in the same tick wins over the draw (a team that lost its last key unit in the tick of the limit loses). A match
   that is over does not fire again.
 - `warn_secs` (default 60; 0: no warning; below `no_damage_secs`) and `warning` (a text, 1 to 200 characters; `{secs}` stands for
-  `warn_secs`): when `warn_secs` seconds are left, the engine puts the text as a message on the notices of each slot of the match. The HUD
+  the seconds that are left): when `warn_secs` seconds are left, the engine puts the text as a message on the notices of each slot of the match.
+  The engine writes the message again each second with the new number (60, 59, and so on to 1; then the match is a draw), and each slot has one such message. The HUD
   shows it with the list `List(source: Messages, ...)` (see "scripts/", "Messages and objectives on the screen"). The message goes away at the
   next damage, and when the match ends. Without `warning` there is no message. A package that has no such list shows no warning.
 - The packer refuses a rule with no `victory` rule, a `no_damage_secs` of 0 or above 86,400, a reason that is not a reason key, a warning time

@@ -194,10 +194,7 @@ impl Core {
             let _ = def;
         }
         if !omitted.is_empty() {
-            effects.push(Effect::Notice {
-                text_key: "no_applicable_order".into(),
-                units: omitted,
-            });
+            effects.push(Effect::notice("no_applicable_order", omitted));
         }
     }
 }

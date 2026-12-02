@@ -298,10 +298,10 @@ pub(crate) fn on_input(
         return;
     };
     if eligible(core, &input.order, world).is_empty() {
-        effects.push(Effect::Notice {
-            text_key: "No selected builder can route this utility".into(),
-            units: vec![],
-        });
+        effects.push(Effect::notice(
+            "No selected builder can route this utility",
+            vec![],
+        ));
         return;
     }
     super::terrain::cancel(core, effects);
@@ -427,10 +427,7 @@ fn click(
     if let Some(found) = verdict.reason
         && found.blocking
     {
-        effects.push(Effect::Notice {
-            text_key: reason_text(found.key).into(),
-            units: units.clone(),
-        });
+        effects.push(Effect::notice(reason_text(found.key), units.clone()));
         return;
     }
     let group = if units.len() > 1 {

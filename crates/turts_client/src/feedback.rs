@@ -89,7 +89,8 @@ pub fn reason_text(reason: CommandRejectReason, overrides: &BTreeMap<String, Str
         .get(reason.as_str())
         .filter(|text| !text.trim().is_empty())
     {
-        return text.clone();
+        // The wire refusal names no building, so a text with `{name}` gets the plain word.
+        return text.replace(NAME_PLACEHOLDER, UNNAMED_BUILDING);
     }
     match reason {
         CommandRejectReason::EmptyCommand => "No order was selected".into(),
@@ -147,6 +148,111 @@ pub fn reason_text(reason: CommandRejectReason, overrides: &BTreeMap<String, Str
         CommandRejectReason::UtilityNotObserved => "That ground is not in view".into(),
         CommandRejectReason::UtilityLimitReached => "No more lines can be placed".into(),
     }
+}
+
+/// The placeholder of a `reasons` text for the building that is in the way.
+const NAME_PLACEHOLDER: &str = "{name}";
+/// The word that takes the place of `{name}` when the client does not know the building.
+const UNNAMED_BUILDING: &str = "building";
+
+/// The text of a local refusal: the cause that the interaction core gives for a click or a key
+/// (`Effect::Notice`, `Ghost::reason`). The `reasons` map of the package gives the words; a
+/// text with `{name}` gets the name of the building that is in the way there, or the plain word
+/// "building" when no name is known, so that no placeholder comes to the screen. A text of the
+/// causes that name a building (`site_blocked`, `site_near_building`) with no `{name}` gets the
+/// name at its end, in brackets, so that the player learns which building it is. With no text in
+/// the package the engine words are used, and they name the building ("Too close to the Barracks").
+pub(crate) fn local_reason_text(
+    interface: Option<&turts_mod_api::InterfaceDef>,
+    key: &str,
+    name: Option<&str>,
+) -> String {
+    let text = interface.and_then(|interface| {
+        interface.reasons.get(key).or_else(|| {
+            (key == "no_applicable_order")
+                .then(|| interface.reasons.get("not_applicable"))
+                .flatten()
+        })
+    });
+    if let Some(text) = text {
+        return match name {
+            Some(name) if text.contains(NAME_PLACEHOLDER) => text.replace(NAME_PLACEHOLDER, name),
+            Some(name) if turts_mod_api::keys::REASON_KEYS_WITH_NAME.contains(&key) => {
+                format!("{text} ({name})")
+            }
+            _ => text.replace(NAME_PLACEHOLDER, UNNAMED_BUILDING),
+        };
+    }
+    match (key, name) {
+        ("site_near_building", Some(name)) => format!("Too close to the {name}"),
+        ("site_blocked", Some(name)) => format!("The {name} is in the way"),
+        _ => notice_fallback(key).to_owned(),
+    }
+}
+
+/// The words and the units of a local refusal of the interaction core, from its effect:
+/// `notice` (`Effect::Notice`) and `recipe_refused` (`Effect::RecipeRefused`). The words have
+/// the form of a server refusal, "<order> - <reason>" (`with_order`). `None` for another effect,
+/// or when the effect names nothing that the client can show.
+fn local_refusal(
+    kind: &str,
+    value: &serde_json::Value,
+    acquired: &crate::acquire::Acquired,
+    state: &ReplicaState,
+) -> Option<(String, Vec<u32>)> {
+    let word = |key: &str| value.get(key).and_then(serde_json::Value::as_str);
+    let interface = acquired.presentation.interface.as_ref();
+    match kind {
+        "notice" => {
+            let units = value.get("units")?.as_array()?;
+            let blocker = word("blocker")
+                .map(|content| notice_unit_name(acquired, content))
+                .filter(|name| !name.is_empty());
+            let reason = local_reason_text(
+                interface,
+                word("text_key").unwrap_or_default(),
+                blocker.as_deref(),
+            );
+            Some((
+                with_order(
+                    word("order").and_then(|id| order_name(acquired, id)),
+                    &reason,
+                ),
+                units
+                    .iter()
+                    .filter_map(serde_json::Value::as_u64)
+                    .map(|id| id as u32)
+                    .collect(),
+            ))
+        }
+        "recipe_refused" => {
+            let unit = u32::try_from(value.get("unit")?.as_u64()?).ok()?;
+            let recipe = word("recipe")?;
+            let content = state.content.as_ref().unwrap_or(&acquired.content);
+            let tile = crate::widgets::sources::recipe_tiles(
+                state.replica.as_ref()?,
+                content,
+                interface,
+                state.welcome?.slot,
+                unit,
+            )
+            .into_iter()
+            .find(|tile| tile.content == recipe)?;
+            let reason = Some(tile.reason.as_str())
+                .filter(|reason| !reason.trim().is_empty())
+                .unwrap_or_else(|| notice_fallback(""));
+            Some((with_order(Some(&tile.name), reason), vec![unit]))
+        }
+        _ => None,
+    }
+}
+
+/// The name that the package gives to an order, by its content id.
+fn order_name<'a>(acquired: &'a crate::acquire::Acquired, order: &str) -> Option<&'a str> {
+    turts_mod_api::ContentId::parse(order)
+        .ok()
+        .and_then(|id| acquired.content.catalog.orders.get(&id))
+        .map(|order| order.name.as_str())
 }
 
 /// The words of a notice when the mod `reasons` map has no text for its key. A refused building
@@ -318,10 +424,7 @@ fn refused_order_words<'a>(
         return (None, None);
     };
     let catalog = &acquired.content.catalog;
-    let name = turts_mod_api::ContentId::parse(&sent.order)
-        .ok()
-        .and_then(|id| catalog.orders.get(&id))
-        .map(|order| order.name.as_str());
+    let name = order_name(acquired, &sent.order);
     let content = match &sent.target {
         turts_net_protocol::OrderTarget::Content(content)
         | turts_net_protocol::OrderTarget::ContentAtPoint { content, .. } => Some(content),
@@ -811,40 +914,11 @@ fn update_feedback(
                             priority: 0,
                         });
                     }
-                } else if effect.kind == "notice" {
-                    let key = effect
-                        .value
-                        .get("text_key")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default();
-                    let Some(unit_ids) = effect
-                        .value
-                        .get("units")
-                        .and_then(serde_json::Value::as_array)
-                    else {
-                        continue;
-                    };
-                    let fallback = notice_fallback(key);
-                    let text = acquired
-                        .0
-                        .presentation
-                        .interface
-                        .as_ref()
-                        .and_then(|interface| {
-                            interface.reasons.get(key).or_else(|| {
-                                (key == "no_applicable_order")
-                                    .then(|| interface.reasons.get("not_applicable"))
-                                    .flatten()
-                            })
-                        })
-                        .map(String::as_str)
-                        .unwrap_or(fallback);
+                } else if let Some((text, unit_ids)) =
+                    local_refusal(&effect.kind, &effect.value, &acquired.0, state)
+                {
                     let mut names = BTreeMap::<String, usize>::new();
-                    for id in unit_ids
-                        .iter()
-                        .filter_map(serde_json::Value::as_u64)
-                        .map(|id| id as u32)
-                    {
+                    for &id in &unit_ids {
                         let content_id = state
                             .replica
                             .as_ref()
@@ -855,19 +929,16 @@ fn update_feedback(
                         *names.entry(name).or_default() += 1;
                     }
                     for (name, count) in names {
-                        push_notice(format_notice(&name, text, count), &mut frame);
+                        push_notice(format_notice(&name, &text, count), &mut frame);
                     }
                     if let Some(interface) = acquired.0.presentation.interface.as_ref() {
-                        let unit_id = unit_ids
+                        let sound = unit_ids
                             .first()
-                            .and_then(serde_json::Value::as_u64)
-                            .map(|id| id as u32);
-                        let sound = unit_id
                             .and_then(|id| {
                                 state
                                     .replica
                                     .as_ref()
-                                    .and_then(|replica| replica.units.get(&id))
+                                    .and_then(|replica| replica.units.get(id))
                             })
                             .and_then(|unit| interface.units.get(&unit.content_id))
                             .and_then(|unit| unit.responses.get("error"))
@@ -2479,5 +2550,234 @@ mod order_notice_tests {
         // No name and no words: empty, so `format_notice` drops the name and the colon.
         assert_eq!(super::notice_unit_name(&acquired, "p:"), "");
         assert_eq!(super::notice_unit_name(&acquired, ""), "");
+    }
+}
+
+/// T-79, rules 1, 3 and 5: the words of a local refusal of the interaction core.
+#[cfg(test)]
+mod local_refusal_tests {
+    use super::*;
+    use crate::{
+        acquire::Acquired,
+        ingest::{ReplicaState, WelcomeInfo},
+        replica::{Replica, UnitReplica},
+    };
+    use std::collections::{HashMap, VecDeque};
+    use turts_mod_api::{
+        Behaviour, CancelRefunds, ContentId, OrderDef, PaymentPolicy, RefundRatio,
+        ResolvedConstructor, ResolvedProduction, TargetKind,
+    };
+    use turts_net_protocol::Pos;
+
+    fn order(catalog: &mut turts_mod_api::ContentCatalog, id: &str, name: &str) {
+        let id = ContentId::parse(id).unwrap();
+        catalog.orders.insert(
+            id.clone(),
+            OrderDef {
+                id: id.local.clone(),
+                name: name.into(),
+                behaviour: Behaviour::Construct,
+                target: TargetKind::ContentAtPoint,
+                fire: None,
+                engage: None,
+                icon: String::new(),
+                hotkey: String::new(),
+                cursor: None,
+                card: None,
+                units: vec![],
+                description: String::new(),
+            },
+        );
+    }
+
+    /// A package with the orders "Build" and "Cancel building site", a headquarters that builds
+    /// the "Gun turret" recipe (it needs a Barracks), and the reason texts of the argument. The
+    /// own slot is 0; unit 4 is the headquarters.
+    fn fixture(reasons: &[(&str, &str)]) -> (Acquired, ReplicaState) {
+        let mut acquired = Acquired {
+            lockfile_hash: String::new(),
+            visuals: HashMap::new(),
+            map_size: (64.0, 64.0),
+            unit_names: HashMap::from([
+                ("muster:hq".to_owned(), "Field headquarters".to_owned()),
+                ("muster:turret".to_owned(), "Gun turret".to_owned()),
+            ]),
+            content: Default::default(),
+            presentation: Default::default(),
+            verified_root_mod: None,
+        };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../mods/holdfast/interface/hud.ron");
+        let mut interface: turts_mod_api::InterfaceDef =
+            ron::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        interface.reasons = reasons
+            .iter()
+            .map(|(key, text)| ((*key).to_owned(), (*text).to_owned()))
+            .collect();
+        acquired.presentation.interface = Some(interface);
+        let catalog = &mut acquired.content.catalog;
+        order(catalog, "muster:order_build", "Build");
+        order(catalog, "muster:order_cancel_site", "Cancel building site");
+        let (hq, barracks, recipe) = (
+            ContentId::parse("muster:hq").unwrap(),
+            ContentId::parse("muster:barracks").unwrap(),
+            ContentId::parse("muster:turret_recipe").unwrap(),
+        );
+        let mut unit = crate::widgets::sources::tests::resolved_unit("muster:hq", None);
+        unit.constructor = Some(ResolvedConstructor {
+            buildings: vec![recipe.clone()],
+            concurrent_sites: 1,
+            queue_capacity: 2,
+            progress: Default::default(),
+            when_short: vec![],
+        });
+        catalog.units.insert(hq, unit);
+        let mut needed = crate::widgets::sources::tests::resolved_unit("muster:barracks", None);
+        needed.name = "Barracks".into();
+        catalog.units.insert(barracks.clone(), needed);
+        let all = RefundRatio {
+            numerator: 1,
+            denominator: 1,
+        };
+        catalog.production.insert(
+            recipe.clone(),
+            ResolvedProduction {
+                id: recipe,
+                name: "Gun turret".into(),
+                output_unit: ContentId::parse("muster:turret").unwrap(),
+                duration_ms: 4_000,
+                costs: vec![],
+                payment: PaymentPolicy::ChargeOnQueue,
+                cancel_refunds: CancelRefunds {
+                    queued: all,
+                    running: all,
+                    output_blocked: all,
+                    destroyed: RefundRatio::ZERO,
+                },
+                requires: vec![barracks],
+            },
+        );
+        let mut replica = Replica::new(20);
+        replica.units.insert(
+            4,
+            UnitReplica {
+                content_id: "muster:hq".into(),
+                owner_slot: 0,
+                facing: None,
+                samples: VecDeque::from([(1, Pos { x: 0.0, y: 0.0 })]),
+            },
+        );
+        let state = ReplicaState {
+            replica: Some(replica),
+            welcome: Some(WelcomeInfo {
+                slot: 0,
+                tick: 1,
+                tick_hz: 20,
+                match_id: 1,
+            }),
+            ..Default::default()
+        };
+        (acquired, state)
+    }
+
+    const TEXTS: &[(&str, &str)] = &[
+        ("site_near_building", "Too close to the {name}."),
+        ("not_applicable", "That unit cannot do this."),
+    ];
+
+    /// Rule 1 and rule 3 for a refused building spot: the notice names the order and the building
+    /// that is in the way. Red when the local notice shows the package text as it is ("Too close
+    /// to the {name}."), or with no order name.
+    #[test]
+    fn a_refused_spot_names_the_order_and_the_building_in_the_way() {
+        let (acquired, state) = fixture(TEXTS);
+        let effect = serde_json::json!({
+            "text_key": "site_near_building",
+            "units": [4],
+            "order": "muster:order_build",
+            "blocker": "muster:hq",
+        });
+        let (text, units) = local_refusal("notice", &effect, &acquired, &state).unwrap();
+        assert_eq!(text, "Build - Too close to the Field headquarters.");
+        assert_eq!(units, vec![4]);
+        assert_eq!(
+            format_notice("Field headquarters", &text, 1),
+            "Field headquarters: Build - Too close to the Field headquarters."
+        );
+    }
+
+    /// Rule 3: an order that the selected unit cannot give is refused in the client, and the notice
+    /// names the order as the notice of a server refusal does. Red when the order name is absent:
+    /// "Gun turret: That unit cannot do this."
+    #[test]
+    fn an_order_that_the_unit_cannot_give_is_named_in_the_notice() {
+        let (acquired, state) = fixture(TEXTS);
+        let effect = serde_json::json!({
+            "text_key": "no_applicable_order",
+            "units": [9],
+            "order": "muster:order_cancel_site",
+            "blocker": null,
+        });
+        let (text, units) = local_refusal("notice", &effect, &acquired, &state).unwrap();
+        assert_eq!(units, vec![9]);
+        assert_eq!(
+            format_notice("Gun turret", &text, 1),
+            "Gun turret: Cancel building site - That unit cannot do this."
+        );
+    }
+
+    /// Rule 1: no placeholder comes to the screen. For each reason key, a package text with
+    /// `{name}` and a refusal that names no building give words with no brace: the local path
+    /// and the path of a server refusal. Red when one path shows the text as the package wrote it.
+    #[test]
+    fn no_refusal_text_shows_a_placeholder_that_the_client_cannot_fill() {
+        let texts: Vec<(&str, &str)> = turts_mod_api::keys::REASON_KEYS
+            .iter()
+            .map(|key| (*key, "Not here: the {name} is in the way."))
+            .collect();
+        let (acquired, state) = fixture(&texts);
+        let overrides = &acquired.presentation.interface.as_ref().unwrap().reasons;
+        for key in turts_mod_api::keys::REASON_KEYS {
+            let effect = serde_json::json!({"text_key": key, "units": [4]});
+            let (text, _) = local_refusal("notice", &effect, &acquired, &state).unwrap();
+            assert_eq!(text, "Not here: the building is in the way.", "{key}");
+        }
+        for reason in CommandRejectReason::ALL {
+            let text = reason_text_naming(*reason, overrides, None);
+            assert!(!text.contains(['{', '}']), "{reason:?}: {text}");
+        }
+        assert_eq!(
+            reason_text(CommandRejectReason::SiteNearBuilding, overrides),
+            "Not here: the building is in the way."
+        );
+    }
+
+    /// Rule 5: the key of a tile that is dim gives the reason of the tile as a notice, with the
+    /// name of the tile in the place of the order. Red when the effect gives no words, or words
+    /// that are not the reason of the tile.
+    #[test]
+    fn the_key_of_a_dim_tile_gives_the_reason_of_the_tile() {
+        let (acquired, mut state) = fixture(TEXTS);
+        let effect = serde_json::json!({"unit": 4, "recipe": "muster:turret_recipe"});
+        let (text, units) = local_refusal("recipe_refused", &effect, &acquired, &state).unwrap();
+        assert_eq!(units, vec![4]);
+        assert_eq!(
+            format_notice("Field headquarters", &text, 1),
+            "Field headquarters: Gun turret - Needs: Barracks"
+        );
+        // With an own Barracks the tile is enabled: the core does not send the effect then, and
+        // a late effect gets the plain engine words, not an empty reason.
+        state.replica.as_mut().unwrap().units.insert(
+            5,
+            UnitReplica {
+                content_id: "muster:barracks".into(),
+                owner_slot: 0,
+                facing: None,
+                samples: VecDeque::from([(1, Pos { x: 9.0, y: 0.0 })]),
+            },
+        );
+        let (text, _) = local_refusal("recipe_refused", &effect, &acquired, &state).unwrap();
+        assert_eq!(text, "Gun turret - Order unavailable");
+        assert_eq!(local_refusal("marker", &effect, &acquired, &state), None);
     }
 }

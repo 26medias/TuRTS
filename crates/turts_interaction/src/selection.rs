@@ -69,10 +69,7 @@ impl Core {
         }
         self.pending_order = Some(order_id);
         if !units.is_empty() {
-            effects.push(Effect::Notice {
-                text_key: "target_invalid".into(),
-                units,
-            });
+            effects.push(Effect::notice("target_invalid", units));
         }
     }
     pub(super) fn prune(&mut self, world: &dyn WorldView) {

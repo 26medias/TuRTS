@@ -21,6 +21,7 @@ type ButtonVisualQuery<'w, 's> = Query<
         Option<&'static primitives::WidgetButtonColour>,
         Option<&'static primitives::WidgetButtonAction>,
         &'static mut BackgroundColor,
+        Option<&'static mut ImageNode>,
     ),
     With<Button>,
 >;
@@ -38,13 +39,22 @@ type ButtonActionQuery<'w, 's> = Query<
 
 /// The background of the button of the armed terrain tool.
 pub(super) const ARMED_BUTTON: Color = Color::srgb(0.62, 0.45, 0.08);
+/// The tint of the icon of a button that is not enabled: dark and part clear. The icon covers the
+/// background of its button, so the background alone does not show the state.
+pub(super) const DIM_ICON: Color = Color::srgba(0.42, 0.42, 0.42, 0.55);
 
 pub(super) fn update_widget_button_states(
     runtime: Option<Res<crate::core_adapter::CoreRuntime>>,
     mut buttons: ButtonVisualQuery<'_, '_>,
 ) {
     let armed = runtime.as_deref().and_then(|r| r.terrain_preview.as_ref());
-    for (pressed, hovered, enabled, colour, action, mut background) in &mut buttons {
+    for (pressed, hovered, enabled, colour, action, mut background, icon) in &mut buttons {
+        let tint = if enabled.0 { Color::WHITE } else { DIM_ICON };
+        if let Some(mut icon) = icon
+            && icon.color != tint
+        {
+            icon.color = tint;
+        }
         let is_armed = armed.is_some_and(|preview| {
             matches!(action.map(|action| &action.0), Some(primitives::WidgetAction::TerrainWork { tool, .. }) if *tool == preview.input.tool)
         });
@@ -262,5 +272,36 @@ mod armed_tests {
             .terrain_preview = None;
         app.update();
         assert_ne!(colour(&app, armed), ARMED_BUTTON);
+    }
+
+    /// T-79, rule 7: a button that is not enabled dims its icon too, because the icon covers the
+    /// background of the button. Red when only the background changes: the icon stays white.
+    #[test]
+    fn a_button_that_is_not_enabled_dims_its_icon() {
+        let mut app = App::new();
+        app.add_systems(Update, update_widget_button_states);
+        let button = |enabled| {
+            (
+                Button,
+                primitives::WidgetEnabled(enabled),
+                BackgroundColor::default(),
+                ImageNode::default(),
+            )
+        };
+        let (dim, lit) = (
+            app.world_mut().spawn(button(false)).id(),
+            app.world_mut().spawn(button(true)).id(),
+        );
+        app.update();
+        let icon = |app: &App, entity| app.world().get::<ImageNode>(entity).unwrap().color;
+        assert_eq!(icon(&app, dim), DIM_ICON);
+        assert_eq!(icon(&app, lit), Color::WHITE);
+        // The state changes back with the button.
+        app.world_mut()
+            .get_mut::<primitives::WidgetEnabled>(dim)
+            .unwrap()
+            .0 = true;
+        app.update();
+        assert_eq!(icon(&app, dim), Color::WHITE);
     }
 }

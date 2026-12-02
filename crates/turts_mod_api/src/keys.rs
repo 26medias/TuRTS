@@ -7,6 +7,10 @@
 /// refusals (`colour_taken`, `colour_unknown`, `lobby_changed`, `not_in_lobby`) are shell texts,
 /// not `reasons` keys. `crates/turts_client/tests/api_keys.rs` checks the wire part against the
 /// protocol crate.
+/// The reason keys whose cause is a building in the way. Only a `reasons` text of one of these
+/// keys can have the placeholder `{name}`: the client puts the name of that building there.
+pub const REASON_KEYS_WITH_NAME: &[&str] = &["site_blocked", "site_near_building"];
+
 pub const REASON_KEYS: &[&str] = &[
     "empty_command",
     "too_many_units",

@@ -1532,7 +1532,7 @@ fn t2_t3_t4_edition_pairs_and_the_control() {
 "#
         )
     };
-    let pairs: [EditionPair; 5] = [
+    let pairs: [EditionPair; 7] = [
         (
             "T2 reasons",
             vec![(CEDAR_HUD, "    reasons: {},", r#"    reasons: {"queue_ful": "x"},"#)],
@@ -1566,6 +1566,21 @@ fn t2_t3_t4_edition_pairs_and_the_control() {
             vec![(CEDAR_HUD, "    alerts: [],\n", Box::leak(alert("Low {units}").into_boxed_str()))],
             vec![],
             "cedar/interface/hud.ron: alerts[0].text: unknown placeholder `{units}`; did you mean `{unit}`? (allowed: {slot}, {unit})".to_string(),
+        ),
+        // T-79, rule 1: a refusal text with a placeholder that the client cannot fill fails the
+        // pack check, not the screen of the player. Red when `interface` does not check the
+        // `reasons` texts: the rows then pack at `^0.2.4`.
+        (
+            "T4 `{name}` in a reason text with no building",
+            vec![(CEDAR_HUD, "    reasons: {},", r#"    reasons: {"queue_full": "No room at the {name}"},"#)],
+            vec![],
+            "cedar/interface/hud.ron: reasons.queue_full: unknown placeholder `{name}`".to_string(),
+        ),
+        (
+            "T4 an unknown placeholder in a reason text of a building",
+            vec![(CEDAR_HUD, "    reasons: {},", r#"    reasons: {"site_near_building": "Too close to the {nmae}."},"#)],
+            vec![],
+            "cedar/interface/hud.ron: reasons.site_near_building: unknown placeholder `{nmae}`; did you mean `{name}`? (allowed: {name})".to_string(),
         ),
         (
             "T4 `{foo}` in a Format text",

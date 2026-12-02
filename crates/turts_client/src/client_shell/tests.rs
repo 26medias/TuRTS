@@ -3252,3 +3252,30 @@ fn the_menu_offers_surrender_only_while_the_player_can_give_up() {
         }
     }
 }
+
+/// T-79, rule 4: one hint only in the placement mode. A mod with a widget that `Placing` shows
+/// owns that line, at any depth of its interface; the engine then keeps its target prompt away.
+/// Red when the walk misses a nested widget, or reads `Not(Placing)` as `Placing`.
+#[test]
+fn a_mod_widget_for_the_placement_mode_is_found_at_any_depth() {
+    use turts_mod_api::{Predicate, Primitive};
+    let mut interface: turts_mod_api::InterfaceDef =
+        ron::from_str(include_str!("../../../../mods/muster/interface/hud.ron"))
+            .expect("real authored interface fixture parses");
+    assert!(!super::notices::has_placing_widget(&interface));
+    let mut line = interface.root[0].clone();
+    line.visible = vec![Predicate::Not(Box::new(Predicate::Placing))];
+    interface.root.push(line.clone());
+    assert!(!super::notices::has_placing_widget(&interface));
+    line.visible = vec![Predicate::MatchOver, Predicate::Placing];
+    let holder = interface
+        .root
+        .iter_mut()
+        .find_map(|widget| match &mut widget.widget {
+            Primitive::Box { children, .. } => Some(children),
+            _ => None,
+        })
+        .expect("the fixture has a box");
+    holder.push(line);
+    assert!(super::notices::has_placing_widget(&interface));
+}

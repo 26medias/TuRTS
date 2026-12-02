@@ -12,6 +12,7 @@
 //! shows the build area as a lit zone.
 
 use super::*;
+use crate::feedback::local_reason_text as reason_text;
 use bevy::{
     asset::RenderAssetUsages,
     image::ImageSampler,
@@ -362,32 +363,6 @@ fn hide(
         if *visibility != Visibility::Hidden {
             *visibility = Visibility::Hidden;
         }
-    }
-}
-
-/// The text of a refusal at the pointer. The `reasons` map of the package gives the words; a text
-/// with `{name}` gets the name of the building that is in the way there. A text of the causes that
-/// name a building (`site_blocked`, `site_near_building`) with no `{name}` gets the name at its end, in
-/// brackets, so that the player learns which building it is. With no text in the package the engine words
-/// are used, and they name the building ("Too close to the Barracks").
-pub(crate) fn reason_text(
-    interface: Option<&turts_mod_api::InterfaceDef>,
-    key: &str,
-    name: Option<&str>,
-) -> String {
-    if let Some(text) = interface.and_then(|interface| interface.reasons.get(key)) {
-        return match name {
-            Some(name) if text.contains("{name}") => text.replace("{name}", name),
-            Some(name) if matches!(key, "site_blocked" | "site_near_building") => {
-                format!("{text} ({name})")
-            }
-            _ => text.replace("{name}", "building"),
-        };
-    }
-    match (key, name) {
-        ("site_near_building", Some(name)) => format!("Too close to the {name}"),
-        ("site_blocked", Some(name)) => format!("The {name} is in the way"),
-        _ => crate::feedback::notice_fallback(key).to_owned(),
     }
 }
 

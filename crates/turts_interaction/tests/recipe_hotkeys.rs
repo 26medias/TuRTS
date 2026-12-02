@@ -107,3 +107,44 @@ fn a_recipe_key_does_nothing_when_the_selection_cannot_use_the_recipe() {
     let effects = press(&mut core, &world, "KeyV", 50);
     assert!(sent(&effects).is_empty());
 }
+
+/// T-79, rule 5: the key and the tile agree. A recipe that the build menu shows as not available
+/// starts no placement and sends no order; the core gives the refusal with the unit and the recipe.
+/// Red when the key ignores `WorldView::recipe_blocked`: the placement starts, or the order goes out.
+#[test]
+fn the_key_of_a_recipe_that_is_not_available_starts_nothing_and_gives_the_refusal() {
+    let mut world = world();
+    world.blocked_recipes = vec![
+        (UnitId(1), "forge:tower_recipe".into()),
+        (UnitId(3), "forge:train_drone".into()),
+    ];
+    for (unit, code, recipe) in [
+        (UnitId(1), "KeyT", "forge:tower_recipe"),
+        (UnitId(3), "KeyV", "forge:train_drone"),
+    ] {
+        let mut core = Core::default();
+        select_world_point(&mut core, &world, unit, 10);
+        let effects = press(&mut core, &world, code, 50);
+        assert!(!core.placement_state().taking_input, "{code}: {effects:?}");
+        assert!(sent(&effects).is_empty(), "{code}: {effects:?}");
+        assert!(
+            effects.contains(&Effect::RecipeRefused {
+                unit,
+                recipe: recipe.into(),
+            }),
+            "{code}: {effects:?}"
+        );
+    }
+    // The same keys work again when the recipes are available.
+    world.blocked_recipes.clear();
+    let mut core = Core::default();
+    select_world_point(&mut core, &world, UnitId(1), 10);
+    let effects = press(&mut core, &world, "KeyT", 50);
+    assert!(core.placement_state().taking_input, "{effects:?}");
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::RecipeRefused { .. })),
+        "{effects:?}"
+    );
+}

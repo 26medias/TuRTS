@@ -177,6 +177,17 @@ impl Core {
     }
 }
 
+/// The notice of a click that the ghost refuses: the constructor, the order of the placement, and
+/// the building that is in the way when the cause names one.
+fn refusal(core: &Core, reason: String, blocker: Option<String>) -> Effect {
+    Effect::Notice {
+        text_key: reason,
+        units: vec![UnitId(core.placement.constructor)],
+        order: Some(core.placement.order.clone()),
+        blocker,
+    }
+}
+
 fn cancel(core: &mut Core, effects: &mut Vec<Effect>) {
     core.placement = State::default();
     core.pending_order = None;
@@ -601,10 +612,8 @@ pub fn intercept(
                 } else if let Some(reason) =
                     shown.line.iter().find_map(|piece| piece.reason.clone())
                 {
-                    effects.push(Effect::Notice {
-                        text_key: reason,
-                        units: vec![UnitId(core.placement.constructor)],
-                    });
+                    // A piece of the line gave the reason. Its building is not known here.
+                    effects.push(refusal(core, reason, None));
                 }
                 return true;
             }
@@ -634,10 +643,7 @@ pub fn intercept(
                         }));
                         cancel(core, effects);
                     } else if let Some(reason) = ghost.reason {
-                        effects.push(Effect::Notice {
-                            text_key: reason,
-                            units: vec![UnitId(core.placement.constructor)],
-                        });
+                        effects.push(refusal(core, reason, ghost.blocker));
                     }
                 }
             }

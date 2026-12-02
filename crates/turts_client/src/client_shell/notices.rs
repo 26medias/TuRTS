@@ -264,6 +264,26 @@ pub(super) fn sync_sound_switch(
     ));
 }
 
+/// The place of the engine notice in the UI stack: over each widget of the mod (the top layer of a
+/// mod widget is far below), under the sound switch and the menus of the engine.
+pub(crate) const CLIENT_NOTICE_LAYER: i32 = i32::MAX - 4;
+
+/// True when the interface of the mod has a widget for the placement mode: a widget, at any
+/// depth, whose `visible` list names `Placing`. The engine then does not show its own target
+/// prompt in the placement mode, so the player reads one hint, not two.
+pub(crate) fn has_placing_widget(interface: &turts_mod_api::InterfaceDef) -> bool {
+    use turts_mod_api::{Predicate, Primitive, Widget};
+    fn walk(widget: &Widget) -> bool {
+        widget.visible.contains(&Predicate::Placing)
+            || match &widget.widget {
+                Primitive::Box { children, .. } => children.iter().any(walk),
+                Primitive::List { item, .. } | Primitive::Grid { item, .. } => walk(item),
+                _ => false,
+            }
+    }
+    interface.root.iter().any(walk)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Each parameter declares Bevy resource or component access."
@@ -298,6 +318,21 @@ pub(crate) fn sync_client_notice(
         .then(|| {
             let id = runtime.as_deref()?.pending_order_id()?;
             let packages = acquired.as_deref()?;
+            // One hint only: a mod that has a widget for the placement mode owns that line.
+            let placing = runtime
+                .as_deref()
+                .and_then(|runtime| runtime.core())
+                .is_some_and(|core| core.placement_state().taking_input);
+            if placing
+                && packages
+                    .0
+                    .presentation
+                    .interface
+                    .as_ref()
+                    .is_some_and(has_placing_widget)
+            {
+                return None;
+            }
             let id = turts_mod_api::ContentId::parse(id).ok()?;
             let order = packages.0.content.catalog.orders.get(&id)?;
             // An armed terrain tool names the gesture itself (operator, 2026-11-26).
@@ -384,6 +419,8 @@ pub(crate) fn sync_client_notice(
     commands.spawn((
         ClientNotice,
         node,
+        // Over the widgets of the mod: a panel of the mod must not cut the line of the engine.
+        ZIndex(CLIENT_NOTICE_LAYER),
         bevy::picking::Pickable::IGNORE,
         bevy::ui::FocusPolicy::Pass,
         BackgroundColor(Color::srgba(0.04, 0.06, 0.08, 0.95)),

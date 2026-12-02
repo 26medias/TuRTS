@@ -34,6 +34,8 @@ pub struct TestWorld {
     pub jobs: Vec<(UnitId, JobId)>,
     pub repairable: Vec<(UnitId, UnitId)>,
     pub recipe_hotkeys: BTreeMap<String, String>,
+    /// The recipes that the build menu shows as not available (`WorldView::recipe_blocked`).
+    pub blocked_recipes: Vec<(UnitId, String)>,
 }
 
 impl Default for TestWorld {
@@ -138,6 +140,7 @@ impl Default for TestWorld {
             jobs: Vec::new(),
             repairable: Vec::new(),
             recipe_hotkeys: BTreeMap::new(),
+            blocked_recipes: Vec::new(),
         }
     }
 }
@@ -192,6 +195,11 @@ impl WorldView for TestWorld {
         self.producible
             .iter()
             .any(|(id, content)| *id == unit.id && content == content_id)
+    }
+    fn recipe_blocked(&self, unit: &UnitView, recipe: &str) -> bool {
+        self.blocked_recipes
+            .iter()
+            .any(|(id, content)| *id == unit.id && content == recipe)
     }
     fn has_job(&self, unit: &UnitView, job: JobId) -> bool {
         self.jobs.contains(&(unit.id, job))

@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use turts_mod_api::SLOT_COUNT;
-use turts_mod_api::keys::{CURSOR_CONTEXTS, REASON_KEYS, STATE_KEYS};
+use turts_mod_api::keys::{CURSOR_CONTEXTS, REASON_KEYS, REASON_KEYS_WITH_NAME, STATE_KEYS};
 use turts_mod_api::{
     AlertDef, AlertKind, AlertTrigger, AssetsDef, Behaviour, Binding, ButtonIcon, Capability,
     CombatDef, ConstructProgress, DefeatClause, Footprint, HintCondition, HintDef, HintKind,
@@ -2029,6 +2029,16 @@ impl Pack {
         )?;
         for (key, text) in &interface.states {
             self.placeholders(file, &format!("states.{key}"), text, &["{resource}"], false)?;
+        }
+        // T4: the client fills `{name}` with the building that is in the way, for the causes that
+        // have one. Each other placeholder of a refusal text would come to the screen as written.
+        for (key, text) in &interface.reasons {
+            let allowed: &[&str] = if REASON_KEYS_WITH_NAME.contains(&key.as_str()) {
+                &["{name}"]
+            } else {
+                &[]
+            };
+            self.placeholders(file, &format!("reasons.{key}"), text, allowed, false)?;
         }
         let units = self.unit_locals();
         let fonts = self.font_ids();
