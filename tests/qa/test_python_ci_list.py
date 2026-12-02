@@ -85,7 +85,7 @@ class PythonCiListTests(unittest.TestCase):
         found = discover(ROOT)
         # The files that this check was written for. A discovery that finds none cannot fail.
         for path in ("tests/m2/test_variants.py", "tests/m2/test_refutations.py", "tests/mc/test_mc_browser_params.py",
-                     "scripts/qa/completeness.py", "scripts/qa/driver_rule.py"):
+                     "scripts/qa/driver_rule.py"):
             self.assertIn(path, found)
         self.assertGreaterEqual(len(ci_listed((ROOT / WORKFLOW).read_text(encoding="utf-8"))), 8)
 

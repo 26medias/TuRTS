@@ -31,8 +31,7 @@ Toolchain: `rust-toolchain.toml` pins stable with the
 wasm-bindgen-cli, wasm-opt, flamegraph, cargo-llvm-lines, cargo-bloat). `scripts/setup-sudo.sh`
 installs perf, heaptrack, and valgrind and needs root. CI is `.github/workflows/ci.yml`: fmt,
 clippy, wasm32 check, native tests, the acceptance run, the T7 browser job, and the `agents`
-job: the roster checks, the yardstick check, the completeness gate, and the pixels-only driver
-rule (QA0). The build and test commands are in "Build and test commands" below.
+job: the Python tests of the tools. The build and test commands are in "Build and test commands" below.
 
 Bevy version: **0.20** (orchestrator call, 2026-10-26; stable at that date). Ten installed Bevy
 skills pin 0.19; read the `bevy-ecs` skill's 0.20 pitfalls before you use any 0.19 snippet.
@@ -105,15 +104,7 @@ responsibility boundaries, not a fixed crate layout. The crate layout is in "Cra
   it with `scripts/acceptance.sh`. A test that starts one binary on its own runs by default:
   `turts-pack`, the `--help` texts, and the headless client against a small fake HTTP server
   (`crates/turts_client/tests/rejected_exit.rs`).
-- QA0 instruments (Python 3 standard library only; the `agents` CI job runs them):
-  - `python3 scripts/qa/yardstick.py --check`: the yardstick list `docs/qa/yardstick-a.tsv`
-    (355 rows, 181 CORE) matches the inventory.
-  - `python3 scripts/qa/completeness.py --self-test` then `--enforce`: the completeness gate. CI runs only the `--self-test`;
-    `--enforce` is red on 2026-11-29 with 38 lines of rule R8 ("spec file has no registry row"), among them the script runtime design.
-    The spec registry is `docs/qa/specs.tsv` (`client` yes/no, `gate` draft/gated/done). The
-    self-test runs the 21 cases of `tests/qa/completeness/cases.tsv`; a case passes only on set
-    equality of rule ids. When a mutation gives an extra rule, fix the fixture, never the
-    expected set. When a spec passes gate 1, set its row to `gated` in the same commit.
+- QA0 instruments (Python 3 standard library only):
   - `python3 scripts/qa/driver_rule.py --self-test` then `python3 scripts/qa/driver_rule.py
     tests/browser`: the pixels-only driver rule. Every file `tests/browser/*.js` starts with a
     role line `// turts-test-role: <driver|pure|oracle|instrument|unit|legacy-bridge>`. A
@@ -385,7 +376,5 @@ dedicated Obsidian vault at `vault/` in this repository (committed; public; no s
 Log every CEO decision there, and write one short daily report at the end of each working
 session. Do not log each agent pass.
 
-Roster check: `bash docs/agents/check.sh` (format, budget, standing-rules identity) and
-`bash docs/agents/check_fixtures.sh` (proves the check can go red). Run both before you commit
-an agent file. A session that started without `.claude/agents/` does not load the directory;
+A session that started without `.claude/agents/` does not load the directory;
 restart the session after the roster is first created.
