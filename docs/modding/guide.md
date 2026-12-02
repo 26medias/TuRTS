@@ -306,7 +306,12 @@ of a `Construct` recipe:
 - `avoid_nodes`: drop a point nearer than this to a resource node that the slot sees. `keep_apart`: drop a point nearer than
   `distance` to an own unit of `role` (use the role of the same building for a spread).
 - At most 96 points are asked about; the engine's answer for each point costs one query of the controller's quota, so a rule that
-  drops bad points early saves quota. Ties are ranked by coordinates, never by a unit identifier.
+  drops bad points early saves quota. Ties are ranked by the distance to the nearest enemy start (the farther point first, "behind" the base; a map with no start
+  place skips this step), then by coordinates, never by a unit identifier. Before 2026-12-01 a tie went to the smaller x at once, so on a map that mirrors about its
+  middle line the west base built behind its core and the east base in front of it, where its next building stands. Two bases that mirror each other now choose mirror points.
+  The same tie rule holds for the three fields that `around: Field` keeps, and for a recipe with no `placement` rule: its ring points (nearest ring first; four on the
+  axes, then four diagonals) tie inside a ring and the point farther from the enemy start goes first. The default ring now asks the engine for the enemy start places
+  once (one query of the quota); the order of the points did not change for a map with no start place.
 - The packer checks that every role and resource exists, that each distance is a finite number, and that a rule is only on a `Construct`
   recipe. The field `recipes[n].placement` needs `engine_api` `^0.2.29`.
 - *Open sites.* `open_sites_per_slot` in `match.ron` is the most unfinished building sites that a slot may have at one time (a
@@ -584,6 +589,12 @@ orders, the order of a rally on a resource node) are not in the record: the repl
 holds the commands of every player: it is private test evidence. A package with terrain needs the same `terrain_seed_file` in both runs.
 The replay refuses a record of another package (hash) or another tick rate.
 
+**A bot match that repeats.** The private terrain seed of a package with terrain draws on the operating system when `server.ron` has neither
+`terrain_seed_file` nor `match_seed`: the flock takes the coin of a tie (a standing body dead ahead) from it, so two runs of one bot match then play
+two different games. Write `match_seed: Some(1)` in `server.ron` (or a `terrain_seed_file`) and two runs of the same package with the same `--bot`
+seeds write the same record, line for line but the header (the header holds a random `match_id`). A `terrain_seed_file` wins over `match_seed`.
+`match_seed` gives the script seed itself, and the terrain seed as a SHA-256 hash of it. The terrain seed is only as private as `match_seed`: on a public server keep `server.ron` private, or write no `match_seed`. The provenance file holds the terrain seed that a run used.
+
 ### Check a match with the audit
 
 **Check a match while it runs: `--audit`.** `turts_server server.ron --bot ... --max-speed --exit-at-match-end --audit` checks the match in the
@@ -848,6 +859,15 @@ work capability" still holds for every other pair: `weapon` beside `gatherer`, `
 says `^0.2.19` or lower gets `\`weapon beside producer\` needs engine api 0.2.20`. An armed building with `movement: None`
 shoots what is in `weapon.range`; give it `acquire` to make it pick targets on its own, as a tower does. A `Stop` or
 `Hold` order does not cancel its queue. A manual `SetEnabled` order that switches the unit off stops the weapon and the queue.
+
+**Where a new unit appears (`producer.spawn_offsets`).** The list gives the points, as offsets from the producer, where a new unit may appear. The
+engine tries first the offset that faces the rally point (the middle of the map unless the player sets a rally point), then the others in the order of
+the list; the first one that is free wins. Offsets that face the rally point alike (for example every offset when the rally point is straight north, or
+the two sides of the line to it) are ranked by how much they face the middle of the map. When the rally point is the producer itself, the middle of the map is
+the direction. Only then the order of the list decides. So a producer in the east of a map and one in the west at the mirror point send their units the same way
+(toward the middle), for any list, rally point and blocked offset. Before 2026-12-01 the first offset of the list won on both sides, and a
+base on the far side of a mirror map had its new units appear behind it. No new field and no change of the API version: a package that lists its offsets
+`(+x, +y, -y, -x)` now sees the units of an east base appear on its west side.
 
 Likely mistakes and the real messages:
 
@@ -1966,7 +1986,7 @@ from the packer and the engine code. The last row of the table is a measurement,
 | A moving unit | It needs `terrain_class: Some("pack:class")`. A unit with no class has `max_step` 0: it cannot cross any height step. | `turts_sim/src/terrain/navigation/geometry.rs` (`profile`) |
 | A movement class | One file in `terrain_movement_classes`: `id`, `name`, `max_step` (steps that a unit climbs between two cells) and `max_grade` (rise over run, as a ratio). On cells of 2 m with a step of 1 m, `max_grade: (numerator: 1, denominator: 2)` lets a unit climb one step; two steps are a cliff. | `turts_mod_runtime/src/terrain.rs` |
 | A static unit (no `movement`) | It needs `terrain_foundation: Some(ForbidEdit)`. The packer refuses it with `static terrain placement requires explicit ForbidEdit foundation`. | `turts_mod_runtime/src/terrain.rs:828` |
-| A building on two heights | Not legal. The footprint circle must lie on cells of one height (`flat_foundation`, `max_step` 0). The server refuses the order with `site_blocked` (engine words: "Something is in the way"). The ghost shows the key `placement_nonflat` (API 0.2.37: the pointer says "The ground is not flat here."; a text in `reasons` of `interface/hud.ron` replaces it, see "The placement ghost"; the build overlay paints these cells). | `turts_sim/src/economy/construction.rs:125`, `turts_client/src/core_adapter.rs:361` |
+| A building on two heights | Not legal. The footprint circle must lie on cells of one height (`flat_foundation`, `max_step` 0). The server refuses the order with `site_blocked` (engine words: "Something is in the way"). The match audit (`turts_server --audit`) checks this rule on its own with the same `flat_foundation` function, before the map edge and before every other cause (`turts_audit/src/terrain.rs`, `foundation_refused`). The ghost shows the key `placement_nonflat` (API 0.2.37: the pointer says "The ground is not flat here."; a text in `reasons` of `interface/hud.ron` replaces it, see "The placement ghost"; the build overlay paints these cells). | `turts_sim/src/economy/construction.rs:125`, `turts_client/src/core_adapter.rs:361` |
 | The last band | The bands of `generation` must cover `floor` up to the highest initial surface, with no gap. | `turts_mod_runtime/src/terrain.rs:569` |
 | Decoration | API 0.2.37: a map with a `terrain` can have `ground.decoration` (the objects stand on the surface and keep off the steps and the ramps). Before 0.2.37 the packer refused it. Ground layers (`ground.layers`) are allowed. | `turts_client/src/decor.rs` (`terrain_place`), `turts_mod_runtime/src/models.rs` |
 | The look | The client draws each cell as a flat top at its height, and a vertical wall wherever the next cell is lower. API 0.2.37: the walls are a separate mesh with their own material (`ground.cliff`, or the engine rock when the map has ground layers), a rectangle named in `ground.ramps` is drawn as a slope, and the painted layers and the macro variation work on the cell tops. See "Ground on a map with relief". | `turts_client/src/terrain/mesh.rs`, `turts_client/src/terrain/ramp.rs`, `turts_client/src/terrain/cliff.rs` |
@@ -2672,7 +2692,7 @@ a marker says how many bytes went. The third fault switches the script off for t
 "The game rules stopped: script error". When the rule is `Scripted` with no built-in defeat, the match ends as a Draw for each slot that is not decided (reason `ScriptFault`);
 with another rule the match goes on by that rule. A match never runs with no way to end. A script that faults at the start of a call of `init` is called again in the next tick; three faults of `init` also switch it off.
 
-**The seed.** `game.random` takes its numbers from the seed of the match. `server.ron` can set `match_seed: Some(42)`; without it the server draws a seed and writes it to
+**The seed.** `game.random` takes its numbers from the seed of the match (a package with terrain also takes its private terrain seed from it, unless `terrain_seed_file` is written). `server.ron` can set `match_seed: Some(42)`; without it the server draws a seed and writes it to
 the `--stats` file as `match_seed`. The same package, the same seed and the same orders give the same match, paced or with `--max-speed`. The script has no other source of change: no clock, no file, no order of keys.
 `--script-log PATH` writes one line for each call of the script with the identity `Script` and the operations of the call, so that a test can replay a scripted match.
 

@@ -112,6 +112,22 @@ fn read_seed(path: &Path) -> std::io::Result<u64> {
     })
 }
 
+/// The private terrain seed of a host that writes `match_seed`: the first 8 bytes of a SHA-256
+/// hash of a domain text and the match seed. It is apart from the script seed, which is the match
+/// seed itself: a script that shows its random numbers to the players does not show this seed.
+/// It is only as private as `match_seed`: a public host keeps `server.ron` private, or writes
+/// no `match_seed` (then the operating system draws the terrain seed).
+pub(super) fn seed_from_match_seed(match_seed: u64) -> u64 {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"turts.terrain.seed.from-match-seed.v1");
+    hash.update(match_seed.to_le_bytes());
+    let bytes: [u8; 32] = hash.finalize().into();
+    let mut prefix = [0; 8];
+    prefix.copy_from_slice(&bytes[..8]);
+    u64::from_le_bytes(prefix)
+}
+
 pub(super) fn prepare(
     cfg: &HostConfig,
     package: &str,
@@ -135,6 +151,11 @@ pub(super) fn prepare(
         let path = outside_http(Path::new(path), served)
             .map_err(|e| error("terrain_seed_file", e.to_string()))?;
         read_seed(&path).map_err(|e| error("terrain_seed_file", e.to_string()))?
+    } else if let Some(match_seed) = cfg.match_seed {
+        // A host that writes a match seed asks for a match that repeats: the private terrain seed
+        // follows from it (spec 6.2, invariant 15). The coin of a tie in the flock comes from this
+        // seed, so with a random terrain seed two runs of one bot match played two different games.
+        seed_from_match_seed(match_seed)
     } else {
         getrandom::u64().map_err(|e| {
             error(
@@ -287,6 +308,50 @@ mod tests {
         let before = fs::read(&path).unwrap();
         assert!(prepare(&cfg, "quarry", "sha256:other", true).is_err());
         assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    /// The private terrain seed of a record in the provenance file of one boot.
+    fn booted_seed(cfg: &HostConfig, name: &str) -> String {
+        let mut cfg = cfg.clone();
+        cfg.terrain_provenance = cfg
+            .terrain_provenance
+            .map(|path| path.replace("provenance.json", name));
+        let prepared = prepare(&cfg, "quarry", "sha256:package", true)
+            .unwrap()
+            .unwrap();
+        let value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&prepared.path).unwrap()).unwrap();
+        prepared.commit();
+        value["seed"].as_str().unwrap().to_string()
+    }
+
+    /// Red when `prepare` ignores `match_seed` (the seed then comes from the operating system, and
+    /// two boots of one `server.ron` give two seeds), or when `match_seed` wins over the seed file.
+    #[test]
+    fn a_match_seed_fixes_the_private_terrain_seed_and_the_seed_file_wins() {
+        let fixture = Fixture::new();
+        let mut cfg = fixture.config();
+        cfg.terrain_seed_file = None;
+        cfg.match_seed = Some(1);
+        let first = booted_seed(&cfg, "first.json");
+        assert_eq!(first, booted_seed(&cfg, "second.json"));
+        assert_eq!(first, seed_from_match_seed(1).to_string());
+        cfg.match_seed = Some(2);
+        assert_ne!(first, booted_seed(&cfg, "third.json"));
+        // A host that writes the seed file decides the seed: the match seed has no say.
+        fs::write(fixture.0.join("seed.txt"), "42\n").unwrap();
+        cfg.terrain_seed_file = fixture.config().terrain_seed_file;
+        assert_eq!(booted_seed(&cfg, "fourth.json"), "42");
+    }
+
+    /// Red when no match seed is written and the seed is not drawn from the operating system.
+    #[test]
+    fn no_match_seed_and_no_seed_file_draw_a_new_private_terrain_seed_each_boot() {
+        let fixture = Fixture::new();
+        let mut cfg = fixture.config();
+        cfg.terrain_seed_file = None;
+        cfg.match_seed = None;
+        assert_ne!(booted_seed(&cfg, "one.json"), booted_seed(&cfg, "two.json"));
     }
 
     #[test]

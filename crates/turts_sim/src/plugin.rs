@@ -282,10 +282,13 @@ impl Plugin for SimPlugin {
                     .in_set(SimSet::Utilities)
                     .run_if(not_stopped),
             )
+            // Both are exclusive systems of one set: with no edge their order is the whim of the
+            // executor, so the survey is ordered after the pass (the order that the build gave so far).
             .add_systems(
                 FixedUpdate,
                 crate::survey::run_survey
                     .in_set(SimSet::Utilities)
+                    .after(crate::utilities::run_pass)
                     .run_if(not_stopped),
             )
             .add_systems(
@@ -620,6 +623,25 @@ mod tests {
                 app.add_systems(FixedUpdate, system.in_set(set));
             }
         }
+    }
+
+    /// Spec 6.1: the order of the systems is explicit. Two exclusive systems of one set with no edge
+    /// between them have an order that the executor picks (`run_pass` and `run_survey` had none).
+    /// Red when the schedule build finds a pair of systems of the `FixedUpdate` with conflicting
+    /// access and no order: the build then fails with an error.
+    #[test]
+    fn the_systems_of_the_fixed_update_have_a_total_order() {
+        use bevy_ecs::schedule::{LogLevel, ScheduleBuildSettings};
+        let mut app = App::new();
+        app.add_plugins((bevy_time::TimePlugin, SimPlugin { tick_hz: 20 }));
+        app.insert_resource(crate::match_config::MatchConfig::immediate(20));
+        app.edit_schedule(FixedUpdate, |schedule| {
+            schedule.set_build_settings(ScheduleBuildSettings {
+                ambiguity_detection: LogLevel::Error,
+                ..Default::default()
+            });
+        });
+        app.world_mut().run_schedule(FixedUpdate);
     }
 
     #[test]

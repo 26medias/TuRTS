@@ -243,22 +243,32 @@ fn short_ticks(app: &mut App, ticks: u32) -> u32 {
 /// The goal `food` counts the work in progress: it orders the next Pylon while units are still in
 /// production, so the limit is not reached. The control turns the count off (the rule before API
 /// 0.2.29: finished units only, one provider at a time). Red when `include_pending` does nothing.
+///
+/// Both runs keep a headroom of 2 (the profile has 4). With a headroom of 4 the control was short of food
+/// only because the computer in slot 1 lost time on a site that its next building stood on (the tie of the
+/// placement went to the smaller x, QA lane "slot0", 2026-12-01). With that tie repaired the control is never
+/// short at a headroom of 4 (40 seeds), so the test lowers the headroom: the shortage is then the one that
+/// the pending count prevents, and no placement delay is needed for it. This test therefore no longer runs the
+/// profile as it is shipped (headroom 4); at headroom 4 both runs have 0 short ticks and show nothing.
 #[test]
 fn the_computer_builds_supply_before_the_limit_stops_production() {
-    let with = short_ticks(&mut showcase_app(42, |_| {}), 2600);
-    let without = short_ticks(
-        &mut showcase_app(42, |bot| {
+    let headroom = |pending: bool| {
+        move |bot: &mut turts_mod_api::BotDef| {
             for goal in &mut bot.knowledge.recovery {
                 if let turts_mod_api::BotGoalAction::EnsureSupply {
-                    include_pending, ..
+                    include_pending,
+                    amount,
+                    ..
                 } = &mut goal.action
                 {
-                    *include_pending = false;
+                    *include_pending = pending;
+                    *amount = 2;
                 }
             }
-        }),
-        2600,
-    );
+        }
+    };
+    let with = short_ticks(&mut showcase_app(42, headroom(true)), 2600);
+    let without = short_ticks(&mut showcase_app(42, headroom(false)), 2600);
     eprintln!("ticks with the food short: with the count {with}, without {without}");
     assert!(with < without, "with {with}, without {without}");
 }
