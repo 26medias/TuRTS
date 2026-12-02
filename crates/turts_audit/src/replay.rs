@@ -5010,6 +5010,18 @@ fn validate_automatic_order_operation(
     }
     let actor_target_before = raw_move_target(&operation.before, unit_id);
     let actor_target_after = raw_move_target(&operation.after, unit_id);
+    let plain_before = operation
+        .before
+        .plain_movement_progress
+        .iter()
+        .find(|row| row.unit_id == unit_id);
+    // The order phase ends an order whose plain walk is found blocked before it looks at the sight or at
+    // the behaviour of that order (`run_orders`, `plain_blocked`). The rules of the plain walk below model
+    // that end, so the rules of an order on a unit do not apply to such an operation.
+    let plain_block_unrecorded = plain_before.is_some_and(|row| {
+        row.progress.activity == turts_sim::movement::MovementActivity::Blocked
+            && !row.progress.failure_recorded
+    });
     // A legal body can stop after projection fails in a crowded cohort. The
     // server acknowledges that terminal movement state before other behaviours.
     let cohort_blocked = operation.before.movement_progress.iter().any(|row| {
@@ -5075,6 +5087,7 @@ fn validate_automatic_order_operation(
     let pool_dispatch = is_movement_pool_member_dispatch_operation(operation);
     if operation.phase == turts_sim::economy::transaction::AuditPhase::Orders
         && !pool_dispatch
+        && !plain_block_unrecorded
         && let Some(order) = current.as_ref().filter(|order| {
             matches!(
                 order.behaviour,
@@ -5157,6 +5170,7 @@ fn validate_automatic_order_operation(
     }
 
     if !pool_dispatch
+        && !plain_block_unrecorded
         && let Some(order) = current.as_ref().filter(|order| {
             order.behaviour == turts_mod_api::Behaviour::Attack
                 && matches!(order.target, turts_sim::OrderTargetSim::Unit(_))
@@ -5454,14 +5468,8 @@ fn validate_automatic_order_operation(
         .flat_map(|queue| queue.iter())
         .find(|request| request.unit_ids.contains(&unit_id));
     let recorded_orders_after = unit_orders_for(&operation.after, unit_id);
-    let plain_before = operation
-        .before
-        .plain_movement_progress
-        .iter()
-        .find(|row| row.unit_id == unit_id);
     let prior_plain_failure_ack = plain_before.is_some_and(|before| {
-        before.progress.activity == turts_sim::movement::MovementActivity::Blocked
-            && !before.progress.failure_recorded
+        plain_block_unrecorded
             && operation
                 .after
                 .pending_movement_orders
@@ -5517,8 +5525,7 @@ fn validate_automatic_order_operation(
         )
     );
     let blocked_trip = plain_before.is_some_and(|row| {
-        (row.progress.activity == turts_sim::movement::MovementActivity::Blocked
-            && !row.progress.failure_recorded)
+        plain_block_unrecorded
             || (row.progress.activity == turts_sim::movement::MovementActivity::Resting
                 && (row.progress.claim_count > 0
                     || row.progress.slot != row.progress.original_point))
@@ -5756,8 +5763,7 @@ fn validate_automatic_order_operation(
         }
     }
     let plain_failure_pending = plain_before.is_some_and(|row| {
-        (row.progress.activity == turts_sim::movement::MovementActivity::Blocked
-            && !row.progress.failure_recorded)
+        plain_block_unrecorded
             || (row.progress.activity == turts_sim::movement::MovementActivity::Resting
                 && (row.progress.claim_count > 0
                     || row.progress.slot != row.progress.original_point)
