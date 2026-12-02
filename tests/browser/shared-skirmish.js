@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Exercise the real temporary HTTPS/WSS host and two fresh browser join commands.
 const {decodePng,pixelAt}=require('./harness/png');
 const fs=require('node:fs'),{spawn}=require('node:child_process'),{chromium}=require('playwright-core');

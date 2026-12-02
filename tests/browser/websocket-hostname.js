@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Use browser DNS for a real WebSocket connection, then finish an ordinary move.
 const fs=require('node:fs'),net=require('node:net'),{spawn}=require('node:child_process'),{chromium}=require('playwright-core');
 const [prepared,out]=process.argv.slice(2);if(!out)throw Error('PREPARED OUTPUT');fs.mkdirSync(out,{recursive:true});

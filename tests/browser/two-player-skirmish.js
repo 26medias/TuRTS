@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Two fresh browsers play one unchanged package through the host and join launchers.
 const fs=require('node:fs'),{spawn}=require('node:child_process'),{chromium}=require('playwright-core');
 const [root,prepared,out]=process.argv.slice(2);if(!out)throw Error('ROOT PREPARED OUTPUT');fs.mkdirSync(out,{recursive:true});

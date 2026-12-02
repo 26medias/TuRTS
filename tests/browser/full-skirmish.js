@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Play the normal package through the real launcher. No stats, map, or wire commands are changed.
 const fs=require('node:fs'),{spawn}=require('node:child_process'),{chromium}=require('playwright-core');
 const [launcher,out,mode='win']=process.argv.slice(2);if(!out||!['win','loss'].includes(mode))throw Error('LAUNCHER OUTPUT [win|loss]');fs.mkdirSync(out,{recursive:true});

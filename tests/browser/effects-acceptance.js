@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 const {waitForSync}=require('./harness/wait-sync');
 // Real rendered combat, warning, and camera probes. Every run owns a fresh silent browser.
 const fs=require('node:fs'),net=require('node:net'),{spawn,spawnSync}=require('node:child_process');

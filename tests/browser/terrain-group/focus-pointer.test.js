@@ -1,3 +1,4 @@
+// turts-test-role: unit
 // Exercises real Chrome pointer events with two peer windows on an owned Xvfb.
 'use strict';
 const assert=require('node:assert/strict');

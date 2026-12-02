@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // SV7 renderer matrix. Reuse the accepted combat instrument under an owned silent display.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');

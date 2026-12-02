@@ -219,6 +219,12 @@ test("owner work schema rejects foreign progress, repair state and extra private
     assert.throws(() => assertWorkSchema(privateRate, 0), /public rate schema/);
     const repair = structuredClone(actual); repair.repairs = [{ repairer: 2, target: 3, state: "Working" }];
     assert.throws(() => assertWorkSchema(repair, 0), /receiving owner/);
+    // A construction queue names its owner unit in the public field "constructor".
+    const ownedId = actual.units.find((u) => u.owner_slot === 0).unit_id;
+    const queue = structuredClone(actual); queue.progress.construction_queues = [{ constructor: ownedId, orders: [] }];
+    assertWorkSchema(queue, 0);
+    const foreignQueue = structuredClone(actual); foreignQueue.progress.construction_queues = [{ constructor: 3, orders: [] }];
+    assert.throws(() => assertWorkSchema(foreignQueue, 0), /foreign or missing/);
 });
 
 test("site work, held construction and repair rows come from owned audit records", () => {

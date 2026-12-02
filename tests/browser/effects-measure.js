@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{spawn,spawnSync}=require('node:child_process'),net=require('node:net');
 const {chromium}=require('playwright-core');
 const [prepared,fixtures,out]=process.argv.slice(2);if(!out)throw Error('Usage: node tests/browser/effects-measure.js PREPARED FIXTURES OUTPUT');fs.mkdirSync(out,{recursive:true});

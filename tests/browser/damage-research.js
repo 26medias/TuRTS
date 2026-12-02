@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // DM9: real owner research updates existing and newly trained Warrior armour.
 // The private package adds a research fixture. It preserves shipped combat stats.
 const fs = require('node:fs');

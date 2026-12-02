@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Exercise the authored map with real pointer input and rendered pixels.
 const fs=require('node:fs'),net=require('node:net'),{spawn,spawnSync}=require('node:child_process');
 const {chromium}=require('playwright-core'),{decodePng,pixelAt}=require('./harness/png');

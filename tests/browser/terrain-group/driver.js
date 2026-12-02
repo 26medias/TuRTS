@@ -1,3 +1,4 @@
+// turts-test-role: harness
 // Real GM1-GM4 pointer/key input and public outcome checks. No state/command injection.
 'use strict';
 const assert=(ok,message)=>{if(!ok)throw Error(message);};

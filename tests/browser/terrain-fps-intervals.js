@@ -1,3 +1,4 @@
+// turts-test-role: pure
 'use strict';
 
 // Adjacent intervals cover the whole sample, including a short final interval.

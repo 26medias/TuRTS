@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 const {waitForSync}=require('./harness/wait-sync');
 // Train and rally a swordsman through the HUD. Fight with a mixed army, then observe its death.
 const fs=require('node:fs'),net=require('node:net'),{spawn,spawnSync}=require('node:child_process');

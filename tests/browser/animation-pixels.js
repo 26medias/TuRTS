@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // P2 AN7: live leg pixels must change. A frozen clip is the negative control.
 // node tests/browser/animation-pixels.js PREPARED OUTPUT [true for frozen control]
 const fs=require('fs'),path=require('path'),net=require('net'),{spawn,spawnSync}=require('child_process');

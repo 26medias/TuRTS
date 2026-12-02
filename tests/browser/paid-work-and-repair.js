@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // IO2. Isolated SDK14 package. All game changes use ordinary mouse controls.
 const fs = require('node:fs'), net = require('node:net');
 const {spawn, spawnSync} = require('node:child_process');

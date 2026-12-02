@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // SV6: real pointer/key scouting on any public fog fixture. No debug mutation or command injection.
 // node tests/browser/shared-visibility.js URL SCENARIO.json OUTPUT [CHROME]
 // Scenario: {scout_content, enemy_content, observe:[x,y], withdraw:[x,y], revisit:[x,y],

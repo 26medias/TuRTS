@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Verify gzip through the real New skirmish launcher, with a fresh silent profile.
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process'),crypto=require('node:crypto');
 const {chromium}=require('playwright-core');

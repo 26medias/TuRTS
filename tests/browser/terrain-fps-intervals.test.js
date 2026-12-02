@@ -1,3 +1,4 @@
+// turts-test-role: unit
 'use strict';
 const assert = require('node:assert/strict');
 const {movementIntervals} = require('./terrain-fps-intervals');

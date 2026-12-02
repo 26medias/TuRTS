@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Editable terrain adaptation of SDK16's High400 RAF instrument. No runtime assets are generated.
 // Existing accepted combat script is byte-preserved. Terrain work is issued by real UI input.
 'use strict';

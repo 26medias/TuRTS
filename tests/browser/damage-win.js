@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // DM12: play the shipped package against its computer through real browser input.
 // No map, stats, economy, or wire commands are changed.
 const fs=require('node:fs'),net=require('node:net'),{spawn}=require('node:child_process'),{chromium}=require('playwright-core');

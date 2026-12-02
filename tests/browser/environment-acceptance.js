@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Real browser input checks for map presentation and its quality fallback.
 const fs=require('node:fs'),net=require('node:net'),{spawn}=require('node:child_process'),{chromium}=require('playwright-core');
 const {sceneProblem}=require('./t7-oracle');

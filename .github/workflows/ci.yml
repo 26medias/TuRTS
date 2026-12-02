@@ -224,6 +224,8 @@ jobs:
         run: python3 -B tests/qa/test_cold_play_check.py
       - name: Every Python test runs in CI or has a reason
         run: python3 tests/qa/test_python_ci_list.py
+      - name: Pixels-only driver rule
+        run: python3 scripts/qa/driver_rule.py --self-test && python3 scripts/qa/driver_rule.py tests/browser
       - name: Skirmish hosting and web compression tools
         run: |
           python3 tests/qa/test_skirmish_host.py

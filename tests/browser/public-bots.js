@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // BF9 Stockyard: observe an unmodified public profile through a real browser.
 // Skirmish Victory uses the existing damage-win.js driver in the final run plan.
 const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),crypto=require('node:crypto');

@@ -1,3 +1,4 @@
+// turts-test-role: pure
 'use strict';
 function exactOwnedBox(points, wanted) {
     const wantedSet = new Set(wanted);

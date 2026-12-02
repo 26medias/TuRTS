@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // OR9. Build a private mod fixture and change its supply with ordinary mouse orders.
 // PREPARED must contain the operating-resources backend and matching browser client.
 const fs = require('node:fs');

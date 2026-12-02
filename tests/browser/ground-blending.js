@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Actual GPU pixels, ordinary fallback, and real quality controls. Each case has a fresh game and profile.
 const fs=require('node:fs'),net=require('node:net'),{spawn}=require('node:child_process'),{chromium}=require('playwright-core');
 const {decodePng}=require('./harness/png');

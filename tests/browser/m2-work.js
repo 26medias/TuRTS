@@ -3,13 +3,15 @@
 const assert = require("node:assert/strict");
 const RATE_KEYS = ["at_tick", "charged", "done", "held", "held_since_tick", "per_tick", "state", "total"];
 function exact(value, keys, label) { assert.deepEqual(Object.keys(value).sort(), [...keys].sort(), label); }
+// The public schemas have a field named "constructor". Read it only as an own data field, never through the prototype.
+function ownField(value, key) { return Object.hasOwn(value, key) ? value[key] : undefined; }
 function own(view, id, slot) { return view.units.some((u) => u.unit_id === id && u.owner_slot === slot); }
 function assertWorkSchema(view, slot) {
     exact(view.progress, ["sites", "jobs", "construction_queues"], "complete owner progress schema");
     for (const [kind, rows] of Object.entries(view.progress)) {
         assert(Array.isArray(rows), `progress ${kind} must be an array`);
         for (const row of rows) {
-            const id = kind === "jobs" ? row.producer : kind === "sites" ? row.unit : row.constructor;
+            const id = kind === "jobs" ? row.producer : kind === "sites" ? row.unit : ownField(row, "constructor");
             assert(own(view, id, slot), `progress of foreign or missing unit ${id}`);
             exact(row, kind === "jobs" ? ["producer", "job", "rate", "value"] : kind === "sites" ? ["unit", "production", "rate", "value"] : ["constructor", "orders"], `progress ${kind} row schema`);
             if (kind !== "construction_queues") {
@@ -68,7 +70,7 @@ function projectWork(actual, records, slot, helpers) {
             if (other[0] * ratio[1] < ratio[0] * other[1]) ratio = other;
         }
         const hold = held(world, id), waiting = site.funding?.waiting_for_funds;
-        const per_tick = hold || waiting || disabled(world, id) || disabled(world, site.constructor) ? 0 : checked(q * ratio[0] / ratio[1]);
+        const per_tick = hold || waiting || disabled(world, id) || disabled(world, ownField(site, "constructor")) ? 0 : checked(q * ratio[0] / ratio[1]);
         return { done: site.done, total: site.total, per_tick,
             state: waiting ? { WaitingForFunds: cid(waiting) } : hold ? "Held" : ratio[0] < ratio[1] ? "Slowed" : "Running",
             charged: site.charged.map((r) => ({ source: Object.hasOwn(r.endpoint, "Slot") ? "SlotBalance" : "ProducerInventory", resource: cid(r.resource), amount: r.amount })),

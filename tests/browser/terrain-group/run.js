@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+// turts-test-role: instrument
 // Prepared-bundle-only M4b functional browser campaign. This file builds nothing.
 'use strict';
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net'),crypto=require('node:crypto');

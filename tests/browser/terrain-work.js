@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Real-pointer/key TW6 probe. No debug mutation, test commands, or command injection.
 // node tests/browser/terrain-work.js URL SCENARIO.json OUTPUT [CHROME]
 'use strict';

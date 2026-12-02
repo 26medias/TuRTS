@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // First live P3 check. Uses the shipped command path and fresh silent Chrome.
 const fs=require('fs'),path=require('path'),net=require('net'),{spawn,spawnSync}=require('child_process');
 const {chromium}=require('playwright-core');

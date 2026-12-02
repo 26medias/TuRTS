@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Execute production skin math on the real GPU. Only mesh input bindings are replaced by fixtures.
 const fs=require('node:fs'),http=require('node:http'),crypto=require('node:crypto');
 const {chromium}=require('playwright-core');

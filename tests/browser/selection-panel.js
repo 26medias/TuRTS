@@ -1,3 +1,4 @@
+// turts-test-role: instrument
 // Exercise the content panel with real input and screenshot pixels.
 const fs = require('node:fs'), net = require('node:net');
 const {spawn, spawnSync} = require('node:child_process');
