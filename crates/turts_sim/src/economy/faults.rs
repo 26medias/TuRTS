@@ -27,6 +27,10 @@ pub enum Fault {
     EarlyConversion,
     /// A field repair gives health beyond the maximum.
     OverRepair,
+    /// The damage of each shot lands at once, before the next weapon fires (the sequential combat
+    /// phase of the builds before 2026-12-01): a unit that dies early in the tick does not fire.
+    /// The audit rule is in `turts_audit/src/combat_rules.rs` (`record_shot`).
+    SequentialDamage,
     /// The stat table of a slot is wrong for this stat (API 0.2.31): after the first technology of the
     /// slot, the engine applies 25 percent more of the stat than the technologies give (25 percent
     /// less for a time, a cooldown or a cost, so that the wrong value is the one that helps the
@@ -87,7 +91,7 @@ pub enum Fault {
 }
 
 impl Fault {
-    pub const ALL: [Fault; 41] = [
+    pub const ALL: [Fault; 42] = [
         Fault::StunnedWeaponFires,
         Fault::StunnedUnitMoves,
         Fault::UnpoweredWeaponFires,
@@ -95,6 +99,7 @@ impl Fault {
         Fault::WrongDamage,
         Fault::EarlyConversion,
         Fault::OverRepair,
+        Fault::SequentialDamage,
         Fault::WrongStat(StatKind::MoveSpeed),
         Fault::WrongStat(StatKind::SightRadius),
         Fault::WrongStat(StatKind::MaxHealth),
@@ -141,6 +146,7 @@ impl Fault {
             Fault::WrongDamage => "wrong_damage",
             Fault::EarlyConversion => "early_conversion",
             Fault::OverRepair => "over_repair",
+            Fault::SequentialDamage => "sequential_damage",
             Fault::WrongStat(StatKind::MoveSpeed) => "wrong_move_speed",
             Fault::WrongStat(StatKind::SightRadius) => "wrong_sight_radius",
             Fault::WrongStat(StatKind::MaxHealth) => "wrong_max_health",

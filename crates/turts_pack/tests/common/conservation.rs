@@ -900,24 +900,15 @@ pub fn check_tick(
             acc
         });
     let mut effective_completed = history.completed_by_slot.clone();
-    let killed_this_tick: BTreeSet<u32> = ops
-        .iter()
-        .flat_map(|op| &op.events)
-        .filter_map(|event| match event.kind {
-            EconomyEventKind::Destroyed {
-                unit,
-                cause: turts_sim::economy::events::RemoveCause::Killed { .. },
-                ..
-            } => Some(unit),
-            _ => None,
-        })
-        .collect();
     for (slot, technologies) in &completed_now {
         effective_completed
             .entry(*slot)
             .or_default()
             .extend(technologies.iter().cloned());
     }
+    // Simultaneous damage (2026-12-01): the shots of a tick only record, and the damage lands after the
+    // last shot. For each target: its health at the first shot and the sum of the applied damage.
+    let mut tick_hits: BTreeMap<u32, (u64, u64)> = BTreeMap::new();
     for op in ops {
         for event in &op.events {
             match &event.kind {
@@ -947,6 +938,11 @@ pub fn check_tick(
                         .iter()
                         .find(|row| row.unit == *unit)
                         .map(|row| row.current)
+                        .or_else(|| {
+                            tick_hits
+                                .get(unit)
+                                .map(|(start, applied)| start.saturating_sub(*applied))
+                        })
                         .or_else(|| history.health.get(unit).copied());
                     if final_health != Some(0) || !op.after.removed_units.contains(unit) {
                         return Err(CheckFailure::new(
@@ -1047,14 +1043,23 @@ pub fn check_tick(
                         .find(|h| h.unit == *target)
                         .map(|h| h.current)
                         .unwrap_or(0);
-                    if before.checked_sub(after) != Some(*applied) {
+                    // A shot does not change health: the damage of all shots of the tick lands after
+                    // the last shot (red on the sequential phase, where the target lost `applied`).
+                    if after != before {
                         return Err(CheckFailure::new(
                             "DMG",
-                            format!("target {target} health delta does not equal applied damage"),
+                            format!(
+                                "target {target} changed health in the operation of a shot: all damage of a tick lands after the last shot"
+                            ),
                         ));
                     }
-                    if history.destroyed.contains(target) || killed_this_tick.contains(target) && ops.iter().any(|later| later.operation_id > op.operation_id && later.events.iter().any(|e| matches!(e.kind, EconomyEventKind::Fired { target: later_target, .. } if later_target == *target))) { return Err(CheckFailure::new("DMG", format!("fired at destroyed unit {target}"))); }
-                    history.health.insert(*target, after);
+                    if history.destroyed.contains(target) {
+                        return Err(CheckFailure::new(
+                            "DMG",
+                            format!("fired at destroyed unit {target}"),
+                        ));
+                    }
+                    tick_hits.entry(*target).or_insert((before, 0)).1 += *applied;
                 }
                 _ => {}
             }
@@ -1062,6 +1067,13 @@ pub fn check_tick(
         history
             .destroyed
             .extend(op.after.removed_units.iter().copied());
+    }
+    // The damage of the tick has landed: the health of a target is its health at the start of the
+    // shots less the sum of its hits, not below 0.
+    for (target, (start, applied)) in &tick_hits {
+        history
+            .health
+            .insert(*target, start.saturating_sub(*applied));
     }
     for (slot, technologies) in completed_now {
         history

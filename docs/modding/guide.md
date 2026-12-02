@@ -26,7 +26,7 @@ Part 1, the first game:
 Part 2, the reference (one section for each file kind):
 
 - [manifest.ron](#manifestron), [units/](#units), [production/](#production), [orders/](#orders),
-  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron), [Combat mechanisms of API 0.2.26](#combat-mechanisms-of-api-0226),
+  [resources/](#resources), [nodes/](#nodes), [combat.ron](#combatron), [Damage in one tick](#damage-in-one-tick), [Combat mechanisms of API 0.2.26](#combat-mechanisms-of-api-0226),
   [Research effects](#research-effects-api-0231)
 - [Logistics that a player builds](#logistics-that-a-player-builds-api-0228) (drill, belt, arm: `mods/showcase_industry`),
   [Ground survey, props, site look and wreck](#ground-survey-props-site-look-and-wreck-api-0228)
@@ -653,7 +653,8 @@ next to its target repairs with no walk and is checked).
 (`crates/turts_audit/src/combat_rules.rs`): a weapon never fires while its unit is stunned or has its weapon disabled (`StatusApplied` events) or has no
 source (`powered_by`, `DisableWeapon`); a stunned unit never moves and a slowed unit moves at most its share of the speed; a producer never advances a job while it has no source
 (`powered_by`, `StopProduction`); the damage that a hit applied is the damage of the table (base, bonus, cell, curve, armour, minimum, and the health); a conversion needs its channel time with the target in
-the reach of the converter; a field repair never gives more health than the maximum. A package that uses these mechanisms is checked with no new field. The replay (`--record`, `--replay`) also hashes the
+the reach of the converter; a field repair never gives more health than the maximum; all damage of one tick lands together (see "Damage in one tick": no shot changes health, no shot comes after the
+damage landed, and the health after the damage is the health of the start less the sum of the hits). A package that uses these mechanisms is checked with no new field. The replay (`--record`, `--replay`) also hashes the
 status effects, the units without a source, the channels of conversions and the survey state, which the audit log does not carry.
 
 `--economy-log PATH` writes the audit log (about 0.85 MB for each tick of a Holdfast match). The audit (`turts_audit`) validates it:
@@ -1342,6 +1343,42 @@ Likely mistakes and the real messages:
     template/units/fighter.ron: armour.class: unknown armour class `template:bodyy`; did you mean `template:body`? (allowed: template:body, template:structure)
     template/combat.ron: cells[1].armour: unknown armour class `template:structur`; did you mean `template:structure`? (allowed: template:body, template:structure)
     skirmish/combat.ron: curve.k: must be a positive ratio with a denominator above 0; use curve: Ratio(k: (numerator: 50, denominator: 3))
+
+## Damage in one tick
+
+All damage of one tick lands at the same time. StarCraft and StarCraft II do the same: two units can kill each other at the same moment.
+A fixed order of units, by map side or by unit id, would let one side win every mirrored fight. The server works in two parts, and the result
+does not depend on the order of the units:
+
+1. Every weapon that is ready fires against the state at the **start** of the tick. A unit that dies in this tick still fires in it. A weapon picks its target from the
+   health of the start. A shot spends its ammo and starts its cooldown. It never changes health.
+2. Then the engine adds the damage of all shots for each target, takes it from the health once, and removes the units that have no health left. After that come the
+   status effects of the hits and the conversions.
+
+What a modder must know:
+
+- **Mutual kills.** Two units that can each kill the other in one shot both die in the same tick.
+- **Overkill.** When several shots hit a target that one shot kills, every shot is spent (ammo and cooldown), as in StarCraft. No shot moves to
+  another target in that tick. The event `Fired` of each shot has `applied` against the health of the start, so the sum of `applied` can be above the health.
+- **Heal and damage.** A heal (a `field` with `repair`, or a repairer) runs before the shots and never goes over the largest health. The damage of the tick
+  is then taken from the healed health. A unit that the damage kills after the heal still dies.
+- **Stun, slow and disable.** The effects of a hit start after the shots of the tick. A stunned target still fires the shot that it
+  had ready in the tick of the hit. A target that dies in the tick takes no effect.
+- **Take control and death.** A conversion that ends in the tick lands only when the target and the converter are both alive after the damage.
+- **Two conversions of one unit in one tick.** If two slots finish a conversion of one unit in the same tick, the channel that **started first** wins:
+  the player who started first does not lose to a later start. Only an exact tie (the same start tick) fails, and then both channels start again from 0.
+  A channel that is restarted (a new target, a stun or a disabled weapon, or damage with `break_on_damage`) counts as a new start.
+  Several converters of one slot convert the target one time.
+- **A converter that is converted.** A unit that finishes a conversion in a tick in which it is converted itself converts only when its own channel started strictly earlier than
+  the channel that converts it. Two units that convert each other follow the same rule: the earlier start converts, and an exact tie gives neither. The rule does not
+  depend on the side or on the unit id.
+- **Kill credit.** The slot that dealt most damage to the dead unit in that tick gets the kill (a tie: the lower slot), and inside the slot the unit with
+  the largest hit (a tie: the lower unit id). Only the kill record (`killer_unit`, `killer_slot`, the statistics) depends on this.
+- The order of the records inside one tick is by unit id. It changes no result.
+
+The audit checks this rule: no shot changes health, no shot comes after the damage landed, and the health after the damage is the health of the start
+less the sum of the hits. For conversions it checks that a unit is converted once in a tick, that a converter converts before it is converted, and that it converts only
+with a channel that started strictly earlier. It cannot see a conversion that the engine dropped.
 
 ## Combat mechanisms of API 0.2.26
 
