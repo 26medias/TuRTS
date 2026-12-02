@@ -584,6 +584,12 @@ orders, the order of a rally on a resource node) are not in the record: the repl
 holds the commands of every player: it is private test evidence. A package with terrain needs the same `terrain_seed_file` in both runs.
 The replay refuses a record of another package (hash) or another tick rate.
 
+**A bot match that repeats.** The private terrain seed of a package with terrain draws on the operating system when `server.ron` has neither
+`terrain_seed_file` nor `match_seed`: the flock takes the coin of a tie (a standing body dead ahead) from it, so two runs of one bot match then play
+two different games. Write `match_seed: Some(1)` in `server.ron` (or a `terrain_seed_file`) and two runs of the same package with the same `--bot`
+seeds write the same record, line for line but the header (the header holds a random `match_id`). A `terrain_seed_file` wins over `match_seed`.
+`match_seed` gives the script seed itself and the terrain seed as a fixed mix of it. The provenance file holds the terrain seed that a run used.
+
 ### Check a match with the audit
 
 **Check a match while it runs: `--audit`.** `turts_server server.ron --bot ... --max-speed --exit-at-match-end --audit` checks the match in the
@@ -2641,7 +2647,7 @@ a marker says how many bytes went. The third fault switches the script off for t
 "The game rules stopped: script error". When the rule is `Scripted` with no built-in defeat, the match ends as a Draw for each slot that is not decided (reason `ScriptFault`);
 with another rule the match goes on by that rule. A match never runs with no way to end. A script that faults at the start of a call of `init` is called again in the next tick; three faults of `init` also switch it off.
 
-**The seed.** `game.random` takes its numbers from the seed of the match. `server.ron` can set `match_seed: Some(42)`; without it the server draws a seed and writes it to
+**The seed.** `game.random` takes its numbers from the seed of the match (a package with terrain also takes its private terrain seed from it, unless `terrain_seed_file` is written). `server.ron` can set `match_seed: Some(42)`; without it the server draws a seed and writes it to
 the `--stats` file as `match_seed`. The same package, the same seed and the same orders give the same match, paced or with `--max-speed`. The script has no other source of change: no clock, no file, no order of keys.
 `--script-log PATH` writes one line for each call of the script with the identity `Script` and the operations of the call, so that a test can replay a scripted match.
 

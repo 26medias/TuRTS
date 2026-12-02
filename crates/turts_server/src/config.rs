@@ -42,8 +42,12 @@ server.ron is one RON record. The listener, package, URL and tick fields are req
                 written, the clause of the package is used. When neither is written, the time is
                 45 seconds.
   match_seed    Optional unsigned 64-bit seed of the match. The \"random\" function of a package
-                script is the only user. Absent: a random seed from the operating system. The
-                \"match_seed\" field of the --stats file holds the seed of the run.
+                script uses it. A bot slot of --computer-slot uses it. A package with terrain
+                takes its private terrain seed from it, unless terrain_seed_file is written.
+                So the same match_seed, the same package and the same bots give a match that
+                repeats. Absent: a random seed from the operating system. The \"match_seed\" field
+                of the --stats file holds the seed of the run. A host that writes it makes the
+                private terrain repeatable: keep the file private.
   script_spawns_per_tick
                 Optional. The most spawn_unit operations of the package script that the match
                 accepts in one tick. Default and maximum 16. A lower value lowers the limit; a
@@ -54,7 +58,8 @@ server.ron is one RON record. The listener, package, URL and tick fields are req
                 Default and maximum 600. A lower value lowers the limit; a package cannot raise
                 it. A spawn over the limit is refused with \"too_many_script_units\".
   terrain_seed_file Optional private file with one unsigned decimal 64-bit terrain seed.
-                Absent: generate a private seed from operating-system entropy.
+                Absent: a seed that follows from match_seed when it is written, else a private
+                seed from operating-system entropy.
   terrain_provenance Optional new private provenance file. Default: .turts-private/terrain-*.json.
                 Both paths must stay outside static_dir. Files are never overwritten.
 
@@ -206,9 +211,10 @@ pub struct HostConfig {
     /// `disconnect::effective_grace_secs`).
     #[serde(default)]
     pub disconnect_grace_secs: Option<u32>,
-    /// The seed of the match. The script's `random` and nothing else takes its numbers from it
-    /// (design 6, S6). Absent: the server draws a seed from the operating system, and writes it to
-    /// the `--stats` file as `match_seed`, so a run can be repeated.
+    /// The seed of the match. The script's `random`, the seed of a `--computer-slot` bot and the private
+    /// terrain seed (when no `terrain_seed_file` is written) take their numbers from it (design 6,
+    /// S6; the terrain seed: spec 6.2, invariant 15). Absent: the server draws a seed from the
+    /// operating system, and writes it to the `--stats` file as `match_seed`, so a run can be repeated.
     #[serde(default)]
     pub match_seed: Option<u64>,
     /// The most accepted `spawn_unit` operations in one tick. It can only lower the engine
