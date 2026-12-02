@@ -1,4 +1,43 @@
 //! Weapon and health state, plus the fixed-tick combat phase.
+//!
+//! # Damage in one tick (simultaneous damage)
+//!
+//! Industry practice: StarCraft and StarCraft II resolve the attacks of one game loop so that two
+//! units can kill each other at the same moment (a unit whose attack has started still deals its
+//! damage). A fixed order of units, by map side or by unit id, would let one side win every
+//! mirrored fight. The combat phase therefore has two parts, and no order of units can change a
+//! result:
+//!
+//! 1. Shots (`run_combat`, loop over the weapons). Every weapon decides against the state at the
+//!    START of the phase: all units that are alive at the start can fire, and a target is chosen
+//!    from the health of the start. A shot spends its ammo, starts its cooldown and writes its
+//!    `Fired` event (`applied` is the damage against the health of the start: no more than that
+//!    health). No health changes in this part.
+//! 2. Effects (`land_damage`, `apply_pending_effects`, `land_conversions`). The damage of all shots
+//!    is summed for each target and applied at once, then the units with no health left are
+//!    removed, then the status effects of the hits, then the conversions.
+//!
+//! Rules for the corner cases (none depends on a side or on a unit id):
+//!
+//! - Overkill: every shot at a target is spent, also when other shots already kill it (the
+//!   StarCraft rule). `Fired.applied` of each shot is its damage against the health of the start.
+//! - Mutual kill: two units that can kill each other in one tick both die in that tick.
+//! - Heal and damage: a heal (`field.rs`, `repair.rs`) runs before the combat phase and is capped at
+//!   the maximum health. The damage of the tick is applied to the healed health. A heal cannot
+//!   keep alive a unit that the damage of the same tick kills after the heal.
+//! - A stun, slow or disable that a hit puts on a target does not stop a shot of the same tick
+//!   (the shots read the effects of the start). A target that dies in the tick takes no effect.
+//! - Conversion and death in the same tick: death wins. A conversion lands only when its target
+//!   and its converter are both alive after the damage of the tick.
+//! - Two conversions of one target by different slots in the same tick: neither lands. A
+//!   converter that is the target of another conversion of the same tick does not convert.
+//! - Kill credit: the slot that dealt the most damage to the dead unit in that tick gets it
+//!   (a tie: the lower slot); in that slot the weapon with the largest hit (a tie: the lower id).
+//!   Only the record of the kill (`Killed { by }`, `killer_slot`) depends on this choice.
+//! - A unit that was spawned in this tick is not a target in this tick (the engine refuses to remove
+//!   a unit in the tick of its spawn, so a lethal hit could not land). It can be hit from the next
+//!   tick.
+//! - The order of the records inside a tick is by unit id. It changes no result.
 
 use std::collections::BTreeMap;
 
@@ -109,6 +148,10 @@ struct CombatIndex<'a> {
     max_radius: f32,
     /// The armour class and tags of each unit type, when a weapon uses them (`on_hit`, `convert`).
     armour_names: &'a [Vec<String>],
+    /// The units that were spawned in this tick, sorted. No weapon picks one of them in this
+    /// tick: the removal of a unit that was spawned in the same tick is refused, so a lethal hit
+    /// could not land (`land_damage`). They can be hit from the next tick.
+    spawned: &'a [u32],
 }
 
 impl CombatIndex<'_> {
@@ -124,7 +167,9 @@ impl CombatIndex<'_> {
     }
 }
 
-/// Run each enabled weapon once, in coordinate order. Identity never gives firing priority.
+/// Run each enabled weapon once, then apply all damage of the tick together (see the module
+/// documentation). The order of the weapons (by unit id) changes no result: the shots read the
+/// state of the start of the phase, and the effects of all shots land after the last shot.
 pub(crate) fn run_combat(world: &mut World) {
     if !world.contains_resource::<Weapons>()
         || !world.contains_resource::<Healths>()
@@ -187,7 +232,7 @@ pub(crate) fn run_combat(world: &mut World) {
     let grid = crate::grid::UniformGrid::new(&points, cell_size);
     // Candidate indices already name a point. Resolve immutable phase metadata
     // once, rather than searching three maps for every weapon/candidate pair.
-    // Health remains a live lookup: an earlier shot can kill a later target.
+    // Health does not change during the shots: the damage lands after the last weapon.
     let targets = points
         .iter()
         .map(|point| (owners[&point.id], positions[&point.id], radii[&point.id]))
@@ -209,27 +254,29 @@ pub(crate) fn run_combat(world: &mut World) {
             Vec::new()
         }
     };
+    let mut spawned: Vec<u32> = world
+        .get_resource::<crate::economy::events::SpawnedThisTick>()
+        .map(|spawned| spawned.0.iter().map(|state| state.unit_id).collect())
+        .unwrap_or_default();
+    spawned.sort_unstable();
     let combat_index = CombatIndex {
         grid: &grid,
         points: &points,
         targets: &targets,
         max_radius,
         armour_names: &armour_names,
+        spawned: &spawned,
     };
-    let mut weapon_ids = world
+    // The keys of a `BTreeMap` are sorted by unit id. The order is the order of the records only.
+    let weapon_ids = world
         .resource::<Weapons>()
         .0
         .keys()
         .copied()
         .collect::<Vec<_>>();
-    weapon_ids.sort_by(|left, right| {
-        let left = positions.get(left).copied().unwrap_or_default();
-        let right = positions.get(right).copied().unwrap_or_default();
-        left.x
-            .total_cmp(&right.x)
-            .then_with(|| left.y.total_cmp(&right.y))
-    });
     let mut pending_effects: Vec<PendingEffects> = Vec::new();
+    let mut landings: Vec<(u32, Landing)> = Vec::new();
+    let mut conversions: Vec<Conversion> = Vec::new();
     for weapon in weapon_ids {
         if world.resource::<Disabled>().0.contains(&weapon) {
             continue;
@@ -237,9 +284,8 @@ pub(crate) fn run_combat(world: &mut World) {
         let Some(entity) = entities.get(&weapon).copied() else {
             continue;
         };
-        // Earlier weapons in this same phase may have destroyed a later
-        // shooter. The phase index is deliberately built once, so validate
-        // the indexed entity before reading its components.
+        // No unit is removed during the shots. The check stays as a guard for a unit that
+        // another system removed after the index was built.
         if world.get::<UnitId>(entity).is_none() {
             continue;
         }
@@ -349,8 +395,12 @@ pub(crate) fn run_combat(world: &mut World) {
                 *channel_ticks,
                 convert.break_on_damage,
             ) {
-                // A refusal (a busy target) ends the channel and changes nothing.
-                let _ = crate::gameops::convert_unit(world, done, parameters.owner, weapon);
+                // The conversion lands after the damage of the tick (`land_conversions`).
+                conversions.push(Conversion {
+                    target: done,
+                    slot: parameters.owner,
+                    weapon,
+                });
             }
             continue;
         }
@@ -383,6 +433,7 @@ pub(crate) fn run_combat(world: &mut World) {
             armour,
             on_hit,
             applies: false,
+            landed: None,
         };
         let fire_enabled = usable && !super::repair::active_action(world, weapon);
         let fired = transaction::transact(world, |tx| {
@@ -414,13 +465,140 @@ pub(crate) fn run_combat(world: &mut World) {
             fire(tx, weapon, target, &parameters, &mut state, &mut shot)
         });
         if fired.is_ok()
-            && shot.applies
             && let Some(target) = ready
         {
-            pending_effects.push((target, parameters.owner, shot.on_hit));
+            if let Some(hit) = shot.landed.filter(|hit| *hit > 0) {
+                let landing = (
+                    target,
+                    Landing {
+                        weapon,
+                        slot: parameters.owner,
+                        hit,
+                    },
+                );
+                if super::faults::on(world, super::faults::Fault::SequentialDamage) {
+                    // The fault: the damage lands now, so the next weapon sees it.
+                    land_damage(world, vec![landing]);
+                } else {
+                    landings.push(landing);
+                }
+            }
+            if shot.applies {
+                pending_effects.push((target, parameters.owner, shot.on_hit));
+            }
         }
     }
+    // Part 2: every effect of the tick lands now, after the last shot.
+    land_damage(world, landings);
     apply_pending_effects(world, pending_effects);
+    land_conversions(world, conversions);
+}
+
+/// One shot that fired in this tick: the weapon, its owner slot and the damage of the hit after
+/// the table and the armour (the damage that it would do to a target with enough health).
+#[derive(Clone, Copy)]
+struct Landing {
+    weapon: u32,
+    slot: u8,
+    hit: u64,
+}
+
+/// One conversion channel that completed in this tick.
+#[derive(Clone, Copy)]
+struct Conversion {
+    target: u32,
+    slot: u8,
+    weapon: u32,
+}
+
+/// The weapon that gets the credit of a kill (see the module documentation): the slot with the
+/// largest total damage on the target (a tie: the lower slot), and in that slot the largest hit
+/// (a tie: the lower weapon id). The choice changes the record of the kill and no other result.
+fn killer_of(shots: &[Landing]) -> u32 {
+    let slot_total = |slot: u8| {
+        shots
+            .iter()
+            .filter(|shot| shot.slot == slot)
+            .fold(0_u64, |sum, shot| sum.saturating_add(shot.hit))
+    };
+    shots
+        .iter()
+        .min_by_key(|shot| {
+            (
+                std::cmp::Reverse(slot_total(shot.slot)),
+                shot.slot,
+                std::cmp::Reverse(shot.hit),
+                shot.weapon,
+            )
+        })
+        .map_or(0, |shot| shot.weapon)
+}
+
+/// Apply the damage of all shots of the tick (part 2 of the combat phase): the hits on one target
+/// are summed and taken from its health once, in one transaction for each target, and a target
+/// with no health left is removed. The order of the targets is the order of the records only.
+fn land_damage(world: &mut World, landings: Vec<(u32, Landing)>) {
+    let mut by_target: BTreeMap<u32, Vec<Landing>> = BTreeMap::new();
+    for (target, landing) in landings {
+        by_target.entry(target).or_default().push(landing);
+    }
+    for (target, shots) in by_target {
+        let total = shots
+            .iter()
+            .fold(0_u64, |sum, shot| sum.saturating_add(shot.hit));
+        let _ = transaction::transact(world, |tx| {
+            tx.mark_m3();
+            let remaining = tx.health(target)?.saturating_sub(total);
+            tx.stage_health(target, remaining);
+            if remaining == 0 {
+                transaction::remove_unit(
+                    tx,
+                    target,
+                    RemoveCause::Killed {
+                        by: killer_of(&shots),
+                    },
+                )?;
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Apply the conversions of the tick, after the damage (part 2 of the combat phase). A conversion
+/// lands only when its target and its converter are alive. Two conversions of one target by
+/// different slots cancel each other. A converter that is itself the target of a conversion of
+/// this tick does not convert, so that the result does not depend on the order of the
+/// conversions. Several converters of one slot on one target convert it once.
+fn land_conversions(world: &mut World, conversions: Vec<Conversion>) {
+    let alive = |world: &World, unit: u32| {
+        world
+            .resource::<Healths>()
+            .0
+            .get(&unit)
+            .is_some_and(|health| *health > 0)
+    };
+    let mut by_target: BTreeMap<u32, Vec<Conversion>> = BTreeMap::new();
+    for conversion in conversions {
+        if alive(world, conversion.target) && alive(world, conversion.weapon) {
+            by_target
+                .entry(conversion.target)
+                .or_default()
+                .push(conversion);
+        }
+    }
+    by_target.retain(|_, rows| rows.iter().all(|row| row.slot == rows[0].slot));
+    let converted: Vec<u32> = by_target.keys().copied().collect();
+    for (target, rows) in by_target {
+        let Some(row) = rows
+            .iter()
+            .filter(|row| !converted.contains(&row.weapon))
+            .min_by_key(|row| row.weapon)
+        else {
+            continue;
+        };
+        // A refusal (a busy target) changes nothing.
+        let _ = crate::gameops::convert_unit(world, target, row.slot, row.weapon);
+    }
 }
 
 /// The effects of one hit, applied at the end of the phase: the target, the owner of the weapon,
@@ -696,7 +874,7 @@ fn choose_target(
             return None;
         }
         let health = healths.get(&id)?;
-        if *health == 0 {
+        if *health == 0 || candidates.spawned.binary_search(&id).is_ok() {
             return None;
         }
         let reach = parameters
@@ -840,7 +1018,8 @@ fn resolve_hit(
 
 /// What one shot carries besides its weapon and its target: whether an Attack order named the
 /// target, the damage that the hit resolved (or its refusal), the effects that the hit puts on the
-/// target (API 0.2.26), and whether they apply (the target survived).
+/// target (API 0.2.26), whether they apply (the target survives the damage of the tick), and the
+/// damage of the hit when the weapon fired.
 struct Shot {
     ordered_attack: bool,
     hit: Result<u64, RejectReason>,
@@ -848,6 +1027,8 @@ struct Shot {
     armour: Option<(u64, u64)>,
     on_hit: Vec<(turts_mod_api::StatusEffect, u32)>,
     applies: bool,
+    /// The damage of the hit that the weapon fired, to land at the end of the phase.
+    landed: Option<u64>,
 }
 
 fn fire(
@@ -864,6 +1045,7 @@ fn fire(
         armour,
         on_hit,
         applies,
+        landed,
     } = shot;
     let (ordered_attack, hit, armour) = (*ordered_attack, *hit, *armour);
     let ammo_amount = if let Some((item, per_shot)) = &parameters.ammo {
@@ -892,25 +1074,26 @@ fn fire(
         .damage
         .checked_add(parameters.modifier?)
         .ok_or(RejectReason::ArithmeticOverflow)?;
+    // The health is the health of the start of the phase: no shot changes it (`land_damage`).
     let health = tx.health(target)?;
     let hit = hit?;
     let reduced = hit < damage;
     let applied = turts_rules::damage::applied(hit, health);
-    let remaining = health
-        .checked_sub(applied)
-        .ok_or(RejectReason::IntegrityViolation)?;
 
-    tx.stage_health(target, remaining);
-    // A hit that kills applies no effect. The effects apply at the end of the phase, so no weapon
-    // of this tick reads an effect that another weapon of this tick put on it.
-    *applies = remaining > 0 && !on_hit.is_empty();
+    // The damage and the effects land at the end of the phase, so no weapon of this tick reads
+    // the damage or an effect that another weapon of this tick caused. A target that dies in the
+    // tick takes no effect (`apply_pending_effects`).
+    *landed = Some(hit);
+    *applies = !on_hit.is_empty();
     state.cooldown = parameters.cooldown_ticks?;
     state.status = if state.cooldown == 0 {
         WeaponStatus::Ready
     } else {
         WeaponStatus::Cooling
     };
-    state.last_target = (remaining > 0 || ordered_attack).then_some(target);
+    // A target that dies in this tick is removed after the shots, and the removal clears the
+    // reference (`remove_unit`), also for an ordered attacker.
+    state.last_target = Some(target);
     if ordered_attack {
         state.ordered_target_fired = Some(target);
     }
@@ -928,9 +1111,6 @@ fn fire(
             armour,
         },
     )?;
-    if remaining == 0 {
-        transaction::remove_unit(tx, target, RemoveCause::Killed { by: weapon })?;
-    }
     Ok(())
 }
 
@@ -961,6 +1141,9 @@ mod tests {
         ContentId::parse(value).unwrap()
     }
 
+    /// Amended for simultaneous damage (2026-12-01). Two one-shot units that can reach each other
+    /// both fire in the tick, so both die, in both spawn orders. The old expectation (the unit of
+    /// the smaller x fires first and the other survives) made the map side decide the fight.
     #[test]
     fn combat_visible_firing_priority_does_not_change_when_spawn_ids_swap() {
         for reverse in [false, true] {
@@ -986,13 +1169,390 @@ mod tests {
                     ))
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(survivors.len(), 1);
-            assert_eq!(
-                survivors[0].1, 1,
-                "spawn IDs must not reverse the surviving side"
+            assert!(
+                survivors.is_empty(),
+                "both units fire in the tick and both die (reverse spawn order: {reverse}): {survivors:?}"
             );
-            assert_eq!(survivors[0].2, bevy_math::Vec2::new(5., 5.));
         }
+    }
+
+    /// The units of two sides, one lane each, in a mirrored line along the x axis (`along_x`) or
+    /// the y axis. Every unit has one shot that kills any unit.
+    fn mirrored_lanes(lanes: u32, along_x: bool, reverse: bool) -> bevy_app::App {
+        let mut duelist = weapon(0, 100);
+        duelist.weapon.as_mut().unwrap().ammo = None;
+        let mut placements = Vec::new();
+        for lane in 0..lanes {
+            let across = 5.0 + lane as f32;
+            let (first, second) = if along_x {
+                ((5.0, across), (10.0, across))
+            } else {
+                ((across, 5.0), (across, 10.0))
+            };
+            placements.push(placement(WEAPON, 0, first.0, first.1));
+            placements.push(placement(WEAPON, 1, second.0, second.1));
+        }
+        if reverse {
+            placements.reverse();
+        }
+        app_with_units(20, vec![duelist], placements, BTreeMap::new())
+    }
+
+    fn survivors_by_slot(app: &bevy_app::App) -> [usize; 2] {
+        let mut count = [0; 2];
+        for entity in app.world().iter_entities() {
+            if let (Some(_), Some(owner)) = (entity.get::<UnitId>(), entity.get::<crate::Owner>()) {
+                count[usize::from(owner.0.0)] += 1;
+            }
+        }
+        count
+    }
+
+    /// Red on the sequential phase (the base build): the unit of the smaller coordinate fired
+    /// first, killed its enemy, and the dead enemy never fired, so one side kept all 4 units
+    /// (west 4 and east 0, in both spawn orders; also north 4 and south 0). Green when all damage
+    /// of the tick lands together: every unit fires and both sides lose all 4.
+    #[test]
+    fn a_mirrored_four_against_four_ends_with_equal_survivors_on_both_axes() {
+        for along_x in [true, false] {
+            for reverse in [false, true] {
+                let mut app = mirrored_lanes(4, along_x, reverse);
+                assert_eq!(survivors_by_slot(&app), [4, 4]);
+                app.update();
+                assert_eq!(
+                    survivors_by_slot(&app),
+                    [0, 0],
+                    "along x: {along_x}, reverse spawn order: {reverse}"
+                );
+            }
+        }
+    }
+
+    /// Two mirrored one-shot units kill each other in the same tick, and each kill names the other
+    /// unit as the killer (the dead killer is still named).
+    #[test]
+    fn mutual_kills_land_in_the_same_tick_and_name_each_other() {
+        let mut app = mirrored_lanes(1, true, false);
+        app.update();
+        assert_eq!(survivors_by_slot(&app), [0, 0]);
+        let mut kills: Vec<(u32, u32)> = app
+            .world()
+            .resource::<crate::economy::events::CommittedTick>()
+            .events
+            .iter()
+            .filter_map(|event| match event.kind {
+                crate::economy::events::EconomyEventKind::Destroyed {
+                    unit,
+                    cause: crate::economy::events::RemoveCause::Killed { by },
+                    ..
+                } => Some((unit, by)),
+                _ => None,
+            })
+            .collect();
+        kills.sort_unstable();
+        assert_eq!(kills, vec![(1, 2), (2, 1)]);
+        assert_eq!(fired_events(&app).len(), 2, "both units fired");
+    }
+
+    /// Several shooters fire at one target that a single shot kills: every shot is spent (ammo and
+    /// `Fired` event), each `applied` is against the health of the start of the tick, and the
+    /// target is removed once. Red on the sequential phase: the second and third shooter would
+    /// choose another target or hold fire. The kill credit goes to the slot with the most damage
+    /// (slot 1: 30 against 10 and 10 of slot 0; the target is a neutral unit), whatever the spawn
+    /// order.
+    #[test]
+    fn overkill_spends_every_shot_and_credits_the_slot_with_the_most_damage() {
+        for reverse in [false, true] {
+            let mut small = weapon(0, 10);
+            small.id = cid("combat_fixture:small");
+            let mut big = weapon(0, 30);
+            big.id = cid("combat_fixture:big");
+            let mut placements = vec![
+                placement("combat_fixture:small", 0, 8.8, 10.0),
+                placement("combat_fixture:small", 0, 10.0, 8.7),
+                placement("combat_fixture:big", 1, 11.25, 10.0),
+                placement(TARGET, turts_mod_api::NEUTRAL_OWNER, 10.0, 10.0),
+            ];
+            if reverse {
+                placements.reverse();
+            }
+            // The fixture gives ammo to unit 1, which can be the target in the reverse order.
+            let mut target = unit(TARGET, Some(5));
+            target.inventory = Some(ResolvedInventory {
+                capacity: 10,
+                accepts: vec![cid(AMMO)],
+            });
+            let mut app = app_with_units(20, vec![small, big, target], placements, BTreeMap::new());
+            let shooters: Vec<u32> = app
+                .world()
+                .iter_entities()
+                .filter_map(|entity| {
+                    let id = entity.get::<UnitId>()?.0;
+                    (entity.get::<crate::Owner>()?.0.0 != turts_mod_api::NEUTRAL_OWNER)
+                        .then_some(id)
+                })
+                .collect();
+            for unit in &shooters {
+                set_ammo(&mut app, *unit, 10, 0);
+            }
+            app.update();
+            let shots = fired_events(&app);
+            assert_eq!(shots.len(), 3, "every shooter fires (reverse: {reverse})");
+            assert!(
+                shots.iter().all(|shot| shot.3 == 1),
+                "each shot spends 1 ammo"
+            );
+            assert!(
+                shots.iter().all(|shot| shot.5 == 5),
+                "applied is no more than the health of the start: {shots:?}"
+            );
+            for unit in &shooters {
+                assert_eq!(
+                    app.world().resource::<EconomyLedger>().inventories[unit].items[&cid(AMMO)]
+                        .on_hand,
+                    9
+                );
+            }
+            let kills: Vec<u32> = app
+                .world()
+                .resource::<crate::economy::events::CommittedTick>()
+                .events
+                .iter()
+                .filter_map(|event| match event.kind {
+                    crate::economy::events::EconomyEventKind::Destroyed {
+                        cause: crate::economy::events::RemoveCause::Killed { by },
+                        ..
+                    } => Some(by),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(kills.len(), 1, "the target is removed once");
+            assert_eq!(
+                owner_of(&app, kills[0]),
+                1,
+                "the slot with the most damage gets the credit"
+            );
+        }
+    }
+
+    /// The fixture of the heal tests: a medic of slot 0 repairs 30 health every second (tick 20),
+    /// and an enemy shooter fires one shot of 40 at the wounded unit in tick 20 (its cooldown
+    /// ends then). Unit 1 is the medic, unit 2 the wounded unit, unit 3 the shooter.
+    fn heal_and_damage(wounded_health: u64) -> bevy_app::App {
+        let mut medic = field_def(6.0);
+        medic.repair = Some(turts_mod_api::FieldRepair {
+            amount: 30,
+            period_ms: 1000,
+        });
+        let mut shooter = weapon(50, 40);
+        shooter.weapon.as_mut().unwrap().ammo = None;
+        shooter.inventory = None;
+        let mut app = app_with_units(
+            20,
+            vec![
+                pylon("combat_fixture:medic", medic),
+                unit("combat_fixture:wounded", Some(100)),
+                shooter,
+            ],
+            vec![
+                placement("combat_fixture:medic", 0, 10.0, 10.0),
+                placement("combat_fixture:wounded", 0, 12.0, 10.0),
+                placement(WEAPON, 1, 14.0, 10.0),
+            ],
+            BTreeMap::new(),
+        );
+        app.world_mut()
+            .resource_mut::<Healths>()
+            .0
+            .insert(2, wounded_health);
+        app.world_mut()
+            .resource_mut::<crate::economy::combat::Weapons>()
+            .0
+            .get_mut(&3)
+            .unwrap()
+            .cooldown = 20;
+        for _ in 0..19 {
+            tick(&mut app);
+        }
+        assert_eq!(app.world().resource::<Healths>().0[&2], wounded_health);
+        tick(&mut app);
+        app
+    }
+
+    /// A heal and damage on one unit in the same tick: the heal runs first and is capped at the
+    /// maximum health, then the damage of the tick is applied. Only the case of 90 tells the
+    /// orders apart: heal then damage gives min(100, 90 + 30) - 40 = 60, damage then heal gives
+    /// 90 - 40 + 30 = 80 (red when the damage lands before the heal). A true "sum, then clamp"
+    /// would also give 80: see the report (a question for the design session).
+    #[test]
+    fn a_heal_lands_before_the_damage_of_the_same_tick_and_is_capped_first() {
+        for (before, after) in [(50, Some(40)), (90, Some(60)), (5, None)] {
+            let app = heal_and_damage(before);
+            assert_eq!(
+                app.world().resource::<Healths>().0.get(&2).copied(),
+                after,
+                "wounded unit at {before} health"
+            );
+        }
+    }
+
+    /// A unit that was spawned in this tick is not a target in this tick. The removal of a unit
+    /// in the tick of its spawn is refused, so a lethal shot could not land: the shot would be
+    /// spent (ammo, cooldown, `Fired` event) and the damage lost. Red on a build that lets the
+    /// weapon pick it: a `Fired` event in tick 1 with the target still at 5 health.
+    #[test]
+    fn a_unit_spawned_in_this_tick_is_hit_from_the_next_tick() {
+        let mut app = app_with_units(
+            20,
+            vec![weapon(0, 10), unit(TARGET, Some(5))],
+            vec![
+                placement(WEAPON, 0, 5.0, 5.0),
+                placement(TARGET, 1, 6.0, 5.0),
+            ],
+            BTreeMap::new(),
+        );
+        app.world_mut()
+            .resource_mut::<crate::economy::events::SpawnedThisTick>()
+            .0
+            .push(crate::world::UnitState {
+                unit_id: 2,
+                content_id: TARGET.into(),
+                owner_slot: 1,
+                facing: None,
+                pos: bevy_math::Vec2::new(6.0, 5.0),
+            });
+        app.update();
+        assert!(
+            fired_events(&app).is_empty(),
+            "no shot in the tick of the spawn"
+        );
+        assert_eq!(app.world().resource::<Healths>().0[&2], 5);
+        app.update();
+        assert_eq!(
+            fired_events(&app).len(),
+            1,
+            "the shot comes in the next tick"
+        );
+        assert!(!app.world().resource::<Healths>().0.contains_key(&2));
+    }
+
+    /// A stun that a hit puts on a target does not stop the shot that the target fires in the same
+    /// tick: the shot reads the effects of the start, the effect lands after the last shot.
+    #[test]
+    fn a_stun_does_not_stop_the_shot_of_the_same_tick() {
+        let mut app = status_app(
+            vec![row(turts_mod_api::StatusEffect::Stun, 1000, &[])],
+            MACHINE,
+            1000,
+        );
+        tick(&mut app);
+        assert!(status_of(&app, 2).stunned(2), "the victim is stunned");
+        assert_eq!(
+            app.world().resource::<Healths>().0[&1],
+            99,
+            "the stunned victim still fired in the tick of the hit"
+        );
+    }
+
+    /// The fixture of the conversion races: a converter at (5,5) of slot 0 (unit 1) and the victim
+    /// (unit 2) at (8,5). Every channel ends in tick 20. With `rival`, a second converter (unit 3,
+    /// at (5,9)) of that slot, and the victim is a neutral unit (the engine has two slots, so the
+    /// two converters of different slots need a third owner as the victim). With `ally`, a unit of
+    /// slot 0 (unit 3) shoots the victim (slot 1) in every tick.
+    fn conversion_race(victim_health: u64, rival: Option<u8>, ally: bool) -> bevy_app::App {
+        let mut converter = weapon(100, 0);
+        converter.weapon.as_mut().unwrap().ammo = None;
+        converter.weapon.as_mut().unwrap().convert = Some(turts_mod_api::ConvertDef {
+            channel_ms: 1000,
+            break_on_damage: false,
+            against: vec![MACHINE.into()],
+        });
+        let mut victim = weapon(100, 1);
+        victim.id = cid(TARGET);
+        victim.armour = Some(armour_of(MACHINE));
+        victim.weapon.as_mut().unwrap().ammo = None;
+        victim.inventory = None;
+        victim.health = Some(turts_mod_api::HealthDef { max: victim_health });
+        let mut units = vec![converter, victim];
+        let victim_owner = if rival.is_some() {
+            turts_mod_api::NEUTRAL_OWNER
+        } else {
+            1
+        };
+        let mut placements = vec![
+            placement(WEAPON, 0, 5.0, 5.0),
+            placement(TARGET, victim_owner, 8.0, 5.0),
+        ];
+        if let Some(slot) = rival {
+            placements.push(placement(WEAPON, slot, 5.0, 9.0));
+        }
+        if ally {
+            let mut shooter = weapon(50, 1);
+            shooter.id = cid("combat_fixture:ally");
+            shooter.weapon.as_mut().unwrap().ammo = None;
+            shooter.inventory = None;
+            units.push(shooter);
+            placements.push(placement("combat_fixture:ally", 0, 5.0, 9.0));
+        }
+        let mut app = app_with_units(20, units, placements, BTreeMap::new());
+        app.world_mut().resource_mut::<Healths>().0.insert(1, 1000);
+        app
+    }
+
+    fn conversions_in_tick(app: &bevy_app::App) -> usize {
+        app.world()
+            .resource::<crate::economy::events::CommittedTick>()
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    crate::economy::events::EconomyEventKind::UnitConverted { .. }
+                )
+            })
+            .count()
+    }
+
+    /// Conversion and death in the same tick: death wins. The channel ends in tick 20 and an ally
+    /// of the converter kills the victim in the same tick (20 health, 1 damage in each tick). Red
+    /// on the sequential phase, where the conversion came first and the ally then had no enemy.
+    #[test]
+    fn a_conversion_and_a_death_in_the_same_tick_leave_the_death() {
+        let mut app = conversion_race(20, None, true);
+        for _ in 0..19 {
+            tick(&mut app);
+        }
+        assert_eq!(owner_of(&app, 2), 1, "alive and not converted at tick 19");
+        tick(&mut app);
+        assert!(!app.world().resource::<Healths>().0.contains_key(&2));
+        assert_eq!(conversions_in_tick(&app), 0);
+    }
+
+    /// Two conversions of one target by two slots in the same tick: neither lands. Red on the
+    /// sequential phase, where the converter of the smaller coordinate won.
+    #[test]
+    fn two_slots_that_convert_one_target_in_the_same_tick_both_fail() {
+        let mut app = conversion_race(1000, Some(1), false);
+        for _ in 0..20 {
+            tick(&mut app);
+        }
+        assert_eq!(
+            owner_of(&app, 2),
+            turts_mod_api::NEUTRAL_OWNER,
+            "the victim keeps its owner"
+        );
+        assert_eq!(conversions_in_tick(&app), 0);
+    }
+
+    /// Two converters of one slot on one target: it changes owner once.
+    #[test]
+    fn two_converters_of_one_slot_convert_the_target_once() {
+        let mut app = conversion_race(1000, Some(0), false);
+        for _ in 0..20 {
+            tick(&mut app);
+        }
+        assert_eq!(owner_of(&app, 2), 0);
+        assert_eq!(conversions_in_tick(&app), 1);
     }
 
     #[test]
@@ -2700,8 +3260,12 @@ mod tests {
         assert!(actor.get::<UnitOrders>().unwrap().last_failure.is_none());
     }
 
+    /// Amended for simultaneous damage (2026-12-01): the old name was
+    /// `combat_skips_a_later_shooter_destroyed_this_phase`. A unit that dies in the tick still
+    /// fires in it: both shots are fired against the start of the phase (the second weapon hits
+    /// unit 1 for 5), and the second weapon is removed after its shot.
     #[test]
-    fn combat_skips_a_later_shooter_destroyed_this_phase() {
+    fn a_shooter_destroyed_this_tick_still_fires_in_it() {
         let mut second_weapon = weapon(0, 5);
         second_weapon.id = cid("combat_fixture:second_weapon");
         let mut app = app_with_units(
@@ -2717,9 +3281,13 @@ mod tests {
         set_ammo(&mut app, 2, 10, 0);
         app.update();
         assert!(!app.world().resource::<Healths>().0.contains_key(&2));
+        assert_eq!(app.world().resource::<Healths>().0[&1], 95);
         assert_eq!(
             fired_events(&app),
-            vec![(1, 2, Some(cid(AMMO)), 1, 1_000, 100)]
+            vec![
+                (1, 2, Some(cid(AMMO)), 1, 1_000, 100),
+                (2, 1, Some(cid(AMMO)), 1, 5, 5)
+            ]
         );
     }
 
@@ -3086,7 +3654,9 @@ mod tests {
             .world()
             .resource::<crate::economy::transaction::AuditTrail>()
             .operations;
-        assert_eq!(operations.len(), 1);
+        // Amended for simultaneous damage: the shot (ammo, cooldown, event) is one operation and
+        // the landing of the damage is a second one with no event (the target survives).
+        assert_eq!(operations.len(), 2);
         assert_eq!(operations[0].events.len(), 1);
         assert!(matches!(
             operations[0].events[0].kind,
@@ -3096,6 +3666,11 @@ mod tests {
                 ..
             }
         ));
+        assert_eq!(
+            operations[0].before.raw_healths,
+            operations[0].after.raw_healths
+        );
+        assert!(operations[1].events.is_empty());
     }
 
     #[test]
@@ -3268,17 +3843,17 @@ mod tests {
                 item: cid(AMMO), amount: 3,
             }])
         );
-        let events = &app
+        // Amended for simultaneous damage: the shot is one operation and the removal is the next.
+        let operations = &app
             .world()
             .resource::<crate::economy::transaction::AuditTrail>()
-            .operations[0]
-            .events;
+            .operations;
         assert!(matches!(
-            events[0].kind,
+            operations[0].events[0].kind,
             crate::economy::events::EconomyEventKind::Fired { .. }
         ));
         assert!(matches!(
-            events[1].kind,
+            operations[1].events[0].kind,
             crate::economy::events::EconomyEventKind::Destroyed { .. }
         ));
     }
@@ -3312,8 +3887,12 @@ mod tests {
         assert!(!app.world().resource::<Healths>().0.contains_key(&3));
     }
 
+    /// Amended for simultaneous damage (2026-12-01): the old name was
+    /// `later_weapon_retargets_after_same_tick_kill`. Both weapons choose from the health of the
+    /// start of the tick, so both choose unit 3 (the nearer one for each) and both shots are
+    /// spent (overkill); unit 4 is not shot. Old expectation: shots (1, 3) and (2, 4).
     #[test]
-    fn later_weapon_retargets_after_same_tick_kill() {
+    fn later_weapon_does_not_retarget_inside_the_tick_of_a_kill() {
         let mut app = app_with_units(
             20,
             vec![weapon(0, 10), unit(TARGET, Some(5))],
@@ -3333,10 +3912,10 @@ mod tests {
                 .iter()
                 .map(|shot| (shot.0, shot.1))
                 .collect::<Vec<_>>(),
-            vec![(1, 3), (2, 4)]
+            vec![(1, 3), (2, 3)]
         );
         assert!(!app.world().resource::<Healths>().0.contains_key(&3));
-        assert!(!app.world().resource::<Healths>().0.contains_key(&4));
+        assert!(app.world().resource::<Healths>().0.contains_key(&4));
         assert_eq!(
             app.world().resource::<EconomyLedger>().inventories[&1].items[&cid(AMMO)].on_hand,
             9

@@ -11,6 +11,8 @@
 //! | The damage that a hit applied is the damage of the table: base, bonus, cell, curve, armour, minimum, and no more than the health. | the `Fired` event (`damage`, `applied`, `armour`), the catalog and the health before | `WrongDamage` |
 //! | A conversion happens only after its channel time, with the converter alive and the target in range. | the `UnitConverted` event, the catalog, and the ticks in which the target stood in range of the converter | `EarlyConversion` |
 //! | A field repair never gives health beyond the maximum. | the `FieldRepaired` event and the health after | `OverRepair` |
+//! | Damage in one tick lands together (simultaneous damage). No operation that holds a `Fired` event changes the health of its target; no `Fired` event comes after the damage of the tick landed; each target that was hit ends the landing with its health at the start of the shots less the sum of the `applied` values of its hits (not below 0); every hit of the tick has landed at the end of the tick. | the `Fired` events, the health in the state before and after each operation, the `Tick` record | `SequentialDamage` |
+//! | A unit converts a target at most once in a tick, and a unit that converts is not converted in the same tick. | the `UnitConverted` events of the tick | none: the rule of the engine (`land_conversions`) cannot be broken from the log alone |
 //!
 //! Limits (open): the armour of a hit after research and fields (`armour` of the event) is the one input
 //! that the audit takes from the engine; its class must be the catalog class. The channel of a conversion
@@ -61,6 +63,22 @@ pub(crate) struct CombatRules {
     /// For each pair (converter, unit): the ticks in a row (up to the last Tick record) in which the
     /// unit stood within the reach of the converter.
     streaks: BTreeMap<(u32, u32), u32>,
+    /// The targets that the shots of the tick `tick` hit (the tick of the last operation seen).
+    hits: BTreeMap<u32, Hits>,
+    /// True when the damage of this tick has landed: a `Fired` event after it is a defect.
+    landed: bool,
+    /// The units that a conversion changed in this tick, and the units that converted them.
+    converted: BTreeSet<u32>,
+    converters: BTreeSet<u32>,
+}
+
+/// The shots of one tick at one target: its health at the start of the shots, the sum of the damage
+/// that the hits applied (each against that health), and whether the damage has landed.
+#[derive(Debug, Clone, Copy)]
+struct Hits {
+    start: u64,
+    applied: u64,
+    landed: bool,
 }
 
 fn catalog_unit(state: &AuditState, unit: u32) -> Option<&CatalogUnitAudit> {
@@ -102,6 +120,10 @@ impl CombatRules {
             unpowered_weapon: BTreeSet::new(),
             unpowered_production: BTreeSet::new(),
             streaks: BTreeMap::new(),
+            hits: BTreeMap::new(),
+            landed: false,
+            converted: BTreeSet::new(),
+            converters: BTreeSet::new(),
         }
     }
 
@@ -115,10 +137,12 @@ impl CombatRules {
         match record {
             EconomyLogRecord::Operation(operation) => {
                 self.sequence(previous, &[&operation.before, &operation.after])?;
-                self.events(&operation.events, &operation.before, &operation.after)
+                self.events(&operation.events, &operation.before, &operation.after)?;
+                self.check_landing(&operation.before, &operation.after)
             }
             EconomyLogRecord::Tick { before, state, .. } => {
                 self.sequence(previous, &[before, state])?;
+                self.check_all_landed(state.economy.tick)?;
                 self.end_of_tick(state)
             }
             EconomyLogRecord::CommandBoundary(command) => {
@@ -139,6 +163,10 @@ impl CombatRules {
             if state.economy.tick != self.tick {
                 self.tick = state.economy.tick;
                 self.refresh_unpowered(before);
+                self.hits.clear();
+                self.landed = false;
+                self.converted.clear();
+                self.converters.clear();
             }
             if state.economy.tick == before.economy.tick {
                 self.check_movement(before, state)?;
@@ -308,9 +336,11 @@ impl CombatRules {
                         event.tick, *weapon, *target, *damage, *applied, *reduced, *armour, before,
                     )?;
                     check_fire_stats(*weapon, *target, before, after, &tables)?;
+                    self.record_shot(event.tick, *weapon, *target, *applied, before, after)?;
                 }
                 EconomyEventKind::UnitConverted { unit, from, to, by } => {
                     self.check_conversion(event.tick, *unit, *from, *to, *by, before, &tables)?;
+                    self.record_conversion(event.tick, *unit, *by)?;
                 }
                 EconomyEventKind::FieldRepaired { unit, amount } => {
                     check_field_repair(*unit, *amount, before, after)?;
@@ -335,6 +365,99 @@ impl CombatRules {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Simultaneous damage, the shots. A shot only records: its operation does not change the health
+    /// of the target, and it comes before the damage of the tick lands. The sum of the `applied`
+    /// values of the shots at one target is kept for `check_landing`.
+    fn record_shot(
+        &mut self,
+        tick: u32,
+        weapon: u32,
+        target: u32,
+        applied: u64,
+        before: &AuditState,
+        after: &AuditState,
+    ) -> Result<(), String> {
+        let start = health(before, target);
+        if start != health(after, target) {
+            return Err(format!(
+                "unit {weapon} hit unit {target} at tick {tick} and the health of the target changed in the same operation: all damage of a tick must land after the last shot"
+            ));
+        }
+        if self.landed {
+            return Err(format!(
+                "unit {weapon} fired at unit {target} at tick {tick} after the damage of this tick had landed: every weapon fires before the damage lands"
+            ));
+        }
+        let hits = self.hits.entry(target).or_insert(Hits {
+            start: start.unwrap_or(0),
+            applied: 0,
+            landed: false,
+        });
+        hits.applied = hits.applied.saturating_add(applied);
+        Ok(())
+    }
+
+    /// Simultaneous damage, the landing. An operation that lowers the health of a unit that the shots
+    /// of the tick hit (or removes it) must leave the health at the start of the shots less the sum of
+    /// the `applied` values of all its hits, not below 0.
+    fn check_landing(&mut self, before: &AuditState, after: &AuditState) -> Result<(), String> {
+        if self.hits.values().all(|hits| hits.landed) || before.raw_healths == after.raw_healths {
+            return Ok(());
+        }
+        let now: BTreeMap<u32, u64> = after
+            .raw_healths
+            .iter()
+            .map(|row| (row.unit, row.current))
+            .collect();
+        for row in &before.raw_healths {
+            let current = now.get(&row.unit).copied().unwrap_or(0);
+            if current >= row.current {
+                continue;
+            }
+            let Some(hits) = self.hits.get_mut(&row.unit).filter(|hits| !hits.landed) else {
+                continue;
+            };
+            let expected = hits.start.saturating_sub(hits.applied);
+            if current != expected {
+                return Err(format!(
+                    "unit {} had {} health at the start of the shots of tick {}, its hits applied {} together, and its health after the damage landed is {current}, not {expected}",
+                    row.unit, hits.start, self.tick, hits.applied
+                ));
+            }
+            hits.landed = true;
+            self.landed = true;
+        }
+        Ok(())
+    }
+
+    /// The end of the tick: no hit of the tick is left without its landing.
+    fn check_all_landed(&self, tick: u32) -> Result<(), String> {
+        for (target, hits) in &self.hits {
+            if !hits.landed && hits.applied > 0 {
+                return Err(format!(
+                    "the hits of tick {tick} on unit {target} applied {} but the damage never landed",
+                    hits.applied
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Simultaneous damage, the conversions: a unit is converted at most once in a tick, and a unit
+    /// that converts is not converted in the same tick (`land_conversions`).
+    fn record_conversion(&mut self, tick: u32, unit: u32, by: u32) -> Result<(), String> {
+        if !self.converted.insert(unit) {
+            return Err(format!("unit {unit} was converted twice in tick {tick}"));
+        }
+        self.converters.insert(by);
+        if self.converters.contains(&unit) || self.converted.contains(&by) {
+            return Err(format!(
+                "unit {by} converted unit {unit} in tick {tick} while one of the two was converted, or converting, in the same tick"
+            ));
         }
         Ok(())
     }

@@ -201,7 +201,7 @@ fn each_dropped_combat_rule_stops_the_stream() {
         &'static str,
         &'static [(&'static str, &'static str, &'static str)],
     );
-    let rows: [Row; 7] = [
+    let rows: [Row; 8] = [
         (
             "showcase_combat",
             "stunned_weapon_fires",
@@ -224,6 +224,14 @@ fn each_dropped_combat_rule_stops_the_stream() {
             "showcase_combat",
             "early_conversion",
             "the channel needs",
+            &[],
+        ),
+        // Simultaneous damage (2026-12-01): the fault lands the damage of each shot at once, so a later
+        // weapon of the tick fires after damage landed. Red on a build that has no audit rule for it.
+        (
+            "showcase_combat",
+            "sequential_damage",
+            "after the damage of this tick had landed",
             &[],
         ),
         (
