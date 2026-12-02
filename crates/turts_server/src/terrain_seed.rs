@@ -112,13 +112,20 @@ fn read_seed(path: &Path) -> std::io::Result<u64> {
     })
 }
 
-/// The private terrain seed of a host that writes `match_seed`: a fixed mix of it (splitmix64
-/// finalizer), apart from the script seed, which is the match seed itself.
+/// The private terrain seed of a host that writes `match_seed`: the first 8 bytes of a SHA-256
+/// hash of a domain text and the match seed. It is apart from the script seed, which is the match
+/// seed itself: a script that shows its random numbers to the players does not show this seed.
+/// It is only as private as `match_seed`: a public host keeps `server.ron` private, or writes
+/// no `match_seed` (then the operating system draws the terrain seed).
 pub(super) fn seed_from_match_seed(match_seed: u64) -> u64 {
-    let mut z = (match_seed ^ 0x7465_7272_6169_6e21).wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"turts.terrain.seed.from-match-seed.v1");
+    hash.update(match_seed.to_le_bytes());
+    let bytes: [u8; 32] = hash.finalize().into();
+    let mut prefix = [0; 8];
+    prefix.copy_from_slice(&bytes[..8]);
+    u64::from_le_bytes(prefix)
 }
 
 pub(super) fn prepare(

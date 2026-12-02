@@ -593,7 +593,7 @@ The replay refuses a record of another package (hash) or another tick rate.
 `terrain_seed_file` nor `match_seed`: the flock takes the coin of a tie (a standing body dead ahead) from it, so two runs of one bot match then play
 two different games. Write `match_seed: Some(1)` in `server.ron` (or a `terrain_seed_file`) and two runs of the same package with the same `--bot`
 seeds write the same record, line for line but the header (the header holds a random `match_id`). A `terrain_seed_file` wins over `match_seed`.
-`match_seed` gives the script seed itself and the terrain seed as a fixed mix of it. The provenance file holds the terrain seed that a run used.
+`match_seed` gives the script seed itself, and the terrain seed as a SHA-256 hash of it. The terrain seed is only as private as `match_seed`: on a public server keep `server.ron` private, or write no `match_seed`. The provenance file holds the terrain seed that a run used.
 
 ### Check a match with the audit
 
