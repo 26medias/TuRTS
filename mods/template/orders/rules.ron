@@ -1,5 +1,6 @@
 (queue_depth: 16, smart: [
     (target: Ground, needs: Movement, order: "template:order_move"),
+    (target: OwnUnit, needs: Movement, order: "template:order_move"),
     (target: ForeignUnitWeaponTarget, needs: Weapon, order: "template:order_attack"),
     (target: ResourceNodeAccepted, needs: Gatherer, order: "template:order_gather"),
     (target: Node, needs: Movement, order: "template:order_move"),
