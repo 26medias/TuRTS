@@ -3,7 +3,7 @@
 
 // Q-COLD: the cold-play step tool. The session (cold-session.js) runs here against a fake page with
 // a fake clock, so the 60 s clock and the session limit need no wait. Each test names the build that
-// makes it red: the plants of docs/research/mp1/plants/q-cold.json edit the tool and run this file.
+// makes it red.
 // One case runs a real headless Chrome (skipped when there is none): it shows that a click that a
 // page takes gives a different +200 ms picture, and that a click that a full-screen layer takes
 // gives the same picture (the failure signs F2 and F3 are visible to the tool).

@@ -46,7 +46,7 @@ client on one server sees "This game is full". Session folders must not exist an
 | `scripts/cold-play.sh` | Starts the game and a headed Chrome (`scripts/mp1-play.sh --silent`), then the session process. |
 | `scripts/cold-reference.sh` | `rebuild`, `verify` and `serve` for the reference build. |
 | `scripts/qa/cold_play_check.py` | The checker for the reviewer. No browser. |
-| `tests/browser/cold-fixture.js`, `cold-probe.test.js`, `cold-play.test.js`, `tests/qa/test_cold_play_check.py` | The fixture page and the tests. Plants: `docs/research/mp1/plants/q-cold.json`. |
+| `tests/browser/cold-fixture.js`, `cold-probe.test.js`, `cold-play.test.js`, `tests/qa/test_cold_play_check.py` | The fixture page and the tests. |
 
 ## 3. The probes (no agent)
 

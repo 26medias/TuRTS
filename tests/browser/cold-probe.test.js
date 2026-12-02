@@ -6,8 +6,7 @@
 // The probes run against small fixture pages in a real headless Chrome (cold-fixture.js). A page is a
 // "game" with a start overlay, three own units, one enemy, an optional guide layer, optional alert
 // lines, and the five bridges that the tool reads. The tests show, for each check, a page where the
-// fact is true (red) and a page where it is false (green). The plants of docs/research/mp1/plants/q-cold.json
-// edit the probe and run this file. Skipped when there is no Chrome binary.
+// fact is true (red) and a page where it is false (green). Skipped when there is no Chrome binary.
 const assert = require("node:assert/strict");
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");

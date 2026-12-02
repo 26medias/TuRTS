@@ -317,7 +317,7 @@ override the gate rules below where they conflict.
 - **No review for each task.** No gate for a small or test-only change: the orchestrator checks it.
   A repair gets one check of the repaired items by the reviewer who found them. A PASS with minor
   findings merges; the minor findings go on one list and are closed in bulk.
-- **Machinery on a diet.** The plant registry (`mp1_plants.py`), the receipt ledgers, per-task
+- **Machinery on a diet.** The plant registry, the receipt ledgers, per-task
   rulings as binding plan amendments, and one worktree and cache for each lane are allowed only
   for the Foundation track. Do not add a record, ledger or instrument unless a defect that escaped
   demands it. Frozen values are checked at the merge, not in every lane.

@@ -13,8 +13,7 @@
 //!   `^0.2.4` pair.
 //!
 //! A case that passes on a tree with no check is a test that cannot fail: the control tests
-//! show that the unedited packages pass, and each case is red when its check is removed (the plants
-//! of the task, `docs/research/mp1/plants/l0-api2.json`).
+//! show that the unedited packages pass, and each case is red when its check is removed.
 
 use std::collections::BTreeMap;
 use std::path::Path;
