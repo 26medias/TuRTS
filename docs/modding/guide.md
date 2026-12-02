@@ -1364,15 +1364,21 @@ What a modder must know:
   is then taken from the healed health. A unit that the damage kills after the heal still dies.
 - **Stun, slow and disable.** The effects of a hit start after the shots of the tick. A stunned target still fires the shot that it
   had ready in the tick of the hit. A target that dies in the tick takes no effect.
-- **Take control and death.** A conversion that ends in the tick lands only when the target and the converter are both alive after the damage. If two
-  slots finish a conversion of one unit in the same tick, neither lands (the channels start again). A converter that is itself converted in that tick does not convert.
+- **Take control and death.** A conversion that ends in the tick lands only when the target and the converter are both alive after the damage.
+- **Two conversions of one unit in one tick.** If two slots finish a conversion of one unit in the same tick, the channel that **started first** wins:
+  the player who started first does not lose to a later start. Only an exact tie (the same start tick) fails, and then both channels start again from 0.
+  A channel that is restarted (a new target, a stun or a disabled weapon, or damage with `break_on_damage`) counts as a new start.
   Several converters of one slot convert the target one time.
+- **A converter that is converted.** A unit that finishes a conversion in a tick in which it is converted itself converts only when its own channel started strictly earlier than
+  the channel that converts it. Two units that convert each other follow the same rule: the earlier start converts, and an exact tie gives neither. The rule does not
+  depend on the side or on the unit id.
 - **Kill credit.** The slot that dealt most damage to the dead unit in that tick gets the kill (a tie: the lower slot), and inside the slot the unit with
   the largest hit (a tie: the lower unit id). Only the kill record (`killer_unit`, `killer_slot`, the statistics) depends on this.
 - The order of the records inside one tick is by unit id. It changes no result.
 
 The audit checks this rule: no shot changes health, no shot comes after the damage landed, and the health after the damage is the health of the start
-less the sum of the hits.
+less the sum of the hits. For conversions it checks that a unit is converted once in a tick, that a converter converts before it is converted, and that it converts only
+with a channel that started strictly earlier. It cannot see a conversion that the engine dropped.
 
 ## Combat mechanisms of API 0.2.26
 

@@ -42,14 +42,17 @@ impl ConvertChannels {
 }
 
 /// Run one tick of the channel of `weapon`. `target` is the legal target of this tick, or `None`.
-/// Returns the target when the channel is complete.
+/// Returns the target and the number of ticks of the channel when it is complete. The channel then
+/// started `ticks - 1` ticks before this tick (a restart counts as a new start: a new target, or
+/// damage with `break_on_damage`, sets the count to 0). `land_conversions` (combat.rs) uses the
+/// start tick to decide between two conversions of one unit.
 pub(crate) fn advance(
     world: &mut World,
     weapon: u32,
     target: Option<u32>,
     channel_ticks: u32,
     break_on_damage: bool,
-) -> Option<u32> {
+) -> Option<(u32, u32)> {
     let health = world
         .get_resource::<Healths>()
         .and_then(|healths| healths.0.get(&weapon).copied())
@@ -82,8 +85,9 @@ pub(crate) fn advance(
         channel_ticks
     };
     if entry.ticks >= needed {
+        let ticks = entry.ticks;
         channels.0.remove(&weapon);
-        Some(target)
+        Some((target, ticks))
     } else {
         None
     }
@@ -127,7 +131,7 @@ mod tests {
                 "tick {tick}"
             );
         }
-        assert_eq!(advance(&mut world, 1, Some(9), 5, false), Some(9));
+        assert_eq!(advance(&mut world, 1, Some(9), 5, false), Some((9, 5)));
         assert!(world.resource::<ConvertChannels>().0.is_empty());
     }
 

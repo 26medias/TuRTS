@@ -29,8 +29,11 @@
 //!   (the shots read the effects of the start). A target that dies in the tick takes no effect.
 //! - Conversion and death in the same tick: death wins. A conversion lands only when its target
 //!   and its converter are both alive after the damage of the tick.
-//! - Two conversions of one target by different slots in the same tick: neither lands. A
-//!   converter that is the target of another conversion of the same tick does not convert.
+//! - Two conversions of one target by different slots in the same tick: the channel that started
+//!   first wins; only an exact tie (the same start tick) fails, and then both channels start again.
+//!   A converter that is the target of another conversion of the same tick does not convert, unless
+//!   its own channel started strictly earlier (two converters that convert each other: the earlier
+//!   start converts, an exact tie gives neither).
 //! - Kill credit: the slot that dealt the most damage to the dead unit in that tick gets it
 //!   (a tie: the lower slot); in that slot the weapon with the largest hit (a tie: the lower id).
 //!   Only the record of the kill (`Killed { by }`, `killer_slot`) depends on this choice.
@@ -388,18 +391,21 @@ pub(crate) fn run_combat(world: &mut World) {
         }
         // API 0.2.26 (take control): a weapon with `convert` does not shoot. It channels.
         if let Some((convert, channel_ticks)) = &parameters.convert {
-            if let Some(done) = super::convert::advance(
+            if let Some((done, ticks)) = super::convert::advance(
                 world,
                 weapon,
                 target,
                 *channel_ticks,
                 convert.break_on_damage,
             ) {
-                // The conversion lands after the damage of the tick (`land_conversions`).
+                // The conversion lands after the damage of the tick (`land_conversions`). The
+                // channel started `ticks - 1` ticks before this tick.
+                let now = world.resource::<crate::Tick>().0;
                 conversions.push(Conversion {
                     target: done,
                     slot: parameters.owner,
                     weapon,
+                    started: now.saturating_sub(ticks.saturating_sub(1)),
                 });
             }
             continue;
@@ -503,12 +509,14 @@ struct Landing {
     hit: u64,
 }
 
-/// One conversion channel that completed in this tick.
+/// One conversion channel that completed in this tick, and the tick in which it started (a restart
+/// of the channel counts as a new start).
 #[derive(Clone, Copy)]
 struct Conversion {
     target: u32,
     slot: u8,
     weapon: u32,
+    started: u32,
 }
 
 /// The weapon that gets the credit of a kill (see the module documentation): the slot with the
@@ -564,11 +572,21 @@ fn land_damage(world: &mut World, landings: Vec<(u32, Landing)>) {
     }
 }
 
-/// Apply the conversions of the tick, after the damage (part 2 of the combat phase). A conversion
-/// lands only when its target and its converter are alive. Two conversions of one target by
-/// different slots cancel each other. A converter that is itself the target of a conversion of
-/// this tick does not convert, so that the result does not depend on the order of the
-/// conversions. Several converters of one slot on one target convert it once.
+/// Apply the conversions of the tick, after the damage (part 2 of the combat phase). The rules:
+///
+/// - A conversion lands only when its target and its converter are alive.
+/// - Two conversions of one target by different slots in one tick: the channel that STARTED first
+///   wins (the player who started first must not lose to a later start). Only an exact tie (the
+///   same start tick, and so the same end tick, which is this tick) fails, and then both channels
+///   start again. Several converters of one slot on one target convert it once.
+/// - A converter that is itself the target of a conversion of this tick does not convert, unless
+///   its own channel started strictly before the channel that converts it. Two converters that
+///   convert each other follow the same rule: the earlier start converts, an exact tie gives
+///   neither. The rule reads the conversions of the tick before any of them lands, so it does not
+///   depend on the order.
+///
+/// The conversions that land are applied in order of their start (then by weapon id, which
+/// changes no result), so a converter always converts before it is converted.
 fn land_conversions(world: &mut World, conversions: Vec<Conversion>) {
     let alive = |world: &World, unit: u32| {
         world
@@ -586,18 +604,30 @@ fn land_conversions(world: &mut World, conversions: Vec<Conversion>) {
                 .push(conversion);
         }
     }
-    by_target.retain(|_, rows| rows.iter().all(|row| row.slot == rows[0].slot));
-    let converted: Vec<u32> = by_target.keys().copied().collect();
-    for (target, rows) in by_target {
-        let Some(row) = rows
-            .iter()
-            .filter(|row| !converted.contains(&row.weapon))
-            .min_by_key(|row| row.weapon)
-        else {
+    let mut winners: Vec<Conversion> = Vec::new();
+    for rows in by_target.values() {
+        let first = rows.iter().map(|row| row.started).min().unwrap_or(0);
+        let leaders: Vec<&Conversion> = rows.iter().filter(|row| row.started == first).collect();
+        if leaders.iter().any(|row| row.slot != leaders[0].slot) {
             continue;
-        };
+        }
+        if let Some(row) = leaders.iter().min_by_key(|row| row.weapon) {
+            winners.push(**row);
+        }
+    }
+    let mut kept: Vec<Conversion> = winners
+        .iter()
+        .filter(|row| {
+            !winners
+                .iter()
+                .any(|other| other.target == row.weapon && other.started <= row.started)
+        })
+        .copied()
+        .collect();
+    kept.sort_by_key(|row| (row.started, row.weapon));
+    for row in kept {
         // A refusal (a busy target) changes nothing.
-        let _ = crate::gameops::convert_unit(world, target, row.slot, row.weapon);
+        let _ = crate::gameops::convert_unit(world, row.target, row.slot, row.weapon);
     }
 }
 
@@ -1459,11 +1489,16 @@ mod tests {
     /// at (5,9)) of that slot, and the victim is a neutral unit (the engine has two slots, so the
     /// two converters of different slots need a third owner as the victim). With `ally`, a unit of
     /// slot 0 (unit 3) shoots the victim (slot 1) in every tick.
-    fn conversion_race(victim_health: u64, rival: Option<u8>, ally: bool) -> bevy_app::App {
+    fn conversion_race(
+        victim_health: u64,
+        rival: Option<(u8, u64)>,
+        ally: bool,
+        main_ms: u64,
+    ) -> bevy_app::App {
         let mut converter = weapon(100, 0);
         converter.weapon.as_mut().unwrap().ammo = None;
         converter.weapon.as_mut().unwrap().convert = Some(turts_mod_api::ConvertDef {
-            channel_ms: 1000,
+            channel_ms: main_ms,
             break_on_damage: false,
             against: vec![MACHINE.into()],
         });
@@ -1483,8 +1518,19 @@ mod tests {
             placement(WEAPON, 0, 5.0, 5.0),
             placement(TARGET, victim_owner, 8.0, 5.0),
         ];
-        if let Some(slot) = rival {
-            placements.push(placement(WEAPON, slot, 5.0, 9.0));
+        if let Some((slot, rival_ms)) = rival {
+            let mut second = units[0].clone();
+            second.id = cid("combat_fixture:rival");
+            second
+                .weapon
+                .as_mut()
+                .unwrap()
+                .convert
+                .as_mut()
+                .unwrap()
+                .channel_ms = rival_ms;
+            units.push(second);
+            placements.push(placement("combat_fixture:rival", slot, 5.0, 9.0));
         }
         if ally {
             let mut shooter = weapon(50, 1);
@@ -1518,7 +1564,7 @@ mod tests {
     /// on the sequential phase, where the conversion came first and the ally then had no enemy.
     #[test]
     fn a_conversion_and_a_death_in_the_same_tick_leave_the_death() {
-        let mut app = conversion_race(20, None, true);
+        let mut app = conversion_race(20, None, true, 1000);
         for _ in 0..19 {
             tick(&mut app);
         }
@@ -1528,11 +1574,73 @@ mod tests {
         assert_eq!(conversions_in_tick(&app), 0);
     }
 
-    /// Two conversions of one target by two slots in the same tick: neither lands. Red on the
-    /// sequential phase, where the converter of the smaller coordinate won.
+    /// Stun the weapon of `unit` for `ticks` ticks from now, so that its channel starts later.
+    fn delay_channel(app: &mut bevy_app::App, unit: u32, ticks: u32) {
+        let now = app.world().resource::<crate::Tick>().0;
+        let mut effects = app
+            .world_mut()
+            .resource_mut::<crate::economy::status::StatusEffects>();
+        let set = effects.units.get(&unit).copied().unwrap_or_default();
+        effects.units.insert(
+            unit,
+            set.applied(turts_mod_api::StatusEffect::Stun, now, ticks),
+        );
+    }
+
+    fn converted_by(app: &bevy_app::App) -> Vec<(u32, u32)> {
+        app.world()
+            .resource::<crate::economy::events::CommittedTick>()
+            .events
+            .iter()
+            .filter_map(|event| match event.kind {
+                crate::economy::events::EconomyEventKind::UnitConverted { unit, by, .. } => {
+                    Some((unit, by))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Two conversions of one neutral unit by two slots end in the same tick (30), and the channel
+    /// that started FIRST wins, whichever slot it is. Unit 1 (slot 0) and unit 3 (slot 1) have
+    /// channels of `main_ms` and `rival_ms`; the shorter one is delayed by a stun so that both end
+    /// in tick 30. Red on 1983e0ae, where two conversions in one tick cancelled each other.
     #[test]
-    fn two_slots_that_convert_one_target_in_the_same_tick_both_fail() {
-        let mut app = conversion_race(1000, Some(1), false);
+    fn the_channel_that_started_first_wins_a_conversion_race() {
+        // (main_ms, rival_ms, ticks of delay for unit 1, for unit 3, the winner, its slot)
+        for (main_ms, rival_ms, delay_main, delay_rival, winner) in
+            [(1000, 1500, 10, 0, 3), (1500, 1000, 0, 10, 1)]
+        {
+            let mut app = conversion_race(1000, Some((1, rival_ms)), false, main_ms);
+            delay_channel(&mut app, 1, delay_main);
+            delay_channel(&mut app, 3, delay_rival);
+            for _ in 0..29 {
+                tick(&mut app);
+            }
+            let channels = app
+                .world()
+                .resource::<crate::economy::convert::ConvertChannels>();
+            let ticks = |unit| channels.ticks_of(unit).map(|(_, ticks)| ticks);
+            // Both channels end in the next tick, so one started 10 ticks before the other.
+            let (first, second) = if winner == 1 { (1, 3) } else { (3, 1) };
+            assert_eq!(ticks(first), Some(29), "the winner started in tick 1");
+            assert_eq!(ticks(second), Some(19), "the other started in tick 11");
+            tick(&mut app);
+            assert_eq!(converted_by(&app), vec![(2, winner)]);
+            let slot = if winner == 1 { 0 } else { 1 };
+            assert_eq!(
+                owner_of(&app, 2),
+                slot,
+                "main {main_ms} ms, rival {rival_ms} ms"
+            );
+        }
+    }
+
+    /// An exact tie (the same start tick) of two slots fails, and both channels start again: in the
+    /// next tick each has 1 tick, and at tick 40 the tie fails again.
+    #[test]
+    fn two_slots_that_start_together_both_fail_and_start_again() {
+        let mut app = conversion_race(1000, Some((1, 1000)), false, 1000);
         for _ in 0..20 {
             tick(&mut app);
         }
@@ -1542,12 +1650,83 @@ mod tests {
             "the victim keeps its owner"
         );
         assert_eq!(conversions_in_tick(&app), 0);
+        tick(&mut app);
+        let channels = app
+            .world()
+            .resource::<crate::economy::convert::ConvertChannels>();
+        assert_eq!(channels.ticks_of(1), Some((2, 1)), "a new start");
+        assert_eq!(channels.ticks_of(3), Some((2, 1)), "a new start");
+        for _ in 0..19 {
+            tick(&mut app);
+        }
+        assert_eq!(owner_of(&app, 2), turts_mod_api::NEUTRAL_OWNER);
+    }
+
+    fn convert_now(app: &mut bevy_app::App, rows: &[(u32, u8, u32, u32)]) {
+        let rows = rows
+            .iter()
+            .map(|&(target, slot, weapon, started)| super::Conversion {
+                target,
+                slot,
+                weapon,
+                started,
+            })
+            .collect();
+        super::land_conversions(app.world_mut(), rows);
+    }
+
+    /// Two converters that convert each other in one tick (unit 1 of slot 0 converts unit 3, unit
+    /// 3 of slot 1 converts unit 1): the earlier start converts, an exact tie gives neither. The
+    /// result is the same when the rows come in the other order and when the units swap slots.
+    #[test]
+    fn converters_that_convert_each_other_follow_the_earlier_start() {
+        // (start of 1 converting 3, start of 3 converting 1, owner of 3 after, owner of 1 after)
+        for (first, second, owner_3, owner_1) in [(5, 9, 0, 0), (9, 5, 1, 1), (7, 7, 1, 0)] {
+            for reverse in [false, true] {
+                let mut app = conversion_race(1000, Some((1, 1000)), false, 1000);
+                let mut rows = vec![(3, 0, 1, first), (1, 1, 3, second)];
+                if reverse {
+                    rows.reverse();
+                }
+                convert_now(&mut app, &rows);
+                assert_eq!(
+                    (owner_of(&app, 3), owner_of(&app, 1)),
+                    (owner_3, owner_1),
+                    "starts {first} and {second}, reversed rows: {reverse}"
+                );
+            }
+        }
+    }
+
+    /// A converter that is converted in the same tick still converts when its own channel started
+    /// strictly earlier (the unit 1 converts 2, the unit 3 converts 1: 1 started first, so 1
+    /// converts 2 and then 3 converts 1); it does not when it started later or at the same tick.
+    #[test]
+    fn a_converter_that_is_converted_converts_only_with_the_earlier_start() {
+        for (start_of_1, expect_2, expect_1) in [(4, 0, 1), (6, 1, 1), (5, 1, 1)] {
+            let mut app = conversion_race(1000, Some((1, 1000)), false, 1000);
+            // Unit 2 is the neutral victim. Unit 1 (slot 0) converts it from start_of_1, and
+            // unit 3 (slot 1) converts unit 1 from tick 5.
+            convert_now(&mut app, &[(2, 0, 1, start_of_1), (1, 1, 3, 5)]);
+            assert_eq!(
+                (owner_of(&app, 2), owner_of(&app, 1)),
+                (
+                    if expect_2 == 0 {
+                        0
+                    } else {
+                        turts_mod_api::NEUTRAL_OWNER
+                    },
+                    expect_1
+                ),
+                "unit 1 started at {start_of_1}"
+            );
+        }
     }
 
     /// Two converters of one slot on one target: it changes owner once.
     #[test]
     fn two_converters_of_one_slot_convert_the_target_once() {
-        let mut app = conversion_race(1000, Some(0), false);
+        let mut app = conversion_race(1000, Some((0, 1000)), false, 1000);
         for _ in 0..20 {
             tick(&mut app);
         }

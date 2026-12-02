@@ -12,7 +12,7 @@
 //! | A conversion happens only after its channel time, with the converter alive and the target in range. | the `UnitConverted` event, the catalog, and the ticks in which the target stood in range of the converter | `EarlyConversion` |
 //! | A field repair never gives health beyond the maximum. | the `FieldRepaired` event and the health after | `OverRepair` |
 //! | Damage in one tick lands together (simultaneous damage). No operation that holds a `Fired` event changes the health of its target; no `Fired` event comes after the damage of the tick landed; each target that was hit ends the landing with its health at the start of the shots less the sum of the `applied` values of its hits (not below 0); every hit of the tick has landed at the end of the tick. | the `Fired` events, the health in the state before and after each operation, the `Tick` record | `SequentialDamage` |
-//! | A unit converts a target at most once in a tick, and a unit that converts is not converted in the same tick. | the `UnitConverted` events of the tick | none: the rule of the engine (`land_conversions`) cannot be broken from the log alone |
+//! | A unit is converted at most once in a tick. A converter converts before it is converted, and only when its own channel started strictly earlier (a longer channel: all conversions of a tick end in it) than the channel that converts it. | the `UnitConverted` events of the tick and the channel lengths of the catalog | none: no engine fault makes a landed conversion break it. Not checked: the conversions that the engine dropped (an exact tie, or a later start) are not in the log |
 //!
 //! Limits (open): the armour of a hit after research and fields (`armour` of the event) is the one input
 //! that the audit takes from the engine; its class must be the catalog class. The channel of a conversion
@@ -68,8 +68,10 @@ pub(crate) struct CombatRules {
     /// True when the damage of this tick has landed: a `Fired` event after it is a defect.
     landed: bool,
     /// The units that a conversion changed in this tick, and the units that converted them.
+    /// (the converters map to the length of their channel in ticks: all conversions of a tick end in
+    /// that tick, so a longer channel started earlier).
     converted: BTreeSet<u32>,
-    converters: BTreeSet<u32>,
+    converters: BTreeMap<u32, u64>,
 }
 
 /// The shots of one tick at one target: its health at the start of the shots, the sum of the damage
@@ -123,7 +125,7 @@ impl CombatRules {
             hits: BTreeMap::new(),
             landed: false,
             converted: BTreeSet::new(),
-            converters: BTreeSet::new(),
+            converters: BTreeMap::new(),
         }
     }
 
@@ -339,8 +341,9 @@ impl CombatRules {
                     self.record_shot(event.tick, *weapon, *target, *applied, before, after)?;
                 }
                 EconomyEventKind::UnitConverted { unit, from, to, by } => {
-                    self.check_conversion(event.tick, *unit, *from, *to, *by, before, &tables)?;
-                    self.record_conversion(event.tick, *unit, *by)?;
+                    let channel =
+                        self.check_conversion(event.tick, *unit, *from, *to, *by, before, &tables)?;
+                    self.record_conversion(event.tick, *unit, *by, channel)?;
                 }
                 EconomyEventKind::FieldRepaired { unit, amount } => {
                     check_field_repair(*unit, *amount, before, after)?;
@@ -447,18 +450,36 @@ impl CombatRules {
         Ok(())
     }
 
-    /// Simultaneous damage, the conversions: a unit is converted at most once in a tick, and a unit
-    /// that converts is not converted in the same tick (`land_conversions`).
-    fn record_conversion(&mut self, tick: u32, unit: u32, by: u32) -> Result<(), String> {
+    /// Simultaneous damage, the conversions (`land_conversions`): a unit is converted at most once in
+    /// a tick; a converter is never converted before it converts; and a unit that converts and is
+    /// converted in the same tick converts with a channel that started strictly earlier than the
+    /// channel that converts it. All conversions of a tick end in that tick, so the start is earlier
+    /// exactly when the channel is longer (`channel` is in ticks). The audit cannot see the channel
+    /// of a conversion that the engine dropped (an exact tie, or a later start): the log holds only
+    /// the conversions that landed.
+    fn record_conversion(
+        &mut self,
+        tick: u32,
+        unit: u32,
+        by: u32,
+        channel: u64,
+    ) -> Result<(), String> {
         if !self.converted.insert(unit) {
             return Err(format!("unit {unit} was converted twice in tick {tick}"));
         }
-        self.converters.insert(by);
-        if self.converters.contains(&unit) || self.converted.contains(&by) {
+        if self.converted.contains(&by) {
             return Err(format!(
-                "unit {by} converted unit {unit} in tick {tick} while one of the two was converted, or converting, in the same tick"
+                "unit {by} converted unit {unit} in tick {tick} after it was converted itself: a converter converts before it is converted"
             ));
         }
+        if let Some(own) = self.converters.get(&unit)
+            && *own <= channel
+        {
+            return Err(format!(
+                "unit {unit} was converted in tick {tick} by unit {by} (a channel of {channel} ticks) and converted another unit in the same tick (a channel of {own} ticks): it converts only when its own channel started strictly earlier"
+            ));
+        }
+        self.converters.insert(by, channel);
         Ok(())
     }
 
@@ -509,7 +530,7 @@ impl CombatRules {
         by: u32,
         before: &AuditState,
         tables: &crate::stats::Tables,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let converter = catalog_unit(before, by).ok_or_else(|| {
             format!("unit {unit} was converted at tick {tick} by the absent unit {by}")
         })?;
@@ -548,7 +569,7 @@ impl CombatRules {
                 streak + 1
             ));
         }
-        Ok(())
+        Ok(channel)
     }
 
     /// The end of a tick: count the ticks in a row in which a unit stood in the reach of a converter.
@@ -764,4 +785,58 @@ fn check_fire_stats(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod conversion_rule_tests {
+    use super::*;
+
+    fn rules() -> CombatRules {
+        CombatRules {
+            status: BTreeMap::new(),
+            tick: 10,
+            unpowered_weapon: BTreeSet::new(),
+            unpowered_production: BTreeSet::new(),
+            streaks: BTreeMap::new(),
+            hits: BTreeMap::new(),
+            landed: false,
+            converted: BTreeSet::new(),
+            converters: BTreeMap::new(),
+        }
+    }
+
+    /// Red when the rule is dropped: unit 1 converts unit 3 (channel 30), then unit 3 is converted by
+    /// unit 2 (channel 20) and unit 4 (channel 30, an exact tie), or by unit 5 (channel 40).
+    #[test]
+    fn a_converter_that_is_converted_needs_the_strictly_longer_channel() {
+        let mut ok = rules();
+        ok.record_conversion(10, 3, 1, 30).unwrap();
+        ok.record_conversion(10, 1, 2, 20)
+            .expect("1 started earlier than 2");
+        let mut tie = rules();
+        tie.record_conversion(10, 3, 1, 30).unwrap();
+        let _ = tie
+            .record_conversion(10, 1, 2, 30)
+            .expect_err("an exact tie");
+        let mut later = rules();
+        later.record_conversion(10, 3, 1, 30).unwrap();
+        later
+            .record_conversion(10, 1, 5, 40)
+            .expect_err("1 started later than 5");
+    }
+
+    /// Red when a unit can be converted twice, or when a converter converts after it was converted.
+    #[test]
+    fn a_unit_is_converted_once_and_a_converter_converts_first() {
+        let mut twice = rules();
+        twice.record_conversion(10, 3, 1, 30).unwrap();
+        twice
+            .record_conversion(10, 3, 2, 30)
+            .expect_err("converted twice");
+        let mut order = rules();
+        order.record_conversion(10, 1, 2, 30).unwrap();
+        order
+            .record_conversion(10, 4, 1, 40)
+            .expect_err("1 was converted first");
+    }
 }
