@@ -114,7 +114,7 @@ The full specification is the larger target: [RTS-Engine-Project-Specifications.
 
 | | Part | State |
 | --- | --- | --- |
-| ✅ | Authoritative server, fixed ticks, wire protocol 16 | Built |
+| ✅ | Authoritative server, fixed ticks, wire protocol 17 | Built |
 | ✅ | Browser client (WebAssembly, WebGPU) and native client | Built |
 | ✅ | Packages, packer, lockfiles, modding guide, template game | Built |
 | ✅ | Server scripts (Rune 0.14.2) with budgets and fault rules | Built |

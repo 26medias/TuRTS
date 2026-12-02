@@ -2411,6 +2411,17 @@ box (0.18 by 0.18 by 0.12) in a colour that the game makes from the id of the re
 (target: Resource("template:ore"), shape: Cuboid(x: 0.3, y: 0.3, z: 0.2), model: Some((asset: "template:ore_glb", scale: 0.4)))
 ```
 
+The model must be an asset of the package. Add it to the `models` list of `assets/assets.ron`, for example
+`(id: "ore_glb", path: "assets/models/ore.glb")` (see "assets/"). The template has no model, so the packer refuses the
+line above with ``model.asset: unknown model asset `template:ore_glb` `` until you add one.
+
+The packer fits the model to the `shape`, because an item has no footprint. The radius of the scaled model on the ground
+plane must be 0.5 to 1.5 times the radius of the shape. The radius of a `Capsule` is its `radius`. The radius of a
+`Cuboid` is half of its diagonal x by y: 0.212 for x 0.3 and y 0.3. Choose `scale` so that the model fits. The error
+names `model.bounds` and says "times the footprint radius"; for an item, read that as the radius of the shape:
+
+    template/visuals/ore_item.ron: model.bounds: LOD 0 scaled XZ radius is 13.444 times the footprint radius; expected 0.5 to 1.5
+
 Only these fields apply to an item: `shape`, and `model` with `asset`, `scale`, `yaw_deg` and `lift`. The packer
 refuses each other field (`effects`, `work_prop`, `site`, `wreck`, and the other fields of `model`), and it refuses
 the target in a package whose `engine_api` admits an API older than 0.2.39. The game draws the `shape` until the model

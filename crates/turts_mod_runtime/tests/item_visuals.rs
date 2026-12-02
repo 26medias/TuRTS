@@ -125,24 +125,58 @@ fn a_second_visual_for_an_item_names_the_second_file() {
     );
 }
 
-/// One case for the fields of the visual and one for the fields of the model. Red when the check of
-/// that group is removed: the first case then packs, and the second fails on the unknown asset.
+/// One case for each of the 14 fields that an item visual cannot have: the 4 fields of the visual
+/// and the 10 fields of the model. Red when the row of one field is removed from the check: the case
+/// of that field then packs (a field of the visual) or fails on the unknown asset (a field of the
+/// model).
 #[test]
 fn a_field_that_only_a_unit_has_is_refused_on_an_item_visual() {
-    let cases = [
+    let visual_fields = [
+        ("effects", "effects: Some(())"),
+        (
+            "work_prop",
+            r##"work_prop: Some((when: Gather, prop: (shape: Cuboid(x: 0.1, y: 0.1, z: 0.1), colour: "#ffffff")))"##,
+        ),
+        ("site", "site: Some((outline: true))"),
         (
             "wreck",
-            r##"(target: Resource("cedar:wood"), shape: Cuboid(x: 0.3, y: 0.3, z: 0.2), wreck: Some((prop: (shape: Cuboid(x: 1.0, y: 1.0, z: 1.0), colour: "#808080"), secs: 5)))"##,
-        ),
-        (
-            "model.team_material",
-            r#"(target: Resource("cedar:wood"), shape: Cuboid(x: 0.3, y: 0.3, z: 0.2), model: Some((asset: "cedar:x", team_material: Some("m"))))"#,
+            r##"wreck: Some((prop: (shape: Cuboid(x: 1.0, y: 1.0, z: 1.0), colour: "#808080"), secs: 5))"##,
         ),
     ];
-    for (field, text) in cases {
+    let model_fields = [
+        (
+            "lods",
+            r#"lods: [(asset: "cedar:x", below_screen_height: 50.0)]"#,
+        ),
+        ("animations", "animations: Some((idle: None))"),
+        ("team_material", r#"team_material: Some("m")"#),
+        ("turret_node", r#"turret_node: Some("x")"#),
+        ("muzzle_node", r#"muzzle_node: Some("x")"#),
+        (
+            "attachments",
+            r#"attachments: [(asset: "cedar:x", bone: "b")]"#,
+        ),
+        ("turret_rate_deg", "turret_rate_deg: Some(90.0)"),
+        ("turret_return_secs", "turret_return_secs: Some(1.0)"),
+        ("spin", r#"spin: [(node: "n", deg_per_sec: 10.0)]"#),
+        ("slope_tilt", "slope_tilt: Some(true)"),
+    ];
+    const HEAD: &str = r#"target: Resource("cedar:wood"), shape: Cuboid(x: 0.3, y: 0.3, z: 0.2)"#;
+    let cases: Vec<(String, String)> = visual_fields
+        .into_iter()
+        .map(|(field, text)| (field.to_owned(), format!("({HEAD}, {text})")))
+        .chain(model_fields.into_iter().map(|(field, text)| {
+            (
+                format!("model.{field}"),
+                format!(r#"({HEAD}, model: Some((asset: "cedar:x", {text})))"#),
+            )
+        }))
+        .collect();
+    assert_eq!(cases.len(), 14);
+    for (field, text) in &cases {
         let error = refused(&[(LOG, text)]);
         assert_eq!(error.file.as_deref(), Some(LOG), "{field}");
-        assert_eq!(error.field_path, field);
+        assert_eq!(&error.field_path, field);
         assert_eq!(
             error.message,
             format!(

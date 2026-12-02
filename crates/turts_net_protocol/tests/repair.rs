@@ -4,7 +4,7 @@ use turts_net_protocol::{
 
 #[test]
 fn protocol10_repair_states_and_explicit_clear_shapes_round_trip() {
-    assert_eq!(NET_PROTOCOL_VERSION, 16);
+    assert_eq!(NET_PROTOCOL_VERSION, 17);
     for state in [
         RepairState::Approaching,
         RepairState::Working,

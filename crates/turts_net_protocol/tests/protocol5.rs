@@ -19,7 +19,7 @@ where
 
 #[test]
 fn the_protocol_version_is_15() {
-    assert_eq!(NET_PROTOCOL_VERSION, 16);
+    assert_eq!(NET_PROTOCOL_VERSION, 17);
 }
 
 #[test]
