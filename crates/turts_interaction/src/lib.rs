@@ -234,6 +234,9 @@ impl Core {
                 } => {
                     self.on_ui_order(order, units, target, world, &mut effects);
                 }
+                InputEvent::RecipeTileRefused { unit, recipe } => {
+                    self.on_recipe_tile_refused(*unit, recipe, world, &mut effects);
+                }
                 InputEvent::RestoreGroups { groups } => {
                     self.on_restore_groups(groups, world, &mut effects);
                 }
@@ -1069,6 +1072,32 @@ impl Core {
         }
     }
 
+    /// A click on a tile that the build menu shows as not available: the same effect as the key
+    /// of that recipe (`dispatch_recipe_hotkey`), and nothing starts. A tile that is available now
+    /// gives nothing: the state changed after the click, and the click was not an order.
+    fn on_recipe_tile_refused(
+        &mut self,
+        unit: UnitId,
+        recipe: &str,
+        world: &dyn WorldView,
+        effects: &mut Vec<Effect>,
+    ) {
+        if self.ui_capture.is_some() {
+            return;
+        }
+        let blocked = world
+            .units()
+            .iter()
+            .find(|view| view.id == unit && view.owner_slot == world.own_slot())
+            .is_some_and(|view| world.recipe_blocked(view, recipe));
+        if blocked {
+            effects.push(Effect::RecipeRefused {
+                unit,
+                recipe: recipe.to_owned(),
+            });
+        }
+    }
+
     fn dispatch_order(
         &mut self,
         order: &OrderDef,
@@ -1177,6 +1206,12 @@ pub enum InputEvent {
         order: String,
         units: Vec<UnitId>,
         target: UiOrderTarget,
+    },
+    /// A click on a tile of the build menu that is shown as not available: the tile of `recipe` in
+    /// the menu of `unit`. The player gets the reason of the tile, as with the key of the recipe.
+    RecipeTileRefused {
+        unit: UnitId,
+        recipe: String,
     },
     /// Restore persisted control groups after validating membership against the joined world.
     RestoreGroups {

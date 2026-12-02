@@ -3176,6 +3176,53 @@ fn repair_hud_uses_owner_actions_and_clears_stale_names() {
     }
 }
 
+/// An app with the real Bevy UI plugins and a window: `app.update()` runs the real UI layout.
+fn live_ui_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        bevy::asset::AssetPlugin::default(),
+        bevy::input::InputPlugin,
+        bevy::window::WindowPlugin {
+            primary_window: None,
+            ..Default::default()
+        },
+        bevy::transform::TransformPlugin,
+        bevy::image::ImagePlugin::default(),
+        bevy::image::TextureAtlasPlugin,
+        bevy::mesh::MeshPlugin,
+        bevy::text::TextPlugin,
+        bevy::camera::CameraPlugin,
+        bevy::picking::PickingPlugin,
+        bevy::picking::InteractionPlugin,
+        bevy::input_focus::InputFocusPlugin,
+        bevy::input_focus::InputDispatchPlugin,
+        bevy::ui::UiPlugin,
+    ));
+    app.world_mut()
+        .spawn((Window::default(), bevy::window::PrimaryWindow));
+    app.finish();
+    app.cleanup();
+    app
+}
+
+/// The UI camera of `live_ui_app`: a target of 1280 by 720 at scale 1, so the layout is in the
+/// pixels of the play window.
+fn spawn_ui_camera(app: &mut App) {
+    let camera = app
+        .world_mut()
+        .spawn((Camera3d::default(), bevy::ui::IsDefaultUiCamera))
+        .id();
+    app.world_mut()
+        .get_mut::<Camera>(camera)
+        .unwrap()
+        .computed
+        .target_info = Some(bevy::camera::RenderTargetInfo {
+        physical_size: UVec2::new(1280, 720),
+        scale_factor: 1.0,
+    });
+}
+
 #[test]
 fn overlapping_root_widgets_of_one_layer_stack_in_declaration_order() {
     // The widget tree is despawned and spawned again on every selection change (the `key` in
@@ -3229,31 +3276,7 @@ fn overlapping_root_widgets_of_one_layer_stack_in_declaration_order() {
             children: Vec::new(),
         },
     };
-    let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        bevy::asset::AssetPlugin::default(),
-        bevy::input::InputPlugin,
-        bevy::window::WindowPlugin {
-            primary_window: None,
-            ..Default::default()
-        },
-        bevy::transform::TransformPlugin,
-        bevy::image::ImagePlugin::default(),
-        bevy::image::TextureAtlasPlugin,
-        bevy::mesh::MeshPlugin,
-        bevy::text::TextPlugin,
-        bevy::camera::CameraPlugin,
-        bevy::picking::PickingPlugin,
-        bevy::picking::InteractionPlugin,
-        bevy::input_focus::InputFocusPlugin,
-        bevy::input_focus::InputDispatchPlugin,
-        bevy::ui::UiPlugin,
-    ));
-    app.world_mut()
-        .spawn((Window::default(), bevy::window::PrimaryWindow));
-    app.finish();
-    app.cleanup();
+    let mut app = live_ui_app();
     let size = Vec2::new(1280.0, 720.0);
     let style = test_tooltip_style();
     // The ECS visits roots of one table in the order of its rows. Despawning the first root moves
@@ -3292,6 +3315,237 @@ fn overlapping_root_widgets_of_one_layer_stack_in_declaration_order() {
         "the later root of one layer must stack above the earlier one: {} and {}",
         stack(ids[0]),
         stack(ids[1])
+    );
+}
+
+/// T-79, rule 6, in the real Bevy UI layout (the first repair had a test with sizes set by hand and
+/// did not act on the screen: Bevy gives each UI node a clear `BorderColor`, and the capture rule
+/// read that component as a border). The alert list of a HUD (380 by 160 at (12,100), rows of 28)
+/// takes the pointer from the world only while its rows do not fit. Its rows take the pointer for
+/// themselves. Red when a list with no row, or with rows that fit, takes the pointer in its whole
+/// rectangle: a click, an order, the wheel and the ghost at (330,250) then do not come to the world.
+#[test]
+fn an_alert_list_takes_the_pointer_only_while_it_can_scroll_in_the_real_layout() {
+    let replica = crate::replica::Replica::new(20);
+    let content = crate::content::ClientContent::default();
+    let selection = Vec::new();
+    let groups = BTreeMap::new();
+    let bindings = BTreeMap::new();
+    let input_map = turts_mod_api::InputMapDef {
+        actions: Vec::new(),
+        engine_overrides: Vec::new(),
+    };
+    let guide = Vec::new();
+    let in_list_below_rows = Vec2::new(330.0, 250.0);
+    let on_first_row = Vec2::new(100.0, 110.0);
+    // (alert rows, height of the list, the list takes the pointer, a point, the point is taken)
+    let cases = [
+        (0, 160.0, false, in_list_below_rows, false),
+        (1, 160.0, false, in_list_below_rows, false),
+        (1, 160.0, false, on_first_row, true),
+        // Five rows end at y 256: the fifth row takes (330,250), and nothing takes (330,258).
+        (5, 160.0, false, in_list_below_rows, true),
+        (5, 160.0, false, Vec2::new(330.0, 258.0), false),
+        (5, 100.0, true, Vec2::new(330.0, 195.0), true),
+    ];
+    for (count, height, list_captures, point, point_taken) in cases {
+        let alerts: Vec<serde_json::Value> = (0..count)
+            .map(|index| serde_json::json!({"id": "a", "text": format!("alert {index}")}))
+            .collect();
+        let context = sources::SourceContext {
+            binding_labels: None,
+            replica: &replica,
+            content: &content,
+            selection: &selection,
+            owner_slot: 0,
+            interface: None,
+            interface_package: Some("test"),
+            control_groups: &groups,
+            alerts: &alerts,
+            bindings: &bindings,
+            input_map: &input_map,
+            guide: &guide,
+            guide_open: false,
+            sound_on: false,
+            last_notice: None,
+            core: sources::CoreFeed::empty(),
+        };
+        let mut app = live_ui_app();
+        spawn_ui_camera(&mut app);
+        let list: Widget = ron::from_str(&format!(
+            r#"(id: "alerts", at: Some((anchor: TopLeft, offset: (12.0, 100.0), pivot: None)),
+                size: (w: Px(380.0), h: Px({height:?})), layer: 60,
+                widget: List(source: Alerts, direction: Vertical, gap: 4, max_items: 5,
+                    item: (id: "row", size: (w: Px(380.0), h: Px(28.0)),
+                        widget: Button(icon: None, label: Some(Item(Name)), action: Item(Action), hotkey_label: false))))"#
+        ))
+        .unwrap();
+        let id = spawn_root_widget(
+            app.world_mut(),
+            0,
+            &list,
+            Vec2::new(1280.0, 720.0),
+            &context,
+            "test",
+            &test_tooltip_style(),
+        );
+        // The game does this in each frame: the layout, the rows of the lists, the bound values.
+        for _ in 0..3 {
+            app.update();
+            reconcile_list_rows(app.world_mut(), &context);
+            values::refresh_bound_widgets(app.world_mut(), &context);
+        }
+        let case = format!("{count} rows in a list of height {height}");
+        let world = app.world_mut();
+        let node = world.get::<ComputedNode>(id).unwrap();
+        assert_eq!(node.size, Vec2::new(380.0, height), "{case}");
+        assert_eq!(
+            node.content_size.y > node.size.y,
+            list_captures,
+            "the real layout gives the size of the rows: {case}, content {}",
+            node.content_size
+        );
+        assert_eq!(
+            world.get::<crate::ui_shared::UiCaptureRoot>(id).is_some(),
+            list_captures,
+            "{case}"
+        );
+        // The same question that the input of the world asks (`core_adapter.rs`, `input.rs`).
+        let mut roots = world.query_filtered::<
+            (&ComputedNode, &bevy::ui::UiGlobalTransform),
+            With<crate::ui_shared::UiCaptureRoot>,
+        >();
+        let taken = roots
+            .iter(world)
+            .any(|(node, transform)| node.contains_point(*transform, point));
+        assert_eq!(taken, point_taken, "{case}, the point {point}");
+    }
+}
+
+/// T-79, N1, in the real Bevy UI layout: a notice is never cut. The notice list of a HUD is 700
+/// wide with rows of 24 and `wrap: false`. A notice of 72 letters at size 17 is wider than 700: it
+/// wraps, its row takes the height of its two lines, and the next row starts below it. A short
+/// notice keeps the authored height. Red when the row keeps one line (the text is wider than the
+/// row and the end of the reason is cut), or when the row keeps its height (the second line lies
+/// on the next row).
+#[test]
+fn a_long_notice_wraps_and_its_row_grows_in_the_real_layout() {
+    const LONG: &str = "Field headquarters: Place building - Too close to the Field headquarters.";
+    const SHORT: &str = "Supply truck: Move - That unit cannot do this.";
+    let replica = crate::replica::Replica::new(20);
+    let content = crate::content::ClientContent::default();
+    let selection = Vec::new();
+    let groups = BTreeMap::new();
+    let bindings = BTreeMap::new();
+    let input_map = turts_mod_api::InputMapDef {
+        actions: Vec::new(),
+        engine_overrides: Vec::new(),
+    };
+    let guide = Vec::new();
+    // The newest notice is the first row.
+    let feed = vec![
+        serde_json::json!({"text": SHORT, "at": 0.0}),
+        serde_json::json!({"text": LONG, "at": 1.0}),
+    ];
+    let core = sources::CoreFeed::default().with_notices(&feed);
+    let context = sources::SourceContext {
+        binding_labels: None,
+        replica: &replica,
+        content: &content,
+        selection: &selection,
+        owner_slot: 0,
+        interface: None,
+        interface_package: Some("test"),
+        control_groups: &groups,
+        alerts: &[],
+        bindings: &bindings,
+        input_map: &input_map,
+        guide: &guide,
+        guide_open: false,
+        sound_on: false,
+        last_notice: None,
+        core: &core,
+    };
+    let mut app = live_ui_app();
+    spawn_ui_camera(&mut app);
+    let list: Widget = ron::from_str(
+        r##"(id: "notice", at: Some((anchor: Top, offset: (0.0, 40.0), pivot: None)),
+            size: (w: Px(700.0), h: Px(120.0)),
+            widget: List(source: Notices, direction: Vertical, gap: 2, max_items: 2,
+                item: (id: "notice_row", size: (w: Px(700.0), h: Px(24.0)),
+                    widget: Text(text: Item(Name), font: None, size: 17, colour: "#ffb0a0", align: Centre, wrap: false))))"##,
+    )
+    .unwrap();
+    let id = spawn_root_widget(
+        app.world_mut(),
+        0,
+        &list,
+        Vec2::new(1280.0, 720.0),
+        &context,
+        "test",
+        &test_tooltip_style(),
+    );
+    // The game does this in each frame. The row grows one frame after the text layout, and the
+    // next row moves one frame after that.
+    for _ in 0..4 {
+        app.update();
+        reconcile_list_rows(app.world_mut(), &context);
+        values::refresh_bound_widgets(app.world_mut(), &context);
+    }
+    let world = app.world();
+    // (top, bottom, width of the lines, height of the lines) of the row with this text.
+    let row = |text: &str| {
+        let entity = world
+            .get::<Children>(id)
+            .expect("the list has rows")
+            .iter()
+            .find(|row| world.get::<Text>(*row).is_some_and(|row| row.0 == text))
+            .expect("a row has the text");
+        let node = world.get::<ComputedNode>(entity).unwrap();
+        let centre = world
+            .get::<bevy::ui::UiGlobalTransform>(entity)
+            .unwrap()
+            .to_scale_angle_translation()
+            .2;
+        let lines = world
+            .get::<bevy::text::TextLayoutInfo>(entity)
+            .unwrap()
+            .size;
+        assert_eq!(node.size.x, 700.0, "the row keeps its width: {text}");
+        (
+            centre.y - node.size.y / 2.0,
+            centre.y + node.size.y / 2.0,
+            lines.x,
+            lines.y,
+        )
+    };
+    let (long_top, long_bottom, long_width, long_lines) = row(LONG);
+    let (short_top, short_bottom, short_width, short_lines) = row(SHORT);
+    assert!(
+        long_width <= 700.0 && short_width <= 700.0,
+        "each line is inside the row: {long_width} and {short_width}"
+    );
+    assert!(
+        long_lines > 1.5 * short_lines,
+        "the long notice has two lines: {long_lines} against {short_lines}"
+    );
+    assert!(
+        long_bottom - long_top >= long_lines,
+        "the row of the long notice holds its lines: {long_top} to {long_bottom}, lines {long_lines}"
+    );
+    assert_eq!(
+        long_top, 40.0,
+        "the first row starts at the top of the list"
+    );
+    assert_eq!(
+        short_bottom - short_top,
+        24.0,
+        "a notice of one line keeps the authored height"
+    );
+    assert_eq!(
+        short_top,
+        long_bottom + 2.0,
+        "the next row starts below the long notice, after the gap"
     );
 }
 

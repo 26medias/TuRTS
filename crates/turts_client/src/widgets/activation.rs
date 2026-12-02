@@ -74,6 +74,44 @@ pub(super) fn update_widget_button_states(
     }
 }
 
+/// A click on a tile of the build menu that is not enabled. Bevy gives no `Activate` for a button
+/// with `InteractionDisabled`, so the click itself is read: the interaction core gets the tile,
+/// and the player gets the reason of the tile as a notice, as with the key of the recipe.
+pub(super) fn refuse_disabled_tile(
+    click: On<bevy::picking::events::PointerClick>,
+    actions: ButtonActionQuery<'_, '_>,
+    queue: Option<ResMut<CoreInputQueue>>,
+) {
+    if click.button != bevy::picking::pointer::PointerButton::Primary {
+        return;
+    }
+    let (Ok((action, enabled, interaction_disabled)), Some(mut queue)) =
+        (actions.get(click.entity), queue)
+    else {
+        return;
+    };
+    if !(interaction_disabled || enabled.is_some_and(|enabled| !enabled.0)) {
+        return;
+    }
+    let (unit, recipe) = match &action.0 {
+        primitives::WidgetAction::Place {
+            constructor,
+            content,
+        } => (*constructor, content),
+        primitives::WidgetAction::Produce {
+            producer,
+            content_id,
+        } => (*producer, content_id),
+        _ => return,
+    };
+    queue
+        .0
+        .push(turts_interaction::InputEvent::RecipeTileRefused {
+            unit: turts_net_protocol::UnitId(unit),
+            recipe: recipe.clone(),
+        });
+}
+
 pub(super) fn activate_widget(
     trigger: On<Activate>,
     actions: ButtonActionQuery<'_, '_>,
@@ -272,6 +310,92 @@ mod armed_tests {
             .terrain_preview = None;
         app.update();
         assert_ne!(colour(&app, armed), ARMED_BUTTON);
+    }
+
+    /// T-79, N4: a click on a tile of the build menu that is not enabled tells the interaction
+    /// core which tile it was (the core gives the reason of the tile as a notice). Red when a dim
+    /// tile is silent: Bevy gives no `Activate` for a button with `InteractionDisabled`. An
+    /// enabled tile, the right mouse button, and a dim button that is not a tile give nothing here.
+    #[test]
+    fn a_click_on_a_tile_that_is_not_enabled_tells_the_core_which_tile() {
+        use bevy::picking::pointer::PointerButton;
+        let mut app = App::new();
+        app.init_resource::<CoreInputQueue>()
+            .add_observer(refuse_disabled_tile);
+        let window = app.world_mut().spawn(Window::default()).id();
+        let button = |app: &mut App, enabled: bool, action: primitives::WidgetAction| {
+            let mut entity = app.world_mut().spawn((
+                Button,
+                primitives::WidgetEnabled(enabled),
+                primitives::WidgetButtonAction(action),
+            ));
+            if !enabled {
+                entity.insert(bevy::ui::InteractionDisabled);
+            }
+            entity.id()
+        };
+        let place = primitives::WidgetAction::Place {
+            constructor: 4,
+            content: "muster:turret_recipe".into(),
+        };
+        let produce = primitives::WidgetAction::Produce {
+            producer: 6,
+            content_id: "muster:scout_recipe".into(),
+        };
+        let menu = primitives::WidgetAction::Input {
+            name: "menu".into(),
+        };
+        let refused = |unit: u32, recipe: &str| turts_interaction::InputEvent::RecipeTileRefused {
+            unit: turts_net_protocol::UnitId(unit),
+            recipe: recipe.into(),
+        };
+        let cases = [
+            (
+                false,
+                place.clone(),
+                PointerButton::Primary,
+                Some(refused(4, "muster:turret_recipe")),
+            ),
+            (
+                false,
+                produce,
+                PointerButton::Primary,
+                Some(refused(6, "muster:scout_recipe")),
+            ),
+            (true, place.clone(), PointerButton::Primary, None),
+            (false, place, PointerButton::Secondary, None),
+            (false, menu, PointerButton::Primary, None),
+        ];
+        for (enabled, action, mouse_button, expected) in cases {
+            let entity = button(&mut app, enabled, action.clone());
+            let location = bevy::picking::pointer::Location {
+                target: bevy::camera::NormalizedRenderTarget::Window(
+                    bevy::window::WindowRef::Entity(window)
+                        .normalize(Some(window))
+                        .unwrap(),
+                ),
+                position: Vec2::ZERO,
+            };
+            app.world_mut()
+                .trigger(bevy::picking::events::PointerClick {
+                    entity,
+                    pointer: bevy::picking::events::Pointer::new(
+                        bevy::picking::pointer::PointerId::Mouse,
+                        location,
+                    ),
+                    button: mouse_button,
+                    hit: bevy::picking::backend::HitData::new(window, 0.0, None, None),
+                    duration: std::time::Duration::from_millis(10),
+                    count: 1,
+                });
+            app.world_mut().flush();
+            let queued = std::mem::take(&mut app.world_mut().resource_mut::<CoreInputQueue>().0);
+            assert_eq!(
+                queued,
+                expected.into_iter().collect::<Vec<_>>(),
+                "enabled {enabled}, {action:?}, {mouse_button:?}"
+            );
+        }
     }
 
     /// T-79, rule 7: a button that is not enabled dims its icon too, because the icon covers the

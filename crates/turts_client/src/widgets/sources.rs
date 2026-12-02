@@ -33,6 +33,11 @@ pub struct ItemData {
     /// reads the statistic of this slot. `None` in every other row.
     #[serde(skip)]
     pub slot: Option<u8>,
+    /// A row of `Source::BuildMenu` whose button is dim for lack of resources, and for no other
+    /// cause: its `Reason` is the reason of the missing resources. A key or a click on its tile
+    /// counts for the alert rule `InsufficientFunds` (`feedback.rs`).
+    #[serde(skip)]
+    pub short_of_funds: bool,
 }
 
 impl ItemData {
@@ -610,6 +615,8 @@ pub(crate) struct RecipeTile {
     pub enabled: bool,
     /// Why the tile is not enabled: the text of its tooltip. Empty for an enabled tile.
     pub reason: String,
+    /// The tile is dim for lack of resources, and for no other cause.
+    pub short_of_funds: bool,
 }
 
 /// The tiles of the build menu of `unit`, from the function that fills `Source::BuildMenu`. The
@@ -661,6 +668,7 @@ pub(crate) fn recipe_tiles(
                 name: text(row, ItemField::Name),
                 enabled: row.get(ItemField::Enabled) != Some(&serde_json::Value::Bool(false)),
                 reason: text(row, ItemField::Reason),
+                short_of_funds: row.short_of_funds,
             })
         })
         .collect()
@@ -738,6 +746,8 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                         String::new()
                     },
                 );
+                // The branch of the reason above that names the resources.
+                row.short_of_funds = !full && needs.is_none() && !affordable;
                 row.set(ItemField::Cost, cost_label(&costs, context.content));
                 row.set(ItemField::Time, duration_ms as f64 / 1000.0);
                 row.set(
@@ -800,6 +810,8 @@ fn build_menu(context: SourceContext<'_>) -> SourceData {
                         String::new()
                     },
                 );
+                // The branch of the reason above that names the resources.
+                row.short_of_funds = can_queue && needs.is_none() && !affordable;
                 row.set(ItemField::Cost, cost_label(&costs, context.content));
                 row.set(ItemField::Title, produce_key.clone());
                 row.set(ItemField::Time, duration_ms as f64 / 1000.0);
@@ -4024,6 +4036,7 @@ pub(crate) mod tests {
                 name: "Scout".into(),
                 enabled: false,
                 reason: "Needs: Armory".into(),
+                short_of_funds: false,
             }]
         );
         // An own, finished armory turns the entry on.

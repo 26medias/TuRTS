@@ -42,9 +42,11 @@ struct FeedbackRuntime {
     wait_started: BTreeMap<(String, u32), u32>,
     /// The tick at which each own gatherer began to have no order, for each rule (`GathererIdle`).
     idle_started: BTreeMap<(String, u32), u32>,
-    /// The own units whose order the server refused for lack of funds in this frame
-    /// (`InsufficientFunds`). The refusal names no resource, so the rule decides.
-    funds_refused: Vec<u32>,
+    /// The own units that could not pay in this frame (`InsufficientFunds`): an order that the
+    /// server refused for lack of funds (it names no recipe), or a key or a click on a tile of the
+    /// build menu that is dim for lack of resources (it names the recipe of the tile). A refusal
+    /// names no resource, so the rule decides.
+    funds_refused: Vec<(u32, Option<String>)>,
     /// The units for which each `State` alert rule held in the last replica (API 0.2.4, row H6).
     state_active: BTreeMap<String, BTreeSet<u32>>,
     /// What the `State` rules found in this frame, for the rows of the alert list.
@@ -226,18 +228,7 @@ fn local_refusal(
             ))
         }
         "recipe_refused" => {
-            let unit = u32::try_from(value.get("unit")?.as_u64()?).ok()?;
-            let recipe = word("recipe")?;
-            let content = state.content.as_ref().unwrap_or(&acquired.content);
-            let tile = crate::widgets::sources::recipe_tiles(
-                state.replica.as_ref()?,
-                content,
-                interface,
-                state.welcome?.slot,
-                unit,
-            )
-            .into_iter()
-            .find(|tile| tile.content == recipe)?;
+            let (unit, tile) = refused_tile(value, acquired, state)?;
             let reason = Some(tile.reason.as_str())
                 .filter(|reason| !reason.trim().is_empty())
                 .unwrap_or_else(|| notice_fallback(""));
@@ -245,6 +236,27 @@ fn local_refusal(
         }
         _ => None,
     }
+}
+
+/// The unit and the tile of the build menu that a `recipe_refused` effect names (a key or a click
+/// on a tile that is not available). The tile is read now, from the rows of the build menu.
+fn refused_tile(
+    value: &serde_json::Value,
+    acquired: &crate::acquire::Acquired,
+    state: &ReplicaState,
+) -> Option<(u32, crate::widgets::sources::RecipeTile)> {
+    let unit = u32::try_from(value.get("unit")?.as_u64()?).ok()?;
+    let recipe = value.get("recipe")?.as_str()?;
+    let tile = crate::widgets::sources::recipe_tiles(
+        state.replica.as_ref()?,
+        state.content.as_ref().unwrap_or(&acquired.content),
+        acquired.presentation.interface.as_ref(),
+        state.welcome?.slot,
+        unit,
+    )
+    .into_iter()
+    .find(|tile| tile.content == recipe)?;
+    Some((unit, tile))
 }
 
 /// The name that the package gives to an order, by its content id.
@@ -528,6 +540,18 @@ fn update_feedback(
             push_notice("This game defines no orders".into(), &mut frame);
             runtime.no_orders_notice_sent = true;
         }
+        // The alert rules run before the notices of the core effects, so the refused tiles of
+        // this frame are read here.
+        if let Some(core) = core.as_deref() {
+            runtime.funds_refused.extend(
+                core.effects()
+                    .iter()
+                    .filter(|effect| effect.kind == "recipe_refused")
+                    .filter_map(|effect| refused_tile(&effect.value, &acquired.0, state))
+                    .filter(|(_, tile)| tile.short_of_funds)
+                    .map(|(unit, tile)| (unit, Some(tile.content))),
+            );
+        }
         let empty_overrides = BTreeMap::new();
         let overrides = acquired
             .0
@@ -578,7 +602,7 @@ fn update_feedback(
                     let mut grouped = Vec::<(String, CommandRejectReason, String, usize)>::new();
                     for refusal in refused {
                         if refusal.reason == CommandRejectReason::InsufficientBalance {
-                            runtime.funds_refused.push(refusal.unit.0);
+                            runtime.funds_refused.push((refusal.unit.0, None));
                         }
                         let key = state
                             .replica
@@ -2750,6 +2774,94 @@ mod local_refusal_tests {
             reason_text(CommandRejectReason::SiteNearBuilding, overrides),
             "Not here: the building is in the way."
         );
+    }
+
+    /// T-79 follow-up: a key or a click on a tile that is dim for lack of resources gives the notice
+    /// AND counts for the alert rule `InsufficientFunds` (the rule `no_credits` of the fixture
+    /// interface), through the real feedback system. The Gun turret costs 200 credits and the slot
+    /// has 115. With an own Barracks the tile is dim for the credits: the notice names them and the
+    /// alert comes. With no Barracks the tile is dim for the Barracks: the notice names it and no
+    /// alert comes, although the credits are short too. Red when the refused tile does not reach
+    /// the alert rule, or when each refused tile counts as a lack of resources.
+    #[test]
+    fn a_tile_that_is_dim_for_lack_of_resources_gives_the_notice_and_the_funds_alert() {
+        use crate::{core_adapter::CoreRuntime, ingest::CommandResults, join::AcquiredPackages};
+        let texts = [TEXTS, &[("insufficient_balance", "Not enough metals.")]].concat();
+        for (barracks, alert, notice) in [
+            (
+                true,
+                true,
+                "Field headquarters: Gun turret - Not enough metals.",
+            ),
+            (
+                false,
+                false,
+                "Field headquarters: Gun turret - Needs: Barracks",
+            ),
+        ] {
+            let (mut acquired, mut state) = fixture(&texts);
+            let credits = ContentId::parse("holdfast:credits").unwrap();
+            acquired
+                .content
+                .catalog
+                .production
+                .get_mut(&ContentId::parse("muster:turret_recipe").unwrap())
+                .unwrap()
+                .costs = vec![turts_mod_api::ResolvedCost {
+                resource: credits.clone(),
+                amount: 200,
+                source: turts_mod_api::CostSource::SlotBalance,
+            }];
+            let replica = state.replica.as_mut().unwrap();
+            replica
+                .economy
+                .balances
+                .push(turts_net_protocol::BalanceState {
+                    resource: credits.to_string(),
+                    on_hand: 115,
+                    reserved: 0,
+                });
+            if barracks {
+                replica.units.insert(
+                    5,
+                    UnitReplica {
+                        content_id: "muster:barracks".into(),
+                        owner_slot: 0,
+                        facing: None,
+                        samples: VecDeque::from([(1, Pos { x: 9.0, y: 0.0 })]),
+                    },
+                );
+            }
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .init_resource::<AudioFeed>()
+                .init_resource::<CommandResults>()
+                .insert_resource(AcquiredPackages(acquired))
+                .insert_resource(state)
+                .add_plugins(FeedbackPlugin);
+            // The first frame joins the match. The second frame has the effect of the core.
+            app.update();
+            let frame = app.world().resource::<FrameFeedback>();
+            assert!(frame.notices.is_empty() && frame.alerts.is_empty());
+            app.insert_resource(CoreRuntime::with_effect(
+                "recipe_refused",
+                serde_json::json!({"unit": 4, "recipe": "muster:turret_recipe"}),
+            ));
+            app.update();
+            let frame = app.world().resource::<FrameFeedback>();
+            let texts_of = |rows: &[serde_json::Value], key: &str| {
+                rows.iter()
+                    .filter_map(|row| row[key].as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(texts_of(&frame.notices, "text"), vec![notice.to_owned()]);
+            assert_eq!(
+                texts_of(&frame.alerts, "id").contains(&"no_credits".to_owned()),
+                alert,
+                "own Barracks: {barracks}, alerts {:?}",
+                frame.alerts
+            );
+        }
     }
 
     /// Rule 5: the key of a tile that is dim gives the reason of the tile as a notice, with the

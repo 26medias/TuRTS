@@ -148,3 +148,41 @@ fn the_key_of_a_recipe_that_is_not_available_starts_nothing_and_gives_the_refusa
         "{effects:?}"
     );
 }
+
+/// T-79, N4: a click on a tile that the build menu shows as not available gives the same refusal as
+/// the key of the recipe, and starts nothing. The tile names its unit, so no selection is needed.
+/// Red when the core drops the click (a dim tile is silent), or when it does not ask
+/// `WorldView::recipe_blocked` (a click on an available tile gives a refusal).
+#[test]
+fn a_click_on_a_tile_that_is_not_available_gives_the_refusal_of_its_key() {
+    let mut world = world();
+    world.blocked_recipes = vec![(UnitId(1), "forge:tower_recipe".into())];
+    let click = |world: &TestWorld, unit: u32, recipe: &str| {
+        let mut core = Core::default();
+        let effects = core.step(
+            &[InputEvent::RecipeTileRefused {
+                unit: UnitId(unit),
+                recipe: recipe.into(),
+            }],
+            world,
+            &VIEW,
+            50,
+        );
+        assert!(!core.placement_state().taking_input, "{effects:?}");
+        assert!(sent(&effects).is_empty(), "{effects:?}");
+        effects
+            .into_iter()
+            .filter(|effect| matches!(effect, Effect::RecipeRefused { .. }))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        click(&world, 1, "forge:tower_recipe"),
+        vec![Effect::RecipeRefused {
+            unit: UnitId(1),
+            recipe: "forge:tower_recipe".into(),
+        }]
+    );
+    // A tile that is available, and a unit that the world does not have, give nothing.
+    assert_eq!(click(&world, 3, "forge:train_drone"), vec![]);
+    assert_eq!(click(&world, 99, "forge:tower_recipe"), vec![]);
+}

@@ -78,7 +78,8 @@ impl Plugin for WidgetsPlugin {
         if !app.is_plugin_added::<bevy::ui_widgets::ScrollAreaPlugin>() {
             app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
         }
-        app.init_resource::<guide::GuideOpen>()
+        app.add_observer(activation::refuse_disabled_tile)
+            .init_resource::<guide::GuideOpen>()
             .init_resource::<WidgetTree>()
             .init_resource::<cursor::CursorState>()
             .init_resource::<assets::WidgetAssets>()

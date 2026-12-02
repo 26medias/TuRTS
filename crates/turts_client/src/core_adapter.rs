@@ -202,6 +202,17 @@ impl CoreRuntime {
     pub fn effects(&self) -> &[ValueEffect] {
         &self.last_effects
     }
+    /// A runtime whose last frame gave one effect, for the tests of the readers of `effects`.
+    #[cfg(test)]
+    pub(crate) fn with_effect(kind: &str, value: serde_json::Value) -> Self {
+        Self {
+            last_effects: vec![ValueEffect {
+                kind: kind.into(),
+                value,
+            }],
+            ..Default::default()
+        }
+    }
     /// The utility view state that the core last sent: view on, route preview, hover (M6).
     pub fn utility_output(&self) -> &turts_interaction::utility::Output {
         &self.utility_output

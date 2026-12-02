@@ -799,6 +799,16 @@ fn scroll_area_overflows(world: &World, entity: Entity) -> bool {
         })
 }
 
+/// True when the node draws a border. Each UI node has a `BorderColor` (Bevy adds it with
+/// `Node`, clear on each side), so the component alone does not show that a border is drawn.
+fn draws_border(world: &World, entity: Entity) -> bool {
+    world.get::<BorderColor>(entity).is_some_and(|border| {
+        [border.top, border.right, border.bottom, border.left]
+            .iter()
+            .any(|color| color.to_srgba().alpha > 0.0)
+    })
+}
+
 /// Mark the widgets that take the pointer from the world. A list or a grid takes it in its whole
 /// rectangle only while it can scroll (the wheel then moves its rows). A list with few rows, or
 /// with none, lets a click in its empty part go to the world: its rows take the pointer for
@@ -813,7 +823,7 @@ pub(super) fn refresh_capture_marker(world: &mut World, entity: Entity, primitiv
         || world
             .get::<BackgroundColor>(entity)
             .is_some_and(|color| color.0.to_srgba().alpha > 0.0)
-        || world.get::<BorderColor>(entity).is_some()
+        || draws_border(world, entity)
         || matches!(primitive, Primitive::MinimapView { .. });
     if captures_world {
         world.entity_mut(entity).insert(UiCaptureRoot);
@@ -916,6 +926,10 @@ pub(super) fn reconcile_list_rows(world: &mut World, context: &sources::SourceCo
         for (index, item) in items.into_iter().enumerate() {
             let key = row_key(&item, index);
             let mut row_template = template.clone();
+            let notice = matches!(source, turts_mod_api::Source::Notices);
+            if notice {
+                wrap_notice_texts(&mut row_template);
+            }
             if row_template.tooltip.is_none()
                 && !matches!(&row_template.widget, Primitive::Tooltip { .. })
             {
@@ -1009,6 +1023,9 @@ pub(super) fn reconcile_list_rows(world: &mut World, context: &sources::SourceCo
                     *current = transform;
                 }
             }
+            if notice {
+                grow_notice_texts(world, row_entity);
+            }
             if grid.is_none() {
                 let extent = measured_authored_size(world, row_entity)
                     .unwrap_or_else(|| placement::authored_extent(parent_size, row_template.size));
@@ -1021,6 +1038,57 @@ pub(super) fn reconcile_list_rows(world: &mut World, context: &sources::SourceCo
                     | turts_mod_api::Direction::Down => extent.y,
                 } + gap as f32;
             }
+        }
+    }
+}
+
+/// A notice is never cut: the player must read the full reason of a refusal. In a row of a
+/// `Notices` list each `Text` wraps at the width of its box, also when the package wrote
+/// `wrap: false` (`grow_notice_texts` gives the lines their height).
+fn wrap_notice_texts(widget: &mut Widget) {
+    match &mut widget.widget {
+        Primitive::Text { wrap, .. } => *wrap = true,
+        Primitive::Box { children, .. } => children.iter_mut().for_each(wrap_notice_texts),
+        _ => {}
+    }
+}
+
+/// Give each `Text` of a notice row the height of its lines when they need more than the authored
+/// height. The authored height stays the smallest height. When the row is the `Text` (the usual
+/// form), the rows after it move down: the list places each row after the measured size of the row
+/// before it. The measure is the text layout of the last frame, so a new notice grows one frame
+/// late. The height is set in pixels: with `height: Auto` and a `min_height`, the text measure of
+/// Bevy takes the smallest height as the height (`bevy_ui-0.20.0/src/measurement.rs:67`).
+fn grow_notice_texts(world: &mut World, row: Entity) {
+    let mut entities = vec![row];
+    let mut index = 0;
+    while index < entities.len() {
+        let entity = entities[index];
+        index += 1;
+        if let Some(children) = world.get::<Children>(entity) {
+            entities.extend(children.iter());
+        }
+        let Some(binding) = world.get::<WidgetBinding>(entity) else {
+            continue;
+        };
+        if !matches!(binding.primitive, Primitive::Text { .. })
+            || matches!(binding.size.h, turts_mod_api::Dimension::Fit)
+        {
+            continue;
+        }
+        let authored = placement::authored_extent(binding.parent_size, binding.size).y;
+        let Some(lines) = world
+            .get::<bevy::text::TextLayoutInfo>(entity)
+            .filter(|info| info.scale_factor.is_finite() && info.scale_factor > 0.0)
+            .map(|info| (info.size.y / info.scale_factor).ceil())
+        else {
+            continue;
+        };
+        let height = placement::pixel(lines.max(authored));
+        if let Some(mut node) = world.get_mut::<Node>(entity)
+            && node.height != height
+        {
+            node.height = height;
         }
     }
 }
@@ -1168,8 +1236,11 @@ mod capture_tests {
         let mut world = World::new();
         let primitive: Primitive =
             ron::from_str("Box(fill: None, border: None, children: [])").unwrap();
+        // `Node` brings the components that Bevy gives to each UI node (a clear `BorderColor`
+        // and a clear `BackgroundColor`): they must not count as something that is drawn.
         let list = |content: Vec2| {
             (
+                Node::default(),
                 bevy::ui_widgets::ScrollArea,
                 ComputedNode {
                     size: Vec2::new(380.0, 160.0),
@@ -1195,8 +1266,20 @@ mod capture_tests {
             );
         }
         // A row of the list takes the pointer for itself when it shows something.
-        let row = world.spawn(Text::new("Base under attack")).id();
+        let row = world
+            .spawn((Node::default(), Text::new("Base under attack")))
+            .id();
         refresh_capture_marker(&mut world, row, &primitive);
         assert!(world.get::<UiCaptureRoot>(row).is_some());
+        // A frame (a border with a colour, no fill) takes the pointer; a node with no fill and
+        // no border does not.
+        let frame = world
+            .spawn((Node::default(), BorderColor::all(Color::WHITE)))
+            .id();
+        let empty = world.spawn(Node::default()).id();
+        for (entity, captures) in [(frame, true), (empty, false)] {
+            refresh_capture_marker(&mut world, entity, &primitive);
+            assert_eq!(world.get::<UiCaptureRoot>(entity).is_some(), captures);
+        }
     }
 }

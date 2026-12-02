@@ -81,10 +81,12 @@ fn supply_transition(
 }
 
 /// An own order that the server refused for lack of funds (a refusal `InsufficientBalance` of this
-/// frame, see `FeedbackRuntime::funds_refused`), or an own job or site that waits for the
-/// resource (API 0.2.4, row H4). The refusal does not name the resource, so a refusal counts for
-/// the rule when the refused unit has a recipe whose cost of the resource is above what the slot
-/// holds now. The unit of the event is the refused unit, or the unit that waits.
+/// frame, see `FeedbackRuntime::funds_refused`), a key or a click on a tile of the build menu that
+/// is dim for lack of resources, or an own job or site that waits for the resource (API 0.2.4,
+/// row H4). A refusal does not name the resource, so it counts for the rule when the cost of the
+/// resource is above what the slot holds now: in the recipe of the tile, or, for a refusal of the
+/// server, in a recipe of the refused unit. The unit of the event is the refused unit, or the
+/// unit that waits.
 pub(super) fn insufficient_funds(
     current: &Replica,
     previous: Option<&Replica>,
@@ -103,7 +105,7 @@ pub(super) fn insufficient_funds(
         .find(|balance| balance.resource == *resource)
         .map(|balance| balance.on_hand.saturating_sub(balance.reserved));
     let mut units = Vec::new();
-    for unit_id in &runtime.funds_refused {
+    for (unit_id, refused_recipe) in &runtime.funds_refused {
         let Some(unit) = current
             .units
             .get(unit_id)
@@ -128,6 +130,11 @@ pub(super) fn insufficient_funds(
                     .flat_map(|constructor| constructor.buildings.iter()),
             );
         let short = recipes
+            .filter(|id| {
+                refused_recipe
+                    .as_ref()
+                    .is_none_or(|recipe| id.to_string() == *recipe)
+            })
             .filter_map(|id| content.catalog.production.get(id))
             .any(|recipe| {
                 recipe.costs.iter().any(|cost| {

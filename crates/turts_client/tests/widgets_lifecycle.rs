@@ -1118,21 +1118,80 @@ fn actual_window_adapter_suppresses_widget_targeting_then_routes_outside_move_or
         app.update();
     };
 
+    // T-79, item 6: a list takes the pointer in its whole rectangle only while it can scroll. The
+    // list is 250 by 76 at (18, 18) and its rows are 230 wide, so the point (258, 30) is in the
+    // list and on no row. The queue is the queue of the selected mobile unit here.
+    let beside_the_rows = Vec2::new(258.0, 30.0);
+    let recipe = app
+        .world()
+        .resource::<ReplicaState>()
+        .replica
+        .as_ref()
+        .unwrap()
+        .economy
+        .queues[0]
+        .jobs[0]
+        .recipe
+        .clone();
+    let set_queue = |app: &mut App, jobs: &[u64]| {
+        set_jobs(
+            app.world_mut()
+                .resource_mut::<ReplicaState>()
+                .replica
+                .as_mut()
+                .unwrap(),
+            mobile,
+            &recipe,
+            jobs,
+        );
+        // The rows, the layout of the rows, then the capture mark of the list.
+        for _ in 0..3 {
+            app.update();
+        }
+    };
+    let world_orders = |app: &App| {
+        app.world()
+            .resource::<PendingCommands>()
+            .0
+            .iter()
+            .filter(|pending| matches!(pending, PendingCommand::Order { .. }))
+            .count()
+    };
+
+    // Four rows of 24 with gaps of 2 need 102 in a list of 76: the list can scroll.
+    set_queue(&mut app, &[101, 102, 103, 104]);
     send_key(&mut app);
     assert_eq!(
         app.world().resource::<CoreRuntime>().pending_order_id(),
         Some("base:order_move")
     );
-    click(&mut app, Vec2::new(25.0, 25.0));
-    assert!(
-        submitted_commands(&app).is_empty(),
-        "a real DPR2 click over the authored scroll area cannot target the world"
+    click(&mut app, beside_the_rows);
+    assert_eq!(
+        world_orders(&app),
+        0,
+        "a real DPR2 click in a list that can scroll cannot target the world"
     );
     assert_eq!(
         app.world().resource::<CoreRuntime>().pending_order_id(),
         Some("base:order_move"),
         "captured widget input leaves the pending target mode intact"
     );
+
+    // One row: the list cannot scroll, and its empty part lets the same click go to the world.
+    set_queue(&mut app, &[101]);
+    click(&mut app, beside_the_rows);
+    assert_eq!(
+        world_orders(&app),
+        1,
+        "the empty part of a list that cannot scroll lets the click give the order"
+    );
+    assert_eq!(
+        app.world().resource::<CoreRuntime>().pending_order_id(),
+        None,
+        "the order that went out ends the target mode"
+    );
+    app.world_mut().resource_mut::<PendingCommands>().0.clear();
+    send_key(&mut app);
 
     let viewport = {
         let window = app.world().get::<Window>(window).unwrap();

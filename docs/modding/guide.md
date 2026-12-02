@@ -899,7 +899,7 @@ When the player selects a producer that has the recipe, the key trains the unit 
 player selects a constructor that has the recipe, the key starts the placement of the building (the same as the button). The key works
 for the first unit of the selection. The key and the button agree: while the button of the recipe is dim (a missing building or research,
 a full queue, not enough resources), the key starts nothing, and the player gets the reason of the button as a notice
-("Field headquarters: Gun turret - Needs: Barracks"). The server still checks each order that goes out. A button with `hotkey_label: true` shows the key, for example `Crossbowman [X]`. The key shows in a short form of four characters or fewer
+("Field headquarters: Gun turret - Needs: Barracks"). A click on the dim button starts nothing and gives the same notice. The server still checks each order that goes out. A button with `hotkey_label: true` shows the key, for example `Crossbowman [X]`. The key shows in a short form of four characters or fewer
 (`Del` for `Delete`, `Bksp`, `PgUp`, `PgDn`, `Ins`, `Esc`, `Spc`; `C+Q` for `Ctrl+Q`) so that it fits a small button. The settings page keeps the full name.
 A button with no label shows the key alone (`[Del]`). A word of the text that is wider than the button (an estimate of 0.6 em for each letter, from the width of the
 button in pixels and its font size) is cut with `...`, so the label never leaves the button. A button with a width of `Fill` or `Fit` is not cut.
@@ -1187,7 +1187,12 @@ Fields of an order: `id`, `name`, `behaviour` (`Move`, `Stop`, `Hold`, `Attack`,
 `icon` (an image id from `assets.ron`), `hotkey` (an action name from `bindings.ron`), `units` (who gets the order), `description`.
 Write `fire: None, engage: None, cursor: None, card: None` when unused.
 Fields of `rules.ron`: `queue_depth` and `smart`: rows of `(target, needs, order)`. A row says: a right-click on `target`
-gives `order` to a selected unit that has the capability `needs`. 
+gives `order` to a selected unit that has the capability `needs`. The `target` of a row is `Ground`, `OwnUnit`, `ForeignUnit`,
+`ForeignUnitWeaponTarget`, `Node`, `ResourceNodeAccepted`, `Content` or `OwnDamaged`. For each selected unit the first row that matches is used.
+A unit with no row for the target gets no order, and the player gets the notice `reasons["no_applicable_order"]` (or `reasons["not_applicable"]`).
+A right-click on an own unit or an own building matches only a row with `target: OwnUnit` (or `OwnDamaged`). Write
+`(target: OwnUnit, needs: Movement, order: "<package>:order_move")` for a `Move` order whose `target` is `PointOrUnit`: the unit then goes
+to the building and stops at its side, as in the shipped RTS games. Without this row the right-click on an own building gives only the notice.
 
 ```ron
 (id: "order_attack", name: "Attack", behaviour: Attack, target: Unit, fire: None, engage: None, icon: "icon_order_move", hotkey: "key_attack", cursor: None, card: None, units: ["template:fighter"], description: "Attack.")
@@ -1616,6 +1621,13 @@ Fields: `id`, `root` (widgets), `tooltip_style`, `cursors`, `camera`, `light`, `
 `selection_priority`, `guide`, `guide_open_at_start` (API 0.2.33), `hints` and `hint_fallback` (see "Hints" below). The fields of sound and music (`music`, `ui_sounds`, `effects_voices`, `audible_range`,
 `alert_sound_gap_secs`, and the `responses` of a unit) are in the section "Sound and music" below. A widget has `id`, `at` (anchor and offset), `size`, `visible` (conditions such as `PrimaryOwned`,
 `PrimaryHas(Weapon)`, `SelectionSingle`, `MatchOver`), and `widget`: `Box`, `Image`, `Text`, `Bar`, `Button`, `List`, `Grid`, `Tooltip`, `Cursor`, or `MinimapView`.
+
+**Which widgets take the mouse.** A widget takes the mouse from the world (the left click, the right-click order, the wheel and the
+placement ghost) only where it shows something: a `Button`, an `Image`, a `Text` that has text, a widget with a fill or a border
+that is not clear, and the `MinimapView`. A `Box` with no fill and no border takes nothing. A `List` or a `Grid` takes the mouse in its
+whole rectangle only while its rows are longer than the list: the wheel then moves the rows. An empty list, and the empty part of a list
+that cannot scroll, let each mouse input go to the world, so the player can select and give orders through that part of the screen.
+
 The template HUD has three parts that the game needs for play. The packer warns about the first two (see below). It does not check the third:
 
 - A `Button` with `action: Order("pkg:order_x")` for each order that the player starts with a button.
@@ -1855,7 +1867,9 @@ read the state of your slot are:
   a click on the line also selects the unit: this is the idle-worker button of Age of Empires II and StarCraft II.
 - `ConstructionComplete`: a building of your slot that was a site and is now finished. The place is the building.
 - `InsufficientFunds("pkg:credits")`: the server refused an order of your unit because the slot could not pay, and the slot holds
-  less than one recipe of that unit costs in this resource; or a job or a site waits for this resource (`ChargeOverTime`).
+  less than one recipe of that unit costs in this resource; or the player pressed the key or clicked the button of a recipe that is dim
+  for lack of resources, and the recipe costs more of this resource than the slot holds (a recipe that is dim for another cause, for
+  example a missing building, does not count); or a job or a site waits for this resource (`ChargeOverTime`).
   The line shows the text of the rule. The notice line also shows `reasons["insufficient_balance"]`.
 - `ProductionComplete` with `sound_when: QueueEmpty`: the line shows for each unit; the sound plays only when the producer has no
   job left. The default is `sound_when: Always`.
@@ -1883,6 +1897,9 @@ The list shows the newest line first (the order of the chat and event lists of S
 (the engine keeps the 5 newest), so a new alert is never hidden by an old one. A notice (the red line for an order that a unit cannot do) leaves the screen
 after 6 seconds, in `Bind(LastNotice)` and in the list `List(source: Notices, ...)`. The list shows the notices that are on the
 screen, the newest first. Each row has `Item(Name)`, `Item(Title)` and `Item(Body)`; all three hold the text.
+A notice is never cut: in a row of the `Notices` list the engine wraps each `Text` to its width, also when the text has `wrap: false`,
+and the text grows to hold its lines. When the row is the `Text` itself (the usual form), the rows below move down. The list does not
+grow: give it the height of `max_items` rows of two lines, or the list cuts the last row.
 
 **The lifetimes (API 0.2.21).** Two optional fields of `interface/hud.ron` change the two times above. Both are numbers of seconds above 0.
 
