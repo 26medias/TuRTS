@@ -20,6 +20,11 @@ const FORGE_MAP = {
     belt: [11, 8], nearDrone: [24, 12], farDrone: [30, 4],
 };
 const TURRET_RANGE = 8;
+// The client sets the start camera at its first snapshot, on the centre of the own units that
+// the snapshot holds. The near drone of slot 1 is in the turret range and dies at tick 544 (about
+// 27 s). A window 2 that gets its first snapshot later starts on the far drone alone (hosted CI
+// run 46763224523). Both start cameras are correct play; the driver reads which one it has.
+const START_CAMERAS = { 1: [OWNED_CENTRE[0]], 2: [OWNED_CENTRE[1], FORGE_MAP.farDrone] };
 // Forge HUD literals (hud2-driver.js and mods/forge/interface/hud.ron).
 const RESEARCH_BUTTON_TARGET = { x: 144, y: 487 };
 const QUEUE_CANCEL_TARGET = { x: 229, y: 658 };
@@ -57,6 +62,32 @@ async function findPlacement(io, where, slot, worldPoint, label, radius = 40, at
         await io.wait(100);
     }
     await stop(io, label, `no slot ${slot} colour near the seed ${JSON.stringify(seed)}`);
+    return null;
+}
+
+// The start camera of a window, read from the screen: the one candidate whose projected own unit
+// (`marker`) shows the slot colour. It waits for a frame that shows the unit, as findPlacement
+// does. No candidate or two candidates is a stop record. The result is a map point for `where`.
+async function startCamera(io, window, slot, marker, label, attempts = 10) {
+    const candidates = START_CAMERAS[window];
+    if (!candidates) throw new Error(`${label}: no start camera candidates for window ${window} (instrument literal)`);
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+        const { image } = await shot(io, null);
+        const matches = candidates.filter((lookAt) => {
+            const seed = seedFor(lookAt, marker);
+            return seed !== null && findPaletteTargetNear(image, slot, seed, 12) !== null;
+        });
+        if (matches.length > 1) {
+            await stop(io, label, `slot ${slot} colour at ${matches.length} start camera seeds`);
+            return null;
+        }
+        if (matches.length === 1) {
+            await io.save(`${label}.json`, Buffer.from(JSON.stringify({ window, look_at: matches[0], candidates }) + "\n"));
+            return matches[0];
+        }
+        await io.wait(100);
+    }
+    await stop(io, label, `no slot ${slot} colour at a start camera seed of window ${window}`);
     return null;
 }
 
@@ -168,6 +199,8 @@ module.exports = {
     series,
     setGuide,
     shot,
+    startCamera,
+    START_CAMERAS,
     stop,
     waitForResearchButton,
 };

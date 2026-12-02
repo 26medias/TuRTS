@@ -13,6 +13,7 @@ const {
     groundNear,
     series,
     shot,
+    startCamera,
     stop,
     waitForResearchButton,
     RESEARCH_BUTTON_TARGET,
@@ -98,11 +99,15 @@ async function drive(io) {
     await dismissOverlay(io);
     await io.key("F1");
     await io.wait(200);
-    const drone = await findPlacement(io, 2, 1, FORGE_MAP.farDrone, "m3-drone");
+    // Window 2 starts on both drones, or on the far drone alone when it joined after the near
+    // drone died (forge-pixels.js START_CAMERAS). The screen tells which.
+    const start = await startCamera(io, 2, 1, FORGE_MAP.farDrone, "m3-drone-camera");
+    if (!start) return;
+    const drone = await findPlacement(io, start, 1, FORGE_MAP.farDrone, "m3-drone");
     if (!drone) return;
     await io.drag(drone.x - 30, drone.y - 30, drone.x + 30, drone.y + 30, "left");
     await series(io, "m3-10-drone", 10, 300);
-    const ground = await groundNear(io, 2, RANGE_POINT, "m3-range-point");
+    const ground = await groundNear(io, start, RANGE_POINT, "m3-range-point");
     if (!ground) return;
     await io.click(ground.x, ground.y, "right");
     // Drone speed 2.0 (mods/forge/units/drone.ron); about 9.5 map units to go; 12 s bound.
