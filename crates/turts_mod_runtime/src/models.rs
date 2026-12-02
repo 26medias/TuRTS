@@ -618,7 +618,7 @@ pub(crate) fn validate_ground_overlay(
     Ok(())
 }
 
-fn hex_colour(value: &str) -> bool {
+pub(crate) fn hex_colour(value: &str) -> bool {
     value.len() == 7
         && value.starts_with('#')
         && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)

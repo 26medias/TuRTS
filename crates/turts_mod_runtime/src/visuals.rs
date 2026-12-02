@@ -2,22 +2,31 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use turts_mod_api::{ModError, ResourceKind, Shape, VisualDef, VisualTarget};
+use turts_mod_api::{
+    BeltLookDef, Footprint, ModError, ResourceKind, Shape, VisualDef, VisualTarget,
+};
 
 use crate::archive::{MANIFEST_PATH, PackageArchive};
 
 /// Shape for every authored unit and node in the supplied archives.
 ///
 /// A unit and a node have exactly one visual. An item (a resource of `kind: Item`) has at most one
-/// (API 0.2.39); its visual is checked here, and its shape is not in the result.
+/// (API 0.2.39); its visual is checked here, and its shape is not in the result. The `belt` block of
+/// a visual (API 0.2.40) is checked here too.
 pub fn visuals_by_content(archives: &[PackageArchive]) -> Result<HashMap<String, Shape>, ModError> {
     let mut defined: BTreeMap<String, (String, &'static str)> = BTreeMap::new();
     let mut resources: BTreeMap<String, &'static str> = BTreeMap::new();
+    // The pitch of each belt unit: two times the radius of its footprint.
+    let mut belt_pitch: BTreeMap<String, f32> = BTreeMap::new();
     for archive in archives {
         let package = archive.id();
         let catalog = archive.content_for_catalog()?;
-        for id in catalog.units.keys() {
+        for (id, unit) in &catalog.units {
             defined.insert(id.to_string(), (package.0.clone(), "unit"));
+            if unit.conveyor.is_some() {
+                let Footprint::Circle { radius } = unit.footprint;
+                belt_pitch.insert(id.to_string(), 2.0 * radius);
+            }
         }
         for id in catalog.nodes.keys() {
             defined.insert(id.to_string(), (package.0.clone(), "node"));
@@ -87,6 +96,10 @@ pub fn visuals_by_content(archives: &[PackageArchive]) -> Result<HashMap<String,
                     ),
                 ));
             }
+            if let Some(belt) = &visual.belt {
+                check_belt_look(belt, &target, belt_pitch.get(&target).copied())
+                    .map_err(|(field, message)| error(field, message))?;
+            }
             if let Some((first, _)) = found.get(&target) {
                 return Err(second(&target, first));
             }
@@ -104,6 +117,58 @@ pub fn visuals_by_content(archives: &[PackageArchive]) -> Result<HashMap<String,
         .into_iter()
         .map(|(id, (_, shape))| (id, shape))
         .collect())
+}
+
+/// The most that `belt.carry_height` can be, in metres.
+const MAX_CARRY_HEIGHT: f32 = 50.0;
+
+/// API 0.2.40: the checks of the `belt` block of the visual of `target`. `pitch` is the pitch of the
+/// belt, or `None` when the target is not a unit with `conveyor`. `Err` holds the field and the
+/// message.
+fn check_belt_look(
+    belt: &BeltLookDef,
+    target: &str,
+    pitch: Option<f32>,
+) -> Result<(), (&'static str, String)> {
+    let Some(pitch) = pitch else {
+        return Err((
+            "belt",
+            format!(
+                "`belt` applies only to the visual of a unit with `conveyor`; `{target}` is not such a unit"
+            ),
+        ));
+    };
+    if let Some(height) = belt.carry_height
+        && !(0.0..=MAX_CARRY_HEIGHT).contains(&height)
+    {
+        return Err((
+            "belt.carry_height",
+            format!("must be a number from 0 to {MAX_CARRY_HEIGHT}, got {height}"),
+        ));
+    }
+    let Some(surface) = &belt.surface else {
+        return Ok(());
+    };
+    if !(surface.width > 0.0 && surface.width <= pitch) {
+        return Err((
+            "belt.surface.width",
+            format!(
+                "must be above 0 and at most {pitch} (the pitch of the belt: two times the footprint radius), got {}",
+                surface.width
+            ),
+        ));
+    }
+    for (field, colour) in [
+        ("belt.surface.colour", &surface.colour),
+        ("belt.surface.mark", &surface.mark),
+    ] {
+        if let Some(colour) = colour
+            && !crate::models::hex_colour(colour)
+        {
+            return Err((field, format!("must be #RRGGBB, got `{colour}`")));
+        }
+    }
+    Ok(())
 }
 
 /// API 0.2.39: the checks of the visual of an item. The target is a resource of `kind: Item`, and the
@@ -136,6 +201,7 @@ fn check_item_visual(
         ("work_prop", visual.work_prop.is_some()),
         ("site", visual.site.is_some()),
         ("wreck", visual.wreck.is_some()),
+        ("belt", visual.belt.is_some()),
         ("model.lods", model.is_some_and(|m| !m.lods.is_empty())),
         (
             "model.animations",

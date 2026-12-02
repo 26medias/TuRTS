@@ -42,7 +42,7 @@ fn cedar(engine_api: &str, added: &[(&str, &str)]) -> PackageArchive {
 }
 
 fn refused(added: &[(&str, &str)]) -> ModError {
-    visuals_by_content(&[cedar("^0.2.39", added)]).expect_err("the package must be refused")
+    visuals_by_content(&[cedar("^0.2.40", added)]).expect_err("the package must be refused")
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn a_second_visual_for_an_item_names_the_second_file() {
     );
 }
 
-/// One case for each of the 14 fields that an item visual cannot have: the 4 fields of the visual
+/// One case for each of the 15 fields that an item visual cannot have: the 5 fields of the visual
 /// and the 10 fields of the model. Red when the row of one field is removed from the check: the case
 /// of that field then packs (a field of the visual) or fails on the unknown asset (a field of the
 /// model).
@@ -142,6 +142,7 @@ fn a_field_that_only_a_unit_has_is_refused_on_an_item_visual() {
             "wreck",
             r##"wreck: Some((prop: (shape: Cuboid(x: 1.0, y: 1.0, z: 1.0), colour: "#808080"), secs: 5))"##,
         ),
+        ("belt", "belt: Some((carry_height: Some(0.2)))"),
     ];
     let model_fields = [
         (
@@ -172,7 +173,7 @@ fn a_field_that_only_a_unit_has_is_refused_on_an_item_visual() {
             )
         }))
         .collect();
-    assert_eq!(cases.len(), 14);
+    assert_eq!(cases.len(), 15);
     for (field, text) in &cases {
         let error = refused(&[(LOG, text)]);
         assert_eq!(error.file.as_deref(), Some(LOG), "{field}");

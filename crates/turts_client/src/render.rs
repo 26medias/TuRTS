@@ -683,6 +683,7 @@ pub fn sync_units(
     mut serial: Option<ResMut<crate::animation::BodySerial>>,
     mut animations: Query<&mut crate::animation::UnitAnimation>,
     combat: Option<Res<crate::fx::CombatPresentation>>,
+    arms: Option<Res<crate::belts::arms::Arms>>,
 ) {
     let Some(acquired) = acquired else { return };
     let mut entities: HashMap<u32, Entity> = HashMap::new();
@@ -727,6 +728,12 @@ pub fn sync_units(
                     .and_then(|replica| replica.units.get(&unit.unit_id))
                     .and_then(|unit| unit.facing)
                     .map(facing_rotation)
+                    // An arm turns with its hand (T-72): its front points at the hand.
+                    .map(|rotation| {
+                        arms.as_deref()
+                            .and_then(|arms| arms.turn_of(unit.unit_id))
+                            .map_or(rotation, |turn| rotation * Quat::from_rotation_y(turn))
+                    })
                     && transform.rotation != rotation
                 {
                     transform.rotation = rotation;
@@ -923,6 +930,17 @@ impl Plugin for UnitRenderPlugin {
             crate::belts::draw::draw_belt_items
                 .after(crate::belts::update_belt_items)
                 .after(crate::models::sync_models),
+        );
+        // API 0.2.40: the moving surface and the bed of each belt piece, and the boom of each arm.
+        app.add_systems(
+            Update,
+            (
+                crate::belts::surface::draw_belt_surfaces
+                    .after(sync_units)
+                    .after(crate::models::sync_models),
+                crate::belts::surface::draw_arm_booms,
+            )
+                .after(crate::belts::update_belt_items),
         );
         // API 0.2.32: the turrets that turn and the rotors that spin.
         app.add_systems(

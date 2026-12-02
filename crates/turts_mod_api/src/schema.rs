@@ -1246,6 +1246,41 @@ pub struct VisualDef {
     /// API 0.2.28: a wreck that stays in the world for a time after the unit died.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wreck: Option<WreckDef>,
+    /// API 0.2.40: the look of a belt piece. Only the visual of a unit with `conveyor` has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub belt: Option<BeltLookDef>,
+}
+
+/// API 0.2.40: the look of a belt piece (a unit with `conveyor`). It is client presentation only:
+/// it never changes a rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BeltLookDef {
+    /// The height of the carrying surface above the ground, in metres. The items ride on it.
+    /// Absent: the top of `shape`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carry_height: Option<f32>,
+    /// A moving surface that the engine draws on each piece, at the carrying height. With no
+    /// `model`, the engine also draws the bed of the belt in place of `shape`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<BeltSurfaceDef>,
+}
+
+/// API 0.2.40: the moving surface of a belt piece. It moves at the speed of the belt. On a piece
+/// that turns it is a quarter arc.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BeltSurfaceDef {
+    /// The width across the belt, in metres: above 0, and at most the pitch of the belt (two
+    /// times the footprint radius).
+    pub width: f32,
+    /// The colour of the surface (`#RRGGBB`). Absent: a dark grey.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
+    /// The colour of the cross bars of the surface, one bar for each slot (`#RRGGBB`). Absent: a
+    /// light grey.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
 }
 
 /// API 0.2.28: a plain shape with a colour (`#RRGGBB`). A prop, a stage and a wreck use it.

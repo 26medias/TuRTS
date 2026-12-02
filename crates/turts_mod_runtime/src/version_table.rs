@@ -1495,6 +1495,8 @@ pub(crate) const VERSION_TABLE: &[VersionTableRow] = &[
         RawGroup::Visuals,
         &["model", "slope_tilt"],
     ),
+    // API 0.2.40: the look of a belt piece (the carrying height and the moving surface).
+    raw("visual.belt", "0.2.40", RawGroup::Visuals, &["belt"]),
     // API 0.2.39: the look of one item (an item on a belt).
     VersionTableRow {
         name: "visual.target.Resource",

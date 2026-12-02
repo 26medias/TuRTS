@@ -148,6 +148,7 @@ impl Plugin for ClientPlugin {
             .init_resource::<Acquisition>()
             .init_resource::<Presented>()
             .init_resource::<crate::belts::BeltItems>()
+            .init_resource::<crate::belts::arms::Arms>()
             .init_resource::<DebugState>()
             .init_resource::<DebugRequest>()
             .init_resource::<PendingCommands>()

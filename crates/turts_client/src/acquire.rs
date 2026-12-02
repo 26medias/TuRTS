@@ -58,6 +58,9 @@ pub struct PresentationContent {
     /// API 0.2.39: the look of one item, by the qualified id of its resource. An item with no entry gets
     /// the default box (`belts::DEFAULT_ITEM_SHAPE`).
     pub item_visuals: BTreeMap<String, ItemVisual>,
+    /// API 0.2.40: the look of the belt pieces of one unit type (the carrying height and the moving
+    /// surface), by the qualified id of the unit.
+    pub belt_looks: BTreeMap<String, turts_mod_api::BeltLookDef>,
     /// API 0.2.28: the work prop, the site look and the wreck of each unit, by qualified id.
     pub props: BTreeMap<String, UnitProps>,
     pub model_bounds: BTreeMap<String, ([f32; 3], [f32; 3])>,
@@ -266,6 +269,9 @@ fn presentation_from_archives(
                     continue;
                 }
             };
+            if let Some(belt) = &visual.belt {
+                presentation.belt_looks.insert(target.clone(), belt.clone());
+            }
             if visual.work_prop.is_some() || visual.site.is_some() || visual.wreck.is_some() {
                 presentation.props.insert(
                     target.clone(),

@@ -691,6 +691,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 work_prop: None,
                 site: None,
                 wreck: None,
+                belt: None,
             },
             VisualDef {
                 target: VisualTarget::Unit("cedar:worker".into()),
@@ -703,6 +704,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 work_prop: None,
                 site: None,
                 wreck: None,
+                belt: None,
             },
             VisualDef {
                 target: VisualTarget::Node("cedar:grove".into()),
@@ -716,6 +718,7 @@ fn cedar_matches_the_public_ten_file_authoring_example() {
                 work_prop: None,
                 site: None,
                 wreck: None,
+                belt: None,
             },
         ]
     );

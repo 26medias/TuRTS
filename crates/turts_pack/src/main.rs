@@ -31,6 +31,9 @@ client check it:
     gives the limit that the value broke.
   - Every unit has exactly one visual. Every visual names a unit, a node, or (engine API
     0.2.39) an item of the package: a resource of `kind: Item`, which has at most one visual.
+    The `belt` block of a visual (engine API 0.2.40) is only for a unit with `conveyor`:
+    `carry_height` is from 0 to 50, `surface.width` is above 0 and at most the pitch of the belt
+    (two times the footprint radius), and `surface.colour` and `surface.mark` are `#RRGGBB`.
   - The version rule: the manifest `engine_api` must exclude every engine API that lacks a
     feature the package writes; a field written empty (`orders: []`) counts; leave it out
     for an older API.

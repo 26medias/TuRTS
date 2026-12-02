@@ -18,7 +18,12 @@
 //!    straight, or a quarter circle when the piece before it has another facing.
 //!
 //! Limit: a moving item is drawn one step of the belt behind the record (the client does not predict a
-//! step). An item that leaves the belt goes away at once.
+//! step).
+//!
+//! T-72 (API 0.2.40) adds the belt itself and the arms. `BeltItems::pieces` gives each piece of each
+//! chain with its turn, for the drawing of the bed and of the moving surface (`surface`). `arms` turns
+//! each arm with the stage of its record; an item in the hand of an arm is one more pose of
+//! `BeltItems::poses`.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -28,7 +33,9 @@ use turts_net_protocol::Facing;
 
 use crate::ingest::ReplicaState;
 
+pub(crate) mod arms;
 pub(crate) mod draw;
+pub(crate) mod surface;
 
 /// The look of an item with no visual (API 0.2.39): a small box.
 pub const DEFAULT_ITEM_SHAPE: Shape = Shape::Cuboid {
@@ -53,6 +60,43 @@ pub struct BeltKind {
     pub slots_per_second: u64,
     /// The height of the top of the belt above the ground under it.
     pub top: f32,
+}
+
+/// How a piece joins the piece before it, seen along its direction of travel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Turn {
+    Straight,
+    /// The items come in over the left edge of the piece and leave over its front edge.
+    FromLeft,
+    /// The items come in over the right edge of the piece and leave over its front edge.
+    FromRight,
+}
+
+impl Turn {
+    pub const ALL: [Turn; 3] = [Turn::Straight, Turn::FromLeft, Turn::FromRight];
+
+    /// The turn of a piece that the items enter along `from` and leave along `dir`.
+    fn of(from: Vec2, dir: Vec2) -> Self {
+        // The part of `from` that goes to the right side of `dir`.
+        let to_the_right = from.dot(Vec2::new(dir.y, -dir.x));
+        if to_the_right > 0.5 {
+            Turn::FromLeft
+        } else if to_the_right < -0.5 {
+            Turn::FromRight
+        } else {
+            Turn::Straight
+        }
+    }
+}
+
+/// One piece of a chain, for the drawing of the belt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BeltPiece {
+    pub id: u32,
+    pub at: Vec2,
+    /// The direction of travel at the exit of the piece.
+    pub dir: Vec2,
+    pub turn: Turn,
 }
 
 /// One belt piece of the replica.
@@ -124,6 +168,12 @@ pub struct BeltItems {
     /// Goes up when the view starts again: the indices of `types` are new.
     epoch: u64,
     stale: bool,
+    /// Each piece of each chain, in the order of the chains.
+    pieces: Vec<BeltPiece>,
+    /// Goes up when `pieces` changes.
+    layout: u64,
+    /// The items that are not on a belt in this frame: an item in the hand of an arm.
+    carried: Vec<ItemPose>,
 }
 
 fn facing_vector(facing: Option<Facing>) -> Vec2 {
@@ -350,15 +400,43 @@ impl BeltItems {
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
+    /// Each belt piece that the view follows, with its turn.
+    pub fn pieces(&self) -> &[BeltPiece] {
+        &self.pieces
+    }
+    /// Goes up when [`BeltItems::pieces`] changes.
+    pub fn layout(&self) -> u64 {
+        self.layout
+    }
+
+    /// The index of the item type `id` in [`BeltItems::types`]. A new type gets the next index.
+    pub fn type_index(&mut self, id: &str) -> u16 {
+        if let Some(&kind) = self.type_index.get(id) {
+            return kind;
+        }
+        let kind = self.types.len() as u16;
+        self.types.push(id.to_owned());
+        self.type_index.insert(id.to_owned(), kind);
+        kind
+    }
+
+    /// The items that are in the hand of an arm in this frame.
+    pub fn set_carried(&mut self, carried: Vec<ItemPose>) {
+        if self.carried != carried {
+            self.carried = carried;
+            self.stale = true;
+        }
+    }
 
     /// Forget all: there is no replica.
     pub fn clear(&mut self) {
-        if self.tick.is_none() && self.chains.is_empty() {
+        if self.tick.is_none() && self.chains.is_empty() && self.carried.is_empty() {
             return;
         }
         *self = Self {
             version: self.version + 1,
             epoch: self.epoch + 1,
+            layout: self.layout + 1,
             ..Self::default()
         };
     }
@@ -394,15 +472,7 @@ impl BeltItems {
                 let first = index as u32 * per_piece;
                 for (slot, item) in slots[&piece.id].iter().enumerate() {
                     let Some(item) = item else { continue };
-                    let kind = match self.type_index.get(item) {
-                        Some(&kind) => kind,
-                        None => {
-                            let kind = self.types.len() as u16;
-                            self.types.push(item.clone());
-                            self.type_index.insert(item.clone(), kind);
-                            kind
-                        }
-                    };
+                    let kind = self.type_index(item);
                     chain.items.push(Item {
                         slot: first + slot as u32,
                         kind,
@@ -422,6 +492,20 @@ impl BeltItems {
             if let Some(max_move) = max_move.filter(|&slots| slots <= u64::from(MAX_TRACKED_MOVE)) {
                 carry_lag(&old, &mut chain.items, max_move as u32);
             }
+        }
+        let pieces: Vec<BeltPiece> = chains
+            .iter()
+            .flat_map(|chain| &chain.path)
+            .map(|piece| BeltPiece {
+                id: piece.id,
+                at: piece.at,
+                dir: piece.dir,
+                turn: Turn::of(piece.from, piece.dir),
+            })
+            .collect();
+        if self.pieces != pieces {
+            self.pieces = pieces;
+            self.layout += 1;
         }
         self.chains = chains;
         self.stale = true;
@@ -469,11 +553,28 @@ impl BeltItems {
                 });
             }
         }
+        self.poses.extend_from_slice(&self.carried);
     }
 }
 
-/// The belt facts of the unit type `kind`, or `None` when it is not a belt.
-fn belt_kind(content: &crate::content::ClientContent, kind: &str) -> Option<BeltKind> {
+/// The looks of the belt pieces of the packages (API 0.2.40), by the content id of the unit.
+type BeltLooks = BTreeMap<String, turts_mod_api::BeltLookDef>;
+
+/// The height of the top of the shape of `kind` above the ground.
+fn shape_top(content: &crate::content::ClientContent, kind: &str) -> f32 {
+    content
+        .shapes
+        .get(kind)
+        .map_or(0.0, |shape| 2.0 * crate::render::mesh_lift(shape))
+}
+
+/// The belt facts of the unit type `kind`, or `None` when it is not a belt. The items ride at the
+/// `carry_height` of the look of the belt; with no such value they ride on the top of its shape.
+fn belt_kind(
+    content: &crate::content::ClientContent,
+    looks: Option<&BeltLooks>,
+    kind: &str,
+) -> Option<BeltKind> {
     let unit = content
         .catalog
         .units
@@ -484,24 +585,98 @@ fn belt_kind(content: &crate::content::ClientContent, kind: &str) -> Option<Belt
         pitch: radius * 2.0,
         slots_per_piece: conveyor.slots_per_piece,
         slots_per_second: conveyor.slots_per_second,
-        top: content
-            .shapes
-            .get(kind)
-            .map_or(0.0, |shape| 2.0 * crate::render::mesh_lift(shape)),
+        top: looks
+            .and_then(|looks| looks.get(kind))
+            .and_then(|look| look.carry_height)
+            .unwrap_or_else(|| shape_top(content, kind)),
     })
+}
+
+/// The facts of each arm of the replica that has a record (the arms of the own slot), for
+/// `arms::Arms::update`.
+fn arm_facts(
+    replica: &crate::replica::Replica,
+    content: &crate::content::ClientContent,
+    looks: Option<&BeltLooks>,
+    items: &mut BeltItems,
+) -> Vec<arms::ArmFacts> {
+    use turts_net_protocol::InserterStage;
+    let ticks = |ms: u64| arms::duration_ticks(ms, replica.tick_hz);
+    replica
+        .inserters
+        .iter()
+        .filter_map(|record| {
+            let unit = replica.units.get(&record.unit.0)?;
+            let &(_, pos) = unit.samples.back()?;
+            let inserter = content
+                .catalog
+                .units
+                .get(&turts_mod_api::ContentId::parse(&unit.content_id).ok()?)?
+                .inserter
+                .as_ref()?;
+            // An item at an end rides on the belt there, or goes half way into another building.
+            let rest = 0.5 * shape_top(content, &unit.content_id);
+            let end_top = |end: Option<turts_net_protocol::UnitId>| {
+                end.and_then(|id| replica.units.get(&id.0))
+                    .map_or(rest, |end| {
+                        belt_kind(content, looks, &end.content_id).map_or_else(
+                            || 0.5 * shape_top(content, &end.content_id),
+                            |kind| kind.top,
+                        )
+                    })
+            };
+            let held = replica
+                .economy
+                .inventories
+                .iter()
+                .filter(|inventory| inventory.unit == record.unit)
+                .flat_map(|inventory| &inventory.items)
+                .find(|item| item.on_hand > 0)
+                .map(|item| items.type_index(&item.resource));
+            Some(arms::ArmFacts {
+                unit: record.unit.0,
+                at: Vec2::new(pos.x, pos.y),
+                dir: facing_vector(unit.facing),
+                reach: inserter.reach,
+                phase: match record.stage {
+                    InserterStage::AtSource(_) => arms::ArmPhase::AtSource,
+                    InserterStage::ToDestination => arms::ArmPhase::ToDestination,
+                    InserterStage::AtDestination(_) => arms::ArmPhase::AtDestination,
+                    InserterStage::Returning => arms::ArmPhase::Returning,
+                },
+                elapsed: record.elapsed,
+                swing_ticks: ticks(inserter.swing_ms),
+                return_ticks: ticks(inserter.return_ms),
+                source_top: end_top(record.source),
+                destination_top: end_top(record.destination),
+                held,
+            })
+        })
+        .collect()
 }
 
 /// `Update`, after `update_presented`: follow the belt records of the replica. It runs with and with no window,
 /// so the debug state has the item count in both.
-pub fn update_belt_items(state: Res<ReplicaState>, time: Res<Time>, mut items: ResMut<BeltItems>) {
+pub fn update_belt_items(
+    state: Res<ReplicaState>,
+    acquired: Option<Res<crate::join::AcquiredPackages>>,
+    time: Res<Time>,
+    mut items: ResMut<BeltItems>,
+    mut arm_view: ResMut<arms::Arms>,
+) {
     let (Some(replica), Some(content)) = (state.replica.as_ref(), state.content.as_ref()) else {
         items.clear();
+        arm_view.clear();
         return;
     };
     let Some(tick) = replica.last_applied_tick else {
         items.clear();
+        arm_view.clear();
         return;
     };
+    let looks = acquired
+        .as_deref()
+        .map(|acquired| &acquired.0.presentation.belt_looks);
     items.advance(time.delta_secs());
     if items.tick != Some(tick) {
         let pieces: Vec<Piece> = replica
@@ -521,9 +696,12 @@ pub fn update_belt_items(state: Res<ReplicaState>, time: Res<Time>, mut items: R
             })
             .collect();
         items.ingest(tick, replica.tick_hz, &pieces, &|kind| {
-            belt_kind(content, kind)
+            belt_kind(content, looks, kind)
         });
     }
+    let facts = arm_facts(replica, content, looks, &mut items);
+    arm_view.update(&facts, time.delta_secs(), replica.tick_hz);
+    items.set_carried(arm_view.carried());
     items.refresh_poses();
 }
 

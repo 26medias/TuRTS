@@ -481,3 +481,154 @@ fn cost_of_2000_pieces() {
         items.poses().len()
     );
 }
+
+/// A catalog with one belt type: the unit `skirmish:worker` with `conveyor`, and a shape 0.4 high.
+fn belt_content() -> (crate::content::ClientContent, &'static str) {
+    const ID: &str = "skirmish:worker";
+    let mut content = crate::content::ClientContent {
+        catalog: crate::repair_test_catalog::catalog(),
+        ..Default::default()
+    };
+    let unit = content
+        .catalog
+        .units
+        .get_mut(&turts_mod_api::ContentId::parse(ID).unwrap())
+        .expect("the test catalog has the worker");
+    unit.conveyor = Some(turts_mod_api::ResolvedConveyor {
+        slots_per_piece: 4,
+        slots_per_second: 8,
+        accepts: Vec::new(),
+    });
+    content.shapes.insert(
+        ID.into(),
+        turts_mod_api::Shape::Cuboid {
+            x: 1.0,
+            y: 1.0,
+            z: 0.4,
+        },
+    );
+    (content, ID)
+}
+
+/// Condition (a) of T-72: with no `belt` block, and with a block that has no `carry_height`, the
+/// items ride on the top of the shape as before API 0.2.40. Red when the absent value gives another
+/// height, and when a given `carry_height` is not used.
+#[test]
+fn the_items_ride_at_the_carry_height_or_on_the_top_of_the_shape() {
+    let (content, id) = belt_content();
+    let top = |looks: Option<&BeltLooks>| belt_kind(&content, looks, id).unwrap().top;
+    assert_eq!(top(None), 0.4);
+    let mut looks = BeltLooks::new();
+    assert_eq!(top(Some(&looks)), 0.4);
+    looks.insert(
+        id.into(),
+        turts_mod_api::BeltLookDef {
+            carry_height: None,
+            surface: None,
+        },
+    );
+    assert_eq!(top(Some(&looks)), 0.4);
+    looks.get_mut(id).unwrap().carry_height = Some(0.3);
+    assert_eq!(top(Some(&looks)), 0.3);
+    looks.get_mut(id).unwrap().carry_height = Some(0.0);
+    assert_eq!(top(Some(&looks)), 0.0);
+    // The look of another unit type does not count.
+    let other = BeltLooks::from([(
+        "skirmish:other".to_owned(),
+        turts_mod_api::BeltLookDef {
+            carry_height: Some(0.9),
+            surface: None,
+        },
+    )]);
+    assert_eq!(top(Some(&other)), 0.4);
+}
+
+/// The turn of a piece, seen along its direction: an entry direction that goes to the right side of
+/// the piece comes in over the left edge. Red when the two sides are exchanged.
+#[test]
+fn a_piece_knows_the_side_that_the_items_come_from() {
+    assert_eq!(Turn::of(Vec2::X, Vec2::X), Turn::Straight);
+    // Travel +y: the right side is +x. Items that go along +x come from the left.
+    assert_eq!(Turn::of(Vec2::X, Vec2::Y), Turn::FromLeft);
+    assert_eq!(Turn::of(Vec2::NEG_X, Vec2::Y), Turn::FromRight);
+    assert_eq!(Turn::of(Vec2::Y, Vec2::X), Turn::FromRight);
+    assert_eq!(Turn::of(Vec2::NEG_Y, Vec2::X), Turn::FromLeft);
+    assert_eq!(Turn::of(Vec2::Y, Vec2::NEG_X), Turn::FromLeft);
+}
+
+/// The view gives the pieces of the chains for the drawing of the belt, and `layout` goes up only
+/// when a piece changes. Red when the corner piece is given as a straight piece, and when each state
+/// with the same pieces gives a new layout (the surfaces would be placed again in each tick).
+#[test]
+fn the_view_gives_each_piece_with_its_turn() {
+    let mut belt =
+        Belt::straight(2)
+            .piece(3, 0, 2.0, 0.0, Facing::PosY)
+            .piece(4, 0, 2.0, 1.0, Facing::PosY);
+    let mut items = BeltItems::default();
+    shown(&mut items, &belt, 1);
+    let pieces: Vec<(u32, Turn, Vec2)> = items
+        .pieces()
+        .iter()
+        .map(|piece| (piece.id, piece.turn, piece.dir))
+        .collect();
+    assert_eq!(
+        pieces,
+        [
+            (1, Turn::Straight, Vec2::X),
+            (2, Turn::Straight, Vec2::X),
+            (3, Turn::FromLeft, Vec2::Y),
+            (4, Turn::Straight, Vec2::Y),
+        ]
+    );
+    let layout = items.layout();
+    belt.put(0, "t:ore");
+    shown(&mut items, &belt, 2);
+    assert_eq!(
+        items.layout(),
+        layout,
+        "an item is not a change of the belt"
+    );
+    let longer = belt.piece(5, 0, 2.0, 2.0, Facing::PosY);
+    shown(&mut items, &longer, 3);
+    assert!(items.layout() > layout);
+    assert_eq!(items.pieces().len(), 5);
+    let layout = items.layout();
+    items.clear();
+    assert!(items.pieces().is_empty());
+    assert!(items.layout() > layout);
+}
+
+/// An item in the hand of an arm is one more pose, after the items of the belts, and it goes away
+/// with the hand. Red when the carried items are not drawn, and when they stay after the drop.
+#[test]
+fn an_item_in_the_hand_of_an_arm_is_one_more_pose() {
+    let mut belt = Belt::straight(1);
+    belt.put(0, "t:ore");
+    let mut items = BeltItems::default();
+    shown(&mut items, &belt, 1);
+    assert_eq!(items.poses().len(), 1);
+    let plate = items.type_index("t:plate");
+    assert_eq!(items.type_index("t:ore"), 0, "a known type keeps its index");
+    assert_eq!(items.types()[usize::from(plate)], "t:plate");
+    let carried = ItemPose {
+        item: plate,
+        piece: 9,
+        at: Vec2::new(0.5, 1.0),
+        yaw: 0.0,
+        top: 0.7,
+    };
+    let version = items.version();
+    items.set_carried(vec![carried]);
+    items.refresh_poses();
+    assert_eq!(items.poses().len(), 2);
+    assert_eq!(items.poses()[1], carried);
+    assert!(items.version() > version);
+    let version = items.version();
+    items.set_carried(vec![carried]);
+    items.refresh_poses();
+    assert_eq!(items.version(), version, "the same hand is no change");
+    items.set_carried(Vec::new());
+    items.refresh_poses();
+    assert_eq!(items.poses().len(), 1);
+}
