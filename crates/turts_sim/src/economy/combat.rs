@@ -610,9 +610,12 @@ fn land_conversions(world: &mut World, conversions: Vec<Conversion>) {
             .get(&unit)
             .is_some_and(|health| *health > 0)
     };
+    let dead_converts = super::faults::on(world, super::faults::Fault::DeadConverterConverts);
+    let converted_converts =
+        super::faults::on(world, super::faults::Fault::ConvertedConverterConverts);
     let mut by_target: BTreeMap<u32, Vec<Conversion>> = BTreeMap::new();
     for conversion in conversions {
-        if alive(world, conversion.target) && alive(world, conversion.weapon) {
+        if alive(world, conversion.target) && (dead_converts || alive(world, conversion.weapon)) {
             by_target
                 .entry(conversion.target)
                 .or_default()
@@ -633,9 +636,10 @@ fn land_conversions(world: &mut World, conversions: Vec<Conversion>) {
     let mut kept: Vec<Conversion> = winners
         .iter()
         .filter(|row| {
-            !winners
-                .iter()
-                .any(|other| other.target == row.weapon && other.started <= row.started)
+            converted_converts
+                || !winners
+                    .iter()
+                    .any(|other| other.target == row.weapon && other.started <= row.started)
         })
         .copied()
         .collect();
@@ -1380,6 +1384,65 @@ mod tests {
         }
     }
 
+    /// Two hits on one target in one tick that do not kill it: the target loses the SUM of the two
+    /// hits (100 - 10 - 30 = 60), in both spawn orders, and each `Fired` event has its own
+    /// `applied`. The next tick takes the sum again (20). Red when the landing takes only one hit
+    /// of the tick from the health (the largest gives 70, the first or the last gives 90 or 70).
+    #[test]
+    fn two_hits_that_do_not_kill_take_their_sum_from_the_target() {
+        for reverse in [false, true] {
+            let shooter = |id: &str, damage: u64| {
+                let mut result = weapon(0, damage);
+                result.id = cid(id);
+                result.weapon.as_mut().unwrap().ammo = None;
+                result
+            };
+            let mut placements = vec![
+                placement("combat_fixture:small", 0, 8.8, 10.0),
+                placement("combat_fixture:big", 0, 11.25, 10.0),
+                placement(TARGET, 1, 10.0, 10.0),
+            ];
+            if reverse {
+                placements.reverse();
+            }
+            // The fixture gives ammo to unit 1, which is the target in the reverse order.
+            let mut target = unit(TARGET, Some(100));
+            target.inventory = Some(ResolvedInventory {
+                capacity: 10,
+                accepts: vec![cid(AMMO)],
+            });
+            let mut app = app_with_units(
+                20,
+                vec![
+                    shooter("combat_fixture:small", 10),
+                    shooter("combat_fixture:big", 30),
+                    target,
+                ],
+                placements,
+                BTreeMap::new(),
+            );
+            let target = if reverse { 1 } else { 3 };
+            for health_after in [60, 20] {
+                app.update();
+                let mut applied: Vec<(u32, u64)> = fired_events(&app)
+                    .iter()
+                    .map(|shot| (shot.1, shot.5))
+                    .collect();
+                applied.sort_unstable();
+                assert_eq!(
+                    applied,
+                    vec![(target, 10), (target, 30)],
+                    "one hit of 10 and one hit of 30 (reverse: {reverse})"
+                );
+                assert_eq!(
+                    app.world().resource::<Healths>().0[&target],
+                    health_after,
+                    "the health less the sum of the two hits (reverse: {reverse})"
+                );
+            }
+        }
+    }
+
     /// The fixture of the heal tests: a medic of slot 0 repairs 30 health every second (tick 20),
     /// and an enemy shooter fires one shot of 40 at the wounded unit in tick 20 (its cooldown
     /// ends then). Unit 1 is the medic, unit 2 the wounded unit, unit 3 the shooter.
@@ -1531,6 +1594,25 @@ mod tests {
         );
     }
 
+    /// The two unit types of the conversion fixtures: a converter with a channel of `channel_ms`
+    /// on a machine (it ignores damage: no `break_on_damage`), and a machine that takes 1 health
+    /// from an enemy each `victim_cooldown_ms`.
+    fn race_units(channel_ms: u64, victim_cooldown_ms: u64) -> (ResolvedUnit, ResolvedUnit) {
+        let mut converter = weapon(100, 0);
+        converter.weapon.as_mut().unwrap().ammo = None;
+        converter.weapon.as_mut().unwrap().convert = Some(turts_mod_api::ConvertDef {
+            channel_ms,
+            break_on_damage: false,
+            against: vec![MACHINE.into()],
+        });
+        let mut victim = weapon(victim_cooldown_ms, 1);
+        victim.id = cid(TARGET);
+        victim.armour = Some(armour_of(MACHINE));
+        victim.weapon.as_mut().unwrap().ammo = None;
+        victim.inventory = None;
+        (converter, victim)
+    }
+
     /// The fixture of the conversion races: a converter at (5,5) of slot 0 (unit 1) and the victim
     /// (unit 2) at (8,5). Every channel ends in tick 20. With `rival`, a second converter (unit 3,
     /// at (5,9)) of that slot, and the victim is a neutral unit (the engine has two slots, so the
@@ -1542,18 +1624,7 @@ mod tests {
         ally: bool,
         main_ms: u64,
     ) -> bevy_app::App {
-        let mut converter = weapon(100, 0);
-        converter.weapon.as_mut().unwrap().ammo = None;
-        converter.weapon.as_mut().unwrap().convert = Some(turts_mod_api::ConvertDef {
-            channel_ms: main_ms,
-            break_on_damage: false,
-            against: vec![MACHINE.into()],
-        });
-        let mut victim = weapon(100, 1);
-        victim.id = cid(TARGET);
-        victim.armour = Some(armour_of(MACHINE));
-        victim.weapon.as_mut().unwrap().ammo = None;
-        victim.inventory = None;
+        let (converter, mut victim) = race_units(main_ms, 100);
         victim.health = Some(turts_mod_api::HealthDef { max: victim_health });
         let mut units = vec![converter, victim];
         let victim_owner = if rival.is_some() {
@@ -1779,6 +1850,107 @@ mod tests {
         }
         assert_eq!(owner_of(&app, 2), 0);
         assert_eq!(conversions_in_tick(&app), 1);
+    }
+
+    /// A converter of slot 0 (unit 1, at (5,5)) with `converter_health`, and a machine of slot 1
+    /// (unit 2, at (8,5)) that takes 1 health from it in each tick. The channel ends in tick 20.
+    fn converter_under_fire(converter_health: u64) -> bevy_app::App {
+        let (converter, victim) = race_units(1000, 50);
+        let mut app = app_with_units(
+            20,
+            vec![converter, victim],
+            vec![
+                placement(WEAPON, 0, 5.0, 5.0),
+                placement(TARGET, 1, 8.0, 5.0),
+            ],
+            BTreeMap::new(),
+        );
+        app.world_mut()
+            .resource_mut::<Healths>()
+            .0
+            .insert(1, converter_health);
+        app
+    }
+
+    /// A dead converter does not convert. The converter has 20 health and loses 1 in each tick, so
+    /// it dies in tick 20, the tick in which its channel ends: the victim keeps its owner. The
+    /// control has 21 health: it lives, and the same channel converts in tick 20, so the first
+    /// case can only be the death. Red when `land_conversions` does not ask that the converter is
+    /// alive after the damage of the tick (the victim would go to slot 0 in tick 20).
+    #[test]
+    fn a_converter_that_dies_in_the_tick_of_its_conversion_does_not_convert() {
+        for (health, converts) in [(20, false), (21, true)] {
+            let mut app = converter_under_fire(health);
+            for _ in 0..19 {
+                tick(&mut app);
+            }
+            assert_eq!(
+                app.world().resource::<Healths>().0.get(&1).copied(),
+                Some(health - 19),
+                "the converter lost 1 health in each of 19 ticks"
+            );
+            assert_eq!(owner_of(&app, 2), 1, "not converted at tick 19");
+            tick(&mut app);
+            assert_eq!(
+                app.world().resource::<Healths>().0.contains_key(&1),
+                converts,
+                "the converter with {health} health is alive after tick 20"
+            );
+            assert_eq!(
+                (owner_of(&app, 2), conversions_in_tick(&app)),
+                if converts { (0, 1) } else { (1, 0) },
+                "a converter with {health} health"
+            );
+        }
+    }
+
+    /// Two converters of one type, of slot 0 (unit 1) and of slot 1 (unit 2), 3 units apart. Each
+    /// is the only target of the other, and both channels of 1 second start in tick 1.
+    fn mirrored_converters() -> bevy_app::App {
+        let (mut converter, _) = race_units(1000, 100);
+        converter.armour = Some(armour_of(MACHINE));
+        app_with_units(
+            20,
+            vec![converter],
+            vec![
+                placement(WEAPON, 0, 5.0, 5.0),
+                placement(WEAPON, 1, 8.0, 5.0),
+            ],
+            BTreeMap::new(),
+        )
+    }
+
+    /// A converted converter does not convert, in real ticks. Two mirrored converters end their
+    /// channels on each other in the same tick (20), with the same start: neither converts, both
+    /// channels start again, and the tie comes back each 20 ticks. Two converters with exactly
+    /// equal channels never resolve. Red when a converter that is converted in the tick still
+    /// converts (both units would change sides in tick 20).
+    #[test]
+    fn mirrored_converters_with_equal_channels_never_convert_each_other() {
+        let mut app = mirrored_converters();
+        for now in 1..=60_u32 {
+            tick(&mut app);
+            assert_eq!(
+                (owner_of(&app, 1), owner_of(&app, 2)),
+                (0, 1),
+                "the owners at tick {now}"
+            );
+            assert_eq!(conversions_in_tick(&app), 0, "tick {now}");
+            let channels = app
+                .world()
+                .resource::<crate::economy::convert::ConvertChannels>();
+            // Both channels run, with the same count: 19 ticks before each end, 1 tick after it.
+            let count = match now % 20 {
+                19 => 19,
+                1 => 1,
+                _ => continue,
+            };
+            assert_eq!(
+                (channels.ticks_of(1), channels.ticks_of(2)),
+                (Some((2, count)), Some((1, count))),
+                "the channels at tick {now}"
+            );
+        }
     }
 
     #[test]

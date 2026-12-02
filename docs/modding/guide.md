@@ -1378,6 +1378,13 @@ What a modder must know:
 - **A converter that is converted.** A unit that finishes a conversion in a tick in which it is converted itself converts only when its own channel started strictly earlier than
   the channel that converts it. Two units that convert each other follow the same rule: the earlier start converts, and an exact tie gives neither. The rule does not
   depend on the side or on the unit id.
+- **Two converters with equal channels.** Two converters that convert each other with exactly equal channels (the same start tick and the same `channel_ms`) never resolve.
+  Both channels start again in the same tick, so the tie comes back at each end of the channel. It ends only when one of the two channels starts again at another tick
+  (a new target, a stun or a disabled weapon, or damage with `break_on_damage`) or when one of the two units dies.
+- **A new unit.** A unit that is spawned in a tick cannot be hit in that tick. No weapon picks it as a target in that tick, and a weapon with `convert` does not pick it either.
+  It can be hit from the next tick.
+- **Targets at the same distance.** When a weapon chooses its target and two targets are at exactly the same distance (centre to centre), it picks the target with the
+  smaller x, then the smaller y. The rule does not use the unit id.
 - **Kill credit.** The slot that dealt most damage to the dead unit in that tick gets the kill (a tie: the lower slot), and inside the slot the unit with
   the largest hit (a tie: the lower unit id). Only the kill record (`killer_unit`, `killer_slot`, the statistics) depends on this.
 - The order of the records inside one tick is by unit id. It changes no result.

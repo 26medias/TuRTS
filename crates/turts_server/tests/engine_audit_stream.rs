@@ -171,6 +171,57 @@ const SAPPER_NEAR_TANK_EDIT: (&str, &str, &str) = (
     "(unit: \"showcase_combat:sapper\", owner_slot: 1, pos: (x: 21.0, y: 17.0), contents: []),\n        (unit: \"showcase_combat:pylon\", owner_slot: 0,",
 );
 
+/// The bot gives no order to a Tank or to a Hacker, so the units that the two map edits below add
+/// stand where the map puts them.
+const BOT_LEAVES_TANKS_AND_HACKERS_EDIT: (&str, &str, &str) = (
+    "bots/opponent.ron",
+    "\"showcase_combat:tank\", \"showcase_combat:drone\", \"showcase_combat:sapper\", \"showcase_combat:hacker\"]",
+    "\"showcase_combat:drone\", \"showcase_combat:sapper\"]",
+);
+
+/// A Hacker of slot 0 and a Tank of slot 1 stand 4 units apart in a corner, away from the fight. The
+/// Tank takes 12 health from the Hacker (60 health) in the ticks 1, 31, 61, 91 and 121: the Hacker
+/// dies in tick 121.
+const HACKER_NEAR_TANK_EDIT: (&str, &str, &str) = (
+    "maps/arena.ron",
+    "(unit: \"showcase_combat:flak\", owner_slot: 1,",
+    "(unit: \"showcase_combat:hacker\", owner_slot: 0, pos: (x: 76.0, y: 37.0), contents: []),\n        (unit: \"showcase_combat:tank\", owner_slot: 1, pos: (x: 72.0, y: 37.0), contents: []),\n        (unit: \"showcase_combat:flak\", owner_slot: 1,",
+);
+
+/// The channel of the Hacker is 121 ticks, and damage does not start it again: it ends in tick 121,
+/// the tick in which the Hacker of `HACKER_NEAR_TANK_EDIT` dies.
+const CHANNEL_OF_121_TICKS_EDIT: (&str, &str, &str) = (
+    "units/hacker.ron",
+    "convert: Some((channel_ms: 4000, break_on_damage: true,",
+    "convert: Some((channel_ms: 6050, break_on_damage: false,",
+);
+
+/// Two Hackers, of slot 0 and of slot 1, stand 4 units apart in a corner, away from the fight. Each
+/// is the nearest target of the other, and both channels (80 ticks) start in tick 1.
+const MIRRORED_HACKERS_EDIT: (&str, &str, &str) = (
+    "maps/arena.ron",
+    "(unit: \"showcase_combat:flak\", owner_slot: 1,",
+    "(unit: \"showcase_combat:hacker\", owner_slot: 0, pos: (x: 76.0, y: 37.0), contents: []),\n        (unit: \"showcase_combat:hacker\", owner_slot: 1, pos: (x: 72.0, y: 37.0), contents: []),\n        (unit: \"showcase_combat:flak\", owner_slot: 1,",
+);
+
+/// A Hacker takes control of any unit (the shipped one: of a machine), so of a Hacker too.
+const HACKER_CONVERTS_ANY_UNIT_EDIT: (&str, &str, &str) = (
+    "units/hacker.ron",
+    "against: [\"showcase_combat:machine\"]",
+    "against: []",
+);
+
+/// The two conversion rows end after 150 ticks: the armies meet later, so only the units of the map
+/// edit are in a fight.
+const COMBAT_BOTS_150_TICKS: [&str; 6] = [
+    "--bot",
+    "0,showcase_combat:opponent,1",
+    "--bot",
+    "1,showcase_combat:opponent,2",
+    "--run-ticks",
+    "150",
+];
+
 const ECONOMY_BOTS: [&str; 6] = [
     "--bot",
     "0,showcase_economy:opponent,1",
@@ -189,6 +240,8 @@ const BARRACKS_POWER_EDIT: (&str, &str, &str) = (
 
 /// Each engine fault below is one rule that the engine drops. The server runs with the fault and
 /// `--audit`: the audit must stop the match at the first record that breaks the rule and say which.
+/// A row is the package, the fault, a part of the audit message, the edits of the package, and the
+/// arguments of the server (the bots, and the length of the match when it does not play to its end).
 /// Each row also runs the same match with no fault: it must pass (so a red row is the fault, not the
 /// match). Red when the audit rule is missing or accepts the broken engine.
 #[test]
@@ -200,31 +253,64 @@ fn each_dropped_combat_rule_stops_the_stream() {
         &'static str,
         &'static str,
         &'static [(&'static str, &'static str, &'static str)],
+        &'static [&'static str],
     );
-    let rows: [Row; 8] = [
+    let rows: [Row; 10] = [
         (
             "showcase_combat",
             "stunned_weapon_fires",
             "while a stun or a disabled weapon held its weapon",
             &[STUN_EDIT],
+            &COMBAT_BOTS,
         ),
         (
             "showcase_combat",
             "stunned_unit_moves",
             "while it was stunned",
             &[STUN_MINUTE_EDIT, SAPPER_NEAR_TANK_EDIT],
+            &COMBAT_BOTS,
         ),
         (
             "showcase_combat",
             "wrong_damage",
             "the damage table gives",
             &[],
+            &COMBAT_BOTS,
         ),
         (
             "showcase_combat",
             "early_conversion",
             "the channel needs",
             &[],
+            &COMBAT_BOTS,
+        ),
+        // A dead converter does not convert: the Hacker dies in tick 121, the tick in which its
+        // channel on the Tank ends. With the fault the Tank changes owner, and the converter is not in
+        // the state. Red on a build whose audit accepts a conversion by a unit that is gone.
+        (
+            "showcase_combat",
+            "dead_converter_converts",
+            "by the absent unit",
+            &[
+                CHANNEL_OF_121_TICKS_EDIT,
+                HACKER_NEAR_TANK_EDIT,
+                BOT_LEAVES_TANKS_AND_HACKERS_EDIT,
+            ],
+            &COMBAT_BOTS_150_TICKS,
+        ),
+        // A converted converter does not convert: two mirrored Hackers end their channels on each
+        // other in tick 80, with the same start, and neither converts (the match with no fault has
+        // the same tie). With the fault both convert. Red on a build whose audit has no rule for it.
+        (
+            "showcase_combat",
+            "converted_converter_converts",
+            "after it was converted itself",
+            &[
+                HACKER_CONVERTS_ANY_UNIT_EDIT,
+                MIRRORED_HACKERS_EDIT,
+                BOT_LEAVES_TANKS_AND_HACKERS_EDIT,
+            ],
+            &COMBAT_BOTS_150_TICKS,
         ),
         // Simultaneous damage (2026-12-01): the fault lands the damage of each shot at once, so a later
         // weapon of the tick fires after damage landed. Red on a build that has no audit rule for it.
@@ -233,37 +319,36 @@ fn each_dropped_combat_rule_stops_the_stream() {
             "sequential_damage",
             "after the damage of this tick had landed",
             &[],
+            &COMBAT_BOTS,
         ),
         (
             "showcase_combat",
             "over_repair",
             "a field repaired unit",
             &[HEAL_OF_SEVEN_EDIT],
+            &COMBAT_BOTS,
         ),
         (
             "showcase_economy",
             "unpowered_weapon_fires",
             "while it had no source (powered_by, DisableWeapon)",
             &[FIGHTER_NEAR_TOWER_EDIT],
+            &ECONOMY_BOTS,
         ),
         (
             "showcase_economy",
             "unpowered_producer_advances",
             "while it had no source (powered_by, StopProduction)",
             &[BARRACKS_POWER_EDIT],
+            &ECONOMY_BOTS,
         ),
     ];
     let mut report = Vec::new();
     let mut failures = Vec::new();
-    for (package, fault, fragment, edits) in rows {
+    for (package, fault, fragment, edits, bots) in rows {
         let tar_dir = dir.join(fault);
         std::fs::create_dir_all(&tar_dir).unwrap();
         let tar = pack_edited(package, edits, &tar_dir);
-        let bots: &[&str] = if package == "showcase_combat" {
-            &COMBAT_BOTS
-        } else {
-            &ECONOMY_BOTS
-        };
         let clean = run_audited(&format!("audit_stream_clean_{fault}"), &tar, bots, None);
         if !clean.ok() {
             failures.push(format!(

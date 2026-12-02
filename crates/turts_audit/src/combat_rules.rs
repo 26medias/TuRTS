@@ -9,10 +9,10 @@
 //! | A stunned unit never moves; a slowed unit moves at most the share of its speed. | the position of the unit in two states of the same tick | `StunnedUnitMoves` |
 //! | A weapon never fires, and a producer never advances a job, while the unit has no source (`powered_by`). | the set of units without a source, derived again from the state at the start of the tick | `UnpoweredWeaponFires`, `UnpoweredProducerAdvances` |
 //! | The damage that a hit applied is the damage of the table: base, bonus, cell, curve, armour, minimum, and no more than the health. | the `Fired` event (`damage`, `applied`, `armour`), the catalog and the health before | `WrongDamage` |
-//! | A conversion happens only after its channel time, with the converter alive and the target in range. | the `UnitConverted` event, the catalog, and the ticks in which the target stood in range of the converter | `EarlyConversion` |
+//! | A conversion happens only after its channel time, with the converter alive and the target in range. | the `UnitConverted` event, the catalog, and the ticks in which the target stood in range of the converter | `EarlyConversion`, `DeadConverterConverts` (a converter that died in the tick is absent from the state) |
 //! | A field repair never gives health beyond the maximum. | the `FieldRepaired` event and the health after | `OverRepair` |
 //! | Damage in one tick lands together (simultaneous damage). No operation that holds a `Fired` event changes the health of its target; no `Fired` event comes after the damage of the tick landed; each target that was hit ends the landing with its health at the start of the shots less the sum of the `applied` values of its hits (not below 0); every hit of the tick has landed at the end of the tick. | the `Fired` events, the health in the state before and after each operation, the `Tick` record | `SequentialDamage` |
-//! | A unit is converted at most once in a tick. A converter converts before it is converted, and only when its own channel started strictly earlier (a longer channel: all conversions of a tick end in it) than the channel that converts it. | the `UnitConverted` events of the tick and the channel lengths of the catalog | none: no engine fault makes a landed conversion break it. Not checked: the conversions that the engine dropped (an exact tie, or a later start) are not in the log |
+//! | A unit is converted at most once in a tick. A converter converts before it is converted, and only when its own channel started strictly earlier (a longer channel: all conversions of a tick end in it) than the channel that converts it. | the `UnitConverted` events of the tick and the channel lengths of the catalog | `ConvertedConverterConverts` (two converters that convert each other with the same start both convert). Not checked: the conversions that the engine dropped (an exact tie, or a later start) are not in the log |
 //!
 //! Limits (open): the armour of a hit after research and fields (`armour` of the event) is the one input
 //! that the audit takes from the engine; its class must be the catalog class. The channel of a conversion
@@ -341,6 +341,7 @@ impl CombatRules {
                     self.record_shot(event.tick, *weapon, *target, *applied, before, after)?;
                 }
                 EconomyEventKind::UnitConverted { unit, from, to, by } => {
+                    self.check_converter_first(event.tick, *unit, *by)?;
                     let channel =
                         self.check_conversion(event.tick, *unit, *from, *to, *by, before, &tables)?;
                     self.record_conversion(event.tick, *unit, *by, channel)?;
@@ -467,11 +468,6 @@ impl CombatRules {
         if !self.converted.insert(unit) {
             return Err(format!("unit {unit} was converted twice in tick {tick}"));
         }
-        if self.converted.contains(&by) {
-            return Err(format!(
-                "unit {by} converted unit {unit} in tick {tick} after it was converted itself: a converter converts before it is converted"
-            ));
-        }
         if let Some(own) = self.converters.get(&unit)
             && *own <= channel
         {
@@ -515,6 +511,18 @@ impl CombatRules {
         if applied != hit.min(health_before) || reduced != (hit < damage) {
             return Err(format!(
                 "unit {weapon} hit unit {target} at tick {tick}: the damage table gives {hit} (damage {damage}, health {health_before}) but the hit applied {applied} (reduced {reduced})"
+            ));
+        }
+        Ok(())
+    }
+
+    /// A converter converts before it is converted. This check comes before `check_conversion`: a
+    /// converter that was converted earlier in the tick has its new owner in the state, and the
+    /// owner check would hide the rule that the engine broke.
+    fn check_converter_first(&self, tick: u32, unit: u32, by: u32) -> Result<(), String> {
+        if self.converted.contains(&by) {
+            return Err(format!(
+                "unit {by} converted unit {unit} in tick {tick} after it was converted itself: a converter converts before it is converted"
             ));
         }
         Ok(())
@@ -836,7 +844,10 @@ mod conversion_rule_tests {
         let mut order = rules();
         order.record_conversion(10, 1, 2, 30).unwrap();
         order
-            .record_conversion(10, 4, 1, 40)
+            .check_converter_first(10, 4, 1)
             .expect_err("1 was converted first");
+        order
+            .check_converter_first(10, 4, 3)
+            .expect("3 was not converted");
     }
 }

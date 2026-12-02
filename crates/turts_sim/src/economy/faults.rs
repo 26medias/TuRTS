@@ -25,6 +25,12 @@ pub enum Fault {
     WrongDamage,
     /// A conversion completes after half of its channel time.
     EarlyConversion,
+    /// A converter that died in this tick still converts its target (`combat::land_conversions`).
+    DeadConverterConverts,
+    /// A converter that is converted in this tick still converts, whatever the starts of the two
+    /// channels (`combat::land_conversions`): two converters that convert each other with the
+    /// same start both convert.
+    ConvertedConverterConverts,
     /// A field repair gives health beyond the maximum.
     OverRepair,
     /// The damage of each shot lands at once, before the next weapon fires (the sequential combat
@@ -91,13 +97,15 @@ pub enum Fault {
 }
 
 impl Fault {
-    pub const ALL: [Fault; 42] = [
+    pub const ALL: [Fault; 44] = [
         Fault::StunnedWeaponFires,
         Fault::StunnedUnitMoves,
         Fault::UnpoweredWeaponFires,
         Fault::UnpoweredProducerAdvances,
         Fault::WrongDamage,
         Fault::EarlyConversion,
+        Fault::DeadConverterConverts,
+        Fault::ConvertedConverterConverts,
         Fault::OverRepair,
         Fault::SequentialDamage,
         Fault::WrongStat(StatKind::MoveSpeed),
@@ -145,6 +153,8 @@ impl Fault {
             Fault::UnpoweredProducerAdvances => "unpowered_producer_advances",
             Fault::WrongDamage => "wrong_damage",
             Fault::EarlyConversion => "early_conversion",
+            Fault::DeadConverterConverts => "dead_converter_converts",
+            Fault::ConvertedConverterConverts => "converted_converter_converts",
             Fault::OverRepair => "over_repair",
             Fault::SequentialDamage => "sequential_damage",
             Fault::WrongStat(StatKind::MoveSpeed) => "wrong_move_speed",
