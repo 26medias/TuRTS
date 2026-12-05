@@ -2500,8 +2500,9 @@ A package `forge` with a belt unit of footprint radius 0.5 and `width: 1.5` gets
 **The arm.** A unit with `inserter` turns with its hand. The hand is behind the arm when it takes an item, and it goes
 over the left side of the arm to the front, in the time `swing_ms`. It goes back the same way in `return_ms`. The game
 turns the model of the arm with the hand, so make a model that looks along its facing with the hand in front. An arm
-with no model gets a thin boom from the top of its `shape` to the hand. The game draws the item in the hand during the
-swing. A player sees the swing of the arms of that player only; an arm of another player stays still.
+with no model keeps its `shape` in place and gets a thin boom that turns, from the top of the `shape` to the hand.
+The game draws the item in the hand during the swing. A player sees the swing of the arms of that player only; an
+arm of another player stays still.
 
 ## assets/
 

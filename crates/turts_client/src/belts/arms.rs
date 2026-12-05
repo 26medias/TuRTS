@@ -90,6 +90,17 @@ pub fn duration_ticks(ms: u64, tick_hz: u16) -> u32 {
     u32::try_from(ticks).unwrap_or(u32::MAX).max(1)
 }
 
+/// The rotation of the entity of a unit with the rotation `facing`. `turn` is the turn of its arm
+/// (`Arms::turn_of`), or `None` for a unit that is not an arm of the view. An arm with a model turns
+/// as a whole, so that its front points at the hand. An arm with no model keeps its body in place:
+/// only its boom turns (`surface::draw_arm_booms`).
+pub fn body_rotation(facing: Quat, turn: Option<f32>, has_model: bool) -> Quat {
+    match turn {
+        Some(turn) if has_model => facing * Quat::from_rotation_y(turn),
+        _ => facing,
+    }
+}
+
 /// The angle of the record, and the angle one tick later.
 fn record_angles(facts: &ArmFacts) -> (f32, f32) {
     let part = |elapsed: u32, ticks: u32| (elapsed as f32 / ticks.max(1) as f32).min(1.0) * PI;
@@ -329,6 +340,23 @@ mod tests {
             angle_before.abs() < 1.0e-4,
             "the hand is back at the source"
         );
+    }
+
+    /// The model of an arm turns with the hand. The body of an arm with no model stays, and a unit
+    /// that is not an arm stays. Red when the body of an arm with no model turns, and when a model
+    /// does not turn.
+    #[test]
+    fn only_an_arm_with_a_model_turns_with_its_hand() {
+        let facing = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let turn = Some(std::f32::consts::FRAC_PI_2);
+        assert_eq!(body_rotation(facing, turn, false), facing);
+        assert_eq!(body_rotation(facing, None, true), facing);
+        // The front of the model (+z at no rotation) points along the facing (+x) at no turn, and a
+        // quarter turn later at a turn of a quarter.
+        let front = body_rotation(facing, turn, true) * Vec3::Z;
+        assert!((front - Vec3::NEG_Z).length() < 1.0e-5, "{front}");
+        let front = body_rotation(facing, Some(0.0), true) * Vec3::Z;
+        assert!((front - Vec3::X).length() < 1.0e-5, "{front}");
     }
 
     /// An arm with no record in this frame goes out of the view.

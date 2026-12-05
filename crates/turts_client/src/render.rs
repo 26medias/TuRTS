@@ -728,11 +728,17 @@ pub fn sync_units(
                     .and_then(|replica| replica.units.get(&unit.unit_id))
                     .and_then(|unit| unit.facing)
                     .map(facing_rotation)
-                    // An arm turns with its hand (T-72): its front points at the hand.
+                    // The model of an arm turns with its hand (T-72).
                     .map(|rotation| {
-                        arms.as_deref()
-                            .and_then(|arms| arms.turn_of(unit.unit_id))
-                            .map_or(rotation, |turn| rotation * Quat::from_rotation_y(turn))
+                        crate::belts::arms::body_rotation(
+                            rotation,
+                            arms.as_deref().and_then(|arms| arms.turn_of(unit.unit_id)),
+                            acquired
+                                .0
+                                .presentation
+                                .model_visuals
+                                .contains_key(&unit.content_id),
+                        )
                     })
                     && transform.rotation != rotation
                 {

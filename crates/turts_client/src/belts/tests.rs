@@ -633,3 +633,131 @@ fn an_item_in_the_hand_of_an_arm_is_one_more_pose() {
     items.refresh_poses();
     assert_eq!(items.poses().len(), 1);
 }
+
+/// The entity of an arm with a model turns with the hand; the body of an arm with no model keeps its
+/// facing (only its boom turns). Red when `render::sync_units` turns each arm, or no arm.
+#[test]
+fn sync_units_turns_only_the_model_of_an_arm() {
+    use crate::render::{PresentedUnit, SlotMaterials, facing_rotation, sync_units};
+    use turts_net_protocol::Facing;
+
+    const PLAIN: &str = "skirmish:worker";
+    const MODEL: &str = "skirmish:engineer";
+    let shape = turts_mod_api::Shape::Cuboid {
+        x: 0.5,
+        y: 0.5,
+        z: 0.7,
+    };
+    let content = crate::content::ClientContent {
+        catalog: crate::repair_test_catalog::catalog(),
+        shapes: std::collections::HashMap::from([
+            (PLAIN.to_string(), shape.clone()),
+            (MODEL.to_string(), shape),
+        ]),
+        ..crate::content::ClientContent::default()
+    };
+    let mut presentation = crate::acquire::PresentationContent::default();
+    presentation.model_visuals.insert(
+        MODEL.to_string(),
+        ron::from_str(r#"(asset: "skirmish:arm_glb")"#).expect("a model definition"),
+    );
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_resource::<SlotMaterials>()
+        .init_resource::<crate::present::Presented>()
+        .init_resource::<crate::ingest::ReplicaState>()
+        .init_resource::<arms::Arms>()
+        .insert_resource(crate::join::AcquiredPackages(crate::acquire::Acquired {
+            lockfile_hash: String::new(),
+            verified_root_mod: None,
+            visuals: content.shapes.clone(),
+            map_size: (64.0, 64.0),
+            unit_names: std::collections::HashMap::new(),
+            content,
+            presentation,
+        }))
+        .add_systems(Update, sync_units);
+    let material = app
+        .world_mut()
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial::default());
+    app.world_mut()
+        .resource_mut::<SlotMaterials>()
+        .0
+        .push(material);
+    let units = [(1, PLAIN, 4.0), (2, MODEL, 8.0)];
+    app.world_mut()
+        .resource_mut::<crate::present::Presented>()
+        .units = units
+        .iter()
+        .map(|&(unit_id, content_id, x)| crate::present::PresentedUnit {
+            unit_id,
+            content_id: content_id.to_string(),
+            pos: turts_net_protocol::Pos { x, y: 3.0 },
+            lo_tick: 1,
+            hi_tick: 2,
+            fraction: 0.0,
+        })
+        .collect();
+    {
+        let mut state = app
+            .world_mut()
+            .resource_mut::<crate::ingest::ReplicaState>();
+        let replica = state
+            .replica
+            .get_or_insert_with(|| crate::replica::Replica::new(20));
+        for &(id, content_id, _) in &units {
+            replica.units.insert(
+                id,
+                crate::replica::UnitReplica {
+                    content_id: content_id.to_string(),
+                    owner_slot: 0,
+                    facing: Some(Facing::PosX),
+                    samples: Default::default(),
+                },
+            );
+        }
+    }
+    // Both arms are at their source: the hand is behind them, a half turn from the facing.
+    let facts = units.map(|(unit, _, x)| arms::ArmFacts {
+        unit,
+        at: Vec2::new(x, 3.0),
+        dir: Vec2::X,
+        reach: 1.0,
+        phase: arms::ArmPhase::AtSource,
+        elapsed: 0,
+        swing_ticks: 5,
+        return_ticks: 5,
+        body_top: 0.7,
+        source_top: 0.2,
+        destination_top: 0.2,
+        held: None,
+    });
+    app.world_mut()
+        .resource_mut::<arms::Arms>()
+        .update(&facts, 0.0, 20);
+    // The first update makes the entities, the second one places them.
+    app.update();
+    app.update();
+    let mut query = app.world_mut().query::<(&PresentedUnit, &Transform)>();
+    let mut shown: Vec<(u32, Quat)> = query
+        .iter(app.world())
+        .map(|(unit, transform)| (unit.0, transform.rotation))
+        .collect();
+    shown.sort_by_key(|(id, _)| *id);
+    let facing = facing_rotation(Facing::PosX);
+    assert_eq!(shown.len(), 2);
+    assert!(
+        shown[0].1.abs_diff_eq(facing, 1.0e-5),
+        "the body of the arm with no model keeps its facing: {:?}",
+        shown[0].1
+    );
+    let turned = facing * Quat::from_rotation_y(std::f32::consts::PI);
+    assert!(
+        shown[1].1.abs_diff_eq(turned, 1.0e-5),
+        "the model of the arm turns to its hand: {:?}",
+        shown[1].1
+    );
+}
