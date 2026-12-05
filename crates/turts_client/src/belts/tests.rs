@@ -543,17 +543,18 @@ fn the_items_ride_at_the_carry_height_or_on_the_top_of_the_shape() {
     assert_eq!(top(Some(&other)), 0.4);
 }
 
-/// The turn of a piece, seen along its direction: an entry direction that goes to the right side of
-/// the piece comes in over the left edge. Red when the two sides are exchanged.
+/// The turn of a piece, seen along its direction on the screen: an entry direction that goes to the
+/// left side of the piece comes in over the right edge. Red when the two sides are exchanged.
 #[test]
 fn a_piece_knows_the_side_that_the_items_come_from() {
     assert_eq!(Turn::of(Vec2::X, Vec2::X), Turn::Straight);
-    // Travel +y: the right side is +x. Items that go along +x come from the left.
-    assert_eq!(Turn::of(Vec2::X, Vec2::Y), Turn::FromLeft);
-    assert_eq!(Turn::of(Vec2::NEG_X, Vec2::Y), Turn::FromRight);
-    assert_eq!(Turn::of(Vec2::Y, Vec2::X), Turn::FromRight);
-    assert_eq!(Turn::of(Vec2::NEG_Y, Vec2::X), Turn::FromLeft);
-    assert_eq!(Turn::of(Vec2::Y, Vec2::NEG_X), Turn::FromLeft);
+    // The play camera shows +y of the map towards the viewer. So with travel +y the left side is +x:
+    // items that go along +x come from the right.
+    assert_eq!(Turn::of(Vec2::X, Vec2::Y), Turn::FromRight);
+    assert_eq!(Turn::of(Vec2::NEG_X, Vec2::Y), Turn::FromLeft);
+    assert_eq!(Turn::of(Vec2::Y, Vec2::X), Turn::FromLeft);
+    assert_eq!(Turn::of(Vec2::NEG_Y, Vec2::X), Turn::FromRight);
+    assert_eq!(Turn::of(Vec2::Y, Vec2::NEG_X), Turn::FromRight);
 }
 
 /// The view gives the pieces of the chains for the drawing of the belt, and `layout` goes up only
@@ -577,7 +578,7 @@ fn the_view_gives_each_piece_with_its_turn() {
         [
             (1, Turn::Straight, Vec2::X),
             (2, Turn::Straight, Vec2::X),
-            (3, Turn::FromLeft, Vec2::Y),
+            (3, Turn::FromRight, Vec2::Y),
             (4, Turn::Straight, Vec2::Y),
         ]
     );

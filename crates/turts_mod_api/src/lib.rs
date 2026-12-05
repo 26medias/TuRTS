@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn current_release_and_historical_versions_are_stable() {
         assert_eq!(ENGINE_API_VERSION, "0.2.40");
-        assert_eq!(RELEASED_ENGINE_APIS.len(), 41);
+        assert_eq!(RELEASED_ENGINE_APIS.len(), 42);
         assert_eq!(RELEASED_ENGINE_APIS[4], "0.2.3");
         assert_eq!(RELEASED_ENGINE_APIS[15], "0.2.14");
         assert_eq!(RELEASED_ENGINE_APIS[16], "0.2.15");

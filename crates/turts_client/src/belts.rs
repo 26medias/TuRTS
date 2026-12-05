@@ -77,12 +77,13 @@ impl Turn {
 
     /// The turn of a piece that the items enter along `from` and leave along `dir`.
     fn of(from: Vec2, dir: Vec2) -> Self {
-        // The part of `from` that goes to the right side of `dir`.
-        let to_the_right = from.dot(Vec2::new(dir.y, -dir.x));
-        if to_the_right > 0.5 {
-            Turn::FromLeft
-        } else if to_the_right < -0.5 {
+        // The part of `from` that goes to the left side of `dir`. The play camera shows +y of the map
+        // towards the viewer, so the left of `dir` on the screen is (dir.y, -dir.x).
+        let to_the_left = from.dot(Vec2::new(dir.y, -dir.x));
+        if to_the_left > 0.5 {
             Turn::FromRight
+        } else if to_the_left < -0.5 {
+            Turn::FromLeft
         } else {
             Turn::Straight
         }
@@ -615,7 +616,8 @@ fn arm_facts(
                 .inserter
                 .as_ref()?;
             // An item at an end rides on the belt there, or goes half way into another building.
-            let rest = 0.5 * shape_top(content, &unit.content_id);
+            let body_top = shape_top(content, &unit.content_id);
+            let rest = 0.5 * body_top;
             let end_top = |end: Option<turts_net_protocol::UnitId>| {
                 end.and_then(|id| replica.units.get(&id.0))
                     .map_or(rest, |end| {
@@ -647,6 +649,7 @@ fn arm_facts(
                 elapsed: record.elapsed,
                 swing_ticks: ticks(inserter.swing_ms),
                 return_ticks: ticks(inserter.return_ms),
+                body_top,
                 source_top: end_top(record.source),
                 destination_top: end_top(record.destination),
                 held,

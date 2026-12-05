@@ -3,7 +3,7 @@
 //! The record of an arm has its stage and the ticks that it spent in the stage (`InserterRecord`). The
 //! unit has the time of the swing and of the return. So the view knows where the hand is at each tick:
 //! at the source (behind the arm), at the destination (in front of it), or on the half turn between
-//! them. The hand turns over the right side of the arm in both directions, as the arm of a Factorio
+//! them. The hand turns over the left side of the arm in both directions, as the arm of a Factorio
 //! inserter turns back the way it came.
 //!
 //! Between two ticks the hand goes on at the speed of the stage, but never further than the place of
@@ -44,6 +44,8 @@ pub struct ArmFacts {
     pub elapsed: u32,
     pub swing_ticks: u32,
     pub return_ticks: u32,
+    /// The height of the top of the body of the arm above the ground.
+    pub body_top: f32,
     /// The height above the ground of an item at the source end and at the destination end.
     pub source_top: f32,
     pub destination_top: f32,
@@ -56,6 +58,8 @@ pub struct ArmFacts {
 pub struct ArmPose {
     pub unit: u32,
     pub at: Vec2,
+    /// The height of the top of the body of the arm above the ground.
+    pub body_top: f32,
     /// The point of the hand on the map.
     pub hand: Vec2,
     /// The height of the hand above the ground: the base of an item in the hand.
@@ -149,7 +153,8 @@ impl Arms {
             };
             angles.insert(facts.unit, angle);
             let (sin, cos) = angle.sin_cos();
-            // The hand goes from behind the arm over its right side to the front.
+            // The hand goes from behind the arm over its left side to the front. The play camera shows
+            // +y of the map towards the viewer, so the left of `dir` on the screen is (dir.y, -dir.x).
             let towards = Vec2::new(facts.dir.y, -facts.dir.x) * sin - facts.dir * cos;
             let carries = matches!(
                 facts.phase,
@@ -158,6 +163,7 @@ impl Arms {
             poses.push(ArmPose {
                 unit: facts.unit,
                 at: facts.at,
+                body_top: facts.body_top,
                 hand: facts.at + towards * facts.reach,
                 hand_top: facts.source_top
                     + (facts.destination_top - facts.source_top) * (angle / PI)
@@ -207,6 +213,7 @@ mod tests {
             elapsed,
             swing_ticks: 5,
             return_ticks: 4,
+            body_top: 0.7,
             source_top: 0.25,
             destination_top: 0.5,
             held: Some(3),
@@ -227,9 +234,9 @@ mod tests {
     }
 
     /// The hand is behind the arm at the source and in front of it at the destination, and it turns
-    /// over the right side. Red when the two ends are exchanged, or when the hand goes over the left.
+    /// over the left side. Red when the two ends are exchanged, or when the hand goes over the right.
     #[test]
-    fn the_hand_goes_from_the_source_over_the_right_side_to_the_destination() {
+    fn the_hand_goes_from_the_source_over_the_left_side_to_the_destination() {
         let mut arms = Arms::default();
         arms.update(&[facts(ArmPhase::AtSource, 0)], 0.0, 20);
         let pose = arms.poses()[0];
@@ -238,7 +245,7 @@ mod tests {
         assert!((pose.hand_top - 0.25).abs() < 1.0e-6);
         assert!((pose.turn - PI).abs() < 1.0e-6);
 
-        // A new arm in the middle of its swing: the facing is +x, so its right side is -y.
+        // A new arm in the middle of its swing: the facing is +x, so its left side is -y.
         let mut arms = Arms::default();
         arms.update(&[facts(ArmPhase::ToDestination, 0)], 0.0, 20);
         assert!(near(arms.poses()[0].hand, Vec2::new(9.0, 10.0)));

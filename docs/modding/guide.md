@@ -2329,7 +2329,7 @@ The packer knows only the stock factories of the engine host. It refuses the nam
 What it is for: how a unit or a node looks. Each unit has exactly one visual file.
 
 Fields: `target` (`Unit("pkg:id")` or `Node("pkg:id")`; API 0.2.39 adds `Resource("pkg:id")`, see "The look of an item"), `shape` (`Capsule(radius, height)` or `Cuboid(x, y, z)`),
-and optional `model` and `effects`. A shape alone is a complete visual: the game draws the solid shape in the team colour.
+and optional `model`, `effects` and, for a belt unit, `belt` (API 0.2.40, see "The look of a belt piece"). A shape alone is a complete visual: the game draws the solid shape in the team colour.
 No art file is needed. `mods/skirmish/visuals/soldier.ron` shows a model with animations.
 
 ```ron
@@ -2457,10 +2457,51 @@ the target in a package whose `engine_api` admits an API older than 0.2.39. The 
 is loaded. An item has no owner colour: a `shape` gets the colour of the id, and a model keeps its own materials.
 
 The item stands on the top of the `shape` of the belt unit under it (for `Cuboid` the `z`, for `Capsule` the `height`), so
-give the belt unit a `shape` as high as the surface of its model. A belt piece has `slots_per_piece` places in one row
+give the belt unit a `shape` as high as the surface of its model, or give its visual a `belt.carry_height` (API 0.2.40). A belt piece has `slots_per_piece` places in one row
 along its facing. An item moves between two places at the speed `slots_per_second`, and it goes round a corner where
 the next piece has another facing. A player sees the items on each belt piece that the player sees, also on a piece of
 another player.
+
+### The look of a belt piece (API 0.2.40)
+
+The visual of a unit with `conveyor` can have the optional block `belt`. The block has two optional fields.
+
+```ron
+(target: Unit("template:belt"), shape: Cuboid(x: 1.0, y: 1.0, z: 0.3),
+    belt: Some((carry_height: Some(0.3), surface: Some((width: 0.7, colour: Some("#2a2d33"), mark: Some("#7b838f"))))))
+```
+
+- `carry_height`: the height above the ground where the items ride, a number from 0 to 50. With no value the items ride
+  on the top of the `shape`, as before API 0.2.40. Use it when the surface of your model is not at the top of the shape.
+- `surface`: the game draws a moving surface on the piece, at the carrying height. `width` is its width across the
+  direction of travel: above 0 and at most the pitch of the belt (two times the footprint radius). `colour` is the colour
+  of the surface and `mark` is the colour of its cross bars, each as `#RRGGBB`. The defaults are `#2a2d33` and `#7b838f`.
+
+The surface has one cross bar for each place of the piece (`slots_per_piece`). The bars move at `slots_per_second` along
+the facing of the piece, also while the items wait. Pieces that follow each other show one belt with no break. Where
+the line turns, the surface of the piece is a quarter circle from the side of the piece before it to its own front, and
+the items follow that curve. You do not choose a corner: the game finds it from the pieces that a player builds.
+
+With a `surface` and no `model`, the game draws a belt bed in the place of the `shape`: a body as high as the carrying
+height and two side rails in the colour of the owner. On a piece that turns, the bed is a curve. With a `model`, the
+game draws the model as it is and puts the surface over it, so choose `carry_height` and `width` to fit the model. A
+model has no corner form in this API: a model piece that turns keeps its straight model.
+
+The packer refuses `belt` on the visual of a unit with no `conveyor`, of a node and of an item, each number out of its
+range, a colour that is not `#RRGGBB`, an unknown field of the block, and the block in a package whose `engine_api`
+admits an API older than 0.2.40:
+
+    template/visuals/fighter.ron: belt: `belt` applies only to the visual of a unit with `conveyor`; `template:fighter` is not such a unit
+
+A package `forge` with a belt unit of footprint radius 0.5 and `width: 1.5` gets:
+
+    forge/visuals/belt.ron: belt.surface.width: must be above 0 and at most 1 (the pitch of the belt: two times the footprint radius), got 1.5
+
+**The arm.** A unit with `inserter` turns with its hand. The hand is behind the arm when it takes an item, and it goes
+over the left side of the arm to the front, in the time `swing_ms`. It goes back the same way in `return_ms`. The game
+turns the model of the arm with the hand, so make a model that looks along its facing with the hand in front. An arm
+with no model gets a thin boom from the top of its `shape` to the hand. The game draws the item in the hand during the
+swing. A player sees the swing of the arms of that player only; an arm of another player stays still.
 
 ## assets/
 

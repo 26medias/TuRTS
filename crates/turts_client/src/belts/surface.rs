@@ -11,7 +11,7 @@
 //! same path. The bed takes the place of the mesh of the shape on the entity of the unit, so it keeps
 //! the colour of the owner, and a corner is a curve.
 //!
-//! An arm with no model gets a boom from its centre to its hand.
+//! An arm with no model gets a boom from the top of its body to its hand.
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
@@ -28,6 +28,7 @@ use crate::ingest::ReplicaState;
 use crate::join::AcquiredPackages;
 use crate::models::ModelInstance;
 use crate::render::{PresentedUnit, mesh_lift};
+use crate::widgets::primitives::parse_colour;
 
 /// The segments of the arc of a piece that turns.
 const ARC_SEGMENTS: usize = 8;
@@ -56,7 +57,7 @@ pub struct BeltSurfacePart;
 pub struct ArmBoom;
 
 /// One point of the centre line of a piece, in the frame of the piece: the centre of the piece is the
-/// origin, `x` goes to the right of the direction of travel at the exit, and `y` goes along it (it is
+/// origin, `x` goes to the left of the direction of travel at the exit, and `y` goes along it (it is
 /// the z axis of the scene).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PathPoint {
@@ -67,7 +68,7 @@ struct PathPoint {
 }
 
 impl PathPoint {
-    /// The point `across` to the right of the centre line, at `height`.
+    /// The point `across` to the left of the centre line, at `height`.
     fn point(&self, across: f32, height: f32) -> Vec3 {
         let at = self.at + Vec2::new(self.tangent.y, -self.tangent.x) * across;
         Vec3::new(at.x, height, at.y)
@@ -89,8 +90,8 @@ fn centre_line(turn: Turn, pitch: f32) -> Vec<PathPoint> {
                 })
                 .to_vec();
         }
-        Turn::FromLeft => Vec2::X,
-        Turn::FromRight => Vec2::NEG_X,
+        Turn::FromLeft => Vec2::NEG_X,
+        Turn::FromRight => Vec2::X,
     };
     let centre = (dir - from) * half;
     (0..=ARC_SEGMENTS)
@@ -134,8 +135,8 @@ impl MeshBuilder {
     }
 
     /// The faces between the points `from` and `to` of the profile (each one is the distance across and
-    /// the height), along the whole path. A face shows on the left side of the way from `from` to
-    /// `to`, seen along the direction of travel: a way from the left to the right shows from above.
+    /// the height), along the whole path. A way from `from` to `to` that goes to a larger distance
+    /// across (to the left of the direction of travel) gives faces that show from above.
     /// `slots` gives the texture one repeat for each slot; with `None` the face has no texture.
     fn sweep(
         &mut self,
@@ -300,13 +301,6 @@ fn surface_shift(seconds: f64, slots_per_second: f32) -> f32 {
     -((seconds * f64::from(slots_per_second)).fract() as f32)
 }
 
-fn parse_hex(value: &str) -> Option<Color> {
-    let channel = |at: usize| u8::from_str_radix(value.get(at..at + 2)?, 16).ok();
-    (value.len() == 7 && value.starts_with('#'))
-        .then(|| Some(Color::srgb_u8(channel(1)?, channel(3)?, channel(5)?)))
-        .flatten()
-}
-
 /// What the drawing of the pieces of one belt type shares.
 struct KindLook {
     /// In the order of `Turn::ALL`.
@@ -354,8 +348,8 @@ fn kind_look(
     let colour = |value: &Option<String>, default: &str| {
         value
             .as_deref()
-            .and_then(parse_hex)
-            .or_else(|| parse_hex(default))
+            .and_then(parse_colour)
+            .or_else(|| parse_colour(default))
             .unwrap_or(Color::BLACK)
     };
     let image = images.add(surface_image(
@@ -555,13 +549,19 @@ pub(crate) struct Booms {
     version: Option<u64>,
 }
 
-/// The place of the boom of an arm: from the centre of the arm to its hand, above the item.
+/// The place of the boom of an arm: from the top of its body to its hand, above the item.
 fn boom_transform(pose: &super::arms::ArmPose, ground: f32) -> Transform {
-    let middle = (pose.at + pose.hand) * 0.5;
+    let from = Vec3::new(pose.at.x, ground + pose.body_top, pose.at.y);
+    let to = Vec3::new(
+        pose.hand.x,
+        ground + pose.hand_top + BOOM_ABOVE_ITEM,
+        pose.hand.y,
+    );
+    let rise = (to.y - from.y).atan2(pose.at.distance(pose.hand));
     Transform {
-        translation: Vec3::new(middle.x, ground + pose.hand_top + BOOM_ABOVE_ITEM, middle.y),
-        rotation: Quat::from_rotation_y(pose.yaw),
-        scale: Vec3::new(BOOM_THICKNESS, BOOM_THICKNESS, pose.reach),
+        translation: (from + to) * 0.5,
+        rotation: Quat::from_rotation_y(pose.yaw) * Quat::from_rotation_x(-rise),
+        scale: Vec3::new(BOOM_THICKNESS, BOOM_THICKNESS, from.distance(to)),
     }
 }
 
@@ -682,8 +682,10 @@ mod tests {
             panic!("the mesh has u32 indices");
         };
         indices
-            .chunks_exact(3)
-            .map(|corner| [0, 1, 2].map(|at| points[corner[at] as usize]))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|corner| corner.map(|at| points[at as usize]))
             .collect()
     }
 
@@ -706,9 +708,9 @@ mod tests {
     fn the_centre_line_joins_the_edge_middles() {
         for (turn, entry, entry_tangent) in [
             (Turn::Straight, Vec2::new(0.0, -1.0), Vec2::Y),
-            // Seen along the travel (+y), -x is the left.
-            (Turn::FromLeft, Vec2::new(-1.0, 0.0), Vec2::X),
-            (Turn::FromRight, Vec2::new(1.0, 0.0), Vec2::NEG_X),
+            // Seen along the travel (+y), +x is the left.
+            (Turn::FromLeft, Vec2::new(1.0, 0.0), Vec2::NEG_X),
+            (Turn::FromRight, Vec2::new(-1.0, 0.0), Vec2::X),
         ] {
             let line = centre_line(turn, 2.0);
             let (first, last) = (line[0], line[line.len() - 1]);
@@ -723,7 +725,7 @@ mod tests {
             }
         }
         // The arc of a turn is a quarter circle about the inner corner of the piece.
-        for point in centre_line(Turn::FromLeft, 2.0) {
+        for point in centre_line(Turn::FromRight, 2.0) {
             assert!((point.at.distance(Vec2::new(-1.0, 1.0)) - 1.0).abs() < 1.0e-5);
         }
     }
@@ -790,7 +792,7 @@ mod tests {
         let mark = 1.0;
         assert!((mark - surface_shift(0.0625, 8.0) - 1.5).abs() < 1.0e-6);
         // The shift stays in one repeat, also after a long time.
-        let late = surface_shift(100_000.03125, 8.0);
+        let late = surface_shift(100_000.031_25, 8.0);
         assert!((-1.0..=0.0).contains(&late));
         assert!((late + 0.25).abs() < 1.0e-3, "{late}");
     }
@@ -859,13 +861,14 @@ mod tests {
         assert!(shows(Vec3::NEG_Z, |middle| middle.z < -0.49));
     }
 
-    /// The boom goes from the centre of the arm to its hand, above the item. Red when the boom points
-    /// away from the hand.
+    /// The boom goes from the top of the body of the arm to its hand, above the item. Red when the
+    /// boom points away from the hand, or when it does not start on the body.
     #[test]
     fn the_boom_goes_from_the_arm_to_its_hand() {
         let pose = crate::belts::arms::ArmPose {
             unit: 1,
             at: Vec2::new(10.0, 10.0),
+            body_top: 1.25,
             hand: Vec2::new(10.0, 8.0),
             hand_top: 0.5,
             yaw: std::f32::consts::PI,
@@ -881,16 +884,8 @@ mod tests {
         );
         let start = transform.transform_point(Vec3::new(0.0, 0.0, -0.5));
         assert!(
-            (start - Vec3::new(10.0, 3.5 + BOOM_ABOVE_ITEM, 10.0)).length() < 1.0e-4,
+            (start - Vec3::new(10.0, 4.25, 10.0)).length() < 1.0e-4,
             "{start}"
         );
-    }
-
-    #[test]
-    fn a_colour_is_rrggbb() {
-        assert_eq!(parse_hex("#102030"), Some(Color::srgb_u8(16, 32, 48)));
-        assert_eq!(parse_hex("102030"), None);
-        assert_eq!(parse_hex("#1020"), None);
-        assert_eq!(parse_hex("#10203g"), None);
     }
 }

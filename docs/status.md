@@ -5,7 +5,7 @@ The short form is in the [README](../README.md#progress). This page keeps the fu
 
 Release 1 is the aim. The full project specification is the larger target:
 [RTS-Engine-Project-Specifications.md](../RTS-Engine-Project-Specifications.md) (version 0.9). The engine API version is
-0.2.39 and the wire protocol version is 17 (`ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`,
+0.2.40 and the wire protocol version is 17 (`ENGINE_API_VERSION` in `crates/turts_mod_api/src/lib.rs`,
 `NET_PROTOCOL_VERSION` in `crates/turts_net_protocol/src/lib.rs`).
 
 | Part of release 1 | State | What is in the code |

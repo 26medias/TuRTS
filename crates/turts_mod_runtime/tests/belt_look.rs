@@ -166,11 +166,16 @@ fn a_surface_colour_that_is_not_rrggbb_is_refused() {
     }
 }
 
-/// An unknown field of the block is a parse error that names the file.
+/// An unknown field of the block or of its surface is a parse error that names the file.
 #[test]
 fn an_unknown_field_of_the_belt_block_is_refused() {
-    let error = forge("^0.2.40", BELT, &belt_visual("Some((corner: None))"))
-        .visuals()
-        .expect_err("the block has no field `corner`");
-    assert_eq!(error.file.as_deref(), Some(BELT));
+    for belt in [
+        "Some((corner: None))",
+        "Some((surface: Some((width: 0.7, speed: 2.0))))",
+    ] {
+        let error = forge("^0.2.40", BELT, &belt_visual(belt))
+            .visuals()
+            .expect_err(belt);
+        assert_eq!(error.file.as_deref(), Some(BELT), "{belt}");
+    }
 }
