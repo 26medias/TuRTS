@@ -1,4 +1,5 @@
 // turts-test-role: instrument
+const { silentEnv, SILENT_ARGS } = require("./harness/silent-chrome.js");
 // Execute production skin math on the real GPU. Only mesh input bindings are replaced by fixtures.
 const fs=require('node:fs'),http=require('node:http'),crypto=require('node:crypto');
 const {chromium}=require('playwright-core');
@@ -16,7 +17,7 @@ const result={status:'RUNNING',source_shader_sha256:crypto.createHash('sha256').
 try{
  server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Type':'text/html'});res.end('<!doctype html><title>Skin math probe</title>');});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
- context=await chromium.launchPersistentContext(profile,{executablePath:'/usr/bin/google-chrome',headless:false,viewport:{width:1280,height:720},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu','--alsa-output-device=null','--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});
+ context=await chromium.launchPersistentContext(profile,{executablePath:'/usr/bin/google-chrome',headless:false, env: silentEnv(profile),viewport:{width:1280,height:720},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu',...SILENT_ARGS, '--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});
  const page=context.pages()[0];await page.goto('http://127.0.0.1:'+server.address().port);
  result.gpu=await page.evaluate(async({production,fixture})=>{
   const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.info.isFallbackAdapter)throw Error('Real GPU required');

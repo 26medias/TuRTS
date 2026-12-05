@@ -1,4 +1,5 @@
 // turts-test-role: instrument
+const { silentEnv, SILENT_ARGS } = require("./harness/silent-chrome.js");
 // DM12: play the shipped package against its computer through real browser input.
 // No map, stats, economy, or wire commands are changed.
 const fs=require('node:fs'),net=require('node:net'),{spawn}=require('node:child_process'),{chromium}=require('playwright-core');
@@ -14,7 +15,7 @@ fs.writeFileSync(out+'/server.ron',`(game_package:"${prepared}/pack/skirmish.tar
 const fd=fs.openSync(out+'/server.log','w');child=spawn(prepared+'/bin/turts_server',[out+'/server.ron','--computer-slot','1'],{stdio:['ignore',fd,fd],env:{...process.env,TURTS_COMPUTER_SLOT:'1'}});fs.closeSync(fd);
 for(let i=0;i<300;i++){try{if((await fetch(url+'/advertisement.json')).ok)break}catch{}if(child.exitCode!==null)throw Error('server stopped');await sleep(50)}
 result.profile=fs.mkdtempSync('/tmp/turts-damage-win-');
-browser=await chromium.launchPersistentContext(result.profile,{executablePath:'/usr/bin/google-chrome',headless:false,viewport:{width:1280,height:720},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu','--alsa-output-device=null','--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});
+browser=await chromium.launchPersistentContext(result.profile,{executablePath:'/usr/bin/google-chrome',headless:false, env: silentEnv(result.profile),viewport:{width:1280,height:720},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu',...SILENT_ARGS, '--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});
 page=browser.pages()[0];page.on('pageerror',e=>result.errors.push(String(e)));await page.goto(url+'/?server='+encodeURIComponent(url)+'&ws='+encodeURIComponent(`ws://127.0.0.1:${ws}`));
 read=async()=>{try{return await page.evaluate(async()=>{if(typeof turts_scene!=='function'||!turts_scene()||typeof turts_debug_request!=='function')return null;const d=JSON.parse(await turts_debug_request()),w=d.replicated_world;return{scene:JSON.parse(turts_scene()),ui:JSON.parse(turts_ui()),world:w,slot:d.slot,selection:d.selection,match:d.match_id_decimal,notices:d.notices,results:d.command_results}});}catch(e){if(/Execution context was destroyed|Cannot find context/.test(String(e)))return null;throw e}};
 const outcome=s=>s.ui.find(w=>w.id==='result_title'&&w.visible&&['Victory','Defeat','Draw'].includes(w.text))?.text;

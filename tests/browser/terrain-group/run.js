@@ -1,6 +1,7 @@
 // turts-test-role: instrument
 // Prepared-bundle-only M4b functional browser campaign. This file builds nothing.
 'use strict';
+const { silentEnv, SILENT_ARGS } = require("../harness/silent-chrome.js");
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net'),crypto=require('node:crypto');
 const {spawn,spawnSync}=require('node:child_process'),{chromium}=require('playwright-core');
 const {drive,read}=require('./driver');
@@ -67,7 +68,7 @@ async function ready(url,server){const deadline=Date.now()+30000;while(Date.now(
                 // sequence genuinely reverses peer connection order while slots remain observed.
                 for(let peer=0;peer<peers;peer++){
                     const profile=fs.mkdtempSync(path.join(os.tmpdir(),'turts-terrain-group-'));profiles.push(profile);caseProfiles.push(profile);row.profiles.push(profile);
-                    const context=await chromium.launchPersistentContext(profile,{executablePath:options.chrome,headless:false,viewport:{width:1280,height:720},env:{...process.env,DISPLAY:displays[peer]},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu','--alsa-output-device=null','--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});contexts.push(context);caseContexts.push(context);
+                    const context=await chromium.launchPersistentContext(profile,{executablePath:options.chrome,headless:false,viewport:{width:1280,height:720},env:{...silentEnv(profile),DISPLAY:displays[peer]},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu',...SILENT_ARGS, '--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});contexts.push(context);caseContexts.push(context);
                     await context.addInitScript(()=>localStorage.setItem('turts.v1.settings',JSON.stringify({controls:{quality:'high'}})));
                     const page=context.pages()[0];page.on('pageerror',error=>row.errors.push(String(error)));page.on('requestfailed',request=>row.errors.push('Request failed '+request.url()+': '+request.failure()?.errorText));page.on('response',response=>{if(response.status()>=400)row.errors.push('HTTP '+response.status()+' '+response.url());});
                 }

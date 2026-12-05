@@ -1,6 +1,7 @@
 // turts-test-role: unit
 // Exercises real Chrome pointer events with two peer windows on an owned Xvfb.
 'use strict';
+const { silentEnv, SILENT_ARGS } = require("../harness/silent-chrome.js");
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {spawn}=require('node:child_process');
@@ -14,7 +15,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  try{
   for(let i=0;i<2;i++){
    const profile=fs.mkdtempSync(path.join(os.tmpdir(),'turts-focus-pointer-'));profiles.push(profile);
-   const context=await chromium.launchPersistentContext(profile,{executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:false,viewport:{width:1280,height:720},env:{...process.env,DISPLAY:display},args:['--alsa-output-device=null','--no-first-run','--no-default-browser-check']});contexts.push(context);
+   const context=await chromium.launchPersistentContext(profile,{executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:false,viewport:{width:1280,height:720},env:{...silentEnv(profile),DISPLAY:display},args:[...SILENT_ARGS, '--no-first-run','--no-default-browser-check']});contexts.push(context);
    const page=context.pages()[0];await page.goto('data:text/html,<style>body{margin:0}canvas{width:100vw;height:100vh}</style><canvas></canvas>');
    await page.evaluate(()=>{window.events=[];for(const type of ['pointermove','pointerdown','pointerup'])window.addEventListener(type,e=>events.push({type,x:e.clientX,y:e.clientY,buttons:e.buttons}));});
   }
@@ -29,7 +30,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   xvfb2=spawn('Xvfb',['-displayfd','3','-screen','0','1280x720x24','-nolisten','tcp'],{stdio:['ignore','ignore','pipe','pipe']});
   const display2=await new Promise((resolve,reject)=>{let text='';xvfb2.stdio[3].on('data',data=>{text+=data;if(text.includes('\n'))resolve(':'+text.trim());});xvfb2.once('error',reject);xvfb2.once('exit',code=>reject(Error('second Xvfb exited '+code)));});
   const profile=fs.mkdtempSync(path.join(os.tmpdir(),'turts-focus-pointer-'));profiles.push(profile);
-  const other=await chromium.launchPersistentContext(profile,{executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:false,viewport:{width:1280,height:720},env:{...process.env,DISPLAY:display2},args:['--alsa-output-device=null','--no-first-run','--no-default-browser-check']});contexts.push(other);
+  const other=await chromium.launchPersistentContext(profile,{executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:false,viewport:{width:1280,height:720},env:{...silentEnv(profile),DISPLAY:display2},args:[...SILENT_ARGS, '--no-first-run','--no-default-browser-check']});contexts.push(other);
   const peer=other.pages()[0];await peer.goto('data:text/html,<style>body{margin:0}canvas{width:100vw;height:100vh}</style><canvas></canvas>');
   await peer.evaluate(()=>{window.events=[];for(const type of ['pointermove','pointerdown','pointerup'])window.addEventListener(type,e=>events.push({type,x:e.clientX,y:e.clientY,buttons:e.buttons}));});
   await Promise.all([activatePage(page),activatePage(peer)]);await Promise.all([page.evaluate(()=>events=[]),peer.evaluate(()=>events=[])]);

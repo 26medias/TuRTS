@@ -4,6 +4,7 @@
 // Scenario: {scout_content, enemy_content, observe:[x,y], withdraw:[x,y], revisit:[x,y],
 // enemy_destination:[x,y], ground_samples:{observed:[x,y],remembered:[x,y],unexplored:[x,y]}}
 'use strict';
+const { silentEnv, SILENT_ARGS } = require("./harness/silent-chrome.js");
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -59,8 +60,8 @@ function luminance(image, point) {
         for (let slot=0;slot<2;slot++) {
             const profile=fs.mkdtempSync(path.join(os.tmpdir(),'turts-sv6-')); profiles.push(profile);
             const context=await chromium.launchPersistentContext(profile,{
-                executablePath,headless:false,viewport:{width:1280,height:720},env:{...process.env,DISPLAY:display},
-                args:['--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--alsa-output-device=null','--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check'],
+                executablePath,headless:false,viewport:{width:1280,height:720},env:{...silentEnv(profile),DISPLAY:display},
+                args:['--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows',...SILENT_ARGS, '--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check'],
             });
             contexts.push(context);
             const page=context.pages()[0];

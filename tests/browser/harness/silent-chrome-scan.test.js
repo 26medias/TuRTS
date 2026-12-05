@@ -16,21 +16,9 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { silentEnv, SILENT_ARGS, NO_PULSE } = require("./silent-chrome.js");
+const { callText } = require("./source-scan.js");
 
 const BROWSER = path.resolve(__dirname, "..");
-
-// The text of the call that starts at `open` (the index of "("), up to the matching ")". Strings are skipped.
-function callText(source, open) {
-    let depth = 0;
-    for (let i = open; i < source.length; i += 1) {
-        const char = source[i];
-        if (char === "'" || char === '"' || char === "`") {
-            for (i += 1; i < source.length && source[i] !== char; i += 1) if (source[i] === "\\") i += 1;
-        } else if (char === "(") depth += 1;
-        else if (char === ")") { depth -= 1; if (depth === 0) return source.slice(open, i + 1); }
-    }
-    return source.slice(open);
-}
 
 // The Chrome starts of a source that lack the isolation: a list of short descriptions.
 function unsilenced(source) {
@@ -62,7 +50,7 @@ function testFiles(directory) {
 }
 
 test("every test that starts a Chrome gives it the sound isolation", () => {
-    const bad = testFiles(BROWSER).filter((file) => !file.endsWith("silent-chrome-scan.test.js"))
+    const bad = testFiles(BROWSER).filter((file) => !file.endsWith("silent-chrome-scan.test.js") && !file.endsWith("display-isolation.test.js"))
         .flatMap((file) => unsilenced(fs.readFileSync(file, "utf8")).map((what) => `${path.relative(BROWSER, file)}: ${what}`));
     assert.deepEqual(bad, []);
 });
@@ -81,7 +69,7 @@ function scopeFiles(pattern) {
         return pattern.test(entry.name) ? [full] : [];
     });
     return SCOPE.flatMap((dir) => walk(path.join(REPO_ROOT, dir)))
-        .filter((file) => !file.endsWith("silent-chrome-scan.test.js") && !file.endsWith(`harness${path.sep}silent-chrome.js`));
+        .filter((file) => !file.endsWith("silent-chrome-scan.test.js") && !file.endsWith("display-isolation.test.js") && !file.endsWith(`harness${path.sep}silent-chrome.js`));
 }
 
 // The problems of every file in scope: `[relative path, problem]`. `read(file)` gives the source (a test can plant one).
@@ -129,7 +117,7 @@ test("silentEnv sets a pulse server that does not exist and a null ALSA device, 
         assert.equal(env.PULSE_SERVER, "unix:/nonexistent/mc-tests-no-pulse", "the value of the wrapper");
         assert.equal(env.ALSA_CONFIG_PATH, path.join(folder, "alsa-null.conf"));
         assert.equal(fs.readFileSync(env.ALSA_CONFIG_PATH, "utf8"), "</usr/share/alsa/alsa.conf>\npcm.!default { type null }\n");
-        assert.deepEqual(SILENT_ARGS, ["--alsa-output-device=null"]);
+        assert.deepEqual(SILENT_ARGS, ["--alsa-output-device=null", "--ozone-platform=x11"]);
         assert.ok(!SILENT_ARGS.some((arg) => /mute/.test(arg)), "no --mute-audio");
     } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });

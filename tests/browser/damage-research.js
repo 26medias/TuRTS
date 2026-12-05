@@ -1,4 +1,5 @@
 // turts-test-role: instrument
+const { silentEnv, SILENT_ARGS } = require("./harness/silent-chrome.js");
 // DM9: real owner research updates existing and newly trained Warrior armour.
 // The private package adds a research fixture. It preserves shipped combat stats.
 const fs = require('node:fs');
@@ -74,9 +75,9 @@ function project(scene, position) {
    await sleep(50);
   }
   context = await chromium.launchPersistentContext(profile, {
-   executablePath: '/usr/bin/google-chrome', headless: false, viewport: {width: 1280, height: 720},
+   executablePath: '/usr/bin/google-chrome', headless: false, env: silentEnv(profile), viewport: {width: 1280, height: 720},
    ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-   args: ['--enable-gpu', '--alsa-output-device=null', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=vulkan', '--disable-vulkan-surface', '--no-first-run', '--no-default-browser-check'],
+   args: ['--enable-gpu', ...SILENT_ARGS, '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=vulkan', '--disable-vulkan-surface', '--no-first-run', '--no-default-browser-check'],
   });
   page = context.pages()[0];
   page.on('pageerror', error => result.errors.push(String(error)));

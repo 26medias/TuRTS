@@ -1,4 +1,5 @@
 // turts-test-role: instrument
+const { silentEnv, SILENT_ARGS } = require("./harness/silent-chrome.js");
 // Actual GPU pixels, ordinary fallback, and real quality controls. Each case has a fresh game and profile.
 const fs=require('node:fs'),net=require('node:net'),{spawn}=require('node:child_process'),{chromium}=require('playwright-core');
 const {decodePng}=require('./harness/png');
@@ -13,7 +14,7 @@ async function run(name){let server,context;const profile=fs.mkdtempSync('/tmp/t
  fs.writeFileSync(folder+'/server.ron',`(game_package:"${fixtures}/${name}.tar",http_listen:"127.0.0.1:${http}",ws_listen:"127.0.0.1:${ws}",public_url:"${url}",tick_hz:20,static_dir:"${prepared}/dist")`);
  const fd=fs.openSync(folder+'/server.log','w');server=spawn(prepared+'/bin/turts_server',[folder+'/server.ron'],{stdio:['ignore',fd,fd],env:{...process.env,TURTS_COMPUTER_SLOT:''}});fs.closeSync(fd);
  let ready=false;for(let i=0;i<300;i++){try{if((await fetch(url+'/advertisement.json')).ok){ready=true;break}}catch{}if(server.exitCode!==null)throw Error('server stopped');await sleep(50)}if(!ready)throw Error('server timeout');
- context=await chromium.launchPersistentContext(profile,{executablePath:'/usr/bin/google-chrome',headless:false,viewport:{width:1280,height:720},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu','--alsa-output-device=null','--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});const page=context.pages()[0];
+ context=await chromium.launchPersistentContext(profile,{executablePath:'/usr/bin/google-chrome',headless:false, env: silentEnv(profile),viewport:{width:1280,height:720},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu',...SILENT_ARGS, '--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});const page=context.pages()[0];
  page.on('pageerror',e=>entry.errors.push(String(e)));page.on('console',m=>{entry.console.push(m.text());if(m.type()==='error'||/panicked|shader.*error|validation error|rendererror/i.test(m.text()))entry.errors.push(m.text())});
  await page.goto(url+'/?server='+encodeURIComponent(url)+'&ws='+encodeURIComponent(`ws://127.0.0.1:${ws}`));
  const read=()=>page.evaluate(async()=>{if(typeof turts_debug_request!=='function'||typeof turts_scene!=='function'||!turts_scene())return null;const d=JSON.parse(await turts_debug_request());return{environment:d.environment,scene:JSON.parse(turts_scene()),ui:JSON.parse(turts_ui())}});

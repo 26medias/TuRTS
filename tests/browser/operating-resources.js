@@ -1,4 +1,5 @@
 // turts-test-role: instrument
+const { silentEnv, SILENT_ARGS } = require("./harness/silent-chrome.js");
 // OR9. Build a private mod fixture and change its supply with ordinary mouse orders.
 // PREPARED must contain the operating-resources backend and matching browser client.
 const fs = require('node:fs');
@@ -107,7 +108,7 @@ function project(scene, position) {
  const alerts = (state, id) => state.debug.alerts.filter(row => row.id === id);
  const launch = async () => {
   const profile = fs.mkdtempSync('/tmp/turts-operating-'); profiles.push(profile);
-  return chromium.launchPersistentContext(profile, {executablePath: '/usr/bin/google-chrome', headless: false, viewport: {width: 1280, height: 720}, ignoreDefaultArgs: ['--enable-unsafe-swiftshader'], args: ['--enable-gpu', '--alsa-output-device=null', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=vulkan', '--disable-vulkan-surface', '--no-first-run', '--no-default-browser-check']});
+  return chromium.launchPersistentContext(profile, {executablePath: '/usr/bin/google-chrome', headless: false, env: silentEnv(profile), viewport: {width: 1280, height: 720}, ignoreDefaultArgs: ['--enable-unsafe-swiftshader'], args: ['--enable-gpu', ...SILENT_ARGS, '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=vulkan', '--disable-vulkan-surface', '--no-first-run', '--no-default-browser-check']});
  };
  const readPage = target => target.evaluate(async () => {
   if (typeof turts_scene !== 'function' || !turts_scene()) return null;

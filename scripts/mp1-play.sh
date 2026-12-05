@@ -69,8 +69,10 @@ chrome_args() {
     printf '%s\n' "--user-data-dir=$profile" "--remote-debugging-port=$port" \
         --enable-unsafe-webgpu --enable-features=Vulkan --use-angle=vulkan \
         --no-first-run --no-default-browser-check
-    # The silent form: the argument is required (the environment alone can be lost in a process tree).
-    [[ "$SOUND" != silent ]] || printf '%s\n' --alsa-output-device=null
+    # The silent form: the argument is required (the environment alone can be lost in a process tree). The silent form is
+    # the form of a test Chrome (cold-play.sh, the lock wrapper): --ozone-platform=x11 keeps its window on DISPLAY (the
+    # Xvfb display), also when the session has WAYLAND_DISPLAY (T-87).
+    [[ "$SOUND" != silent ]] || printf '%s\n' --alsa-output-device=null --ozone-platform=x11
 }
 
 # The sound form: --with-sound is the person form; --silent, --url and a run under the lock wrapper are silent.

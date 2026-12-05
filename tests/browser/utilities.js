@@ -3,6 +3,7 @@
 // and check results; every action is an ordinary mouse or key event.
 // node tests/browser/utilities.js URL OUTPUT [CHROME]
 'use strict';
+const { silentEnv, SILENT_ARGS } = require("./harness/silent-chrome.js");
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {spawn} = require('node:child_process'), {chromium} = require('playwright-core');
 const {decodePng} = require('./harness/png');
@@ -51,7 +52,7 @@ function crosses(a, b) {
         xvfb = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', '1280x720x24', '-nolisten', 'tcp'], {stdio: ['ignore', 'ignore', 'pipe', 'pipe']});
         const display = await new Promise((resolve, reject) => { let value = ''; xvfb.stdio[3].on('data', data => { value += data; if (value.includes('\n')) resolve(':' + value.trim()); }); xvfb.once('error', reject); xvfb.once('exit', code => reject(Error('Xvfb exited ' + code))); });
         profile = fs.mkdtempSync(path.join(os.tmpdir(), 'turts-utilities-'));
-        context = await chromium.launchPersistentContext(profile, {executablePath, headless: false, viewport: {width: 1280, height: 720}, env: {...process.env, DISPLAY: display}, args: ['--alsa-output-device=null', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=vulkan', '--disable-vulkan-surface', '--no-first-run', '--no-default-browser-check']});
+        context = await chromium.launchPersistentContext(profile, {executablePath, headless: false, viewport: {width: 1280, height: 720}, env: {...silentEnv(profile), DISPLAY: display}, args: [...SILENT_ARGS, '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=vulkan', '--disable-vulkan-surface', '--no-first-run', '--no-default-browser-check']});
         result.chrome_args_include_null_audio = true;
         const page = context.pages()[0];
         page.on('console', message => fs.appendFileSync(path.join(output, 'console.log'), message.type() + ': ' + message.text() + '\n'));

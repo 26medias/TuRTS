@@ -2,6 +2,7 @@
 // Real-pointer/key TW6 probe. No debug mutation, test commands, or command injection.
 // node tests/browser/terrain-work.js URL SCENARIO.json OUTPUT [CHROME]
 'use strict';
+const { silentEnv, SILENT_ARGS } = require("./harness/silent-chrome.js");
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {spawn}=require('node:child_process'),{chromium}=require('playwright-core');
 const {decodePng}=require('./harness/png');
@@ -32,7 +33,7 @@ function ghostPixels(beforeBytes,afterBytes,center,radius,color='blue') {
   xvfb=spawn('Xvfb',['-displayfd','3','-screen','0','1280x720x24','-nolisten','tcp'],{stdio:['ignore','ignore','pipe','pipe']});
   const display=await new Promise((resolve,reject)=>{let value='';xvfb.stdio[3].on('data',data=>{value+=data;if(value.includes('\n'))resolve(':'+value.trim());});xvfb.once('error',reject);xvfb.once('exit',code=>reject(Error('Xvfb exited '+code)));});
   profile=fs.mkdtempSync(path.join(os.tmpdir(),'turts-terrain-'));
-  context=await chromium.launchPersistentContext(profile,{executablePath,headless:false,viewport:{width:1280,height:720},env:{...process.env,DISPLAY:display},args:['--alsa-output-device=null','--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});
+  context=await chromium.launchPersistentContext(profile,{executablePath,headless:false,viewport:{width:1280,height:720},env:{...silentEnv(profile),DISPLAY:display},args:[...SILENT_ARGS, '--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});
   const page=context.pages()[0];page.on('console',message=>fs.appendFileSync(path.join(output,'console.log'),message.type()+': '+message.text()+'\n'));page.on('pageerror',error=>result.errors.push(String(error)));await page.goto(url);await page.keyboard.press('F9');
   const read=()=>page.evaluate(async()=>{if(typeof window.turts_debug_request!=='function'||typeof window.turts_scene!=='function')return null;const raw=await window.turts_debug_request(),scene=window.turts_scene();return raw&&scene?{debug:JSON.parse(raw),scene:JSON.parse(scene),ui:typeof window.turts_ui==='function'?JSON.parse(window.turts_ui()):[]}:null;});
   const wait=async(predicate,message,timeout=90000)=>{const end=Date.now()+timeout;while(Date.now()<end){const s=await read();if(s&&predicate(s))return s;await sleep(75);}throw Error(message);};

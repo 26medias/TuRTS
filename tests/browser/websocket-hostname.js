@@ -1,4 +1,5 @@
 // turts-test-role: instrument
+const { silentEnv, SILENT_ARGS } = require("./harness/silent-chrome.js");
 // Use browser DNS for a real WebSocket connection, then finish an ordinary move.
 const fs=require('node:fs'),net=require('node:net'),{spawn}=require('node:child_process'),{chromium}=require('playwright-core');
 const [prepared,out]=process.argv.slice(2);if(!out)throw Error('PREPARED OUTPUT');fs.mkdirSync(out,{recursive:true});
@@ -9,7 +10,7 @@ const http=await port(),ws=await port(),origin=`http://127.0.0.1:${http}`;result
 fs.writeFileSync(out+'/server.ron',`(game_package:"${prepared}/pack/skirmish.tar",http_listen:"127.0.0.1:${http}",ws_listen:"127.0.0.1:${ws}",public_url:"${origin}",tick_hz:20,static_dir:"${prepared}/dist")`);
 const fd=fs.openSync(out+'/server.log','w');server=spawn(prepared+'/bin/turts_server',[out+'/server.ron'],{stdio:['ignore',fd,fd]});fs.closeSync(fd);
 for(let i=0;i<200;i++){try{if((await fetch(origin+'/advertisement.json')).ok)break}catch{}if(server.exitCode!==null)throw Error('server stopped');await sleep(50)}
-context=await chromium.launchPersistentContext(profile,{executablePath:'/usr/bin/google-chrome',headless:false,viewport:{width:1280,height:720},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu','--alsa-output-device=null','--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});const page=context.pages()[0];page.on('pageerror',e=>result.errors.push(String(e)));
+context=await chromium.launchPersistentContext(profile,{executablePath:'/usr/bin/google-chrome',headless:false, env: silentEnv(profile),viewport:{width:1280,height:720},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu',...SILENT_ARGS, '--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});const page=context.pages()[0];page.on('pageerror',e=>result.errors.push(String(e)));
 await page.goto(origin+'/?server='+encodeURIComponent(origin)+'&ws='+encodeURIComponent(result.endpoint));
 const read=()=>page.evaluate(async()=>{if(typeof turts_scene!=='function'||!turts_scene())return null;const d=JSON.parse(await turts_debug_request());return{scene:JSON.parse(turts_scene()),ui:JSON.parse(turts_ui()),world:d.replicated_world,slot:d.slot,selection:d.selection}});
 const wait=async(fn,label,ms=45000)=>{const end=Date.now()+ms;while(Date.now()<end){const s=await read();if(s){result.last=s;if(fn(s))return s;const failure=s.ui.find(w=>w.visible&&/cannot read a socket address|cannot read a WebSocket address/.test(w.text||''));if(failure)throw Error(failure.text)}if(result.errors.length)throw Error(result.errors.join('\n'));await sleep(100)}throw Error(label+' timeout')};

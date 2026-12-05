@@ -1,4 +1,5 @@
 // turts-test-role: instrument
+const { silentEnv, SILENT_ARGS } = require("./harness/silent-chrome.js");
 // IO2. Isolated SDK14 package. All game changes use ordinary mouse controls.
 const fs = require('node:fs'), net = require('node:net');
 const {spawn, spawnSync} = require('node:child_process');
@@ -86,7 +87,7 @@ function project(scene,pos){const m=scene.clip_from_world,c=[0,1,2,3].map(r=>[..
   const fd=fs.openSync(out+'/server.log','w');server=spawn(prepared+'/bin/turts_server',[out+'/server.ron'],{stdio:['ignore',fd,fd],env:{...process.env,TURTS_COMPUTER_SLOT:''}});fs.closeSync(fd);
   for(let i=0;i<300;i++){try{if((await fetch(url+'/advertisement.json')).ok)break;}catch{}if(server.exitCode!==null)throw Error('server stopped');await sleep(50);}
   profile=fs.mkdtempSync('/tmp/turts-paid-');
-  context=await chromium.launchPersistentContext(profile,{executablePath:'/usr/bin/google-chrome',headless:false,viewport:{width:1280,height:720},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu','--alsa-output-device=null','--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});
+  context=await chromium.launchPersistentContext(profile,{executablePath:'/usr/bin/google-chrome',headless:false, env: silentEnv(profile),viewport:{width:1280,height:720},ignoreDefaultArgs:['--enable-unsafe-swiftshader'],args:['--enable-gpu',...SILENT_ARGS, '--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--disable-vulkan-surface','--no-first-run','--no-default-browser-check']});
   page=context.pages()[0];page.on('pageerror',e=>result.errors.push(String(e)));
   await page.goto(url+'/?server='+encodeURIComponent(url)+'&ws='+encodeURIComponent(`ws://127.0.0.1:${ws}`));
   read=()=>page.evaluate(async()=>typeof turts_scene==='function'&&turts_scene()?{debug:JSON.parse(await turts_debug_request()),scene:JSON.parse(turts_scene()),ui:JSON.parse(turts_ui())}:null);
